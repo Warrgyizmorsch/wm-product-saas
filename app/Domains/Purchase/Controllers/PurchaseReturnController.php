@@ -87,9 +87,13 @@ class PurchaseReturnController extends Controller
         $warehouses = Warehouse::where('tenant_id', $tenantId)->orderBy('name')->get();
         $products = \App\Domains\Inventory\Models\Product::where('tenant_id', $tenantId)->orderBy('name')->get();
 
-        $latest = PurchaseReturn::latest('id')->first();
+        $latest = PurchaseReturn::withoutGlobalScopes()->where('tenant_id', $tenantId)->latest('id')->first();
         $nextSeq = $latest ? intval(str_replace('PRET-', '', $latest->return_number)) + 1 : 1;
         $nextReturnNumber = 'PRET-' . str_pad($nextSeq, 4, '0', STR_PAD_LEFT);
+        while (PurchaseReturn::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('return_number', $nextReturnNumber)->exists()) {
+            $nextSeq++;
+            $nextReturnNumber = 'PRET-' . str_pad($nextSeq, 4, '0', STR_PAD_LEFT);
+        }
 
         $prefillPurchaseOrderId = $purchaseOrderId;
         $prefillGrnId = $goodsReceiptNoteId;
