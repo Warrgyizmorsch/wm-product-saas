@@ -124,8 +124,10 @@ class TimeLogPolicy
 
         return $this->access->allows($user, 'projects.timetracking.approve', [
             'tenant_id' => $tenantId,
+            'owner_id'  => $user->id,
         ]) || $this->access->allows($user, 'projects.projects.update', [
             'tenant_id' => $tenantId,
+            'owner_id'  => $user->id,
         ]);
     }
 

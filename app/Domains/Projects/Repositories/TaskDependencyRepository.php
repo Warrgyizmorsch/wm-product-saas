@@ -34,10 +34,11 @@ class TaskDependencyRepository implements TaskDependencyRepositoryInterface
         return $dependency->delete();
     }
 
-    public function allEdgesForProject(int $projectId): Collection
+    public function allEdgesForProject(int $projectId, bool $lockForUpdate = false): Collection
     {
         return TaskDependency::query()
             ->where('project_id', $projectId)
+            ->when($lockForUpdate, fn ($query) => $query->lockForUpdate())
             ->get(['id', 'task_id', 'depends_on_task_id', 'dependency_type', 'lag_days']);
     }
 
@@ -51,5 +52,23 @@ class TaskDependencyRepository implements TaskDependencyRepositoryInterface
                 $query->where('status', '!=', Task::STATUS_COMPLETED);
             })
             ->exists();
+    }
+
+    public function blockedMilestoneIdsForProjects(array $projectIds): array
+    {
+        if ($projectIds === []) {
+            return [];
+        }
+
+        return TaskDependency::query()
+            ->whereIn('project_id', $projectIds)
+            ->whereHas('task', fn ($query) => $query->whereNotNull('milestone_id'))
+            ->whereHas('dependsOn', fn ($query) => $query->where('status', '!=', Task::STATUS_COMPLETED))
+            ->with('task:id,milestone_id')
+            ->get(['id', 'task_id'])
+            ->pluck('task.milestone_id')
+            ->filter()
+            ->mapWithKeys(fn ($id) => [(int) $id => true])
+            ->all();
     }
 }

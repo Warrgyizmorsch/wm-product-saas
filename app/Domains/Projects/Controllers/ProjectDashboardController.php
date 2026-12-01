@@ -4,6 +4,7 @@ namespace App\Domains\Projects\Controllers;
 
 use App\Domains\CRM\Models\Customer;
 use App\Domains\Projects\DTO\ReportFilterDTO;
+use App\Domains\Projects\Exports\Concerns\SanitizesFormulaCells;
 use App\Domains\Projects\Exports\ProjectReportExport;
 use App\Domains\Projects\Models\Project;
 use App\Domains\Projects\Services\ProjectDashboardService;
@@ -17,6 +18,8 @@ use Symfony\Component\HttpFoundation\Response;
 
 class ProjectDashboardController extends Controller
 {
+    use SanitizesFormulaCells;
+
     public function __construct(
         private readonly ProjectDashboardService $dashboardService,
         private readonly AccessService $access,
@@ -98,14 +101,14 @@ class ProjectDashboardController extends Controller
                 fputcsv($file, []);
                 fputcsv($file, ['Active Projects Health', 'Client', 'Health Status', 'Progress %', 'Budget Hours', 'Actual Hours']);
                 foreach ($healthList as $p) {
-                    fputcsv($file, [
+                    fputcsv($file, $this->sanitizeExportRow([
                         $p['project_code'] . ' - ' . $p['name'],
                         $p['client_name'],
                         strtoupper($p['health_state']),
                         $p['progress'] . '%',
                         $p['budget_hours'],
                         $p['actual_hours'],
-                    ]);
+                    ]));
                 }
                 fclose($file);
             };
@@ -133,10 +136,6 @@ class ProjectDashboardController extends Controller
         abort_unless($user, 401);
 
         $tenantId = current_tenant_id() ?? ($user->tenant_id ?? 1);
-
-        if ($user->role === 'super_admin' || $user->role === 'admin') {
-            return;
-        }
 
         abort_unless(
             $this->access->allows($user, 'projects.dashboard.view', ['tenant_id' => $tenantId])

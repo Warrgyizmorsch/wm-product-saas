@@ -16,6 +16,7 @@ class ProjectPolicy
     {
         return $this->access->allows($user, 'projects.projects.view', [
             'tenant_id' => $user->tenant_id,
+            'owner_id'  => $user->id,
         ]);
     }
 

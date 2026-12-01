@@ -25,7 +25,6 @@ class Task extends BaseModel
         $table = $this->getTable();
         $builder->where(function (Builder $sub) use ($user, $table) {
             $sub->where($table . '.assignee_id', $user->id)
-                ->orWhere($table . '.assigned_to', $user->id)
                 ->orWhereHas('project', fn (Builder $pq) => 
                     $pq->where('owner_id', $user->id)
                        ->orWhere('manager_id', $user->id)

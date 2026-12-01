@@ -95,10 +95,7 @@ class MilestoneController extends Controller
         $canManageTaskLists = auth()->user()->can('manage', [TaskList::class, $project]);
         $canCreateTasks = auth()->user()->can('create', [Task::class, $project]);
 
-        $allProjectTasks = $this->tasks->list($project);
-        $milestoneTasks = $allProjectTasks
-            ->where('milestone_id', $milestone->id)
-            ->values();
+        $milestoneTasks = $this->tasks->list($project, ['milestone_id' => $milestone->id]);
         $tasksByList = $milestoneTasks->groupBy('task_list_id');
 
         $taskLists = $this->taskLists->list($project)
@@ -107,6 +104,15 @@ class MilestoneController extends Controller
                     || $milestoneTasks->contains('task_list_id', $list->id);
             })
             ->values();
+
+        $otherProjectTasks = Task::query()
+            ->where('project_id', $project->id)
+            ->when($milestoneTasks->isNotEmpty(), fn ($q) => $q->whereNotIn('id', $milestoneTasks->pluck('id')))
+            ->orderBy('position')
+            ->orderBy('id')
+            ->get(['id', 'task_code', 'title']);
+
+        $allProjectTasks = $milestoneTasks->concat($otherProjectTasks)->values();
 
         $taskFilters = array_filter(
             $request->only(['search', 'status', 'priority', 'assignee_id']),

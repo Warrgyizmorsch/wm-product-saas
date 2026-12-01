@@ -59,12 +59,12 @@
 
 <div class="d-flex flex-wrap align-items-center gap-3">
     <div>
-        <div class="fs-11 text-uppercase text-muted fw-bold mb-1">{{ __('projects.status') }}</div>
         @if ($canManageTask && $legalNextStatuses !== [])
+            <label for="taskWorkspaceStatusSelect" class="fs-11 text-uppercase text-muted fw-bold mb-1 d-block">{{ __('projects.status') }}</label>
             <form method="POST" action="{{ route('projects.tasks.update-status', [$project, $task]) }}">
                 @csrf
                 @method('PATCH')
-                <select name="status" class="form-select form-select-sm fs-12" onchange="this.form.submit()">
+                <select id="taskWorkspaceStatusSelect" name="status" class="form-select form-select-sm fs-12" onchange="this.form.submit()">
                     <option value="{{ $task->status }}" selected>{{ __('projects.task_statuses.' . $task->status) }}</option>
                     @foreach ($legalNextStatuses as $nextStatus)
                         <option value="{{ $nextStatus }}">{{ __('projects.task_statuses.' . $nextStatus) }}</option>
@@ -72,6 +72,7 @@
                 </select>
             </form>
         @else
+            <div class="fs-11 text-uppercase text-muted fw-bold mb-1">{{ __('projects.status') }}</div>
             @php
                 $heroStatusVariant = match ($task->status) {
                     'In Progress' => 'info',

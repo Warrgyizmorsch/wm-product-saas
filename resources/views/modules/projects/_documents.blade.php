@@ -32,7 +32,7 @@
         <input type="hidden" name="tab" value="documents">
         <div style="min-width: 220px;">
             <input type="text" name="search" class="form-control form-control-sm" value="{{ $docSearch }}"
-                   placeholder="{{ __('projects.search_placeholder') }}">
+                   placeholder="{{ __('projects.search_placeholder') }}" aria-label="{{ __('projects.search_placeholder') }}">
         </div>
 
         <button type="submit" class="btn btn-primary btn-sm">
@@ -123,7 +123,7 @@
                                 <span class="fs-12 text-muted">{{ class_basename($doc->attachable_type) }}</span>
                             @endif
                         @else
-                            <span class="badge bg-light text-muted border fs-11">{{ __('projects.project') }}</span>
+                            <span class="badge bg-secondary-subtle text-dark border fs-11">{{ __('projects.project') }}</span>
                         @endif
                     </td>
                     <td>

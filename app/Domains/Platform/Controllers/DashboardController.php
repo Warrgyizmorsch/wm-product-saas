@@ -94,7 +94,7 @@ class DashboardController extends Controller
 
     private function tenantId(Request $request): int
     {
-        $tenantId = tenant_id() ?? $request->user()->tenant_id;
+        $tenantId = $request->user()?->tenant_id ?? tenant_id();
         abort_if($tenantId === null, 404);
 
         return (int) $tenantId;

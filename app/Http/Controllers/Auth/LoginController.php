@@ -105,6 +105,15 @@ class LoginController extends Controller
 
         $request->session()->regenerate();
 
+        if ($user && $user->tenant_id) {
+            $userTenant = \App\Models\Tenant::find($user->tenant_id);
+            if ($userTenant) {
+                session(['tenant_slug' => $userTenant->slug, 'tenant_id' => $userTenant->id]);
+                app(\App\Core\Tenant\TenantContext::class)->set($userTenant);
+                app(\App\Support\Tenancy::class)->set($userTenant);
+            }
+        }
+
         return redirect()->intended(route('dashboard'));
     }
 

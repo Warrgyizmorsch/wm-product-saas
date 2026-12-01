@@ -39,8 +39,8 @@
                                     {{ __('projects.view_report') ?: 'View Report' }} <i class="feather-arrow-right ms-1 fs-12"></i>
                                 </a>
                                 <div class="dropdown">
-                                    <button class="btn btn-sm btn-icon btn-light" type="button" data-bs-toggle="dropdown" aria-expanded="false" title="{{ __('projects.quick_export') ?: 'Quick Export' }}">
-                                        <i class="feather-download fs-13"></i>
+                                    <button class="btn btn-sm btn-icon btn-light" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="{{ __('projects.quick_export') ?: 'Quick Export' }} — {{ $r['name'] }}" title="{{ __('projects.quick_export') ?: 'Quick Export' }}">
+                                        <i class="feather-download fs-13" aria-hidden="true"></i>
                                     </button>
                                     <ul class="dropdown-menu dropdown-menu-end shadow-sm">
                                         <li>

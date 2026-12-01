@@ -4,7 +4,9 @@ namespace App\Domains\Projects\Controllers;
 
 use App\Domains\Projects\Concerns\BuildsBackUrl;
 use App\Domains\Projects\Models\Project;
+use App\Domains\Projects\Models\SubTask;
 use App\Domains\Projects\Models\Task;
+use App\Domains\Projects\Models\TaskDependency;
 use App\Domains\Projects\Requests\AssignTaskRequest;
 use App\Domains\Projects\Requests\StoreTaskRequest;
 use App\Domains\Projects\Requests\UpdateTaskRequest;
@@ -17,10 +19,13 @@ use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Services\Access\AccessService;
 use App\Support\InlineEdit\HandlesInlineFieldUpdates;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
@@ -92,24 +97,83 @@ class TaskController extends Controller
      */
     public function show(Project $project, Task $task, Request $request): View
     {
-        $this->authorize('view', $task);
+        if ((int) $task->project_id === (int) $project->id && !$task->relationLoaded('project')) {
+            $task->setRelation('project', $project);
+        }
 
-        $task->load([
-            'taskList',
-            'milestone.salesOrderItem.product',
-            'assignee',
-            'reviewer',
-            'subTasks.assignee',
-            'dependencies.dependsOn',
-            'dependents.task',
-            'documents.uploader',
-            'productionOrders',
-            'purchaseRequisitionItems.requisition',
-            'purchaseRequisitionItems.product',
+        // Preload members with users once so policy checks, task/timelog assignees, and dropdowns reuse them.
+        $project->loadMissing([
+            'members' => fn ($q) => $q->with('user')->latest('id'),
         ]);
+
+        $this->authorize('view', $task);
 
         $canManageTask = auth()->user()->can('update', $task);
         $tenantId = require_tenant_id();
+
+        $taskLists = $canManageTask ? $this->cloneTaskListOptions($project) : collect();
+        if ($task->task_list_id && !$task->relationLoaded('taskList')) {
+            $matchedList = $taskLists->firstWhere('id', $task->task_list_id);
+            if ($matchedList !== null) {
+                $task->setRelation('taskList', $matchedList);
+            }
+        } elseif (!$task->task_list_id && !$task->relationLoaded('taskList')) {
+            $task->setRelation('taskList', null);
+        }
+
+        $memberUsers = $project->members->pluck('user')->filter()->keyBy('id');
+        $this->hydrateBelongsToFromMap([$task], 'assignee', 'assignee_id', $memberUsers);
+        $this->hydrateBelongsToFromMap([$task], 'reviewer', 'reviewer_id', $memberUsers);
+
+        $allTaskDependencies = TaskDependency::query()
+            ->where(function ($q) use ($task): void {
+                $q->where('task_id', $task->id)
+                    ->orWhere('depends_on_task_id', $task->id);
+            })
+            ->get();
+        $task->setRelation(
+            'dependencies',
+            $allTaskDependencies->where('task_id', $task->id)->values()
+        );
+        $task->setRelation(
+            'dependents',
+            $allTaskDependencies->where('depends_on_task_id', $task->id)->values()
+        );
+
+        $relationsToLoad = [
+            'milestone.salesOrderItem.product',
+            'subTasks',
+            'documents',
+            'productionOrders.product',
+            'purchaseRequisitionItems.requisition',
+            'purchaseRequisitionItems.product',
+            'timeLogs' => fn ($q) => $q->orderByDesc('log_date')->orderByDesc('id'),
+        ];
+        if (!$task->relationLoaded('taskList')) {
+            array_unshift($relationsToLoad, 'taskList');
+        }
+        $task->loadMissing($relationsToLoad);
+
+        $projectTasks = $canManageTask
+            ? Task::query()
+                ->where('project_id', $project->id)
+                ->orderBy('position')
+                ->orderBy('id')
+                ->get(['id', 'task_code', 'title', 'status'])
+            : collect();
+        $projectTasksById = $projectTasks->keyBy('id');
+
+        $this->hydrateBelongsToFromMap($task->subTasks, 'assignee', 'assignee_id', $memberUsers);
+        $this->hydrateBelongsToFromMap($task->dependencies, 'dependsOn', 'depends_on_task_id', $projectTasksById);
+        $this->hydrateBelongsToFromMap($task->dependents, 'task', 'task_id', $projectTasksById);
+        $this->hydrateBelongsToFromMap($task->timeLogs, 'user', 'user_id', $memberUsers);
+        $this->hydrateBelongsToFromMap($task->timeLogs, 'approver', 'approved_by', $memberUsers);
+
+        $task->documents->each->setRelation('project', $project);
+        $task->timeLogs->each(function ($log) use ($project, $task): void {
+            $log->setRelation('project', $project);
+            $log->setRelation('task', $task);
+        });
 
         $linkedSalesOrderItem = $task->milestone?->salesOrderItem;
         $linkedProduct = $linkedSalesOrderItem?->product;
@@ -134,7 +198,7 @@ class TaskController extends Controller
 
         $canViewProduction = $canManageTask && $this->canViewProduction(auth()->user(), $tenantId);
         $availableProductionOrders = collect();
-        if ($canViewProduction) {
+        if ($canViewProduction && !$isTradeItem) {
             $poQuery = \App\Domains\Production\Models\ProductionOrder::query()
                 ->where('tenant_id', $tenantId)
                 ->whereNull('project_task_id')
@@ -174,6 +238,7 @@ class TaskController extends Controller
         $allActivities = $this->activity->forTask($task, 200);
         $activityTotal = $allActivities->count();
         $activities = $allActivities->forPage($activityPage, $activityPerPage)->values();
+        $this->hydrateActivitySubjects($activities, $task);
 
         $backUrl = $task->milestone_id
             ? route('projects.milestones.show', [$project, $task->milestone_id]) . '?tab=tasklists'
@@ -188,9 +253,9 @@ class TaskController extends Controller
             'backUrl' => $backUrl,
             'subtasksPayload' => TaskDrawerPayload::subtasks($project, $task),
             'dependenciesPayload' => TaskDrawerPayload::dependencies($project, $task),
-            'otherTasks' => TaskDrawerPayload::otherTasks($task, $this->tasks->list($project)->keyBy('id')),
-            'taskLists' => $canManageTask ? $this->cloneTaskListOptions($project) : collect(),
-            'activeMembers' => $canManageTask ? $this->members->list($project)->where('is_active', true) : collect(),
+            'otherTasks' => $canManageTask ? TaskDrawerPayload::otherTasks($task, $projectTasksById) : [],
+            'taskLists' => $taskLists,
+            'activeMembers' => $canManageTask ? $project->members->where('is_active', true)->values() : collect(),
             'availableProductionOrders' => $availableProductionOrders,
             'canViewProduction' => $canViewProduction,
             'availablePrItems' => $availablePrItems,
@@ -205,9 +270,86 @@ class TaskController extends Controller
         ]);
     }
 
-    private function cloneTaskListOptions(Project $project): \Illuminate\Database\Eloquent\Collection
+    private function cloneTaskListOptions(Project $project): EloquentCollection
     {
         return $project->taskLists()->orderBy('position')->get(['id', 'name']);
+    }
+
+    /**
+     * Hydrate a BelongsTo relation from an in-memory map keyed by ID and batch-load only missing rows.
+     *
+     * @param iterable<int, Model> $models
+     * @param Collection<int, Model> $lookup
+     */
+    private function hydrateBelongsToFromMap(
+        iterable $models,
+        string $relation,
+        string $foreignKey,
+        Collection $lookup,
+    ): void {
+        $missing = [];
+
+        foreach ($models as $model) {
+            if ($model->relationLoaded($relation)) {
+                continue;
+            }
+
+            $relatedId = $model->{$foreignKey};
+            if (!$relatedId) {
+                $model->setRelation($relation, null);
+                continue;
+            }
+
+            if ($lookup->has($relatedId)) {
+                $model->setRelation($relation, $lookup->get($relatedId));
+                continue;
+            }
+
+            $missing[] = $model;
+        }
+
+        if ($missing !== []) {
+            EloquentCollection::make($missing)->loadMissing($relation);
+        }
+    }
+
+    /**
+     * Attach in-memory task, subtask, and dependency subjects to paginated activity entries
+     * so _activity-list avoids N+1 morphTo queries while falling back for unresolved records.
+     *
+     * @param Collection<int, \App\Domains\Projects\Models\ActivityLog> $activities
+     */
+    private function hydrateActivitySubjects(Collection $activities, Task $task): void
+    {
+        if ($activities->isEmpty()) {
+            return;
+        }
+
+        $subTasksById = $task->subTasks->keyBy('id');
+        $dependenciesById = $task->dependencies->keyBy('id');
+        $unresolved = [];
+
+        foreach ($activities as $activity) {
+            if ($activity->relationLoaded('subject')) {
+                continue;
+            }
+
+            if (!$activity->subject_type || !$activity->subject_id) {
+                $activity->setRelation('subject', null);
+            } elseif ($activity->subject_type === Task::class && (int) $activity->subject_id === (int) $task->id) {
+                $activity->setRelation('subject', $task);
+            } elseif ($activity->subject_type === SubTask::class && $subTasksById->has($activity->subject_id)) {
+                $activity->setRelation('subject', $subTasksById->get($activity->subject_id));
+            } elseif ($activity->subject_type === TaskDependency::class && $dependenciesById->has($activity->subject_id)) {
+                $activity->setRelation('subject', $dependenciesById->get($activity->subject_id));
+            } else {
+                $unresolved[] = $activity;
+            }
+        }
+
+        if ($unresolved !== []) {
+            EloquentCollection::make($unresolved)->loadMissing('subject');
+        }
     }
 
     public function updateField(Request $request, Project $project, Task $task): JsonResponse
@@ -282,11 +424,18 @@ class TaskController extends Controller
         ];
     }
 
-    public function store(StoreTaskRequest $request, Project $project): RedirectResponse
+    public function store(StoreTaskRequest $request, Project $project): RedirectResponse|JsonResponse
     {
         $this->authorize('create', [Task::class, $project]);
 
-        $this->tasks->create($project, $request->validated());
+        $task = $this->tasks->create($project, $request->validated());
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'message' => __('projects.task_added'),
+                'task'    => $task,
+            ], 201);
+        }
 
         return redirect()
             ->to($this->backUrlWithQuery(route('projects.show', $project), ['tab' => 'tasklists']))

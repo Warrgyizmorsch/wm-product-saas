@@ -2,6 +2,7 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -41,11 +42,28 @@ return new class extends Migration
             }
         });
 
-        Schema::table('production_quality_plans', function (Blueprint $table) {
-            $table->index(['tenant_id', 'root_plan_id'], 'pqp_tenant_root_idx');
-            $table->index(['tenant_id', 'name', 'version'], 'pqp_tenant_name_version_idx');
-            $table->index(['tenant_id', 'section_id'], 'pqp_tenant_section_idx');
-        });
+        // Each index is guarded so a re-run after a partial failure (MySQL DDL is not transactional) succeeds.
+        if (!Schema::hasIndex('production_quality_plans', 'pqp_tenant_root_idx')) {
+            Schema::table('production_quality_plans', function (Blueprint $table) {
+                $table->index(['tenant_id', 'root_plan_id'], 'pqp_tenant_root_idx');
+            });
+        }
+        if (!Schema::hasIndex('production_quality_plans', 'pqp_tenant_name_version_idx')) {
+            if (in_array(DB::getDriverName(), ['mysql', 'mariadb'], true)) {
+                // name/version are varchar(255) utf8mb4 — a full-length composite key exceeds the
+                // 1000-byte (MyISAM) / 3072-byte (InnoDB) limit, so index a prefix of each.
+                DB::statement('ALTER TABLE `production_quality_plans` ADD INDEX `pqp_tenant_name_version_idx` (`tenant_id`, `name`(150), `version`(20))');
+            } else {
+                Schema::table('production_quality_plans', function (Blueprint $table) {
+                    $table->index(['tenant_id', 'name', 'version'], 'pqp_tenant_name_version_idx');
+                });
+            }
+        }
+        if (!Schema::hasIndex('production_quality_plans', 'pqp_tenant_section_idx')) {
+            Schema::table('production_quality_plans', function (Blueprint $table) {
+                $table->index(['tenant_id', 'section_id'], 'pqp_tenant_section_idx');
+            });
+        }
 
         Schema::table('production_quality_plan_parameters', function (Blueprint $table) {
             if (!Schema::hasColumn('production_quality_plan_parameters', 'basis')) {
@@ -152,11 +170,13 @@ return new class extends Migration
             }
         });
 
-        Schema::table('production_quality_plans', function (Blueprint $table) {
-            $table->dropIndex('pqp_tenant_root_idx');
-            $table->dropIndex('pqp_tenant_name_version_idx');
-            $table->dropIndex('pqp_tenant_section_idx');
-        });
+        foreach (['pqp_tenant_root_idx', 'pqp_tenant_name_version_idx', 'pqp_tenant_section_idx'] as $index) {
+            if (Schema::hasIndex('production_quality_plans', $index)) {
+                Schema::table('production_quality_plans', function (Blueprint $table) use ($index) {
+                    $table->dropIndex($index);
+                });
+            }
+        }
 
         Schema::table('production_quality_plans', function (Blueprint $table) {
             foreach (['plan_number', 'root_plan_id', 'source_plan_id', 'section_id', 'submitted_by', 'submitted_at', 'historical_at'] as $col) {

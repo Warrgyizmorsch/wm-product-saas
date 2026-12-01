@@ -107,8 +107,14 @@ class RbacGapsTest extends TestCase
         $this->assertTrue($access->allows($engineer, 'production.routing.create', $context));
         $this->assertFalse($access->allows($engineer, 'production.routing.approve', $context));
 
-        // Role text never makes a tenant user a platform admin.
+        // Role text never makes a tenant user a platform admin or bypasses Projects RBAC.
         $fakeSuper = User::create(['tenant_id' => $this->tenant->id, 'name' => 'Fake', 'email' => 'fake@acme.test', 'password' => bcrypt('password'), 'role' => 'super_admin']);
         $this->assertFalse($access->allows($fakeSuper, 'platform.tenants.manage'));
+        $this->assertFalse($access->allows($fakeSuper, 'projects.dashboard.view', $context));
+        $this->assertFalse($access->allows($fakeSuper, 'projects.reports.view', $context));
+
+        $fakeAdmin = User::create(['tenant_id' => $this->tenant->id, 'name' => 'FakeAdmin', 'email' => 'fakeadmin@acme.test', 'password' => bcrypt('password'), 'role' => 'admin']);
+        $this->assertFalse($access->allows($fakeAdmin, 'projects.dashboard.view', $context));
+        $this->assertFalse($access->allows($fakeAdmin, 'projects.reports.view', $context));
     }
 }

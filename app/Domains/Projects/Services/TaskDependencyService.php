@@ -2,6 +2,7 @@
 
 namespace App\Domains\Projects\Services;
 
+use App\Domains\Projects\Models\Project;
 use App\Domains\Projects\Models\Task;
 use App\Domains\Projects\Models\TaskDependency;
 use App\Domains\Projects\Repositories\TaskDependencyRepositoryInterface;
@@ -31,6 +32,13 @@ class TaskDependencyService
                 ]);
             }
 
+            // Lock the parent project row first so concurrent dependency requests for the same
+            // project serialize before reading edges, preventing simultaneous A->B and B->A cycles.
+            Project::withoutGlobalScopes()
+                ->whereKey($task->project_id)
+                ->lockForUpdate()
+                ->first();
+
             $predecessor = Task::find($dependsOnTaskId);
             if (! $predecessor || $predecessor->project_id !== $task->project_id) {
                 throw ValidationException::withMessages([
@@ -41,6 +49,7 @@ class TaskDependencyService
             $exists = TaskDependency::query()
                 ->where('task_id', $task->id)
                 ->where('depends_on_task_id', $dependsOnTaskId)
+                ->lockForUpdate()
                 ->exists();
 
             if ($exists) {
@@ -166,7 +175,7 @@ class TaskDependencyService
      */
     private function assertNoCycle(int $projectId, int $taskId, int $dependsOnTaskId): void
     {
-        $edges = $this->dependencies->allEdgesForProject($projectId);
+        $edges = $this->dependencies->allEdgesForProject($projectId, true);
 
         $adjacency = [];
         foreach ($edges as $edge) {

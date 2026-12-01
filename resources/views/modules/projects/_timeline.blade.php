@@ -224,14 +224,7 @@
                                     <path d="M 0 1 L 8 5 L 0 9 z" fill="#ef4444" />
                                 </marker>
                             </defs>
-                            <template x-for="(pathItem, pIdx) in connectorPaths" :key="'path-' + pIdx">
-                                <path :d="pathItem.d"
-                                    :stroke="pathItem.isCritical && highlightCritical ? '#ef4444' : '#64748b'"
-                                    :stroke-width="pathItem.isCritical && highlightCritical ? '2.5' : '1.5'"
-                                    :stroke-dasharray="pathItem.isCritical && highlightCritical ? 'none' : '3,3'"
-                                    fill="none"
-                                    :marker-end="pathItem.isCritical && highlightCritical ? 'url(#gantt-arrow-critical)' : 'url(#gantt-arrow-default)'" />
-                            </template>
+                            <g x-effect="renderConnectors($el)"></g>
                         </svg>
 
                         {{-- Task Rows and Bars --}}
@@ -846,11 +839,32 @@ document.addEventListener('alpine:init', () => {
 
                 paths.push({
                     d: d,
-                    isCritical: Boolean((link.is_critical || (p.task.is_critical && s.task.is_critical)) && highlightCritical)
+                    isCritical: Boolean(link.is_critical || (p.task.is_critical && s.task.is_critical))
                 });
             });
 
             this.connectorPaths = paths;
+        },
+
+        renderConnectors(container) {
+            if (!container) return;
+            const highlight = this.highlightCritical;
+            const paths = this.connectorPaths || [];
+            const svgNs = 'http://www.w3.org/2000/svg';
+
+            container.replaceChildren();
+            paths.forEach((pathItem) => {
+                if (!pathItem || !pathItem.d) return;
+                const isCrit = Boolean(pathItem.isCritical && highlight);
+                const path = document.createElementNS(svgNs, 'path');
+                path.setAttribute('d', pathItem.d);
+                path.setAttribute('stroke', isCrit ? '#ef4444' : '#64748b');
+                path.setAttribute('stroke-width', isCrit ? '2.5' : '1.5');
+                path.setAttribute('stroke-dasharray', isCrit ? 'none' : '3,3');
+                path.setAttribute('fill', 'none');
+                path.setAttribute('marker-end', isCrit ? 'url(#gantt-arrow-critical)' : 'url(#gantt-arrow-default)');
+                container.appendChild(path);
+            });
         },
 
         onCanvasScroll() {

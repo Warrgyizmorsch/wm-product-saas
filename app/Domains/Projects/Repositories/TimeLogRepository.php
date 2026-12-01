@@ -3,6 +3,8 @@
 namespace App\Domains\Projects\Repositories;
 
 use App\Domains\Projects\Models\TimeLog;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 
 class TimeLogRepository implements TimeLogRepositoryInterface
@@ -40,8 +42,18 @@ class TimeLogRepository implements TimeLogRepositoryInterface
 
     public function getPendingApprovals(array $filters = []): Collection
     {
+        return $this->pendingApprovalsQuery($filters)->get();
+    }
+
+    public function paginatePendingApprovals(array $filters = [], int $perPage = 50): LengthAwarePaginator
+    {
+        return $this->pendingApprovalsQuery($filters)->paginate($perPage)->withQueryString();
+    }
+
+    private function pendingApprovalsQuery(array $filters = []): Builder
+    {
         $query = TimeLog::query()
-            ->with(['project', 'task', 'user'])
+            ->with(['project:id,project_code,name', 'task:id,project_id,task_code,title', 'user:id,name,email'])
             ->where('approval_status', TimeLog::STATUS_PENDING);
 
         if (!empty($filters['project_id'])) {
@@ -52,7 +64,7 @@ class TimeLogRepository implements TimeLogRepositoryInterface
             $query->where('user_id', $filters['user_id']);
         }
 
-        return $query->orderBy('log_date')->orderBy('id')->get();
+        return $query->orderBy('log_date')->orderBy('id');
     }
 
     public function find(int $id): ?TimeLog

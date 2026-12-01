@@ -4,6 +4,8 @@
 @section('page-title', __('projects.title'))
 @section('breadcrumb', __('projects.title'))
 
+@include('modules.projects._panel-styles')
+
 @push('styles')
     <style>
         .erp-single-panel {
@@ -230,13 +232,13 @@
                         <h6 class="fw-bold text-dark fs-12 mb-3"><i class="feather-sliders me-1 text-primary"></i> {{ __('projects.filter_options') }}</h6>
 
                         <div class="mb-3">
-                            <label class="form-label fw-bold fs-11 text-uppercase text-muted mb-1">{{ __('projects.search_keywords') }}</label>
-                            <x-ui.odoo-form-ui type="input" name="search" placeholder="{{ __('projects.search_placeholder') }}" value="{{ request('search') }}" />
+                            <label for="projectFilterSearch" class="form-label fw-bold fs-11 text-uppercase text-muted mb-1">{{ __('projects.search_keywords') }}</label>
+                            <x-ui.odoo-form-ui type="input" id="projectFilterSearch" name="search" placeholder="{{ __('projects.search_placeholder') }}" value="{{ request('search') }}" />
                         </div>
 
                         <div class="mb-3">
-                            <label class="form-label fw-bold fs-11 text-uppercase text-muted mb-1">{{ __('projects.client') }}</label>
-                            <x-ui.odoo-form-ui type="select" name="client_id"
+                            <label for="projectFilterClient" class="form-label fw-bold fs-11 text-uppercase text-muted mb-1">{{ __('projects.client') }}</label>
+                            <x-ui.odoo-form-ui type="select" id="projectFilterClient" name="client_id"
                                 :searchable="false" data-ajax-url="{{ route('projects.lookups.clients') }}"
                                 data-placeholder="{{ __('projects.search_client_placeholder') }}">
                                 @if ($selectedClient)
@@ -246,8 +248,8 @@
                         </div>
 
                         <div class="mb-3">
-                            <label class="form-label fw-bold fs-11 text-uppercase text-muted mb-1">{{ __('projects.owner') }}</label>
-                            <x-ui.odoo-form-ui type="select" name="owner_id"
+                            <label for="projectFilterOwner" class="form-label fw-bold fs-11 text-uppercase text-muted mb-1">{{ __('projects.owner') }}</label>
+                            <x-ui.odoo-form-ui type="select" id="projectFilterOwner" name="owner_id"
                                 :searchable="false" data-ajax-url="{{ route('projects.lookups.owners') }}"
                                 data-placeholder="{{ __('projects.search_owner_placeholder') }}">
                                 @if ($selectedOwner)
@@ -257,8 +259,8 @@
                         </div>
 
                         <div class="mb-3">
-                            <label class="form-label fw-bold fs-11 text-uppercase text-muted mb-1">{{ __('projects.status') }}</label>
-                            <x-ui.odoo-form-ui type="select" name="status" :searchable="false" data-local-select2="1">
+                            <label for="projectFilterStatus" class="form-label fw-bold fs-11 text-uppercase text-muted mb-1">{{ __('projects.status') }}</label>
+                            <x-ui.odoo-form-ui type="select" id="projectFilterStatus" name="status" :searchable="false" data-local-select2="1">
                                 <option value="">{{ __('projects.all_statuses') }}</option>
                                 @foreach ($statuses as $status)
                                     <option value="{{ $status }}" @selected(request('status') === $status)>{{ __('projects.statuses.' . $status) }}</option>
@@ -267,8 +269,8 @@
                         </div>
 
                         <div class="mb-3">
-                            <label class="form-label fw-bold fs-11 text-uppercase text-muted mb-1">{{ __('projects.priority') }}</label>
-                            <x-ui.odoo-form-ui type="select" name="priority" :searchable="false" data-local-select2="1">
+                            <label for="projectFilterPriority" class="form-label fw-bold fs-11 text-uppercase text-muted mb-1">{{ __('projects.priority') }}</label>
+                            <x-ui.odoo-form-ui type="select" id="projectFilterPriority" name="priority" :searchable="false" data-local-select2="1">
                                 <option value="">{{ __('projects.all_priorities') }}</option>
                                 @foreach ($priorities as $priority)
                                     <option value="{{ $priority }}" @selected(request('priority') === $priority)>{{ __('projects.priorities.' . $priority) }}</option>
@@ -277,10 +279,10 @@
                         </div>
 
                         <div class="mb-3">
-                            <label class="form-label fw-bold fs-11 text-uppercase text-muted mb-1">{{ __('projects.start_date') }} / {{ __('projects.end_date') }}</label>
+                            <span class="form-label fw-bold fs-11 text-uppercase text-muted mb-1 d-block">{{ __('projects.start_date') }} / {{ __('projects.end_date') }}</span>
                             <div class="d-flex gap-2">
-                                <x-ui.odoo-form-ui type="input" inputType="date" name="start_date" value="{{ request('start_date') }}" />
-                                <x-ui.odoo-form-ui type="input" inputType="date" name="end_date" value="{{ request('end_date') }}" />
+                                <x-ui.odoo-form-ui type="input" inputType="date" id="projectFilterStartDate" name="start_date" aria-label="{{ __('projects.start_date') }}" value="{{ request('start_date') }}" />
+                                <x-ui.odoo-form-ui type="input" inputType="date" id="projectFilterEndDate" name="end_date" aria-label="{{ __('projects.end_date') }}" value="{{ request('end_date') }}" />
                             </div>
                         </div>
 
@@ -303,7 +305,7 @@
                 <thead>
                     <tr>
                         <th style="width: 3%" class="text-center">
-                            <input type="checkbox" id="check-all-projects" class="form-check-input">
+                            <input type="checkbox" id="check-all-projects" class="form-check-input" aria-label="{{ __('projects.select_all', ['default' => 'Select all projects']) }}">
                         </th>
                         <x-table.sort-header column="code" label="{{ __('projects.code') }}" style="width: 12%" />
                         <x-table.sort-header column="name" label="{{ __('projects.name') }}" style="width: 20%" />
@@ -320,7 +322,7 @@
                     @forelse ($projects as $project)
                         <tr>
                             <td class="text-center">
-                                <input type="checkbox" class="form-check-input project-checkbox" value="{{ $project->id }}">
+                                <input type="checkbox" class="form-check-input project-checkbox" value="{{ $project->id }}" aria-label="{{ __('projects.select_project', ['default' => 'Select project']) }} {{ $project->project_code }}">
                             </td>
                             <td>
                                 <a href="{{ route('projects.show', $project) }}" class="fw-bold text-primary hover-primary">

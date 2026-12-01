@@ -110,7 +110,7 @@ class ProjectNotificationService
                 NotificationService::runDeferred(function () use ($recipient, $title, $message, $actionUrl, $type, $iconClass, $data, $notification) {
                     try {
                         PusherBroadcastService::broadcast(
-                            channels: ["user-{$recipient->id}"],
+                            channels: [PusherBroadcastService::userChannel($recipient->id)],
                             eventName: 'notification',
                             data: [
                                 'id'         => $notification->id,

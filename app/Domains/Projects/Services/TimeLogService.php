@@ -12,6 +12,7 @@ use App\Domains\Projects\Models\Task;
 use App\Domains\Projects\Models\TimeLog;
 use App\Domains\Projects\Repositories\TimeLogRepositoryInterface;
 use App\Models\User;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -353,5 +354,10 @@ class TimeLogService
     public function getPendingApprovals(array $filters = []): Collection
     {
         return $this->timeLogs->getPendingApprovals($filters);
+    }
+
+    public function paginatePendingApprovals(array $filters = [], int $perPage = 50): LengthAwarePaginator
+    {
+        return $this->timeLogs->paginatePendingApprovals($filters, $perPage);
     }
 }

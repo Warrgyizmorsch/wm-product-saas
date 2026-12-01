@@ -50,6 +50,7 @@ class HrmsScopeService
             return $this->resolvedEmployeeCache[$cacheKey];
         }
 
+        $tenantId = $tenantId ?? $user->tenant_id ?? (function_exists('tenant_id') ? tenant_id() : null);
         $query = Employee::query();
         if ($tenantId) {
             $query->where('tenant_id', $tenantId);
@@ -319,6 +320,12 @@ class HrmsScopeService
      */
     public function applyEmployeeScope(Builder $query, User|Employee|null $actor, string $idColumn = 'id'): Builder
     {
+        $user = $actor instanceof User ? $actor : ($actor?->user ?? auth()->user());
+        if ($user && $user->tenant_id) {
+            $table = $query->getModel()->getTable();
+            $query->where($table . '.tenant_id', $user->tenant_id);
+        }
+
         $accessibleIds = $this->getAccessibleEmployeeIds($actor);
         if ($accessibleIds === null) {
             return $query; // Company Admin: unrestricted
@@ -332,6 +339,12 @@ class HrmsScopeService
      */
     public function applyRelatedScope(Builder $query, User|Employee|null $actor, string $employeeIdColumn = 'employee_id'): Builder
     {
+        $user = $actor instanceof User ? $actor : ($actor?->user ?? auth()->user());
+        if ($user && $user->tenant_id) {
+            $table = $query->getModel()->getTable();
+            $query->where($table . '.tenant_id', $user->tenant_id);
+        }
+
         $accessibleIds = $this->getAccessibleEmployeeIds($actor);
         if ($accessibleIds === null) {
             return $query; // Company Admin: unrestricted
