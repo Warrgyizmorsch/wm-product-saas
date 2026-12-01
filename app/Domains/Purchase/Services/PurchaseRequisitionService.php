@@ -38,7 +38,8 @@ class PurchaseRequisitionService
         return DB::transaction(function () use ($validated, $sourceId, $tenantId) {
             $year = now()->format('Y');
             $prefix = "PR-{$year}-";
-            $lastPr = PurchaseRequisition::where('tenant_id', $tenantId)
+            $lastPr = PurchaseRequisition::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
                 ->where('requisition_number', 'like', "{$prefix}%")
                 ->orderBy('id', 'desc')
                 ->first();
@@ -48,7 +49,7 @@ class PurchaseRequisitionService
                 $nextNum = ((int) $lastNumStr) + 1;
             }
             $requisitionNumber = $prefix . str_pad($nextNum, 6, '0', STR_PAD_LEFT);
-            while (PurchaseRequisition::where('requisition_number', $requisitionNumber)->exists()) {
+            while (PurchaseRequisition::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('requisition_number', $requisitionNumber)->exists()) {
                 $nextNum++;
                 $requisitionNumber = $prefix . str_pad($nextNum, 6, '0', STR_PAD_LEFT);
             }
@@ -219,18 +220,7 @@ class PurchaseRequisitionService
                 $poCount = 0;
                 foreach ($vendorItems as $groupKey => $list) {
                     $vendorId = (int) explode('|', (string) $groupKey)[0];
-                    $year = now()->format('Y');
-                    $prefix = "PO-{$year}-";
-                    $latest = PurchaseOrder::where('tenant_id', $tenantId)
-                        ->where('purchase_order_number', 'like', "{$prefix}%")
-                        ->orderBy('id', 'desc')
-                        ->first();
-                    $nextNum = 1;
-                    if ($latest) {
-                        $lastNumStr = str_replace($prefix, '', $latest->purchase_order_number);
-                        $nextNum = ((int) $lastNumStr) + 1;
-                    }
-                    $poNumber = $prefix . str_pad($nextNum, 6, '0', STR_PAD_LEFT);
+                    $poNumber = app(\App\Domains\Purchase\Repositories\PurchaseOrderRepository::class)->getNextPoNumber($tenantId);
 
                     $firstPrItem = $list[0]['item'];
                     $defaultWarehouse = Warehouse::find($firstPrItem->warehouse_id);
@@ -338,7 +328,8 @@ class PurchaseRequisitionService
                     $vendorId = (int) explode('|', (string) $groupKey)[0];
                     $year = now()->format('Y');
                     $prefix = "RFQ-{$year}-";
-                    $latest = PurchaseRfq::where('tenant_id', $tenantId)
+                    $latest = PurchaseRfq::withoutGlobalScopes()
+                        ->where('tenant_id', $tenantId)
                         ->where('rfq_number', 'like', "{$prefix}%")
                         ->orderBy('id', 'desc')
                         ->first();
@@ -348,6 +339,10 @@ class PurchaseRequisitionService
                         $nextNum = intval($lastNumStr) + 1;
                     }
                     $rfqNumber = $prefix . str_pad($nextNum, 4, '0', STR_PAD_LEFT);
+                    while (PurchaseRfq::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('rfq_number', $rfqNumber)->exists()) {
+                        $nextNum++;
+                        $rfqNumber = $prefix . str_pad($nextNum, 4, '0', STR_PAD_LEFT);
+                    }
 
                     $firstPrItem = $list[0]['item'];
 

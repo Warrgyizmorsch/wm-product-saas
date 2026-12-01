@@ -27,7 +27,8 @@ class PurchaseRfqService
         return DB::transaction(function () use ($validated, $tenantId) {
             $year = now()->format('Y');
             $prefix = "RFQ-{$year}-";
-            $latest = PurchaseRfq::where('tenant_id', $tenantId)
+            $latest = PurchaseRfq::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
                 ->where('rfq_number', 'like', "{$prefix}%")
                 ->orderBy('id', 'desc')
                 ->first();
@@ -37,6 +38,10 @@ class PurchaseRfqService
                 $nextNum = intval($lastNumStr) + 1;
             }
             $rfqNumber = $prefix . str_pad($nextNum, 4, '0', STR_PAD_LEFT);
+            while (PurchaseRfq::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('rfq_number', $rfqNumber)->exists()) {
+                $nextNum++;
+                $rfqNumber = $prefix . str_pad($nextNum, 4, '0', STR_PAD_LEFT);
+            }
 
             $rfq = PurchaseRfq::create([
                 'tenant_id' => $tenantId,
@@ -153,18 +158,7 @@ class PurchaseRfqService
                 ->first();
             $warehouseId = $warehouse ? $warehouse->id : null;
 
-            $year = now()->format('Y');
-            $prefix = "PO-{$year}-";
-            $latest = PurchaseOrder::where('tenant_id', $tenantId)
-                ->where('purchase_order_number', 'like', "{$prefix}%")
-                ->orderBy('id', 'desc')
-                ->first();
-            $nextNum = 1;
-            if ($latest) {
-                $lastNumStr = str_replace($prefix, '', $latest->purchase_order_number);
-                $nextNum = ((int) $lastNumStr) + 1;
-            }
-            $poNumber = $prefix . str_pad($nextNum, 6, '0', STR_PAD_LEFT);
+            $poNumber = app(\App\Domains\Purchase\Repositories\PurchaseOrderRepository::class)->getNextPoNumber($tenantId);
 
             $rfqVendor = $rfq->rfqVendors()->where('vendor_id', $validated['vendor_id'])->first();
             $quoteNo = $validated['supplier_quotation_number'] ?? ($rfqVendor?->quotation_number);

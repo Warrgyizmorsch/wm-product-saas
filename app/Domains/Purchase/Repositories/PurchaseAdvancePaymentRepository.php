@@ -48,7 +48,8 @@ class PurchaseAdvancePaymentRepository
     {
         $year = now()->format('Y');
         $prefix = "ADV-{$year}-";
-        $lastAdv = PurchaseAdvancePayment::where('tenant_id', $tenantId)
+        $lastAdv = PurchaseAdvancePayment::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
             ->where('payment_number', 'like', "{$prefix}%")
             ->orderBy('id', 'desc')
             ->first();
@@ -57,7 +58,12 @@ class PurchaseAdvancePaymentRepository
             $lastNumStr = str_replace($prefix, '', $lastAdv->payment_number);
             $nextNum = ((int) $lastNumStr) + 1;
         }
-        return $prefix . str_pad($nextNum, 6, '0', STR_PAD_LEFT);
+        $candidate = $prefix . str_pad($nextNum, 6, '0', STR_PAD_LEFT);
+        while (PurchaseAdvancePayment::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('payment_number', $candidate)->exists()) {
+            $nextNum++;
+            $candidate = $prefix . str_pad($nextNum, 6, '0', STR_PAD_LEFT);
+        }
+        return $candidate;
     }
 
     public function create(array $data): PurchaseAdvancePayment

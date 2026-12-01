@@ -128,8 +128,7 @@ class DispatchOrderController extends Controller
             'track_batch' => (bool) $p->track_batch,
         ])->values()->all();
 
-        $trpCount = Transporter::where('tenant_id', $tenantId)->count() + 1;
-        $autoCode = 'TRP-' . str_pad($trpCount, 4, '0', STR_PAD_LEFT);
+        $autoCode = Transporter::nextAutoCode((int) $tenantId);
 
         return view('modules.sales.dispatches.create', compact('warehouses', 'transporters', 'autoCode', 'pendingDOs', 'customers', 'products', 'formattedWarehouses', 'formattedProducts', 'mrId', 'prefillSalesOrder', 'soId'));
     }

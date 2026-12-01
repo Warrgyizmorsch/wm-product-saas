@@ -169,8 +169,7 @@ class GoodsReceiptNoteController extends Controller
             ->orderBy('name')
             ->get();
 
-        $trpCount = \App\Domains\Platform\Models\Transporter::where('tenant_id', $tenantId)->count() + 1;
-        $autoCode = 'TRP-' . str_pad($trpCount, 4, '0', STR_PAD_LEFT);
+        $autoCode = \App\Domains\Platform\Models\Transporter::nextAutoCode((int) $tenantId);
 
         return view('modules.purchase.grns.create', compact(
             'approvedOrders',
@@ -423,8 +422,7 @@ class GoodsReceiptNoteController extends Controller
             ->orderBy('name')
             ->get();
 
-        $trpCount = \App\Domains\Platform\Models\Transporter::where('tenant_id', $tenantId)->count() + 1;
-        $autoCode = 'TRP-' . str_pad($trpCount, 4, '0', STR_PAD_LEFT);
+        $autoCode = \App\Domains\Platform\Models\Transporter::nextAutoCode((int) $tenantId);
 
         return view('modules.purchase.grns.edit', compact('grn', 'warehouses', 'vendors', 'transporters', 'autoCode'));
     }

@@ -18,6 +18,22 @@ class Transporter extends Model
 
     protected $table = 'transporters';
 
+    public static function nextAutoCode(int $tenantId): string
+    {
+        $latest = static::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('code', 'like', 'TRP-%')
+            ->orderBy('id', 'desc')
+            ->value('code');
+        $seq = $latest ? ((int) str_replace('TRP-', '', $latest)) + 1 : 1;
+        $candidate = 'TRP-' . str_pad((string) $seq, 4, '0', STR_PAD_LEFT);
+        while (static::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('code', $candidate)->exists()) {
+            $seq++;
+            $candidate = 'TRP-' . str_pad((string) $seq, 4, '0', STR_PAD_LEFT);
+        }
+        return $candidate;
+    }
+
     protected $fillable = [
         'tenant_id',
         'company_id',

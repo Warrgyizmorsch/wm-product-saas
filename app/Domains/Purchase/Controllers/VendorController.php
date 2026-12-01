@@ -98,8 +98,7 @@ class VendorController extends Controller
         $this->authorizePurchase('purchase.vendors.create');
 
         $tenantId = tenant_id() ?? app(TenantContext::class)->id() ?? 1;
-        $nextCount = Vendor::where('tenant_id', $tenantId)->count() + 1;
-        $autoCode = 'VEND-' . str_pad((string)$nextCount, 4, '0', STR_PAD_LEFT);
+        $autoCode = $this->nextAutoCode((int) $tenantId);
         $paymentTerms = \App\Domains\Platform\Models\PaymentTerm::where('tenant_id', $tenantId)
             ->where('is_active', true)
             ->orderBy('due_days', 'asc')
@@ -156,15 +155,7 @@ class VendorController extends Controller
         ]);
 
         if (empty($validated['code'])) {
-            $counter = Vendor::where('tenant_id', $tenantId)->count() + 1;
-            do {
-                $candidateCode = 'VEND-' . str_pad((string) $counter, 4, '0', STR_PAD_LEFT);
-                $exists = Vendor::where('tenant_id', $tenantId)
-                    ->where('code', $candidateCode)
-                    ->exists();
-                $counter++;
-            } while ($exists);
-            $validated['code'] = $candidateCode;
+            $validated['code'] = $this->nextAutoCode((int) $tenantId);
         }
 
         $validated['tenant_id'] = $tenantId;
@@ -215,16 +206,7 @@ class VendorController extends Controller
             'phone.max'   => 'Phone number cannot exceed 20 digits.',
         ]);
 
-        $counter = Vendor::where('tenant_id', $tenantId)->count() + 1;
-        do {
-            $candidateCode = 'VEND-' . str_pad((string) $counter, 4, '0', STR_PAD_LEFT);
-            $exists = Vendor::where('tenant_id', $tenantId)
-                ->where('code', $candidateCode)
-                ->exists();
-            $counter++;
-        } while ($exists);
-
-        $validated['code'] = $candidateCode;
+        $validated['code'] = $this->nextAutoCode((int) $tenantId);
         $validated['tenant_id'] = $tenantId;
         $validated['company_id'] = $companyId;
         $validated['branch_id'] = $branchId;
@@ -492,5 +474,21 @@ class VendorController extends Controller
             }
             return $query;
         };
+    }
+
+    private function nextAutoCode(int $tenantId): string
+    {
+        $latest = Vendor::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('code', 'like', 'VEND-%')
+            ->orderBy('id', 'desc')
+            ->value('code');
+        $counter = $latest ? ((int) str_replace('VEND-', '', $latest)) + 1 : 1;
+        $candidateCode = 'VEND-' . str_pad((string) $counter, 4, '0', STR_PAD_LEFT);
+        while (Vendor::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('code', $candidateCode)->exists()) {
+            $counter++;
+            $candidateCode = 'VEND-' . str_pad((string) $counter, 4, '0', STR_PAD_LEFT);
+        }
+        return $candidateCode;
     }
 }
