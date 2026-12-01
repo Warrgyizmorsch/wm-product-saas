@@ -25,7 +25,7 @@
 
         {{-- Active Downtime Alert (Links to Maintenance Dashboard) --}}
         @php
-            $activeDowntimes = $downtimes->where('status', 'open');
+            $activeDowntimes = $downtimes->filter(fn ($dt) => $dt->status === 'open' && $dt->blocksMachine());
         @endphp
         @if($activeDowntimes->count() > 0)
             <div class="alert alert-danger border-danger bg-soft-danger d-flex flex-wrap justify-content-between align-items-center p-3 rounded mb-4">

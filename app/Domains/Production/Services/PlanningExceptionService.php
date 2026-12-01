@@ -97,6 +97,7 @@ class PlanningExceptionService
         $openDowntimes = ProductionMachineDowntime::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->where('status', 'open')
+            ->blockingMachine()
             ->get();
 
         $openEcos = ProductionEco::withoutGlobalScopes()
@@ -405,7 +406,8 @@ class PlanningExceptionService
             // RT-06 / RT-07 / RT-11: an operation has ONE resource — its machine OR its manual batch — and there are no alternate
             // machines. When that resource is down the only moves are: close the downtime, or reschedule the operation.
             if ($op->machine_id) {
-                $activeDowntime = $downtimes->firstWhere('machine_id', $op->machine_id);
+                $activeDowntime = $downtimes->first(fn ($dt) => (int) $dt->machine_id === (int) $op->machine_id
+                    && (!method_exists($dt, 'blocksMachine') || $dt->blocksMachine()));
                 if ($activeDowntime) {
                     $since = $activeDowntime->start_time ? $activeDowntime->start_time->format('d M H:i') : 'unknown';
                     $exceptions[] = [

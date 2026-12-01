@@ -1212,6 +1212,7 @@ class CapacityPlanningService
         $hasDowntimeConflict = ProductionMachineDowntime::where('tenant_id', $tenantId)
             ->where('machine_id', $machineId)
             ->where('status', ProductionMachineDowntime::STATUS_OPEN)
+            ->blockingMachine()
             ->where('start_time', '<', $finish)
             ->where(function ($query) use ($start) {
                 $query->whereNull('end_time')

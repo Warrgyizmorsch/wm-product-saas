@@ -290,16 +290,35 @@ class MesExecutionService
                 $order->save();
             }
 
-            // Transition machine state if machine is used
+            // Transition machine state if machine is used (closing any open operation-scoped pause on this machine)
             $resolvedMachineId = $machineId ?? $schedOp->machine_id;
             if ($resolvedMachineId) {
-                app(MachineStateService::class)->transitionState(
-                    $schedOp->schedule->order->tenant_id,
-                    $resolvedMachineId,
-                    'Running',
-                    'Production Started',
-                    $operatorId
-                );
+                $tenantIdForMachine = $schedOp->schedule->order->tenant_id;
+                $openPauseDowntimes = ProductionMachineDowntime::where('tenant_id', $tenantIdForMachine)
+                    ->where('machine_id', $resolvedMachineId)
+                    ->where('status', ProductionMachineDowntime::STATUS_OPEN)
+                    ->operationPauses()
+                    ->get();
+
+                foreach ($openPauseDowntimes as $openPause) {
+                    app(DowntimeService::class)->endDowntime(
+                        $tenantIdForMachine,
+                        $openPause->id,
+                        $operatorId,
+                        'Another operation started on machine',
+                        'Running'
+                    );
+                }
+
+                if ($openPauseDowntimes->isEmpty()) {
+                    app(MachineStateService::class)->transitionState(
+                        $tenantIdForMachine,
+                        $resolvedMachineId,
+                        'Running',
+                        'Production Started',
+                        $operatorId
+                    );
+                }
             }
 
             app(ProductionEventService::class)->writeEvent($schedOp->schedule->order->tenant_id, [
@@ -360,12 +379,13 @@ class MesExecutionService
             $userId = $operatorId ?? auth()->id() ?? null;
             if ($machineId) {
                 $tenantId = $schedOp->schedule->order->tenant_id;
-                $hasOpenDowntime = ProductionMachineDowntime::where('tenant_id', $tenantId)
+                $hasBlockingDowntime = ProductionMachineDowntime::where('tenant_id', $tenantId)
                     ->where('machine_id', $machineId)
                     ->where('status', ProductionMachineDowntime::STATUS_OPEN)
+                    ->blockingMachine()
                     ->exists();
 
-                if (!$hasOpenDowntime) {
+                if (!$hasBlockingDowntime) {
                     $reason = $remarks ?? 'Operation Paused';
                     $category = 'Operator Pause';
                     if (str_contains(strtolower($reason), 'material')) {
@@ -434,6 +454,43 @@ class MesExecutionService
                 app(ProductionReadinessService::class)->assertMaterialToStart($resumeOrderOp);
             }
 
+            $tenantId = $schedOp->schedule->order->tenant_id;
+            $machineId = $schedOp->machine_id;
+            if (!$machineId && $schedOp->section_manual_production_id) {
+                $batchBusy = ProductionScheduleOperation::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('section_manual_production_id', $schedOp->section_manual_production_id)
+                    ->whereNull('machine_id')
+                    ->where('status', ProductionScheduleOperation::STATUS_RUNNING)
+                    ->where('id', '!=', $scheduleOpId)
+                    ->exists();
+                if ($batchBusy) {
+                    throw new InvalidArgumentException('Manual batch is already running another operation. Cannot resume simultaneously.');
+                }
+            }
+
+            if ($machineId) {
+                Machine::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->lockForUpdate()
+                    ->findOrFail($machineId);
+
+                $this->validateMachineForExecution($machineId, $tenantId);
+
+                $conflict = ProductionScheduleOperation::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('machine_id', $machineId)
+                    ->where('status', ProductionScheduleOperation::STATUS_RUNNING)
+                    ->where('id', '!=', $scheduleOpId)
+                    ->exists();
+
+                if ($conflict) {
+                    throw new InvalidArgumentException(
+                        'Machine is already running another operation. Cannot resume simultaneously.'
+                    );
+                }
+            }
+
             $now = now();
             $pausedSeconds = 0;
             if ($schedOp->last_paused_at) {
@@ -452,26 +509,43 @@ class MesExecutionService
                 $orderOp->save();
             }
 
-            $machineId = $schedOp->machine_id;
             $userId = $operatorId ?? auth()->id() ?? null;
             if ($machineId) {
-                // Find and close open downtime
-                $activeDowntime = ProductionMachineDowntime::where('tenant_id', $schedOp->schedule->order->tenant_id)
+                // Find and close open downtime for this op (and any superseded operation-pause on this machine)
+                $activeDowntime = ProductionMachineDowntime::where('tenant_id', $tenantId)
                     ->where('machine_id', $machineId)
                     ->where('production_order_operation_id', $schedOp->production_order_operation_id)
                     ->where('status', ProductionMachineDowntime::STATUS_OPEN)
                     ->first();
+
+                $otherPauseDowntimes = ProductionMachineDowntime::where('tenant_id', $tenantId)
+                    ->where('machine_id', $machineId)
+                    ->where('status', ProductionMachineDowntime::STATUS_OPEN)
+                    ->operationPauses()
+                    ->when($activeDowntime, fn ($q) => $q->where('id', '!=', $activeDowntime->id))
+                    ->get();
+
+                foreach ($otherPauseDowntimes as $otherPause) {
+                    app(DowntimeService::class)->endDowntime(
+                        $tenantId,
+                        $otherPause->id,
+                        $userId,
+                        'Superseded by operation resume',
+                        'Running'
+                    );
+                }
+
                 if ($activeDowntime) {
                     app(DowntimeService::class)->endDowntime(
-                        $schedOp->schedule->order->tenant_id,
+                        $tenantId,
                         $activeDowntime->id,
                         $userId,
                         'Operation Resumed',
                         'Running'
                     );
-                } else {
+                } elseif ($otherPauseDowntimes->isEmpty()) {
                     app(MachineStateService::class)->transitionState(
-                        $schedOp->schedule->order->tenant_id,
+                        $tenantId,
                         $machineId,
                         'Running',
                         'Operation Resumed',

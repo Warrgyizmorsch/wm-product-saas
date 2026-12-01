@@ -446,11 +446,12 @@ class ProductionScheduleScenarioService
                         $this->capacityPlanningService->validateMachineQualification($lOp, (int) $sOp->machine_id, $tenantId);
                     }
 
-                    // PX-07: downtimes are `open` / `closed`; an OPEN one with no end blocks the machine until it is closed
+                    // PX-07: downtimes are `open` / `closed`; an OPEN machine-level downtime with no end blocks the machine until it is closed
                     $downtimeConflict = ProductionMachineDowntime::withoutGlobalScopes()
                         ->where('tenant_id', $tenantId)
                         ->where('machine_id', $sOp->machine_id)
                         ->where('status', ProductionMachineDowntime::STATUS_OPEN)
+                        ->blockingMachine()
                         ->where(fn ($q) => $q->whereNull('start_time')->orWhere('start_time', '<=', $sOp->planned_finish))
                         ->where(fn ($q) => $q->whereNull('end_time')->orWhere('end_time', '>=', $sOp->planned_start))
                         ->exists();

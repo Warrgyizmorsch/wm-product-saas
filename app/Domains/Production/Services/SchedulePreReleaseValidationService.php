@@ -280,6 +280,7 @@ class SchedulePreReleaseValidationService
                         ->where('tenant_id', $tenantId)
                         ->where('machine_id', $m->id)
                         ->where('status', ProductionMachineDowntime::STATUS_OPEN)
+                        ->blockingMachine()
                         ->where(function ($q) use ($op) {
                             $q->whereNull('start_time')->orWhere('start_time', '<=', $op->planned_finish);
                         })

@@ -88,6 +88,7 @@ class SchedulingCalendarService
         // 2. Batch-Load conflict validation helpers to prevent N+1 queries
         $downtimes = ProductionMachineDowntime::where('tenant_id', $tenantId)
             ->where('status', 'open')
+            ->blockingMachine()
             ->where('start_time', '<', $endDate)
             ->where(fn($q) => $q->whereNull('end_time')->orWhere('end_time', '>', $startDate))
             ->get()

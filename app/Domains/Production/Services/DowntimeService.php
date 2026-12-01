@@ -28,14 +28,25 @@ class DowntimeService
         return DB::transaction(function () use ($tenantId, $machineId, $category, $reason, $userId, $params) {
             $machine = Machine::withoutGlobalScopes()->where('tenant_id', $tenantId)->findOrFail($machineId);
 
-            // 1. Conflict Prevention: Check for existing open downtime
-            $activeDowntime = ProductionMachineDowntime::where('tenant_id', $tenantId)
+            // 1. Conflict Prevention: an active machine-blocking downtime prevents starting another,
+            // while an open operation-scoped pause (e.g. Operator Pause on one PO) can be superseded.
+            $openDowntimes = ProductionMachineDowntime::where('tenant_id', $tenantId)
                 ->where('machine_id', $machineId)
                 ->where('status', ProductionMachineDowntime::STATUS_OPEN)
-                ->exists();
+                ->get();
 
-            if ($activeDowntime) {
+            if ($openDowntimes->contains(fn (ProductionMachineDowntime $dt) => $dt->blocksMachine())) {
                 throw new InvalidArgumentException("Cannot start downtime: Machine already has an active open downtime event.");
+            }
+
+            foreach ($openDowntimes as $pausedDowntime) {
+                $this->endDowntime(
+                    $tenantId,
+                    $pausedDowntime->id,
+                    $userId,
+                    'Superseded by ' . $category,
+                    'Idle'
+                );
             }
 
             // 2. Create the downtime record

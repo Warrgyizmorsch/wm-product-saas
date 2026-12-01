@@ -1470,12 +1470,14 @@ class ProductionReadinessService
         $isInactive = !$machine->isActive();
         $isMaintenance = in_array(strtolower((string)$machine->status), ['under_maintenance', 'maintenance', 'breakdown']);
 
-        // PX-07: downtime uses the real statuses (open / closed). An OPEN downtime that has started and has not ended blocks the machine.
+        // PX-07: downtime uses the real statuses (open / closed). An OPEN machine-level downtime that has started and has not ended blocks the machine.
+        // Operation-level pauses (e.g. Operator Pause on a single PO/operation) never lock the physical machine for other operations/orders.
         $now = now();
         $downtimeConflict = ProductionMachineDowntime::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->where('machine_id', $machine->id)
             ->where('status', ProductionMachineDowntime::STATUS_OPEN)
+            ->blockingMachine()
             ->where(fn ($q) => $q->whereNull('start_time')->orWhere('start_time', '<=', $now))
             ->where(fn ($q) => $q->whereNull('end_time')->orWhere('end_time', '>', $now))
             ->exists();
@@ -1486,6 +1488,7 @@ class ProductionReadinessService
             $overlap = ProductionMachineDowntime::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
                 ->where('machine_id', $machine->id)
+                ->blockingMachine()
                 ->where('start_time', '<', $sched->planned_finish)
                 ->where(fn ($q) => $q->whereNull('end_time')->orWhere('end_time', '>', $sched->planned_start))
                 ->exists();

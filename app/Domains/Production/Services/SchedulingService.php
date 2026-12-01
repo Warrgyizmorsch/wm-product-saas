@@ -1008,6 +1008,7 @@ class SchedulingService
             $downtimes = ProductionMachineDowntime::withoutGlobalScopes()
                 ->where('machine_id', $machineId)
                 ->whereNotIn('status', [ProductionMachineDowntime::STATUS_CLOSED, 'resolved', 'cancelled'])
+                ->blockingMachine()
                 ->get();
 
             foreach ($downtimes as $dt) {
