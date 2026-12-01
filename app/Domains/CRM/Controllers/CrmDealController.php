@@ -312,8 +312,6 @@ class CrmDealController extends Controller
             return back()->withErrors(['stage' => 'Deal cannot be created in Won stage directly. Quotation must be created and Accepted first.'])->withInput();
         }
 
-        $nextNumber = 'DL-' . date('Y') . '-' . str_pad(CrmDeal::where('tenant_id', $tenantId)->count() + 1, 5, '0', STR_PAD_LEFT);
-
         $targetStatus = $dealStatuses->firstWhere('name', $stage);
         $prob = $targetStatus ? $targetStatus->probability : ($probMap[$stage] ?? 50);
 
@@ -325,7 +323,6 @@ class CrmDealController extends Controller
             'tenant_id'       => $tenantId,
             'crm_account_id'  => $validated['crm_account_id'],
             'crm_contact_id'  => $validated['crm_contact_id'] ?? null,
-            'deal_number'     => $nextNumber,
             'title'           => $validated['title'],
             'estimated_value' => convert_to_base((float) $validated['estimated_value']),
             'stage'           => $stage,
