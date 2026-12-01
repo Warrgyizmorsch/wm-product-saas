@@ -18,6 +18,7 @@ class ProductionCapa extends BaseModel
         'tenant_id',
         'capa_number',
         'ncr_id',
+        'raised_by', // QU-04 C-4: who raised it (owner and target date are no longer asked)
         'status',
         'root_cause_category',
         'rca_analysis_json',
@@ -41,6 +42,17 @@ class ProductionCapa extends BaseModel
     public function ncr(): BelongsTo
     {
         return $this->belongsTo(ProductionNcr::class, 'ncr_id');
+    }
+
+    public function raiser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'raised_by');
+    }
+
+    /** QU-04: the 5 Whys recorded on the CAPA */
+    public function fiveWhys(): array
+    {
+        return array_values(array_filter((array) (($this->rca_analysis_json ?? [])['five_whys'] ?? []), fn ($v) => trim((string) $v) !== ''));
     }
 
     public function owner(): BelongsTo

@@ -4,18 +4,23 @@ namespace Tests\Feature;
 
 use App\Domains\Inventory\Models\Product;
 use App\Domains\Inventory\Models\Uom;
-use App\Domains\Production\Models\ProductionBatch;
 use App\Domains\Production\Models\ProductionBom;
 use App\Domains\Production\Models\ProductionBomItem;
 use App\Domains\Production\Models\ProductionEco;
 use App\Domains\Production\Models\ProductionOrder;
 use App\Domains\Production\Models\ProductionOrderOperation;
-use App\Domains\Production\Models\ProductionWip;
 use App\Domains\Production\Models\Routing;
 use App\Domains\Production\Models\RoutingOperation;
+use App\Domains\Production\Models\RoutingOperationMaterial;
 use App\Domains\Production\Services\ProductionEcoService;
+use App\Domains\Production\Services\ProductionNotificationService;
+use App\Domains\Production\Services\RoutingRecommendationService;
+use App\Models\Access\Permission;
+use App\Models\Access\UserPermissionOverride;
+use App\Models\Notification;
 use App\Models\Tenant;
 use App\Models\User;
+use Database\Seeders\RbacSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Tests\TestCase;
@@ -29,19 +34,27 @@ class ProductionEcoTest extends TestCase
     private User $user;
     private Product $fgProduct;
     private Product $rm1;
-    private Product $rm2;
+    private Routing $activeRouting;
+    private RoutingOperation $activeOp;
 
     protected function setUp(): void
     {
         parent::setUp();
 
-        Carbon::setTestNow('2026-09-01 00:00:00');
+        Carbon::setTestNow('2026-12-01 09:00:00');
+        $this->seed(RbacSeeder::class);
 
         $this->tenant = Tenant::create([
-            'name' => 'ECO Tenant',
+            'name' => 'ECO Test Tenant',
             'slug' => 'eco-tenant-' . uniqid(),
             'status' => 'active',
             'plan' => 'enterprise',
+            'plan_features' => [
+                'production.bom',
+                'production.routing',
+                'production.order',
+                'production.intelligence',
+            ],
         ]);
 
         $this->uom = Uom::create([
@@ -78,53 +91,16 @@ class ProductionEcoTest extends TestCase
             'status' => 'active',
         ]);
 
-        $this->rm2 = Product::create([
-            'tenant_id' => $this->tenant->id,
-            'name' => 'Raw Material Beta',
-            'sku' => 'RM-BETA-' . uniqid(),
-            'type' => 'raw_material',
-            'uom_id' => $this->uom->id,
-            'status' => 'active',
-        ]);
+        $this->activeRouting = $this->createRouting(0, Routing::STATUS_ACTIVE, 'RTG-MAIN-01');
+        $this->activeOp = $this->activeRouting->operations->first();
     }
 
-    private function createBom(int $revision = 0, float $rm1Qty = 2.0, string $status = 'approved'): ProductionBom
-    {
-        $bom = ProductionBom::create([
-            'tenant_id' => $this->tenant->id,
-            'bom_number' => 'BOM-' . uniqid(),
-            'bom_name' => 'BOM Widget Rev ' . $revision,
-            'bom_type' => 'manufacturing',
-            'usage_context' => 'manufacturing',
-            'product_id' => $this->fgProduct->id,
-            'base_quantity' => 1.0,
-            'base_uom_id' => $this->uom->id,
-            'version' => "1.{$revision}.0",
-            'revision' => $revision,
-            'effective_date' => '2026-01-01',
-            'status' => $status,
-            'created_by' => $this->user->id,
-        ]);
-
-        ProductionBomItem::create([
-            'tenant_id' => $this->tenant->id,
-            'bom_id' => $bom->id,
-            'sequence' => 1,
-            'material_id' => $this->rm1->id,
-            'quantity' => $rm1Qty,
-            'uom_id' => $this->uom->id,
-        ]);
-
-        return $bom;
-    }
-
-    private function createRouting(int $revision = 0, float $runTime = 10.0, string $status = Routing::STATUS_ACTIVE): Routing
+    private function createRouting(int $revision = 0, string $status = Routing::STATUS_ACTIVE, ?string $number = null): Routing
     {
         $routing = Routing::create([
             'tenant_id' => $this->tenant->id,
-            'routing_number' => 'RTG-' . uniqid(),
-            'name' => 'Routing Widget Rev ' . $revision,
-            'product_id' => $this->fgProduct->id,
+            'routing_number' => $number ?? ('RTG-' . uniqid()),
+            'name' => 'Machining Line Rev ' . $revision,
             'version' => "1.{$revision}.0",
             'revision' => $revision,
             'is_default' => true,
@@ -137,505 +113,334 @@ class ProductionEcoTest extends TestCase
             'tenant_id' => $this->tenant->id,
             'routing_id' => $routing->id,
             'operation_number' => 'OP10',
-            'name' => 'Machining',
+            'name' => 'CNC Milling',
             'sequence' => 10,
             'setup_time_minutes' => 5.0,
-            'processing_time_minutes' => $runTime,
+            'processing_time_minutes' => 10.0,
         ]);
 
-        return $routing;
+        return $routing->fresh('operations');
     }
 
-    private function createOrder(int $qty = 100, string $status = 'released', ?int $bomId = null): ProductionOrder
-    {
-        return ProductionOrder::create([
+    private function createBom(
+        int $revision = 0,
+        string $status = ProductionBom::STATUS_APPROVED,
+        ?Routing $routing = null,
+        ?Product $product = null
+    ): ProductionBom {
+        $targetProduct = $product ?? $this->fgProduct;
+        $targetRouting = $routing ?? $this->activeRouting;
+        $targetOp = $targetRouting->operations->first();
+
+        $bom = ProductionBom::create([
             'tenant_id' => $this->tenant->id,
-            'order_number' => 'PO-TEST-' . uniqid(),
-            'product_id' => $this->fgProduct->id,
-            'bom_id' => $bomId,
-            'quantity_ordered' => $qty,
+            'bom_number' => 'BOM-' . uniqid(),
+            'bom_name' => 'Widget BOM Rev ' . $revision,
+            'bom_type' => 'manufacturing',
+            'usage_context' => 'manufacturing',
+            'product_id' => $targetProduct->id,
+            'routing_id' => $targetRouting->id,
+            'base_quantity' => 1.0,
+            'base_uom_id' => $this->uom->id,
+            'version' => "1.{$revision}.0",
+            'revision' => $revision,
+            'effective_date' => '2026-01-01',
             'status' => $status,
-            'start_date' => '2026-09-01',
-            'end_date' => '2026-09-10',
+            'created_by' => $this->user->id,
         ]);
-    }
 
-    /**
-     * Test 1 — Draft ECO can be created with generated number.
-     */
-    public function test_1_create_draft_eco(): void
-    {
-        $currentBom = $this->createBom(0, 2.0);
-        $ecoService = app(ProductionEcoService::class);
-
-        $eco = $ecoService->createEco([
-            'title' => 'Optimize Component Alpha Usage',
-            'change_type' => ProductionEco::CHANGE_TYPE_BOM,
-            'product_id' => $this->fgProduct->id,
-            'reason' => 'Material cost reduction',
-        ], $this->user->id);
-
-        $this->assertEquals(ProductionEco::STATUS_DRAFT, $eco->status);
-        $this->assertStringStartsWith('ECO-2026-', $eco->eco_number);
-        $this->assertEquals(0, $eco->current_bom_revision);
-        $this->assertEquals(1, $eco->proposed_bom_revision);
-    }
-
-    /**
-     * Test 2 — Full Lifecycle: DRAFT -> UNDER_REVIEW -> APPROVED -> RELEASED -> CLOSED.
-     */
-    public function test_2_approval_lifecycle(): void
-    {
-        $currentBom = $this->createBom(0, 2.0);
-        $proposedBom = $this->createBom(1, 1.0, 'draft');
-
-        $ecoService = app(ProductionEcoService::class);
-        $eco = $ecoService->createEco([
-            'title' => 'Lifecycle Test ECO',
-            'change_type' => ProductionEco::CHANGE_TYPE_BOM,
-            'product_id' => $this->fgProduct->id,
-            'proposed_bom_id' => $proposedBom->id,
-        ], $this->user->id);
-
-        $this->assertEquals(ProductionEco::STATUS_DRAFT, $eco->status);
-
-        $eco = $ecoService->submitForReview($eco, $this->user->id);
-        $this->assertEquals(ProductionEco::STATUS_UNDER_REVIEW, $eco->status);
-
-        $eco = $ecoService->approve($eco, 'Approved by QC Lead', $this->user->id);
-        $this->assertEquals(ProductionEco::STATUS_APPROVED, $eco->status);
-
-        $eco = $ecoService->release($eco, $this->user->id);
-        $this->assertEquals(ProductionEco::STATUS_RELEASED, $eco->status);
-
-        $eco = $ecoService->close($eco, $this->user->id);
-        $this->assertEquals(ProductionEco::STATUS_CLOSED, $eco->status);
-    }
-
-    /**
-     * Test 3 — Unapproved ECO Cannot Release (Throws Exception).
-     */
-    public function test_3_unapproved_eco_cannot_release(): void
-    {
-        $currentBom = $this->createBom(0, 2.0);
-        $ecoService = app(ProductionEcoService::class);
-
-        $eco = $ecoService->createEco([
-            'title' => 'Unapproved Release Attempt',
-            'change_type' => ProductionEco::CHANGE_TYPE_BOM,
-            'product_id' => $this->fgProduct->id,
-        ], $this->user->id);
-
-        $this->expectException(\InvalidArgumentException::class);
-        $ecoService->release($eco, $this->user->id);
-    }
-
-    /**
-     * Test 4 — BOM Revision Preservation: Current BOM remains intact; proposed BOM activated upon release.
-     */
-    public function test_4_bom_revision_preservation(): void
-    {
-        $currentBom = $this->createBom(0, 2.0);
-        $proposedBom = $this->createBom(1, 1.0, 'draft');
-
-        $ecoService = app(ProductionEcoService::class);
-        $eco = $ecoService->createEco([
-            'title' => 'BOM Revision ECO',
-            'change_type' => ProductionEco::CHANGE_TYPE_BOM,
-            'product_id' => $this->fgProduct->id,
-            'proposed_bom_id' => $proposedBom->id,
-        ], $this->user->id);
-
-        $ecoService->submitForReview($eco, $this->user->id);
-        $ecoService->approve($eco, 'Approved', $this->user->id);
-        $ecoService->release($eco, $this->user->id);
-
-        $currentBom->refresh();
-        $proposedBom->refresh();
-
-        $this->assertEquals('inactive', $currentBom->status);
-        $this->assertEquals(0, $currentBom->revision);
-
-        $this->assertEquals('approved', $proposedBom->status);
-        $this->assertEquals(1, $proposedBom->revision);
-    }
-
-    /**
-     * Test 5 — Routing Revision Preservation: Current routing set to historical; new routing activated.
-     */
-    public function test_5_routing_revision_preservation(): void
-    {
-        $currentRouting = $this->createRouting(0, 10.0);
-        $proposedRouting = $this->createRouting(1, 15.0, Routing::STATUS_DRAFT);
-
-        $ecoService = app(ProductionEcoService::class);
-        $eco = $ecoService->createEco([
-            'title' => 'Routing Revision ECO',
-            'change_type' => ProductionEco::CHANGE_TYPE_ROUTING,
-            'product_id' => $this->fgProduct->id,
-            'proposed_routing_id' => $proposedRouting->id,
-        ], $this->user->id);
-
-        $ecoService->submitForReview($eco, $this->user->id);
-        $ecoService->approve($eco, 'Approved', $this->user->id);
-        $ecoService->release($eco, $this->user->id);
-
-        $currentRouting->refresh();
-        $proposedRouting->refresh();
-
-        $this->assertEquals(Routing::STATUS_HISTORICAL, $currentRouting->status);
-        $this->assertEquals(Routing::STATUS_ACTIVE, $proposedRouting->status);
-        $this->assertEquals(1, $proposedRouting->revision);
-    }
-
-    /**
-     * Test 6 — Future Production Order uses newly released revision after effective date.
-     */
-    public function test_6_future_production_orders_use_new_revision(): void
-    {
-        $currentBom = $this->createBom(0, 2.0);
-        $proposedBom = $this->createBom(1, 1.0, 'draft');
-
-        $ecoService = app(ProductionEcoService::class);
-        $eco = $ecoService->createEco([
-            'title' => 'Effective Revision Test',
-            'change_type' => ProductionEco::CHANGE_TYPE_BOM,
-            'product_id' => $this->fgProduct->id,
-            'proposed_bom_id' => $proposedBom->id,
-        ], $this->user->id);
-
-        $ecoService->submitForReview($eco, $this->user->id);
-        $ecoService->approve($eco, 'Approved', $this->user->id);
-        $ecoService->release($eco, $this->user->id);
-
-        $activeBom = ProductionBom::where('tenant_id', $this->tenant->id)
-            ->where('product_id', $this->fgProduct->id)
-            ->where('status', 'approved')
-            ->first();
-
-        $this->assertEquals($proposedBom->id, $activeBom->id);
-        $this->assertEquals(1, $activeBom->revision);
-    }
-
-    /**
-     * Test 7 — Existing Released Production Order snapshot is preserved.
-     */
-    public function test_7_existing_production_order_snapshot_preserved(): void
-    {
-        $currentBom = $this->createBom(0, 2.0);
-
-        $order = $this->createOrder(100, 'released', $currentBom->id);
-
-        $proposedBom = $this->createBom(1, 1.0, 'draft');
-
-        $ecoService = app(ProductionEcoService::class);
-        $eco = $ecoService->createEco([
-            'title' => 'Snapshot Safety ECO',
-            'change_type' => ProductionEco::CHANGE_TYPE_BOM,
-            'product_id' => $this->fgProduct->id,
-            'proposed_bom_id' => $proposedBom->id,
-        ], $this->user->id);
-
-        $ecoService->submitForReview($eco, $this->user->id);
-        $ecoService->approve($eco, 'Approved', $this->user->id);
-        $ecoService->release($eco, $this->user->id);
-
-        $order->refresh();
-        $this->assertEquals($currentBom->id, $order->bom_id);
-    }
-
-    /**
-     * Test 8 — BOM Impact Analysis detects component additions, removals, quantity changes.
-     */
-    public function test_8_bom_impact_analysis(): void
-    {
-        $currentBom = $this->createBom(0, 2.0);
-        $proposedBom = $this->createBom(1, 1.0, 'draft');
-
-        // Add RM2 to proposed BOM
-        ProductionBomItem::create([
+        $item = ProductionBomItem::create([
             'tenant_id' => $this->tenant->id,
-            'bom_id' => $proposedBom->id,
-            'sequence' => 2,
-            'material_id' => $this->rm2->id,
-            'quantity' => 3.0,
+            'bom_id' => $bom->id,
+            'material_id' => $this->rm1->id,
+            'quantity' => 2.0,
+            'gross_quantity' => 2.0,
             'uom_id' => $this->uom->id,
+            'allocation_role' => 'primary',
+            'material_scrap_percentage' => 0.0,
         ]);
 
-        $ecoService = app(ProductionEcoService::class);
-        $eco = $ecoService->createEco([
-            'title' => 'BOM Impact Test',
-            'change_type' => ProductionEco::CHANGE_TYPE_BOM,
-            'product_id' => $this->fgProduct->id,
-            'current_bom_id' => $currentBom->id,
-            'proposed_bom_id' => $proposedBom->id,
-        ], $this->user->id);
+        RoutingOperationMaterial::create([
+            'tenant_id' => $this->tenant->id,
+            'bom_id' => $bom->id,
+            'bom_item_id' => $item->id,
+            'routing_operation_id' => $targetOp->id,
+            'material_id' => $this->rm1->id,
+            'quantity' => 2.0,
+            'uom_id' => $this->uom->id,
+            'is_alternative' => false,
+            'material_scrap_percentage' => 0.0,
+            'gross_quantity' => 2.0,
+            'sequence' => 1,
+        ]);
 
-        $impact = $ecoService->analyzeImpact($eco);
-
-        $this->assertNotEmpty($impact['material_impact']['added']);
-        $this->assertEquals($this->rm2->id, $impact['material_impact']['added'][0]['material_id']);
-        $this->assertNotEmpty($impact['material_impact']['quantity_changed']);
-        $this->assertEquals(-1.0, $impact['material_impact']['quantity_changed'][0]['delta_quantity']);
+        return $bom->fresh(['product', 'routing']);
     }
 
-    /**
-     * Test 9 — Routing Impact Analysis detects added/removed operations and cycle time deltas.
-     */
-    public function test_9_routing_impact_analysis(): void
+    private function actingInTenant(?User $user = null): self
     {
-        $currentRouting = $this->createRouting(0, 10.0);
-        $proposedRouting = $this->createRouting(1, 15.0, Routing::STATUS_DRAFT);
+        return $this->actingAs($user ?? $this->user)
+            ->withSession(['tenant_id' => $this->tenant->id])
+            ->withHeader('X-Tenant', $this->tenant->slug);
+    }
 
-        $ecoService = app(ProductionEcoService::class);
-        $eco = $ecoService->createEco([
-            'title' => 'Routing Impact Test',
+    public function test_1_create_screen_renders_directly_without_target_product(): void
+    {
+        $bom = $this->createBom();
+
+        $response = $this->actingInTenant()->get(route('production.ecos.create'));
+
+        $response->assertOk();
+        $response->assertSee($bom->bom_number);
+        $response->assertSee($this->activeRouting->routing_number);
+        $response->assertDontSee('name="product_id"', false);
+    }
+
+    public function test_2_store_bom_rework_order_issues_open_eco_and_sends_notification(): void
+    {
+        $bom = $this->createBom();
+
+        $response = $this->actingInTenant()->post(route('production.ecos.store'), [
+            'title' => 'Rework BOM material yield',
+            'change_type' => ProductionEco::CHANGE_TYPE_BOM,
+            'current_bom_id' => $bom->id,
+            'effective_date' => '2026-12-10',
+            'reason' => 'High scrap in batch runs',
+            'description' => 'Create v1.1.0 with updated scrap allowance.',
+        ]);
+
+        $eco = ProductionEco::first();
+        $this->assertNotNull($eco);
+        $response->assertRedirect(route('production.ecos.show', $eco->id));
+
+        $this->assertEquals(ProductionEco::STATUS_OPEN, $eco->status);
+        $this->assertEquals($bom->id, $eco->current_bom_id);
+        $this->assertEquals($bom->product_id, $eco->product_id);
+        $this->assertNull($eco->proposed_bom_id);
+        $this->assertStringStartsWith('ECO-2026-', $eco->eco_number);
+
+        $notification = Notification::where('tenant_id', $this->tenant->id)
+            ->where('type', ProductionNotificationService::TYPE_ECO_REWORK_ORDER)
+            ->first();
+        $this->assertNotNull($notification);
+        $this->assertStringContainsString('2026-12-10', $notification->message);
+        $this->assertStringContainsString($bom->bom_number, $notification->message);
+    }
+
+    public function test_3_store_routing_only_rework_order_works_with_nullable_product_id(): void
+    {
+        $response = $this->actingInTenant()->post(route('production.ecos.store'), [
+            'title' => 'Update CNC milling cycle time',
             'change_type' => ProductionEco::CHANGE_TYPE_ROUTING,
-            'product_id' => $this->fgProduct->id,
-            'current_routing_id' => $currentRouting->id,
-            'proposed_routing_id' => $proposedRouting->id,
-        ], $this->user->id);
-
-        $impact = $ecoService->analyzeImpact($eco);
-
-        $this->assertNotEmpty($impact['routing_impact']['modified_operations']);
-        $this->assertEquals(5.0, $impact['capacity_impact']['cycle_time_delta_per_unit_minutes']);
-    }
-
-    /**
-     * Test 10 — Open Production Order Impact identifies open orders correctly.
-     */
-    public function test_10_open_production_order_impact(): void
-    {
-        $this->createOrder(50, 'released');
-        $this->createOrder(100, 'completed');
-
-        $ecoService = app(ProductionEcoService::class);
-        $eco = $ecoService->createEco([
-            'title' => 'Open Order Impact Test',
-            'change_type' => ProductionEco::CHANGE_TYPE_BOM,
-            'product_id' => $this->fgProduct->id,
-        ], $this->user->id);
-
-        $impact = $ecoService->analyzeImpact($eco);
-
-        $this->assertEquals(1, $impact['open_orders']['total_count']);
-        $this->assertEquals(50.0, $impact['open_orders']['total_quantity']);
-    }
-
-    /**
-     * Test 11 — WIP Protection: Existing ProductionWip records are not modified by impact analysis.
-     */
-    public function test_11_wip_protection(): void
-    {
-        $order = $this->createOrder(100, 'in_progress');
-
-        $op = ProductionOrderOperation::create([
-            'tenant_id' => $this->tenant->id,
-            'production_order_id' => $order->id,
-            'sequence' => 10,
-            'operation_number' => 'OP10',
-            'name' => 'WIP Op',
-            'target_produced_qty' => 100,
-            'status' => 'running',
+            'current_routing_id' => $this->activeRouting->id,
+            'effective_date' => '2026-12-12',
+            'reason' => 'Cycle variance observed',
         ]);
 
-        ProductionWip::create([
+        $eco = ProductionEco::first();
+        $this->assertNotNull($eco);
+        $response->assertRedirect(route('production.ecos.show', $eco->id));
+        $this->assertNull($eco->product_id);
+        $this->assertEquals($this->activeRouting->id, $eco->current_routing_id);
+        $this->assertEquals(ProductionEco::STATUS_OPEN, $eco->status);
+    }
+
+    public function test_4_edit_update_complete_cancel_and_delete_lifecycle(): void
+    {
+        $bom = $this->createBom();
+        $eco = app(ProductionEcoService::class)->createEco([
             'tenant_id' => $this->tenant->id,
-            'production_order_id' => $order->id,
-            'production_order_operation_id' => $op->id,
-            'product_id' => $this->fgProduct->id,
-            'quantity_in_wip' => 40,
-            'status' => 'in_progress',
+            'title' => 'Initial Title',
+            'change_type' => ProductionEco::CHANGE_TYPE_BOM,
+            'current_bom_id' => $bom->id,
+            'effective_date' => '2026-12-10',
+        ], $this->user->id);
+
+        $this->actingInTenant()->get(route('production.ecos.edit', $eco->id))
+            ->assertOk()
+            ->assertSee(route('production.ecos.update', $eco->id))
+            ->assertSee('name="_method" value="PUT"', false);
+
+        $this->actingInTenant()->put(route('production.ecos.update', $eco->id), [
+            'title' => 'Updated Rework Title',
+            'change_type' => ProductionEco::CHANGE_TYPE_BOM_AND_ROUTING,
+            'current_bom_id' => $bom->id,
+            'current_routing_id' => $this->activeRouting->id,
+            'effective_date' => '2026-12-15',
+            'reason' => 'Expanded scope',
+        ])->assertRedirect(route('production.ecos.show', $eco->id));
+
+        $eco->refresh();
+        $this->assertEquals('Updated Rework Title', $eco->title);
+        $this->assertEquals($this->activeRouting->id, $eco->current_routing_id);
+
+        $this->actingInTenant()->post(route('production.ecos.complete', $eco->id))
+            ->assertRedirect();
+
+        $eco->refresh();
+        $this->assertEquals(ProductionEco::STATUS_COMPLETED, $eco->status);
+        $this->assertNotNull($eco->closed_at);
+
+        // Completed ECO cannot be edited or deleted
+        $this->actingInTenant()->put(route('production.ecos.update', $eco->id), [
+            'title' => 'Tamper',
+            'change_type' => ProductionEco::CHANGE_TYPE_BOM,
+            'current_bom_id' => $bom->id,
+            'effective_date' => '2026-12-20',
+        ])->assertForbidden();
+
+        $this->actingInTenant()->delete(route('production.ecos.destroy', $eco->id))
+            ->assertForbidden();
+    }
+
+    public function test_5_pending_bom_appears_on_eco_and_can_be_approved_or_rejected(): void
+    {
+        $bomApprove = $this->createBom(1, ProductionBom::STATUS_PENDING_APPROVAL);
+        $bomReject = $this->createBom(2, ProductionBom::STATUS_PENDING_APPROVAL);
+
+        $indexResp = $this->actingInTenant()->get(route('production.ecos.index'));
+        $indexResp->assertOk();
+        $indexResp->assertSee($bomApprove->bom_number);
+        $indexResp->assertSee($bomReject->bom_number);
+
+        $this->actingInTenant()
+            ->post(route('production.ecos.boms.approve', $bomApprove->id))
+            ->assertRedirect();
+        $this->assertEquals(ProductionBom::STATUS_APPROVED, $bomApprove->fresh()->status);
+
+        $this->actingInTenant()
+            ->post(route('production.ecos.boms.reject', $bomReject->id), ['comments' => 'Missing packaging material'])
+            ->assertRedirect();
+        $this->assertEquals(ProductionBom::STATUS_DRAFT, $bomReject->fresh()->status);
+    }
+
+    public function test_6_pending_routing_appears_on_eco_and_can_be_approved_or_rejected(): void
+    {
+        $rtgApprove = $this->createRouting(1, Routing::STATUS_PENDING_APPROVAL, 'RTG-PEND-1');
+        $rtgReject = $this->createRouting(2, Routing::STATUS_PENDING_APPROVAL, 'RTG-PEND-2');
+
+        $indexResp = $this->actingInTenant()->get(route('production.ecos.index'));
+        $indexResp->assertOk();
+        $indexResp->assertSee('RTG-PEND-1');
+        $indexResp->assertSee('RTG-PEND-2');
+
+        $this->actingInTenant()
+            ->post(route('production.ecos.routings.approve', $rtgApprove->id))
+            ->assertRedirect();
+        $this->assertEquals(Routing::STATUS_ACTIVE, $rtgApprove->fresh()->status);
+
+        $this->actingInTenant()
+            ->post(route('production.ecos.routings.reject', $rtgReject->id), ['comments' => 'Check setup minutes'])
+            ->assertRedirect();
+        $this->assertEquals(Routing::STATUS_DRAFT, $rtgReject->fresh()->status);
+    }
+
+    public function test_7_rbac_blocks_unauthorized_eco_and_cross_tenant_targets(): void
+    {
+        $bom = $this->createBom();
+
+        $viewer = User::create([
+            'tenant_id' => $this->tenant->id,
+            'name' => 'Restricted User',
+            'email' => 'restricted-' . uniqid() . '@example.com',
+            'password' => bcrypt('password'),
+            'role' => 'viewer',
         ]);
 
-        $wipCountBefore = ProductionWip::count();
-
-        $ecoService = app(ProductionEcoService::class);
-        $eco = $ecoService->createEco([
-            'title' => 'WIP Protection Test',
+        $this->actingInTenant($viewer)->get(route('production.ecos.create'))->assertForbidden();
+        $this->actingInTenant($viewer)->post(route('production.ecos.store'), [
+            'title' => 'Unauthorized',
             'change_type' => ProductionEco::CHANGE_TYPE_BOM,
-            'product_id' => $this->fgProduct->id,
-        ], $this->user->id);
+            'current_bom_id' => $bom->id,
+            'effective_date' => '2026-12-10',
+        ])->assertForbidden();
 
-        $impact = $ecoService->analyzeImpact($eco);
+        // Explicit deny override blocks even admin users
+        $bomApprovePerm = Permission::where('name', 'production.bom.approve')->first();
+        if ($bomApprovePerm) {
+            UserPermissionOverride::create([
+                'user_id' => $this->user->id,
+                'permission_id' => $bomApprovePerm->id,
+                'allowed' => false,
+                'scope' => 'tenant',
+            ]);
+        }
 
-        $this->assertEquals($wipCountBefore, ProductionWip::count());
-        $this->assertEquals(1, $impact['wip_impact']['affected_wip_count']);
-    }
+        $pendingBom = $this->createBom(3, ProductionBom::STATUS_PENDING_APPROVAL);
+        $this->actingInTenant()->post(route('production.ecos.boms.approve', $pendingBom->id))
+            ->assertForbidden();
 
-    /**
-     * Test 12 — Batch Genealogy Protection: Existing batch records remain intact.
-     */
-    public function test_12_batch_genealogy_protection(): void
-    {
-        $order = $this->createOrder(100, 'in_progress');
-
-        ProductionBatch::create([
-            'tenant_id' => $this->tenant->id,
-            'production_order_id' => $order->id,
-            'product_id' => $this->fgProduct->id,
-            'batch_number' => 'BAT-001',
-            'planned_quantity' => 100,
-            'status' => 'active',
-        ]);
-
-        $ecoService = app(ProductionEcoService::class);
-        $eco = $ecoService->createEco([
-            'title' => 'Genealogy Safety Test',
-            'change_type' => ProductionEco::CHANGE_TYPE_BOM,
-            'product_id' => $this->fgProduct->id,
-        ], $this->user->id);
-
-        $impact = $ecoService->analyzeImpact($eco);
-
-        $this->assertEquals('PROTECTED_HISTORICAL_DATA_INTACT', $impact['genealogy_impact']['protection_status']);
-        $this->assertEquals(1, $impact['genealogy_impact']['affected_batches_count']);
-    }
-
-    /**
-     * Test 13 — MRP Impact calculates net demand shift across open orders.
-     */
-    public function test_13_mrp_impact(): void
-    {
-        $this->createOrder(100, 'released');
-
-        $currentBom = $this->createBom(0, 2.0);
-        $proposedBom = $this->createBom(1, 1.0, 'draft');
-
-        $ecoService = app(ProductionEcoService::class);
-        $eco = $ecoService->createEco([
-            'title' => 'MRP Impact Test',
-            'change_type' => ProductionEco::CHANGE_TYPE_BOM,
-            'product_id' => $this->fgProduct->id,
-            'current_bom_id' => $currentBom->id,
-            'proposed_bom_id' => $proposedBom->id,
-        ], $this->user->id);
-
-        $impact = $ecoService->analyzeImpact($eco);
-
-        $this->assertNotEmpty($impact['mrp_impact']['component_deltas']);
-        $this->assertEquals(-100.0, $impact['mrp_impact']['component_deltas'][0]['net_demand_delta']);
-    }
-
-    /**
-     * Test 14 — Cost Impact calculates standard unit cost variance.
-     */
-    public function test_14_cost_impact(): void
-    {
-        $currentBom = $this->createBom(0, 2.0);
-        $proposedBom = $this->createBom(1, 3.0, 'draft');
-
-        $ecoService = app(ProductionEcoService::class);
-        $eco = $ecoService->createEco([
-            'title' => 'Cost Impact Test',
-            'change_type' => ProductionEco::CHANGE_TYPE_BOM,
-            'product_id' => $this->fgProduct->id,
-            'current_bom_id' => $currentBom->id,
-            'proposed_bom_id' => $proposedBom->id,
-        ], $this->user->id);
-
-        $impact = $ecoService->analyzeImpact($eco);
-
-        $this->assertEquals(10.0, $impact['cost_impact']['material_cost_delta']);
-    }
-
-    /**
-     * Test 15 — Capacity Impact calculates cycle time changes.
-     */
-    public function test_15_capacity_impact(): void
-    {
-        $this->createOrder(120, 'released');
-
-        $currentRouting = $this->createRouting(0, 10.0);
-        $proposedRouting = $this->createRouting(1, 20.0, Routing::STATUS_DRAFT);
-
-        $ecoService = app(ProductionEcoService::class);
-        $eco = $ecoService->createEco([
-            'title' => 'Capacity Impact Test',
-            'change_type' => ProductionEco::CHANGE_TYPE_ROUTING,
-            'product_id' => $this->fgProduct->id,
-            'current_routing_id' => $currentRouting->id,
-            'proposed_routing_id' => $proposedRouting->id,
-        ], $this->user->id);
-
-        $impact = $ecoService->analyzeImpact($eco);
-
-        $this->assertEquals(10.0, $impact['capacity_impact']['cycle_time_delta_per_unit_minutes']);
-        $this->assertEquals(20.0, $impact['capacity_impact']['total_open_capacity_impact_hours']);
-    }
-
-    /**
-     * Test 16 — Effective Date Enforcement: Releasing with future effective date preserves date scope.
-     */
-    public function test_16_effective_date_enforcement(): void
-    {
-        $currentBom = $this->createBom(0, 2.0);
-        $proposedBom = $this->createBom(1, 1.0, 'draft');
-
-        $ecoService = app(ProductionEcoService::class);
-        $eco = $ecoService->createEco([
-            'title' => 'Future Effective Date ECO',
-            'change_type' => ProductionEco::CHANGE_TYPE_BOM,
-            'product_id' => $this->fgProduct->id,
-            'proposed_bom_id' => $proposedBom->id,
-            'effective_date' => '2026-10-01',
-        ], $this->user->id);
-
-        $ecoService->submitForReview($eco, $this->user->id);
-        $ecoService->approve($eco, 'Approved', $this->user->id);
-        $ecoService->release($eco, $this->user->id);
-
-        $proposedBom->refresh();
-        $this->assertEquals('2026-10-01', $proposedBom->effective_date->toDateString());
-    }
-
-    /**
-     * Test 17 — Tenant Isolation: Tenant A cannot view or alter Tenant B ECO data.
-     */
-    public function test_17_tenant_isolation(): void
-    {
-        $tenantB = Tenant::create([
+        // Cross-tenant BOM cannot be linked
+        $otherTenant = Tenant::create([
             'name' => 'Tenant B',
-            'slug' => 'tenant-b-eco-' . uniqid(),
+            'slug' => 'tenant-b-' . uniqid(),
             'status' => 'active',
             'plan' => 'enterprise',
         ]);
-
-        $ecoService = app(ProductionEcoService::class);
-        $ecoA = $ecoService->createEco([
-            'title' => 'Tenant A ECO',
-            'change_type' => ProductionEco::CHANGE_TYPE_BOM,
+        $otherBom = ProductionBom::create([
+            'tenant_id' => $otherTenant->id,
+            'bom_number' => 'BOM-OTHER-01',
+            'bom_name' => 'Other BOM',
+            'bom_type' => 'manufacturing',
+            'usage_context' => 'manufacturing',
             'product_id' => $this->fgProduct->id,
-        ], $this->user->id);
+            'base_quantity' => 1.0,
+            'base_uom_id' => $this->uom->id,
+            'version' => '1.0.0',
+            'revision' => 0,
+            'effective_date' => '2026-01-01',
+            'status' => 'approved',
+        ]);
 
-        $ecosB = ProductionEco::where('tenant_id', $tenantB->id)->get();
-        $this->assertCount(0, $ecosB);
+        $this->actingInTenant()->post(route('production.ecos.store'), [
+            'title' => 'Cross Tenant Tamper',
+            'change_type' => ProductionEco::CHANGE_TYPE_BOM,
+            'current_bom_id' => $otherBom->id,
+            'effective_date' => '2026-12-10',
+        ])->assertSessionHasErrors('current_bom_id');
     }
 
-    /**
-     * Test 18 — Impact Analysis is 100% Read-Only and produces zero database mutations.
-     */
-    public function test_18_read_only_impact_analysis(): void
+    public function test_8_routing_recommendation_creates_eco_without_product_id_query_crash(): void
     {
-        $currentBom = $this->createBom(0, 2.0);
-        $proposedBom = $this->createBom(1, 1.0, 'draft');
+        $bom = $this->createBom();
 
-        $ecoService = app(ProductionEcoService::class);
-        $eco = $ecoService->createEco([
-            'title' => 'Read Only Test',
-            'change_type' => ProductionEco::CHANGE_TYPE_BOM,
-            'product_id' => $this->fgProduct->id,
-            'current_bom_id' => $currentBom->id,
-            'proposed_bom_id' => $proposedBom->id,
-        ], $this->user->id);
+        for ($i = 0; $i < 3; $i++) {
+            $order = ProductionOrder::create([
+                'tenant_id' => $this->tenant->id,
+                'order_number' => 'PO-REC-' . uniqid(),
+                'product_id' => $this->fgProduct->id,
+                'bom_id' => $bom->id,
+                'routing_id' => $this->activeRouting->id,
+                'quantity_ordered' => 10,
+                'status' => ProductionOrder::STATUS_COMPLETED,
+                'start_date' => '2026-08-01',
+                'end_date' => '2026-08-05',
+            ]);
 
-        $bomCountBefore = ProductionBom::count();
-        $orderCountBefore = ProductionOrder::count();
+            ProductionOrderOperation::create([
+                'tenant_id' => $this->tenant->id,
+                'production_order_id' => $order->id,
+                'routing_operation_id' => $this->activeOp->id,
+                'sequence' => 10,
+                'operation_number' => 'OP10',
+                'name' => 'CNC Milling',
+                'status' => 'completed',
+                'setup_time_minutes' => 5.0,
+                'processing_time_minutes' => 10.0,
+                'setup_time_actual' => 15.0,
+                'processing_time_actual' => 45.0,
+            ]);
+        }
 
-        $ecoService->analyzeImpact($eco);
+        $recService = app(RoutingRecommendationService::class);
+        $recommendations = $recService->generateRecommendations($this->tenant->id);
+        $this->assertNotEmpty($recommendations);
 
-        $this->assertEquals($bomCountBefore, ProductionBom::count());
-        $this->assertEquals($orderCountBefore, ProductionOrder::count());
+        $eco = $recService->createDraftEcoFromRecommendation($recommendations[0], $this->user->id);
+
+        $this->assertInstanceOf(ProductionEco::class, $eco);
+        $this->assertEquals($this->activeRouting->id, $eco->current_routing_id);
+        $this->assertEquals($bom->id, $eco->current_bom_id);
+        $this->assertNull($eco->proposed_routing_id);
     }
 }

@@ -78,6 +78,15 @@ class ProductionExecutionService
                 throw new InvalidArgumentException('Cannot log progress on an already completed operation.');
             }
 
+            // QU-05: a log carries good output only — rejected units come from a failed QC and are decided on their NCR
+            // (rework / scrap / use as is); the old auto rework / scrap of logged rejects and scrap is gone
+            if ($rejected > 0 || $scrapped > 0) {
+                throw new InvalidArgumentException('Log good output only: rejected units come from a failed QC and are reworked or scrapped on their NCR.');
+            }
+
+            // UR-07: an operation that needs a sub-assembly made inside this order cannot be logged on until ALL the operations that make it are completed
+            app(ProductionReadinessService::class)->assertSubAssembliesComplete($op);
+
             // Prevent logging total processed quantity beyond available input WIP
             $isFirstOp = $op->isEntryOperation();
 
@@ -153,6 +162,13 @@ class ProductionExecutionService
                 }
             }
 
+            // PX-09: output may not exceed what the material issued to the order covers (manager override is logged)
+            app(ProductionReadinessService::class)->assertWithinReadyQty(
+                $op,
+                (float) ($produced + $rejected + $scrapped),
+                $userId ? \App\Models\User::find($userId) : auth()->user()
+            );
+
             // Validate total logged units against remaining planned batch capacity when rejected units are logged
             if ($batch->planned_quantity > 0 && $rejected > 0) {
                 $alreadyLoggedForBatch = ProductionOrderProgressLog::where('tenant_id', $op->tenant_id)
@@ -220,6 +236,11 @@ class ProductionExecutionService
             }
             $op->save();
 
+            // PX-18: keep the order's produced quantity equal to the cumulative good output of its final FG operation
+            if ($produced > 0) {
+                app(ProductionOrderService::class)->syncProducedQuantity($order->fresh());
+            }
+
             app(ProductionOrderService::class)->reconcileOperationReadiness($op->production_order_id);
 
             // Record physical SFG consumption for cross-assembly dependencies (Rule 7 & Rule 8, F-03)
@@ -270,77 +291,7 @@ class ProductionExecutionService
                 }
             }
 
-            // Handle Scrap automatically if logged
-            if ($scrapped > 0) {
-                $this->logScrap(
-                    $order->id,
-                    $op->id,
-                    null,
-                    $scrapped,
-                    $remarks ?? 'Automatic log scrap from operation execution progress.',
-                    $userId,
-                    null,
-                    false,
-                    [],
-                    $batch->id
-                );
-
-                $ncr = ProductionNcr::create([
-                    'tenant_id' => $op->tenant_id,
-                    'ncr_number' => 'NCR-AUTO-' . strtoupper(uniqid()),
-                    'category' => 'process',
-                    'status' => 'open',
-                    'disposition_type' => 'scrap',
-                    'production_order_id' => $order->id,
-                    'production_order_operation_id' => $op->id,
-                    'batch_id' => $batch->id,
-                    'machine_id' => $machineId ?? $op->machine_id,
-                    'operator_id' => $userId,
-                    'description' => "Automatic NCR generated due to scrapped quantity logged during operation #{$op->operation_number}.",
-                ]);
-
-                app(ScrapService::class)->createScrapDisposal($op->tenant_id, [
-                    'ncr_id' => $ncr->id,
-                    'category' => 'finished_good',
-                    'reason_code' => 'defect',
-                    'quantity' => $scrapped,
-                    'cost' => $scrapped * ($order->product->unit_cost ?? 1.00),
-                ]);
-            }
-
-            // Handle Rework automatically if logged
-            if ($rejected > 0) {
-                $this->logRework(
-                    $order->id,
-                    $op->id,
-                    $rejected,
-                    $remarks ?? 'Automatic log rework from operation execution progress.',
-                    $userId,
-                    $batch->id
-                );
-
-                $ncr = ProductionNcr::create([
-                    'tenant_id' => $op->tenant_id,
-                    'ncr_number' => 'NCR-AUTO-' . strtoupper(uniqid()),
-                    'category' => 'process',
-                    'status' => 'open',
-                    'disposition_type' => 'rework',
-                    'production_order_id' => $order->id,
-                    'production_order_operation_id' => $op->id,
-                    'batch_id' => $batch->id,
-                    'machine_id' => $machineId ?? $op->machine_id,
-                    'operator_id' => $userId,
-                    'description' => "Automatic NCR generated due to rejected quantity logged during operation #{$op->operation_number}.",
-                ]);
-
-                app(ReworkService::class)->createReworkOrder($op->tenant_id, $ncr->id, [
-                    'original_production_order_id' => $order->id,
-                    'work_center_id' => $op->work_center_id,
-                ]);
-
-                $order->quantity_rejected += $rejected;
-                $order->save();
-            }
+            // QU-05: no auto scrap / rework from a log any more (guard above) — faulty units are decided on their NCR
 
             if ($completeOperation) {
                 $this->ensureQualityGatePassed($op);
@@ -603,28 +554,14 @@ class ProductionExecutionService
                 $reasonCode = 'excess';
             }
 
-            $ncr = ProductionNcr::create([
-                'tenant_id' => $order->tenant_id,
-                'ncr_number' => 'NCR-SCRAP-' . strtoupper(uniqid()),
-                'category' => $category,
-                'status' => 'open',
-                'disposition_type' => 'scrap',
-                'production_order_id' => $order->id,
-                'production_order_operation_id' => $operationId,
-                'batch_id' => $batchId,
-                'operator_id' => $userId,
-                'description' => "Operational scrap: {$quantity} of " . ($productModel?->name ?? 'Material') . ". Reason: {$reason}",
-            ]);
-
+            // QU-03 (U-1): scrap logging raises no NCR (NCRs come only from failed QC or by hand); the disposal record stays
             app(ScrapService::class)->createScrapDisposal($order->tenant_id, [
-                'ncr_id' => $ncr->id,
+                'ncr_id' => null,
                 'category' => $category,
                 'reason_code' => $reasonCode,
                 'quantity' => $quantity,
                 'cost' => $scrapCost,
             ]);
-
-            $scrap->update(['ncr_id' => $ncr->id]);
 
             // ── Idempotent stock outflow posting ──────────────────────────────
             // If stock_transaction_id is already set, the posting has occurred.
@@ -796,28 +733,14 @@ class ProductionExecutionService
             // Validate completion guardrails via domain validator
             app(ProductionOrderCompletionValidator::class)->validateCompletion($order);
 
+            // QR-04 / QR-18: no quarantine route any more — a product with an approved plan is received only up to
+            // the quantity accepted by its final QC in WIP
             if ($qualityStatus === 'quarantine') {
-                $quarantineWarehouse = Warehouse::where('tenant_id', $order->tenant_id)
-                    ->where(function ($q) {
-                        $q->where('code', 'QUARANTINE')
-                            ->orWhere('name', 'LIKE', '%Quarantine%');
-                    })
-                    ->first();
-
-                if (!$quarantineWarehouse) {
-                    $quarantineWarehouse = Warehouse::create([
-                        'tenant_id'  => $order->tenant_id,
-                        'name'       => 'Quality Quarantine Warehouse',
-                        'code'       => 'QUARANTINE',
-                        'status'     => 'active',
-                        'address'    => 'Quality Assurance Quarantine Area',
-                        'is_default' => false,
-                    ]);
-                }
-                $warehouseId = $quarantineWarehouse->id;
-            } else {
-                $warehouseId = $warehouseId ?: $this->defaultWarehouseId($order->tenant_id);
+                throw new InvalidArgumentException('Receiving into quarantine is no longer available. Perform the final quality check in WIP, then receive the accepted units.');
             }
+            app(FinalQualityGateService::class)->assertCanReceive($order, $quantity);
+
+            $warehouseId = $warehouseId ?: $this->defaultWarehouseId($order->tenant_id);
 
             if (!$warehouseId) {
                 throw new InvalidArgumentException('A warehouse is required before receiving finished goods.');
@@ -895,38 +818,8 @@ class ProductionExecutionService
                 'remarks' => $remarks,
             ]);
 
-            // If quality status is quarantine, automatically raise a pending Quality Inspection for QA
-            if ($qualityStatus === 'quarantine') {
-                $plan = ProductionQualityPlan::where('tenant_id', $order->tenant_id)
-                    ->where('product_id', $order->product_id)
-                    ->first()
-                    ?? ProductionQualityPlan::where('tenant_id', $order->tenant_id)->first();
-
-                if (!$plan) {
-                    $plan = ProductionQualityPlan::create([
-                        'tenant_id' => $order->tenant_id,
-                        'name' => 'Default FG Receiving Quality Plan',
-                        'code' => 'QP-FG-' . rand(1000, 9999),
-                        'type' => 'final',
-                        'product_id' => $order->product_id,
-                        'status' => 'active',
-                        'created_by' => $userId ?? 1,
-                    ]);
-                }
-
-                ProductionQualityInspection::create([
-                    'tenant_id'           => $order->tenant_id,
-                    'company_id'          => $order->company_id ?? company_id(),
-                    'branch_id'           => $order->branch_id ?? branch_id(),
-                    'quality_plan_id'     => $plan->id,
-                    'stage'               => 'final',
-                    'status'              => 'submitted',
-                    'result'              => 'quarantine',
-                    'production_order_id' => $order->id,
-                    'operator_id'         => $userId,
-                    'remarks'             => "Quarantine Inspection raised automatically upon FG receipt of {$quantity} units into Quality Quarantine Warehouse (Order #{$order->order_number}). {$remarks}",
-                ]);
-            }
+            // QR-04 (QM-02 "Remove it"): the quarantine route and its auto-created inspection / empty plan are gone —
+            // final QC is done in WIP before receipt (FinalQualityGateService).
 
             // ── Step 7: Write FG genealogy trace ─────────────────────────────
             // Link ProductionBatch → Inventory::Batch for full forward traceability.
@@ -1007,10 +900,7 @@ class ProductionExecutionService
 
         $passedInspectionExists = ProductionQualityInspection::where('tenant_id', $operation->tenant_id)
             ->where('production_order_id', $operation->production_order_id)
-            ->where(function ($q) use ($operation) {
-                $q->where('production_order_operation_id', $operation->id)
-                  ->orWhereNull('production_order_operation_id');
-            })
+            ->where('production_order_operation_id', $operation->id) // QF-01: the operation's own inspections only
             ->where('status', 'approved')
             ->where('result', 'passed')
             ->exists();

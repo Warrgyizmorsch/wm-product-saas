@@ -212,14 +212,16 @@ class StockAdjustmentController extends Controller
     {
         $this->authorize('approve', $adjustment);
 
-        if ($adjustment->status !== 'Draft') {
-            return back()->with('error', 'Only Draft adjustments can be approved.');
-        }
-
         $tenantId = current_tenant_id() ?? tenant_id() ?? 1;
 
-        DB::transaction(function () use ($adjustment, $tenantId) {
-            foreach ($adjustment->items as $item) {
+        return DB::transaction(function () use ($adjustment, $tenantId) {
+            $lockedAdj = StockAdjustment::where('id', $adjustment->id)->lockForUpdate()->firstOrFail();
+
+            if ($lockedAdj->status !== 'Draft') {
+                return back()->with('error', 'Only Draft adjustments can be approved.');
+            }
+
+            foreach ($lockedAdj->items as $item) {
                 if ($item->type === 'Addition') {
                     $batchNumber = $item->batch?->batch_number;
                     $mfgDate = $item->batch?->manufacturing_date ? $item->batch->manufacturing_date->format('Y-m-d') : null;
@@ -228,11 +230,11 @@ class StockAdjustmentController extends Controller
                     StockService::recordInflow(
                         tenantId: $tenantId,
                         productId: $item->product_id,
-                        warehouseId: $adjustment->warehouse_id,
+                        warehouseId: $lockedAdj->warehouse_id,
                         quantity: (float)$item->quantity,
                         unitCost: (float)$item->unit_cost,
                         referenceType: 'StockAdjustment',
-                        referenceId: $adjustment->id,
+                        referenceId: $lockedAdj->id,
                         batchNumber: $batchNumber,
                         serialNumbers: $item->serial_numbers ?? [],
                         mfgDate: $mfgDate,
@@ -242,25 +244,99 @@ class StockAdjustmentController extends Controller
                     StockService::recordOutflow(
                         tenantId: $tenantId,
                         productId: $item->product_id,
-                        warehouseId: $adjustment->warehouse_id,
+                        warehouseId: $lockedAdj->warehouse_id,
                         quantity: (float)$item->quantity,
                         referenceType: 'StockAdjustment',
-                        referenceId: $adjustment->id,
+                        referenceId: $lockedAdj->id,
                         serialNumbers: $item->serial_numbers ?? [],
                         batchId: $item->batch_id
                     );
                 }
             }
 
-            $adjustment->update([
+            $lockedAdj->update([
                 'status' => 'Approved',
                 'approved_by' => Auth::id(),
             ]);
-        });
 
-        \App\Domains\Inventory\Services\InventoryNotificationService::notifyAdjustmentApproved($adjustment);
+            $this->postAdjustmentAccountingJournal($lockedAdj, $tenantId);
 
-        return back()->with('success', 'Stock Adjustment Approved and inventory updated.');
+            \App\Domains\Inventory\Services\InventoryNotificationService::notifyAdjustmentApproved($lockedAdj);
+
+            return back()->with('success', 'Stock Adjustment Approved and inventory updated.');
+        }, 3);
+    }
+
+    protected function postAdjustmentAccountingJournal(StockAdjustment $adjustment, int $tenantId): void
+    {
+        try {
+            if (!class_exists(\App\Domains\Accounting\Services\JournalService::class) || !class_exists(\App\Domains\Accounting\Services\AccountResolverService::class)) {
+                return;
+            }
+
+            $journalService = app(\App\Domains\Accounting\Services\JournalService::class);
+            $accountResolver = app(\App\Domains\Accounting\Services\AccountResolverService::class);
+
+            $lines = [];
+            $totalAmount = 0.0;
+
+            foreach ($adjustment->items as $item) {
+                $product = $item->product ?? Product::find($item->product_id);
+                $itemAmount = (float)($item->total_amount > 0 ? $item->total_amount : ((float)$item->quantity * (float)$item->unit_cost));
+                if ($itemAmount <= 0) continue;
+
+                $inventoryAcc = $accountResolver->resolveInventoryAccount($product, $tenantId);
+                $expenseAcc = $accountResolver->resolveCogsAccount($product, $tenantId);
+
+                if (!$inventoryAcc || !$expenseAcc) {
+                    continue;
+                }
+
+                if ($item->type === 'Addition') {
+                    // Addition: Debit Inventory Asset, Credit Inventory Adjustment Gain / Cost Expense
+                    $lines[] = [
+                        'chart_of_account_id' => $inventoryAcc->id,
+                        'debit' => $itemAmount,
+                        'credit' => 0,
+                        'description' => "Stock Adjustment Gain - {$adjustment->adjustment_number} (" . ($product?->name ?? 'Item') . ")",
+                    ];
+                    $lines[] = [
+                        'chart_of_account_id' => $expenseAcc->id,
+                        'debit' => 0,
+                        'credit' => $itemAmount,
+                        'description' => "Stock Adjustment Gain - {$adjustment->adjustment_number} (" . ($product?->name ?? 'Item') . ")",
+                    ];
+                } else {
+                    // Deduction: Debit Shrinkage/Loss Expense, Credit Inventory Asset
+                    $lines[] = [
+                        'chart_of_account_id' => $expenseAcc->id,
+                        'debit' => $itemAmount,
+                        'credit' => 0,
+                        'description' => "Stock Adjustment Loss/Shrinkage - {$adjustment->adjustment_number} (" . ($product?->name ?? 'Item') . ")",
+                    ];
+                    $lines[] = [
+                        'chart_of_account_id' => $inventoryAcc->id,
+                        'debit' => 0,
+                        'credit' => $itemAmount,
+                        'description' => "Stock Adjustment Loss/Shrinkage - {$adjustment->adjustment_number} (" . ($product?->name ?? 'Item') . ")",
+                    ];
+                }
+                $totalAmount += $itemAmount;
+            }
+
+            if (!empty($lines) && $totalAmount > 0) {
+                $journalService->postOnce($lines, [
+                    'tenant_id' => $tenantId,
+                    'journal_date' => $adjustment->adjustment_date ?? now(),
+                    'source' => defined('\App\Domains\Accounting\Models\Journal::SOURCE_INVENTORY') ? \App\Domains\Accounting\Models\Journal::SOURCE_INVENTORY : 'inventory',
+                    'reference_type' => 'StockAdjustment',
+                    'reference_id' => $adjustment->id,
+                    'notes' => 'Stock adjustment ' . $adjustment->adjustment_number . ' - ' . ($adjustment->reason ?? 'Manual Adjustment'),
+                ]);
+            }
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning("StockAdjustmentController: Accounting journal posting skipped: " . $e->getMessage());
+        }
     }
 
     public function cancel(StockAdjustment $adjustment)

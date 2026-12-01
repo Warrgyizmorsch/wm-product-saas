@@ -70,7 +70,7 @@ class ProductionPlanController extends Controller
             $sortOrder = 'desc';
         }
 
-        $plans = $query->orderBy($sortBy, $sortOrder)->paginate(15)->withQueryString();
+        $plans = $query->orderBy($sortBy, $sortOrder)->paginate(10)->withQueryString();
 
         // Calculate state counts for dashboard cards
         $statusCounts = ProductionPlan::selectRaw('status, count(*) as total')

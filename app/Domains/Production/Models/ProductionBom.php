@@ -48,6 +48,8 @@ class ProductionBom extends BaseModel
         'expiry_date',
         'status', // draft, pending_approval, approved, inactive, cancelled, under_revision
         'notes',
+        'operation_input_flags', // TF-01
+        'operation_vendor_material_flags', // SF-2
         'has_warning',
         'warning_reason',
         'created_by',
@@ -63,7 +65,36 @@ class ProductionBom extends BaseModel
         'base_quantity' => 'float',
         'routing_id' => 'integer',
         'has_warning' => 'boolean',
+        'operation_input_flags' => 'array', // TF-01 "Previous OP materials" per routing operation
+        'operation_vendor_material_flags' => 'array', // SF-2 "Vendor-supplied materials" per outsourced routing operation
     ];
+
+    /**
+     * TF-01: does the routing operation work on the previous operation's output? An explicit choice on the BOM wins;
+     * without one, a dependent operation (it has a predecessor and is not parallel) does.
+     */
+    public function usesPreviousOpOutput(?\App\Domains\Production\Models\RoutingOperation $op): bool
+    {
+        if (!$op) {
+            return false;
+        }
+        $flags = (array) ($this->operation_input_flags ?? []);
+        if (array_key_exists((string) $op->id, $flags)) {
+            return (bool) $flags[(string) $op->id];
+        }
+
+        return !empty($op->previous_operation_id) && !$op->is_parallel;
+    }
+
+    /** SF-2: does the vendor use its own materials on this outsourced routing operation? (BOM tick, default off) */
+    public function vendorSuppliesMaterials(?\App\Domains\Production\Models\RoutingOperation $op): bool
+    {
+        if (!$op || !$op->isOutsourced()) {
+            return false;
+        }
+
+        return (bool) (((array) ($this->operation_vendor_material_flags ?? []))[(string) $op->id] ?? false);
+    }
 
     public function product(): BelongsTo
     {
@@ -218,7 +249,8 @@ class ProductionBom extends BaseModel
             ->whereNotNull('child_bom_id')
             ->value('child_bom_id');
 
-        return $childId ? self::withoutGlobalScopes()->find($childId) : null;
+        // withoutGlobalScopes() also drops the soft-delete filter: a deleted sub-BOM must not be exploded
+        return $childId ? self::withoutGlobalScopes()->whereNull('deleted_at')->find($childId) : null;
     }
 
     public function getActiveRoutingAttribute(): ?Routing
@@ -381,13 +413,17 @@ class ProductionBom extends BaseModel
                     ?? self::withoutGlobalScopes()->find($explicitChildBomId);
 
                 if ($childBom) {
-                    $childStatusStr = ucfirst($childBom->status);
-                    $isChildCancelled = ($childBom->status === 'cancelled');
+                    // a soft-deleted sub-BOM is gone for good: warn exactly like a cancelled one
+                    $childIsDeleted = method_exists($childBom, 'trashed') && $childBom->trashed();
+                    $childStatusStr = $childIsDeleted ? 'Deleted' : ucfirst($childBom->status);
+                    $isChildCancelled = $childIsDeleted || ($childBom->status === 'cancelled');
+                    $childVerb = $childIsDeleted ? 'deleted' : 'cancelled';
                     $isChildInactive = in_array($childBom->status, ['inactive', 'superseded'], true)
                         || ($childBom->expiry_date && Carbon::parse($childBom->expiry_date)->toDateString() < $today);
 
                     // Check if a newer approved version exists for this component product
                     $latestApprovedBom = self::withoutGlobalScopes()
+                        ->whereNull('deleted_at')
                         ->where('tenant_id', $this->tenant_id)
                         ->where('product_id', $row->material_id)
                         ->whereIn('status', ['approved', 'active'])
@@ -403,8 +439,8 @@ class ProductionBom extends BaseModel
 
                     if ($isChildCancelled) {
                         $message = $hasNewerVersion
-                            ? "Sub-BOM {$childBom->bom_number} v{$childBom->version} [Status: Cancelled] for '{$materialName}' was cancelled and a newer approved version v{$latestApprovedBom->version} [Status: Active] ({$latestApprovedBom->bom_number}) is available."
-                            : "Sub-BOM {$childBom->bom_number} v{$childBom->version} [Status: Cancelled] for '{$materialName}' was cancelled and has no active replacement.";
+                            ? "Sub-BOM {$childBom->bom_number} v{$childBom->version} [Status: {$childStatusStr}] for '{$materialName}' was {$childVerb} and a newer approved version v{$latestApprovedBom->version} [Status: Active] ({$latestApprovedBom->bom_number}) is available."
+                            : "Sub-BOM {$childBom->bom_number} v{$childBom->version} [Status: {$childStatusStr}] for '{$materialName}' was {$childVerb} and has no active replacement.";
 
                         $warnings[] = [
                             'type'                => 'cancelled',
@@ -468,6 +504,7 @@ class ProductionBom extends BaseModel
             } else {
                 // If material has BOMs, but child_bom_id was not explicitly set on this row
                 $activeChildBom = self::withoutGlobalScopes()
+                    ->whereNull('deleted_at')
                     ->where('tenant_id', $this->tenant_id)
                     ->where('product_id', $row->material_id)
                     ->whereIn('status', ['approved', 'active', 'scheduled'])

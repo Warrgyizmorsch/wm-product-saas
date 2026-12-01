@@ -99,12 +99,7 @@ Route::middleware([
         Route::post('/{order}/progress', [ProductionOrderApiController::class, 'logProgress'])
             ->middleware(['production.api.idempotency', 'throttle:production-api-write'])
             ->name('api.v1.production.orders.progress');
-        Route::post('/{order}/scrap', [ProductionOrderApiController::class, 'logScrap'])
-            ->middleware(['production.api.idempotency', 'throttle:production-api-write'])
-            ->name('api.v1.production.orders.scrap');
-        Route::post('/{order}/rework', [ProductionOrderApiController::class, 'logRework'])
-            ->middleware(['production.api.idempotency', 'throttle:production-api-write'])
-            ->name('api.v1.production.orders.rework');
+        // QU-05: no direct scrap / rework on an order — faulty units are decided on their NCR (quality/ncrs/{ncr}/disposition)
         Route::post('/{order}/receive-fg', [ProductionOrderApiController::class, 'receiveFg'])
             ->middleware(['production.api.idempotency', 'throttle:production-api-write'])
             ->name('api.v1.production.orders.receive_fg');
@@ -340,11 +335,7 @@ Route::middleware([
         Route::post('/ncrs/{ncr}/close', [NcrApiController::class, 'close'])
             ->middleware('throttle:production-api-write')
             ->name('api.v1.production.quality.ncrs.close');
-
-        // Scrap Disposal Approval
-        Route::post('/scrap/{scrap}/approve', [NcrApiController::class, 'approveScrap'])
-            ->middleware('throttle:production-api-write')
-            ->name('api.v1.production.quality.scrap.approve');
+        // QU-05 Q-3: no scrap approval endpoint — scrap decided on an NCR is final
     });
 
     // --- Quality Plans ---
@@ -360,6 +351,19 @@ Route::middleware([
         Route::delete('/{qualityPlan}', [QualityPlanApiController::class, 'destroy'])
             ->middleware('throttle:production-api-write')
             ->name('api.v1.production.quality_plans.destroy');
+        // QR-07: lifecycle transitions
+        Route::post('/{qualityPlan}/submit', [QualityPlanApiController::class, 'submit'])
+            ->middleware('throttle:production-api-write')
+            ->name('api.v1.production.quality_plans.submit');
+        Route::post('/{qualityPlan}/approve', [QualityPlanApiController::class, 'approve'])
+            ->middleware('throttle:production-api-write')
+            ->name('api.v1.production.quality_plans.approve');
+        Route::post('/{qualityPlan}/reject', [QualityPlanApiController::class, 'reject'])
+            ->middleware('throttle:production-api-write')
+            ->name('api.v1.production.quality_plans.reject');
+        Route::post('/{qualityPlan}/historical', [QualityPlanApiController::class, 'retire'])
+            ->middleware('throttle:production-api-write')
+            ->name('api.v1.production.quality_plans.historical');
     });
 
     // --- Work-In-Progress (WIP) ---

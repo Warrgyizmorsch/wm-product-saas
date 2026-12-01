@@ -49,6 +49,13 @@ class ReworkService
                 'rework_number' => 'RWK-' . strtoupper(uniqid()),
                 'ncr_id' => $ncrId,
                 'original_production_order_id' => $data['original_production_order_id'],
+                // QU-05: the rework order's own quantity, operation, batch, type, place and instructions (QA-03 / QA-37)
+                'production_order_operation_id' => $data['production_order_operation_id'] ?? $ncr?->production_order_operation_id,
+                'batch_id' => $data['batch_id'] ?? $ncr?->batch_id,
+                'quantity' => $data['quantity'] ?? null,
+                'rework_type' => $data['rework_type'] ?? null,
+                'rework_location' => $data['rework_location'] ?? null,
+                'instructions' => $data['instructions'] ?? null,
                 'status' => 'draft',
                 'cost_estimate' => $costEstimate,
             ]);
@@ -322,72 +329,26 @@ class ReworkService
                     }
                 }
 
-                // Auto-resolve NCR
-                $ncr = $rework->ncr;
-                if ($ncr && $ncr->status !== 'closed') {
-                    $ncr->update([
-                        'status' => 'closed',
-                        'closed_by' => auth()->id(),
-                        'closed_at' => Carbon::now(),
-                        'esignature_closed' => hash('sha256', (auth()->id() ?? 'system') . $ncr->id . 'closed' . now()->timestamp),
-                    ]);
+                // QU-05: no automatic NCR closing any more — the NCR is closed by hand (e-signature) once every unit is
+                // decided and no rework is open. The rework order carries its own quantity and operation (QA-03, no
+                // loose matching); the operation's rejected count already dropped when the rework was decided (QA-02).
+                // A final QC rework (no operation) returns its units to "waiting for final QC" (FinalQualityGateService).
+                app(NcrDecisionService::class)->reworkCompleted($rework);
+                $reworkQty = round((float) ($rework->quantity ?? 0), 4);
+                $originalOp = $rework->production_order_operation_id
+                    ? \App\Domains\Production\Models\ProductionOrderOperation::find($rework->production_order_operation_id)
+                    : null;
 
-                    $this->eventService->writeEvent($ncr->tenant_id, [
-                        'production_order_id' => $ncr->production_order_id,
-                        'event_type' => 'NCR Closed',
-                        'title' => 'Non-Conformance Resolved',
-                        'description' => "NCR {$ncr->ncr_number} automatically closed upon Rework completion.",
-                        'severity' => 'success',
-                        'event_source' => 'ReworkService',
-                    ]);
-                }
+                if ($reworkQty > 0 && $originalOp) {
+                    $isQcRequired = (bool) ($originalOp->quality_required || ($originalOp->routingOperation?->quality_required ?? false) || ($originalOp->routingOperation?->operation_type === 'inspection'));
 
-                // Update original ProductionOrderRework status
-                $ncrBatchId = $ncr?->batch_id ?? $ncr?->production_batch_id;
-                $ncrOpId = $ncr?->production_order_operation_id;
-
-                $orderRework = \App\Domains\Production\Models\ProductionOrderRework::where('tenant_id', $rework->tenant_id)
-                    ->where('production_order_id', $rework->original_production_order_id)
-                    ->when($ncrBatchId, fn($q) => $q->where('production_batch_id', $ncrBatchId))
-                    ->when($ncrOpId, fn($q) => $q->where('production_order_operation_id', $ncrOpId))
-                    ->where('status', '!=', 'completed')
-                    ->first();
-
-                if (!$orderRework && $ncrOpId) {
-                    $orderRework = \App\Domains\Production\Models\ProductionOrderRework::where('tenant_id', $rework->tenant_id)
-                        ->where('production_order_id', $rework->original_production_order_id)
-                        ->where('production_order_operation_id', $ncrOpId)
-                        ->where('status', '!=', 'completed')
-                        ->first();
-                }
-
-                if (!$orderRework) {
-                    $orderRework = \App\Domains\Production\Models\ProductionOrderRework::where('tenant_id', $rework->tenant_id)
-                        ->where('production_order_id', $rework->original_production_order_id)
-                        ->where('status', '!=', 'completed')
-                        ->first();
-                }
-
-                if ($orderRework) {
-                    $orderRework->update(['status' => 'completed']);
-                    $reworkQty = $orderRework->quantity;
-
-                    // Update operation-level counts
-                    $originalOpId = $orderRework->production_order_operation_id ?? $ncrOpId;
-                    $originalOp = $originalOpId ? \App\Domains\Production\Models\ProductionOrderOperation::find($originalOpId) : null;
-
-                    $isQcRequired = (bool) ($originalOp && ($originalOp->quality_required || ($originalOp->routingOperation?->quality_required ?? false) || ($originalOp->routingOperation?->operation_type === 'inspection')));
-
-                    if ($originalOp) {
-                        $originalOp->quantity_rejected = max(0.0000, $originalOp->quantity_rejected - $reworkQty);
-                        if (!$isQcRequired) {
-                            $originalOp->quantity_produced += $reworkQty;
-                        }
+                    if (!$isQcRequired) {
+                        $originalOp->quantity_produced += $reworkQty;
                         $originalOp->save();
                     }
 
                     // Update WIP counts
-                    $targetBatchId = $orderRework->production_batch_id;
+                    $targetBatchId = $rework->batch_id;
                     $wip = ($targetBatchId && \App\Domains\Production\Models\ProductionBatch::where('tenant_id', $rework->tenant_id)->where('id', $targetBatchId)->exists())
                         ? \App\Domains\Production\Models\ProductionWip::where('production_order_id', $rework->original_production_order_id)->where('production_batch_id', $targetBatchId)->first()
                         : null;
@@ -421,7 +382,7 @@ class ReworkService
                         }
                         $wip->save();
 
-                        $batchIdCandidate = $orderRework->production_batch_id ?? $wip->production_batch_id;
+                        $batchIdCandidate = $rework->batch_id ?? $wip->production_batch_id;
                         $validBatchId = ($batchIdCandidate && \App\Domains\Production\Models\ProductionBatch::where('tenant_id', $wip->tenant_id)->where('id', $batchIdCandidate)->exists())
                             ? (int) $batchIdCandidate
                             : null;
@@ -488,13 +449,6 @@ class ReworkService
                             app(\App\Domains\Production\Services\ProductionWipService::class)->evaluateAndExecuteWipTransfers($originalOp->id, auth()->id() ?? $wip->created_by);
                         }
                     }
-
-                    // Update original production order's quantity_rejected
-                    $originalOrder = $rework->originalOrder;
-                    if ($originalOrder) {
-                        $originalOrder->quantity_rejected = max(0.0000, $originalOrder->quantity_rejected - $reworkQty);
-                        $originalOrder->save();
-                    }
                 }
 
                 $this->eventService->writeEvent($op->tenant_id, [
@@ -510,7 +464,8 @@ class ReworkService
     }
 
     /**
-     * Mark a Rework Order as failed, converting rejected units permanently to Scrap.
+     * S-7 (QU-05, docs/quality_rework_scrap_map_2026-12-01.md §8): a failed rework sends its units back to their NCR, to
+     * be decided again there (scrap, another rework, or use as is with a waiver). Nothing is scrapped automatically any more.
      */
     public function failRework(int $reworkId, array $data = [], ?int $tenantId = null): ProductionReworkOrder
     {
@@ -521,7 +476,6 @@ class ReworkService
                 ->lockForUpdate()
                 ->findOrFail($reworkId);
 
-            // Idempotency check: if already failed, return gracefully
             if ($rework->status === 'failed') {
                 return $rework;
             }
@@ -531,182 +485,27 @@ class ReworkService
             }
 
             $userId = auth()->id() ?? $data['user_id'] ?? null;
-            $failureReason = $data['reason'] ?? $data['remarks'] ?? 'Rework attempt failed; converted to scrap.';
+            $failureReason = $data['reason'] ?? $data['remarks'] ?? 'Rework attempt failed.';
 
-            // 1. Mark Rework Order status as failed
-            $rework->update([
-                'status' => 'failed',
-            ]);
+            $rework->update(['status' => 'failed']);
 
-            // Mark any pending operations as cancelled
             ProductionReworkOperation::where('rework_order_id', $rework->id)
                 ->where('status', '!=', 'completed')
                 ->update(['status' => 'cancelled']);
 
-            // 2. Identify linked shop-floor ProductionOrderRework record(s)
-            $ncr = $rework->ncr;
-            $ncrBatchId = $ncr?->batch_id ?? $ncr?->production_batch_id;
-            $ncrOpId = $ncr?->production_order_operation_id;
+            // the units are back on the NCR (operation rejected count up again, NCR open again)
+            app(NcrDecisionService::class)->reworkFailed($rework);
 
-            $orderReworks = \App\Domains\Production\Models\ProductionOrderRework::where('tenant_id', $rework->tenant_id)
-                ->where('production_order_id', $rework->original_production_order_id)
-                ->when($ncrBatchId, fn($q) => $q->where('production_batch_id', $ncrBatchId))
-                ->when($ncrOpId, fn($q) => $q->where('production_order_operation_id', $ncrOpId))
-                ->whereIn('status', ['pending', 'in_progress', 'draft'])
-                ->lockForUpdate()
-                ->get();
-
-            if ($orderReworks->isEmpty() && $ncrOpId) {
-                $orderReworks = \App\Domains\Production\Models\ProductionOrderRework::where('tenant_id', $rework->tenant_id)
-                    ->where('production_order_id', $rework->original_production_order_id)
-                    ->where('production_order_operation_id', $ncrOpId)
-                    ->whereIn('status', ['pending', 'in_progress', 'draft'])
-                    ->lockForUpdate()
-                    ->get();
-            }
-
-            if ($orderReworks->isEmpty()) {
-                $orderReworks = \App\Domains\Production\Models\ProductionOrderRework::where('tenant_id', $rework->tenant_id)
-                    ->where('production_order_id', $rework->original_production_order_id)
-                    ->whereNotIn('status', ['completed', 'failed', 'cancelled'])
-                    ->lockForUpdate()
-                    ->get();
-            }
-
-            $failedQty = 0.0;
-            foreach ($orderReworks as $orw) {
-                $orw->update(['status' => 'failed']);
-                $failedQty += (float) $orw->quantity;
-            }
-
-            if ($failedQty <= 0) {
-                $failedQty = (float) ($ncr?->quantity ?? 1.0);
-            }
-
-            // 3. Update Operation metrics (quantity_rejected -= failedQty, quantity_scrapped += failedQty)
-            $originalOpId = $ncr?->production_order_operation_id ?? $orderReworks->first()?->production_order_operation_id;
-            $originalOp = $originalOpId ? \App\Domains\Production\Models\ProductionOrderOperation::lockForUpdate()->find($originalOpId) : null;
-
-            if ($originalOp) {
-                $originalOp->quantity_rejected = max(0.0000, round((float) $originalOp->quantity_rejected - $failedQty, 4));
-                $originalOp->quantity_scrapped = round((float) $originalOp->quantity_scrapped + $failedQty, 4);
-                $originalOp->save();
-            }
-
-            // 4. Update Production Order metrics (quantity_rejected -= failedQty, quantity_scrapped += failedQty)
-            $originalOrder = $rework->originalOrder;
-            if ($originalOrder) {
-                $originalOrder->quantity_rejected = max(0.0000, round((float) $originalOrder->quantity_rejected - $failedQty, 4));
-                $originalOrder->quantity_scrapped = round((float) $originalOrder->quantity_scrapped + $failedQty, 4);
-                $originalOrder->save();
-            }
-
-            // 5. Create ProductionOrderScrap record to ensure traceability
-            $batchIdCandidate = $orderReworks->first()?->production_batch_id ?? $ncrBatchId;
-            $validBatchId = ($batchIdCandidate && \App\Domains\Production\Models\ProductionBatch::where('tenant_id', $rework->tenant_id)->where('id', $batchIdCandidate)->exists())
-                ? (int) $batchIdCandidate
-                : null;
-
-            \App\Domains\Production\Models\ProductionOrderScrap::create([
-                'tenant_id' => $rework->tenant_id,
-                'company_id' => $originalOrder?->company_id ?? $rework->company_id ?? company_id(),
-                'branch_id' => $originalOrder?->branch_id ?? $rework->branch_id ?? branch_id(),
-                'production_order_id' => $rework->original_production_order_id,
-                'production_order_operation_id' => $originalOp?->id,
-                'production_batch_id' => $validBatchId,
-                'product_id' => $originalOrder?->product_id,
-                'quantity' => $failedQty,
-                'reason' => "Failed Rework scrap: " . $failureReason,
-                'recorded_by' => $userId,
-                'recorded_at' => now(),
-                'stock_transaction_id' => null,
-            ]);
-
-            // 6. Update WIP card metrics (rejected_quantity -= failedQty, scrap_quantity += failedQty, available_quantity unchanged)
-            $wip = ($validBatchId)
-                ? \App\Domains\Production\Models\ProductionWip::where('production_order_id', $rework->original_production_order_id)->where('production_batch_id', $validBatchId)->lockForUpdate()->first()
-                : null;
-
-            if (!$wip) {
-                $wip = \App\Domains\Production\Models\ProductionWip::where('production_order_id', $rework->original_production_order_id)->lockForUpdate()->first();
-            }
-
-            if ($wip) {
-                $wip->rejected_quantity = max(0.0000, round((float) $wip->rejected_quantity - $failedQty, 4));
-                $wip->scrap_quantity = round((float) $wip->scrap_quantity + $failedQty, 4);
-                $wip->save();
-
-                // Log WIP Transaction Ledger entry
-                \App\Domains\Production\Models\ProductionWipTransaction::create([
-                    'tenant_id' => $wip->tenant_id,
-                    'wip_id' => $wip->id,
-                    'production_order_id' => $wip->production_order_id,
-                    'production_batch_id' => $validBatchId,
-                    'from_operation_id' => $originalOp ? $originalOp->routing_operation_id : null,
-                    'to_operation_id' => $originalOp ? $originalOp->routing_operation_id : null,
-                    'from_work_center_id' => $originalOp ? $originalOp->work_center_id : null,
-                    'to_work_center_id' => $originalOp ? $originalOp->work_center_id : null,
-                    'transaction_type' => 'rework_failed_scrapped',
-                    'quantity' => $failedQty,
-                    'good_quantity' => 0.00,
-                    'rework_quantity' => -$failedQty,
-                    'scrap_quantity' => $failedQty,
-                    'remarks' => "Rework failed for {$failedQty} units; converted to scrap.",
-                    'transaction_at' => now(),
-                    'created_by' => $userId,
-                ]);
-            }
-
-            // 7. Register NCR Scrap Disposal via ScrapService
-            app(\App\Domains\Production\Services\ScrapService::class)->createScrapDisposal($rework->tenant_id, [
-                'ncr_id' => $ncr?->id,
-                'category' => 'finished_good',
-                'reason_code' => 'rework_failed',
-                'quantity' => $failedQty,
-                'cost' => $failedQty * ($originalOrder?->product?->unit_cost ?? 1.00),
-                'status' => 'approved',
-            ]);
-
-            // 8. Close linked NCR with disposition_type = 'scrap'
-            if ($ncr && $ncr->status !== 'closed') {
-                $ncr->update([
-                    'disposition_type' => 'scrap',
-                    'status' => 'closed',
-                    'closed_by' => $userId,
-                    'closed_at' => Carbon::now(),
-                    'esignature_closed' => hash('sha256', ($userId ?? 'system') . $ncr->id . 'closed' . now()->timestamp),
-                ]);
-
-                $this->eventService->writeEvent($ncr->tenant_id, [
-                    'production_order_id' => $ncr->production_order_id,
-                    'event_type' => 'NCR Closed',
-                    'title' => 'Non-Conformance Resolved (Scrapped)',
-                    'description' => "NCR {$ncr->ncr_number} closed with Scrap disposition following Rework Failure.",
-                    'severity' => 'warning',
-                    'event_source' => 'ReworkService',
-                    'triggered_by' => $userId,
-                ]);
-            }
-
-            // 9. Write timeline event
+            $ncrNumber = $rework->ncr?->ncr_number;
             $this->eventService->writeEvent($rework->tenant_id, [
                 'production_order_id' => $rework->original_production_order_id,
                 'event_type' => 'Rework Failed',
-                'title' => 'Rework Failed - Converted to Scrap',
-                'description' => "Rework Order {$rework->rework_number} failed. {$failedQty} units converted to scrap.",
+                'title' => 'Rework failed — units back on the NCR',
+                'description' => "Rework order {$rework->rework_number} failed ({$failureReason}). Its units are back on NCR {$ncrNumber}, to be decided again.",
                 'severity' => 'danger',
                 'event_source' => 'ReworkService',
                 'triggered_by' => $userId,
             ]);
-
-            // 10. Re-evaluate holds, batch reconciliation, and WIP transfers
-            if ($validBatchId) {
-                app(\App\Domains\Production\Services\BatchProductionService::class)->reconcileBatchActualQuantity($validBatchId);
-            }
-
-            if ($originalOp) {
-                app(\App\Domains\Production\Services\ProductionWipService::class)->evaluateAndExecuteWipTransfers($originalOp->id, $userId);
-            }
 
             return $rework;
         });

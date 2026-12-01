@@ -14,6 +14,10 @@
             selectedRoutingId: '{{ old('routing_id', $defaultRoutingId ?? '') }}',
             previousRoutingId: '{{ old('routing_id', $defaultRoutingId ?? '') }}',
             availableOperations: [],
+            // TF-01: per routing operation, 1 = works on the previous operation's output ("Previous OP materials")
+            operationInputFlags: @json((object) (old('operation_input_flags') ?? ($isEdit ? ($bom->operation_input_flags ?? []) : (($copyFromBom ?? null)?->operation_input_flags ?? [])))),
+            // SF-2: per outsourced routing operation, 1 = the vendor uses its own materials ("Vendor-supplied materials")
+            operationVendorFlags: @json((object) (old('operation_vendor_material_flags') ?? ($isEdit ? ($bom->operation_vendor_material_flags ?? []) : (($copyFromBom ?? null)?->operation_vendor_material_flags ?? [])))),
             expandedOps: {},
             expandedSummaryRows: {},
             activeTab: 'components',
@@ -34,6 +38,55 @@
 
             get activeOperations() {
                 return (this.availableOperations || []).filter(op => !op.is_deleted);
+            },
+
+            // ── TF-01 "Previous OP materials" ──
+            // an operation can work on a previous operation's output when it has a predecessor (dependent) or runs in
+            // parallel (SC-05); only the first operation of the routing cannot. Default: on for dependent operations.
+            hasPreviousOp(op) {
+                return !!(op && (op.previous_operation_id || op.is_parallel === true || op.is_parallel === 1 || String(op.is_parallel) === '1'));
+            },
+            usesPreviousOp(op) {
+                if (!op || !this.hasPreviousOp(op)) return false;
+                const key = String(op.id);
+                const flags = this.operationInputFlags || {};
+                if (Object.prototype.hasOwnProperty.call(flags, key)) {
+                    return flags[key] === true || String(flags[key]) === '1';
+                }
+                return !!op.previous_operation_id && !(op.is_parallel === true || op.is_parallel === 1 || String(op.is_parallel) === '1');
+            },
+            setUsesPreviousOp(op, value) {
+                this.operationInputFlags = Object.assign({}, this.operationInputFlags || {}, { [String(op.id)]: value ? 1 : 0 });
+                this.saveDraft && this.saveDraft();
+            },
+
+            // ── SF-2 "Vendor-supplied materials" (outsourced operations only): an operation tick, never material rows ──
+            opById(opId) {
+                return (this.availableOperations || []).find(o => String(o.id) === String(opId)) || null;
+            },
+            isExternalOpId(opId) {
+                const op = this.opById(opId);
+                return !!(op && (op.is_external === true || op.is_external === 1 || String(op.is_external) === '1'));
+            },
+            vendorSuppliesMaterials(op) {
+                if (!op || !this.isExternalOpId(op.id)) return false;
+                const v = (this.operationVendorFlags || {})[String(op.id)];
+                return v === true || String(v) === '1';
+            },
+            setVendorSuppliesMaterials(op, value) {
+                this.operationVendorFlags = Object.assign({}, this.operationVendorFlags || {}, { [String(op.id)]: value ? 1 : 0 });
+                this.saveDraft && this.saveDraft();
+            },
+            // the visible note on an outsourced operation (RV-01): what goes to the vendor, case by case
+            outsourcedNote(op) {
+                const parts = [];
+                if (this.usesPreviousOp(op)) parts.push("the previous operation's output");
+                if (this.getItemsForOp(op.id).length > 0) parts.push('our materials listed below');
+                const sends = parts.length ? ('Outsourced: ' + parts.join(' and ') + ' go to the vendor on the dispatch slip') : 'Outsourced: nothing of ours goes to the vendor (no dispatch slip)';
+                return sends + (this.vendorSuppliesMaterials(op) ? '; the vendor also uses its own materials.' : '.');
+            },
+            outsourcedNeedsChoice(op) {
+                return this.isExternalOpId(op.id) && !this.usesPreviousOp(op) && !this.vendorSuppliesMaterials(op) && this.getItemsForOp(op.id).length === 0;
             },
 
             get visibleOperations() {
@@ -98,6 +151,11 @@
             },
 
             subBomWarning(item) {
+                if (item.child_bom_replaced_from) {
+                    return (item.child_bom_id
+                        ? @js(__('production.bom_sub_bom_replaced_warning'))
+                        : @js(__('production.bom_sub_bom_dropped_warning'))).replace(':id', item.child_bom_replaced_from);
+                }
                 const v = (item.child_bom_versions || []).find(x => String(x.id) === String(item.child_bom_id));
                 if (v && v.status === 'scheduled') {
                     return @js(__('production.bom_sub_bom_scheduled_warning')).replace(':date', v.effective_date || '');
@@ -246,9 +304,11 @@
                             child_bom_id: null,
                             child_bom_versions: [],
                             child_bom_loading: false,
+                            child_bom_replaced_from: null,
                             allocations: []
                         };
                     }
+                    if (item.child_bom_replaced_from) map[matId].child_bom_replaced_from = item.child_bom_replaced_from;
 
                     if (!map[matId].child_bom_id && item.child_bom_id) map[matId].child_bom_id = item.child_bom_id;
                     if ((!map[matId].child_bom_versions || map[matId].child_bom_versions.length === 0) && item.child_bom_versions && item.child_bom_versions.length) map[matId].child_bom_versions = item.child_bom_versions;
@@ -540,7 +600,8 @@
                     priority: item.priority || "",
                     child_bom_status: 'none',
                     child_bom_versions: [],
-                    child_bom_loading: false
+                    child_bom_loading: false,
+                    child_bom_replaced_from: null
                 };
             },
 
@@ -594,8 +655,18 @@
                     .then(data => {
                         item.child_bom_status = data.status || 'none';
                         item.child_bom_versions = data.versions || [];
+                        // BM-08 rule 2/4: the picker lists only selectable sub-BOMs. A choice carried over from a copy / an
+                        // older draft that is no longer one of them (superseded, cancelled, expired, deleted) must not be
+                        // posted unseen: it is replaced visibly by the current active BOM (or dropped when none exists).
+                        const wasStale = !!item.child_bom_id && !item.child_bom_versions.some(v => String(v.id) === String(item.child_bom_id));
+                        if (wasStale) {
+                            this.items.forEach(it => {
+                                if (String(it.material_id) === String(item.material_id)) it.child_bom_replaced_from = item.child_bom_id;
+                            });
+                            item.child_bom_id = null;
+                        }
                         if (!item.child_bom_id) {
-                            const sibling = this.items.find(it => it !== item && String(it.material_id) === String(item.material_id) && it.child_bom_id);
+                            const sibling = wasStale ? null : this.items.find(it => it !== item && String(it.material_id) === String(item.material_id) && it.child_bom_id);
                             item.child_bom_id = sibling ? sibling.child_bom_id : (data.bom_id ? String(data.bom_id) : null);
                         }
                         this.setSubBomForMaterial(item.material_id, item.child_bom_id);
@@ -863,7 +934,8 @@
                     priority: 1,
                     child_bom_status: 'none',
                     child_bom_versions: [],
-                    child_bom_loading: false
+                    child_bom_loading: false,
+                    child_bom_replaced_from: null
                 });
                 this.expandedOps[opId] = true;
                 this.$nextTick(() => {

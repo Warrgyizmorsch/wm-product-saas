@@ -962,13 +962,7 @@ class ProductionWipService
                     }
                     $nextOp->save();
 
-                    if ($nextOp->is_external) {
-                        try {
-                            app(\App\Domains\Production\Services\SubcontractProcurementOrchestrator::class)->generateSubcontractRequisition($nextOp, $tenantId, $userId);
-                        } catch (\Throwable $e) {
-                            // Requisition fallback
-                        }
-                    }
+                    // SC D-4 / N-13: no automatic PR when WIP reaches an outsourced operation — the button raises it (TF-05)
 
                     ProductionScheduleOperation::where('tenant_id', $tenantId)
                         ->where('production_order_operation_id', $nextOp->id)
@@ -1303,6 +1297,12 @@ class ProductionWipService
                 throw new InvalidArgumentException("Cannot convert WIP: This tracking card has no remaining completed or available quantity.");
             }
 
+            // QR-18: the whole card is received at once, so all of it must have passed the final QC
+            $order = ProductionOrder::find($wip->production_order_id);
+            if ($order) {
+                app(FinalQualityGateService::class)->assertCanReceive($order, $qtyToComplete);
+            }
+
             // Trigger FG inflow receipt
             app(ProductionExecutionService::class)->receiveFinishedGoods(
                 $wip->production_order_id,
@@ -1366,10 +1366,20 @@ class ProductionWipService
                 throw new InvalidArgumentException("No completed WIP quantities ready to transfer for Order #" . ($order->order_number ?? $orderId));
             }
 
+            // QR-18: with final QC, only the accepted (not yet received) quantity may be converted
+            $gate = app(FinalQualityGateService::class);
+            $allowed = $gate->allowedToReceive($order);
+            if ($allowed !== null && $allowed <= 0.0001) {
+                $gate->assertCanReceive($order, (float) $wips->sum(fn ($w) => (float) ($w->completed_quantity > 0 ? $w->completed_quantity : $w->available_quantity)));
+            }
+
             $totalConverted = 0.0;
 
             foreach ($wips as $wip) {
                 $qtyToComplete = (float) ($wip->completed_quantity > 0 ? $wip->completed_quantity : ($wip->status === 'completed' ? $wip->available_quantity : 0.0));
+                if ($allowed !== null) {
+                    $qtyToComplete = min($qtyToComplete, max(0.0, $allowed - $totalConverted));
+                }
                 if ($qtyToComplete <= 0) {
                     continue;
                 }
@@ -1761,10 +1771,7 @@ class ProductionWipService
                 $qcRequired = (bool) ($op->routingOperation?->quality_required);
                 $qcInspection = \App\Domains\Production\Models\ProductionQualityInspection::where('tenant_id', $order->tenant_id)
                     ->where('production_order_id', $order->id)
-                    ->where(function ($q) use ($op) {
-                        $q->where('production_order_operation_id', $op->id)
-                            ->orWhereNull('production_order_operation_id');
-                    })
+                    ->where('production_order_operation_id', $op->id) // QF-01: the operation's own inspections only
                     ->when($batch->id, function ($q) use ($batch) {
                         $q->where(fn($sub) => $sub->whereNull('batch_id')->orWhere('batch_id', $batch->id));
                     })

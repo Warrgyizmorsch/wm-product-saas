@@ -1,0 +1,444 @@
+<?php
+
+namespace App\Domains\Production\Services;
+
+use App\Domains\Production\Models\ProductionDeviation;
+use App\Domains\Production\Models\ProductionNcr;
+use App\Domains\Production\Models\ProductionNcrDecision;
+use App\Domains\Production\Models\ProductionOrder;
+use App\Domains\Production\Models\ProductionOrderOperation;
+use App\Domains\Production\Models\ProductionOrderRework;
+use App\Domains\Production\Models\ProductionOrderScrap;
+use App\Domains\Production\Models\ProductionQualityInspectionPlan;
+use App\Domains\Production\Models\ProductionReworkOrder;
+use App\Domains\Production\Models\ProductionWip;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
+
+/**
+ * QU-05 / QU-06 (docs/quality_rework_scrap_map_2026-12-01.md §8): faulty units are decided only on the NCR page.
+ *
+ *  - An NCR covers a quantity. It can be decided in parts (10 → 6 rework + 4 scrap); it stays open until every unit is
+ *    decided. The rejected count of the operation drops once, when a part is decided (QA-01 / QA-02).
+ *  - Rework: a rework order with its own quantity, operation, type, place (in-house / back to the vendor for an
+ *    outsourced operation) and instructions. A failed rework sends its units back to the NCR, to be decided again.
+ *  - Scrap: one scrap row, the operation's scrapped count; final QC rejects leave the WIP. No approval step (Q-3).
+ *  - Use as is: only with a valid deviation waiver for a QC plan of the NCR's QC record (W-1); the units are accepted.
+ *  - A manual NCR (completed order) is a record only (QU-03 P-2): nothing is decided on it.
+ */
+class NcrDecisionService
+{
+    public function __construct(private readonly ProductionEventService $eventService)
+    {
+    }
+
+    /** The units the NCR covers (older NCRs without a quantity: the failed quantity of their QC record) */
+    public function totalQuantity(ProductionNcr $ncr): float
+    {
+        if ($ncr->quantity !== null && (float) $ncr->quantity > 0) {
+            return round((float) $ncr->quantity, 4);
+        }
+
+        return round((float) ($ncr->inspection?->failed_qty ?? 0), 4);
+    }
+
+    public function decidedQuantity(ProductionNcr $ncr): float
+    {
+        return round((float) DB::table('production_ncr_decisions')
+            ->where('ncr_id', $ncr->id)
+            ->where('status', ProductionNcrDecision::STATUS_ACTIVE)
+            ->sum('quantity'), 4);
+    }
+
+    public function undecidedQuantity(ProductionNcr $ncr): float
+    {
+        return max(0.0, round($this->totalQuantity($ncr) - $this->decidedQuantity($ncr), 4));
+    }
+
+    public function canDecide(ProductionNcr $ncr): bool
+    {
+        return $ncr->source !== ProductionNcr::SOURCE_MANUAL
+            && $ncr->status !== 'closed'
+            && $this->undecidedQuantity($ncr) > 0.0001;
+    }
+
+    public function isOutsourced(?ProductionOrderOperation $op): bool
+    {
+        return $op !== null && ((bool) $op->is_external || $op->isOutsourced());
+    }
+
+    public function hasOpenRework(ProductionNcr $ncr): bool
+    {
+        return ProductionReworkOrder::where('tenant_id', $ncr->tenant_id)
+            ->where('ncr_id', $ncr->id)
+            ->whereNotIn('status', ['completed', 'failed', 'cancelled'])
+            ->exists();
+    }
+
+    /**
+     * W-1: waivers that make "use as is" possible on this NCR — finalized, today within start … expiry, not deleted, and
+     * for one of the QC plans used by the NCR's QC record. A manual NCR or one without a QC record has none (W-6).
+     */
+    public function validWaivers(ProductionNcr $ncr): Collection
+    {
+        if ($ncr->source === ProductionNcr::SOURCE_MANUAL || !$ncr->quality_inspection_id) {
+            return collect();
+        }
+
+        $planIds = ProductionQualityInspectionPlan::where('quality_inspection_id', $ncr->quality_inspection_id)
+            ->pluck('quality_plan_id')
+            ->push($ncr->inspection?->quality_plan_id)
+            ->filter()
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values();
+        if ($planIds->isEmpty()) {
+            return collect();
+        }
+
+        $today = now()->toDateString();
+
+        return ProductionDeviation::where('tenant_id', $ncr->tenant_id)
+            ->where('status', ProductionDeviation::STATUS_FINALIZED)
+            ->whereIn('quality_plan_id', $planIds->all())
+            ->whereDate('start_date', '<=', $today)
+            ->whereDate('expiration_date', '>=', $today)
+            ->with('plan:id,name,version')
+            ->orderBy('expiration_date')
+            ->get();
+    }
+
+    /**
+     * Decide part (or all) of the NCR's units.
+     *
+     * @param array{decision:string, quantity:float|int|string, rework_type?:?string, rework_location?:?string,
+     *              work_center_id?:?int, machine_id?:?int, instructions?:?string, reason?:?string, deviation_id?:?int} $data
+     */
+    public function decide(ProductionNcr $ncr, array $data, int $userId): ProductionNcrDecision
+    {
+        return DB::transaction(function () use ($ncr, $data, $userId) {
+            $ncr = ProductionNcr::whereKey($ncr->id)->lockForUpdate()->firstOrFail();
+            $ncr->loadMissing('inspection');
+
+            if ($ncr->source === ProductionNcr::SOURCE_MANUAL) {
+                throw new InvalidArgumentException("NCR {$ncr->ncr_number} is a manual NCR on a completed order — a record only, nothing is decided on it.");
+            }
+            if ($ncr->status === 'closed') {
+                throw new InvalidArgumentException("NCR {$ncr->ncr_number} is closed.");
+            }
+
+            $decision = (string) ($data['decision'] ?? '');
+            if (!array_key_exists($decision, ProductionNcrDecision::LABELS)) {
+                throw new InvalidArgumentException('Choose rework, scrap or use as is.');
+            }
+
+            $qty = round((float) ($data['quantity'] ?? 0), 4);
+            if ($qty <= 0) {
+                throw new InvalidArgumentException('Enter how many units this decision covers.');
+            }
+            $undecided = $this->undecidedQuantity($ncr);
+            if ($undecided <= 0.0001) {
+                throw new InvalidArgumentException("Every unit of NCR {$ncr->ncr_number} is already decided.");
+            }
+            if ($qty > $undecided + 0.0001) {
+                throw new InvalidArgumentException('Only ' . $this->fmt($undecided) . " unit(s) of NCR {$ncr->ncr_number} are still to be decided.");
+            }
+
+            $tenantId = (int) $ncr->tenant_id;
+            $op = $ncr->production_order_operation_id
+                ? ProductionOrderOperation::where('tenant_id', $tenantId)->lockForUpdate()->find($ncr->production_order_operation_id)
+                : null;
+            $order = ProductionOrder::where('tenant_id', $tenantId)->find($ncr->production_order_id);
+            if (!$order) {
+                throw new InvalidArgumentException("NCR {$ncr->ncr_number} has no production order.");
+            }
+
+            $row = [
+                'tenant_id' => $tenantId,
+                'ncr_id' => $ncr->id,
+                'decision' => $decision,
+                'quantity' => $qty,
+                'status' => ProductionNcrDecision::STATUS_ACTIVE,
+                'reason' => isset($data['reason']) && trim((string) $data['reason']) !== '' ? trim((string) $data['reason']) : null,
+                'decided_by' => $userId,
+                'decided_at' => now(),
+            ];
+
+            if ($decision === ProductionNcrDecision::REWORK) {
+                $row['rework_order_id'] = $this->startRework($ncr, $order, $op, $qty, $data, $userId)->id;
+            } elseif ($decision === ProductionNcrDecision::SCRAP) {
+                if ($row['reason'] === null) {
+                    throw new InvalidArgumentException('Give the scrap reason.');
+                }
+                $row['order_scrap_id'] = $this->scrapUnits($ncr, $order, $op, $qty, $row['reason'], $userId)->id;
+            } else {
+                $waiver = $this->validWaivers($ncr)->firstWhere('id', (int) ($data['deviation_id'] ?? 0));
+                if (!$waiver) {
+                    throw new InvalidArgumentException("\"Use as is\" needs a valid deviation waiver for a QC plan of this NCR's QC record (finalized and within its dates).");
+                }
+                $row['deviation_id'] = $waiver->id;
+                $this->useAsIs($op, $qty, $ncr->batch_id, $userId);
+            }
+
+            $decisionRow = ProductionNcrDecision::create($row);
+            $this->refreshState($ncr);
+
+            $this->eventService->writeEvent($tenantId, [
+                'production_order_id' => $ncr->production_order_id,
+                'production_order_operation_id' => $ncr->production_order_operation_id,
+                'event_type' => 'NCR Decision',
+                'title' => 'NCR units decided',
+                'description' => "NCR {$ncr->ncr_number}: " . $this->fmt($qty) . ' unit(s) → ' . $decisionRow->label() . '.',
+                'severity' => $decision === ProductionNcrDecision::SCRAP ? 'warning' : 'info',
+                'event_source' => 'NcrDecisionService',
+                'triggered_by' => $userId,
+            ]);
+
+            return $decisionRow;
+        });
+    }
+
+    private function startRework(ProductionNcr $ncr, ProductionOrder $order, ?ProductionOrderOperation $op, float $qty, array $data, int $userId): ProductionReworkOrder
+    {
+        $type = (string) ($data['rework_type'] ?? 'reprocess');
+        if (!array_key_exists($type, ProductionReworkOrder::TYPES)) {
+            throw new InvalidArgumentException('Choose the rework type.');
+        }
+        $toVendor = $this->isOutsourced($op) && ($data['rework_location'] ?? ProductionReworkOrder::LOCATION_VENDOR) === ProductionReworkOrder::LOCATION_VENDOR;
+        $instructions = isset($data['instructions']) && trim((string) $data['instructions']) !== '' ? trim((string) $data['instructions']) : null;
+
+        $rework = app(ReworkService::class)->createReworkOrder((int) $ncr->tenant_id, $ncr->id, [
+            'original_production_order_id' => $order->id,
+            'production_order_operation_id' => $op?->id,
+            'batch_id' => $ncr->batch_id,
+            'quantity' => $qty,
+            'rework_type' => $type,
+            'rework_location' => $toVendor ? ProductionReworkOrder::LOCATION_VENDOR : ProductionReworkOrder::LOCATION_IN_HOUSE,
+            'instructions' => $instructions,
+            'work_center_id' => !empty($data['work_center_id']) ? (int) $data['work_center_id'] : $op?->work_center_id,
+            'machine_id' => !empty($data['machine_id']) ? (int) $data['machine_id'] : null,
+        ]);
+
+        // the shop-floor rework row (order page history), linked to its rework order
+        ProductionOrderRework::create([
+            'tenant_id' => $ncr->tenant_id,
+            'company_id' => $order->company_id ?? company_id(),
+            'branch_id' => $order->branch_id ?? branch_id(),
+            'production_order_id' => $order->id,
+            'production_order_operation_id' => $op?->id,
+            'production_batch_id' => $ncr->batch_id,
+            'rework_order_id' => $rework->id,
+            'quantity' => $qty,
+            'reason' => mb_substr("NCR {$ncr->ncr_number}: " . ProductionReworkOrder::TYPES[$type], 0, 190),
+            'status' => 'in_progress',
+            'recorded_by' => $userId,
+            'recorded_at' => now(),
+        ]);
+
+        if ($toVendor) {
+            app(SubcontractMaterialBalanceService::class)->createReworkChallan((int) $ncr->tenant_id, $op, $qty, [
+                'reason' => "NCR {$ncr->ncr_number}",
+                'instructions' => $instructions,
+                'batch_id' => $ncr->batch_id,
+            ], $userId);
+        }
+
+        if ($op) {
+            $op->quantity_rejected = max(0.0, round((float) $op->quantity_rejected - $qty, 4));
+            $op->save();
+        }
+
+        return $rework;
+    }
+
+    private function scrapUnits(ProductionNcr $ncr, ProductionOrder $order, ?ProductionOrderOperation $op, float $qty, string $reason, int $userId): ProductionOrderScrap
+    {
+        $scrap = ProductionOrderScrap::create([
+            'tenant_id' => $ncr->tenant_id,
+            'company_id' => $op?->company_id ?? $order->company_id ?? company_id(),
+            'branch_id' => $op?->branch_id ?? $order->branch_id ?? branch_id(),
+            'production_order_id' => $order->id,
+            'production_order_operation_id' => $op?->id,
+            'ncr_id' => $ncr->id,
+            'production_batch_id' => $ncr->batch_id,
+            'product_id' => $op ? ($op->product_id ?? $op->source_product_id ?? $order->product_id) : $order->product_id,
+            'quantity' => $qty,
+            'reason' => mb_substr($reason, 0, 190),
+            'scrap_type' => 'quality_reject',
+            'recorded_by' => $userId,
+            'recorded_at' => now(),
+        ]);
+
+        if ($op) {
+            $op->quantity_scrapped = round((float) $op->quantity_scrapped + $qty, 4);
+            $op->quantity_rejected = max(0.0, round((float) $op->quantity_rejected - $qty, 4));
+            $op->save();
+        } else {
+            // final QC rejects: the finished units leave the WIP
+            $left = $qty;
+            $wips = ProductionWip::where('tenant_id', $ncr->tenant_id)
+                ->where('production_order_id', $order->id)
+                ->whereNotIn('status', ['quality_hold', 'rework'])
+                ->where('completed_quantity', '>', 0)
+                ->orderByDesc('id')
+                ->lockForUpdate()
+                ->get();
+            foreach ($wips as $wip) {
+                if ($left <= 0.0001) {
+                    break;
+                }
+                $take = min($left, (float) $wip->completed_quantity);
+                $wip->completed_quantity = round((float) $wip->completed_quantity - $take, 4);
+                $wip->available_quantity = max(0.0, round((float) $wip->available_quantity - $take, 4));
+                $wip->scrap_quantity = round((float) ($wip->scrap_quantity ?? 0) + $take, 4);
+                $wip->save();
+                $left = round($left - $take, 4);
+            }
+            $order->quantity_scrapped = round((float) $order->quantity_scrapped + $qty, 4);
+            $order->save();
+        }
+
+        return $scrap;
+    }
+
+    /** W-4: the units are accepted — on an operation they count as good output and move on; final QC units become receivable */
+    private function useAsIs(?ProductionOrderOperation $op, float $qty, ?int $batchId, int $userId): void
+    {
+        if (!$op) {
+            return; // final QC: FinalQualityGateService counts the waived units as receivable
+        }
+
+        $op->quantity_rejected = max(0.0, round((float) $op->quantity_rejected - $qty, 4));
+        $op->save();
+
+        app(QualityInspectionService::class)->acceptUnits($op->fresh(), $qty, $batchId, $userId);
+    }
+
+    /** A completed rework order: its shop-floor row is done (the units themselves are returned by ReworkService) */
+    public function reworkCompleted(ProductionReworkOrder $rework): void
+    {
+        ProductionOrderRework::where('tenant_id', $rework->tenant_id)
+            ->where('rework_order_id', $rework->id)
+            ->update(['status' => 'completed']);
+    }
+
+    /** S-7: a failed rework sends its units back to the NCR, to be decided again */
+    public function reworkFailed(ProductionReworkOrder $rework): void
+    {
+        $decision = ProductionNcrDecision::where('tenant_id', $rework->tenant_id)
+            ->where('rework_order_id', $rework->id)
+            ->where('status', ProductionNcrDecision::STATUS_ACTIVE)
+            ->first();
+        $qty = round((float) ($rework->quantity ?? $decision?->quantity ?? 0), 4);
+        $decision?->update(['status' => ProductionNcrDecision::STATUS_FAILED]);
+
+        if ($qty > 0 && $rework->production_order_operation_id) {
+            $op = ProductionOrderOperation::where('tenant_id', $rework->tenant_id)->lockForUpdate()->find($rework->production_order_operation_id);
+            if ($op) {
+                $op->quantity_rejected = round((float) $op->quantity_rejected + $qty, 4);
+                $op->save();
+            }
+        }
+
+        ProductionOrderRework::where('tenant_id', $rework->tenant_id)
+            ->where('rework_order_id', $rework->id)
+            ->update(['status' => 'failed']);
+
+        if ($ncr = ProductionNcr::where('tenant_id', $rework->tenant_id)->find($rework->ncr_id)) {
+            $this->refreshState($ncr);
+        }
+    }
+
+    /**
+     * Final QC adjustments of an order (FinalQualityGateService):
+     *  scrapped = final rejects scrapped (they left the WIP), waived = final rejects used as is (receivable),
+     *  rework_returned = final rejects back from a completed rework (waiting for final QC again).
+     */
+    public function finalQcAdjustments(ProductionOrder $order): array
+    {
+        $rows = DB::table('production_ncr_decisions as d')
+            ->join('production_ncrs as n', 'n.id', '=', 'd.ncr_id')
+            ->leftJoin('production_rework_orders as r', 'r.id', '=', 'd.rework_order_id')
+            ->where('d.tenant_id', $order->tenant_id)
+            ->where('n.production_order_id', $order->id)
+            ->where('n.source', ProductionNcr::SOURCE_FINAL_QC)
+            ->whereNull('n.deleted_at')
+            ->where('d.status', ProductionNcrDecision::STATUS_ACTIVE)
+            ->get(['d.decision', 'd.quantity', 'r.status as rework_status']);
+
+        return [
+            'scrapped' => round((float) $rows->where('decision', ProductionNcrDecision::SCRAP)->sum('quantity'), 4),
+            'waived' => round((float) $rows->where('decision', ProductionNcrDecision::USE_AS_IS)->sum('quantity'), 4),
+            'rework_returned' => round((float) $rows->where('decision', ProductionNcrDecision::REWORK)->where('rework_status', 'completed')->sum('quantity'), 4),
+        ];
+    }
+
+    /**
+     * MES board / operator screen (QU-05): per order operation, its NCRs with units still to decide and its open rework
+     * orders — the row shows buttons to those pages instead of the old Rework / Scrap popup.
+     *
+     * @param  array<int>  $opIds
+     * @return array<int, array{ncrs: array<int, array{id:int, number:string, undecided:float}>, reworks: array<int, array{id:int, number:string, quantity:float, status:string}>}>
+     */
+    public function forOperations(int $tenantId, array $opIds): array
+    {
+        $opIds = array_values(array_unique(array_filter(array_map('intval', $opIds))));
+        if ($opIds === []) {
+            return [];
+        }
+
+        $out = [];
+        $ncrs = ProductionNcr::where('tenant_id', $tenantId)
+            ->whereIn('production_order_operation_id', $opIds)
+            ->where('status', '!=', 'closed')
+            ->where(fn ($q) => $q->whereNull('source')->orWhere('source', '!=', ProductionNcr::SOURCE_MANUAL))
+            ->with('inspection:id,failed_qty')
+            ->orderBy('id')
+            ->get();
+        $decided = DB::table('production_ncr_decisions')
+            ->whereIn('ncr_id', $ncrs->pluck('id')->all() ?: [0])
+            ->where('status', ProductionNcrDecision::STATUS_ACTIVE)
+            ->groupBy('ncr_id')
+            ->selectRaw('ncr_id, SUM(quantity) as qty')
+            ->pluck('qty', 'ncr_id');
+        foreach ($ncrs as $ncr) {
+            $undecided = max(0.0, round($this->totalQuantity($ncr) - (float) ($decided[$ncr->id] ?? 0), 4));
+            if ($undecided > 0.0001) {
+                $out[(int) $ncr->production_order_operation_id]['ncrs'][] = ['id' => $ncr->id, 'number' => $ncr->ncr_number, 'undecided' => $undecided];
+            }
+        }
+
+        $reworks = ProductionReworkOrder::where('tenant_id', $tenantId)
+            ->whereIn('production_order_operation_id', $opIds)
+            ->whereNotIn('status', ['completed', 'failed', 'cancelled'])
+            ->orderBy('id')
+            ->get(['id', 'rework_number', 'quantity', 'status', 'production_order_operation_id']);
+        foreach ($reworks as $rw) {
+            $out[(int) $rw->production_order_operation_id]['reworks'][] = ['id' => $rw->id, 'number' => $rw->rework_number, 'quantity' => (float) $rw->quantity, 'status' => (string) $rw->status];
+        }
+
+        return $out;
+    }
+
+    /** NCR state after a decision: open while units are undecided, "disposition" once all are; its decision type */
+    public function refreshState(ProductionNcr $ncr): void
+    {
+        $ncr->refresh();
+        $types = ProductionNcrDecision::where('ncr_id', $ncr->id)
+            ->where('status', ProductionNcrDecision::STATUS_ACTIVE)
+            ->distinct()
+            ->pluck('decision');
+
+        $ncr->disposition_type = $types->isEmpty() ? 'pending' : ($types->count() === 1 ? $types->first() : 'mixed');
+        if ($ncr->status !== 'closed') {
+            $ncr->status = $this->undecidedQuantity($ncr) > 0.0001 ? 'open' : 'disposition';
+        }
+        $ncr->save();
+    }
+
+    private function fmt(float $v): string
+    {
+        return rtrim(rtrim(number_format($v, 4, '.', ''), '0'), '.');
+    }
+}

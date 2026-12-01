@@ -113,8 +113,6 @@
             </tbody>
         </x-ui.odoo-form-ui>
 
-        <div class="mt-4">
-            {{ $calendars->links() }}
-        </div>
+        <x-ui.pagination :paginator="$calendars" />
     </div>
 @endsection

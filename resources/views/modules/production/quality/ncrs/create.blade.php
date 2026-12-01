@@ -36,6 +36,23 @@
                 <div class="row g-4 mb-4 fs-13 text-dark">
                     {{-- Left Column --}}
                     <div class="col-md-6 border-end">
+                        {{-- QU-03: a manual NCR is raised only against a completed order --}}
+                        <x-ui.odoo-form-ui type="select" label="Production Order (completed)" name="production_order_id" id="ncr_order_select" :required="true" :error-text="$errors->first('production_order_id')">
+                            <option value="">Select a completed order…</option>
+                            @foreach($orders as $order)
+                                <option value="{{ $order->id }}" @selected(old('production_order_id', request('production_order_id')) == $order->id)>
+                                    {{ $order->order_number }} — {{ $order->product ? trim(($order->product->sku ? $order->product->sku . ' · ' : '') . $order->product->name) : '—' }}
+                                </option>
+                            @endforeach
+                        </x-ui.odoo-form-ui>
+                        @if($orders->isEmpty())
+                            <div class="text-muted fs-12 mb-3">No completed orders yet — a manual NCR can be raised only against a completed order.</div>
+                        @endif
+
+                        <x-ui.odoo-form-ui type="select" label="Related QC record (optional)" name="quality_inspection_id" id="ncr_qc_select" :searchable="false" :error-text="$errors->first('quality_inspection_id')">
+                            <option value="">Not linked to a QC record</option>
+                        </x-ui.odoo-form-ui>
+
                         <x-ui.odoo-form-ui type="select" label="Defect Category" name="category" :required="true" :error-text="$errors->first('category')">
                             <option value="material" @selected(old('category') === 'material')>Material Defect</option>
                             <option value="process" @selected(old('category') === 'process')>Process Defect</option>
@@ -43,14 +60,7 @@
                             <option value="human_error" @selected(old('category') === 'human_error')>Operator Mistake</option>
                         </x-ui.odoo-form-ui>
 
-                        <x-ui.odoo-form-ui type="select" label="Production Order (Optional)" name="production_order_id" :error-text="$errors->first('production_order_id')">
-                            <option value="">None / General NCR</option>
-                            @foreach($orders as $order)
-                                <option value="{{ $order->id }}" @selected(old('production_order_id') == $order->id)>
-                                    Order #{{ $order->id }} ({{ $order->product->name ?? '—' }})
-                                </option>
-                            @endforeach
-                        </x-ui.odoo-form-ui>
+                        <x-ui.odoo-form-ui type="input" inputType="number" label="Quantity affected (optional)" name="quantity" step="any" min="0" :value="old('quantity')" :error-text="$errors->first('quantity')" />
                     </div>
 
                     {{-- Right Column --}}
@@ -69,4 +79,36 @@
             </x-ui.odoo-form-ui>
         </form>
     </div>
+
+    {{-- QU-03: the QC-record list follows the order picked (that order's performed QC records, final QC first) --}}
+    <script>
+        document.addEventListener('DOMContentLoaded', function () {
+            const records = @json($qcRecords);
+            const orderSel = document.getElementById('ncr_order_select');
+            const qcSel = document.getElementById('ncr_qc_select');
+            const oldQc = @json((string) old('quality_inspection_id', ''));
+            if (!orderSel || !qcSel) return;
+
+            function fillQc() {
+                const list = records[orderSel.value] || [];
+                qcSel.innerHTML = '';
+                const none = document.createElement('option');
+                none.value = '';
+                none.textContent = list.length ? 'Not linked to a QC record' : (orderSel.value ? 'This order has no performed QC records' : 'Pick the order first');
+                qcSel.appendChild(none);
+                list.forEach(function (r) {
+                    const o = document.createElement('option');
+                    o.value = r.id;
+                    o.textContent = r.label;
+                    if (String(r.id) === oldQc) o.selected = true;
+                    qcSel.appendChild(o);
+                });
+                if (window.jQuery && jQuery(qcSel).hasClass('select2-hidden-accessible')) jQuery(qcSel).trigger('change');
+            }
+
+            orderSel.addEventListener('change', fillQc);
+            if (window.jQuery) jQuery(orderSel).on('change', fillQc);
+            fillQc();
+        });
+    </script>
 @endsection

@@ -4,13 +4,10 @@ namespace Database\Seeders;
 
 use App\Models\Tenant;
 use App\Models\User;
-use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
 
 class DatabaseSeeder extends Seeder
 {
-    use WithoutModelEvents;
-
     /**
      * Seed the application's database.
      */
@@ -45,7 +42,7 @@ class DatabaseSeeder extends Seeder
             ],
             [
                 'name' => 'Demo Admin',
-                'password' => 'password',
+                'password' => app()->isProduction() ? \Illuminate\Support\Str::random(32) : env('DEMO_ADMIN_PASSWORD', 'password'),
             ],
         );
 

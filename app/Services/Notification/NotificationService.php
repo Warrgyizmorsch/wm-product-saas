@@ -116,7 +116,7 @@ class NotificationService
                     // Real-time Pusher WebSockets Broadcast
                     try {
                         \App\Services\Pusher\PusherBroadcastService::broadcast(
-                            channels: ["user-{$userId}"],
+                            channels: ["private-user-{$userId}"],
                             eventName: 'notification',
                             data: [
                                 'id' => $notification->id,
@@ -293,7 +293,7 @@ class NotificationService
         self::runDeferred(function () use ($validRecipientUsers, $title, $message, $actionUrl, $module, $type, $iconClass, $extraData, $notifications) {
             // 1. Single Pusher request targeting all recipient channels simultaneously
             try {
-                $channels = array_map(fn($uid) => "user-{$uid}", $validRecipientUsers);
+                $channels = array_map(fn($uid) => "private-user-{$uid}", $validRecipientUsers);
                 $channelChunks = array_chunk($channels, 100);
                 $firstNotifId = $notifications[0]->id ?? null;
 
@@ -367,12 +367,15 @@ class NotificationService
 
         $query->where(function ($q) use ($roles) {
             foreach ($roles as $role) {
-                $q->orWhere('role', 'like', "%{$role}%")
-                  ->orWhereHas('primaryRole', function ($rq) use ($role) {
-                      $rq->where('name', 'like', "%{$role}%");
+                $lowerRole = strtolower($role);
+                $q->orWhereRaw('LOWER(role) = ?', [$lowerRole])
+                  ->orWhereHas('primaryRole', function ($rq) use ($lowerRole) {
+                      $rq->whereRaw('LOWER(name) = ?', [$lowerRole])
+                         ->orWhereRaw('LOWER(slug) = ?', [$lowerRole]);
                   })
-                  ->orWhereHas('roles', function ($rq) use ($role) {
-                      $rq->where('name', 'like', "%{$role}%");
+                  ->orWhereHas('roles', function ($rq) use ($lowerRole) {
+                      $rq->whereRaw('LOWER(name) = ?', [$lowerRole])
+                         ->orWhereRaw('LOWER(slug) = ?', [$lowerRole]);
                   });
             }
         });

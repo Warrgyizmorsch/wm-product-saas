@@ -59,9 +59,9 @@ class WarehouseController extends Controller
 
         $isDefault = !empty($validated['is_default']);
         if ($isDefault) {
-            Warehouse::query()->where('is_default', true)->update(['is_default' => false]);
+            Warehouse::query()->where('tenant_id', $tenantId)->where('is_default', true)->update(['is_default' => false]);
         }
-        if (Warehouse::query()->count() === 0) {
+        if (Warehouse::query()->where('tenant_id', $tenantId)->count() === 0) {
             $isDefault = true;
         }
 
@@ -96,7 +96,7 @@ class WarehouseController extends Controller
 
         $isDefault = !empty($validated['is_default']);
         if ($isDefault) {
-            Warehouse::query()->where('is_default', true)->update(['is_default' => false]);
+            Warehouse::query()->where('tenant_id', $tenantId)->where('is_default', true)->update(['is_default' => false]);
         }
 
         $this->warehouseRepo->update($warehouse, [
@@ -107,8 +107,8 @@ class WarehouseController extends Controller
             'status' => $validated['status'],
         ]);
 
-        if (!Warehouse::query()->where('is_default', true)->exists()) {
-            $first = Warehouse::query()->first();
+        if (!Warehouse::query()->where('tenant_id', $tenantId)->where('is_default', true)->exists()) {
+            $first = Warehouse::query()->where('tenant_id', $tenantId)->first();
             if ($first) {
                 $first->update(['is_default' => true]);
             }
@@ -121,13 +121,17 @@ class WarehouseController extends Controller
     {
         $this->authorize('delete', $warehouse);
 
-        $success = $this->warehouseRepo->delete($warehouse);
+        try {
+            $success = $this->warehouseRepo->delete($warehouse);
 
-        if ($success === false) {
-            return redirect()->route('inventory.warehouses.index')->with('error', 'Cannot delete the only warehouse. Add another one first.');
+            if ($success === false) {
+                return redirect()->route('inventory.warehouses.index')->with('error', 'Cannot delete the only warehouse. Add another one first.');
+            }
+
+            return redirect()->route('inventory.warehouses.index')->with('success', 'Warehouse deleted successfully.');
+        } catch (\InvalidArgumentException $e) {
+            return redirect()->route('inventory.warehouses.index')->with('error', $e->getMessage());
         }
-
-        return redirect()->route('inventory.warehouses.index')->with('success', 'Warehouse deleted successfully.');
     }
 
     public function quickCreate(Request $request): JsonResponse
@@ -151,7 +155,7 @@ class WarehouseController extends Controller
             'name' => $validated['name'],
             'code' => strtoupper($validated['code']),
             'address' => $validated['address'] ?? null,
-            'is_default' => Warehouse::query()->count() === 0,
+            'is_default' => Warehouse::query()->where('tenant_id', $tenantId)->count() === 0,
             'status' => 'active',
         ]);
 

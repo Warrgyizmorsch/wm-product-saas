@@ -7,9 +7,21 @@
 @section('page-actions')
     <a href="{{ route('production.ncrs.index') }}" class="btn btn-secondary me-2">
         <i class="feather-arrow-left me-2"></i>{{ __('production.back_to_list') }}</a>
+    {{-- QU-04: a CAPA is raised only from an NCR, one per NCR --}}
+    @if($ncr->capa)
+        <a href="{{ route('production.capas.show', $ncr->capa->id) }}" class="btn btn-outline-primary">
+            <i class="feather-shield me-2"></i>View CAPA</a>
+    @else
+        <a href="{{ route('production.capas.create', ['ncr_id' => $ncr->id]) }}" class="btn btn-outline-primary">
+            <i class="feather-shield me-2"></i>Raise CAPA</a>
+    @endif
 @endsection
 
 @section('content')
+    @php
+        $fmtQty = fn ($v) => rtrim(rtrim(number_format((float) $v, 4, '.', ''), '0'), '.');
+        $decisionTypeLabels = ['rework' => 'Rework', 'scrap' => 'Scrap', 'use_as_is' => 'Use As-Is', 'mixed' => 'Mixed'];
+    @endphp
     <div class="erp-single-panel bg-white">
 
         {{-- Detail Header --}}
@@ -19,15 +31,11 @@
                 <div class="text-muted fs-12 d-flex gap-3 align-items-center">
                     <span>Category: <strong class="text-capitalize text-dark">{{ str_replace('_', ' ', $ncr->category) }}</strong></span>
                     <span>•</span>
-                    <span>Disposition: 
-                        @if($ncr->disposition_type === 'rework')
-                            <span class="badge bg-light text-warning border border-warning px-2.5 py-0.5 text-uppercase fs-10 fw-bold">Rework</span>
-                        @elseif($ncr->disposition_type === 'scrap')
-                            <span class="badge bg-light text-danger border border-danger px-2.5 py-0.5 text-uppercase fs-10 fw-bold">Scrap</span>
-                        @elseif($ncr->disposition_type === 'use_as_is')
-                            <span class="badge bg-light text-success border border-success px-2.5 py-0.5 text-uppercase fs-10 fw-bold">Use As-Is</span>
+                    <span>Decided:
+                        @if(isset($decisionTypeLabels[$ncr->disposition_type]))
+                            <span class="badge bg-light text-dark border px-2.5 py-0.5 text-uppercase fs-10 fw-bold">{{ $decisionTypeLabels[$ncr->disposition_type] }}</span>
                         @else
-                            <span class="badge bg-light text-secondary border border-secondary px-2.5 py-0.5 text-uppercase fs-10 fw-bold">Pending Assessment</span>
+                            <span class="badge bg-light text-secondary border border-secondary px-2.5 py-0.5 text-uppercase fs-10 fw-bold">Pending</span>
                         @endif
                     </span>
                 </div>
@@ -41,21 +49,55 @@
             {{-- Left Column --}}
             <div class="col-md-6 border-end">
                 <h5 class="fw-bold text-dark mb-3">Defect Investigation Details</h5>
-                
+
+                {{-- QU-03: where the NCR came from, the QC record, operation and quantity --}}
                 <div class="row erp-form-row mb-2">
                     <div class="col-md-4">
-                        <span class="fw-semibold text-muted fs-13">Linked Inspection:</span>
+                        <span class="fw-semibold text-muted fs-13">Source:</span>
+                    </div>
+                    <div class="col-md-8">
+                        <span class="badge bg-soft-secondary text-dark">{{ $ncr->sourceLabel() }}</span>
+                    </div>
+                </div>
+
+                <div class="row erp-form-row mb-2">
+                    <div class="col-md-4">
+                        <span class="fw-semibold text-muted fs-13">QC record:</span>
                     </div>
                     <div class="col-md-8">
                         <span class="text-dark fw-bold fs-13">
-                            @if($ncr->quality_inspection_id)
-                                <a href="{{ route('production.inspections.show', $ncr->quality_inspection_id) }}" class="text-primary">
-                                    Checklist #{{ $ncr->quality_inspection_id }}
+                            @if($ncr->inspection)
+                                <a href="{{ route('production.inspections.show', $ncr->inspection->id) }}" class="text-primary font-monospace">
+                                    {{ $ncr->inspection->inspection_number ?: '#' . $ncr->inspection->id }}
                                 </a>
+                                <span class="text-muted fw-normal fs-12">({{ $ncr->inspection->stage === 'final' ? 'Final QC' : 'Operation QC' }})</span>
                             @else
-                                Manual Log
+                                Not linked to a QC record
                             @endif
                         </span>
+                    </div>
+                </div>
+
+                <div class="row erp-form-row mb-2">
+                    <div class="col-md-4">
+                        <span class="fw-semibold text-muted fs-13">Operation:</span>
+                    </div>
+                    <div class="col-md-8">
+                        <span class="text-dark fw-bold fs-13">
+                            {{ $ncr->operation ? trim($ncr->operation->operation_number . ' ' . $ncr->operation->name) : ($ncr->source === 'final_qc' ? 'Whole order (final QC)' : '—') }}
+                        </span>
+                    </div>
+                </div>
+
+                <div class="row erp-form-row mb-2">
+                    <div class="col-md-4">
+                        <span class="fw-semibold text-muted fs-13">Quantity:</span>
+                    </div>
+                    <div class="col-md-8">
+                        <span class="text-dark fw-bold fs-13 font-monospace">{{ $total > 0 ? $fmtQty($total) . ' unit(s)' : '—' }}</span>
+                        @if($ncr->source !== 'manual' && $total > 0)
+                            <span class="text-muted fs-12 ms-2">({{ $fmtQty($undecided) }} still to decide)</span>
+                        @endif
                     </div>
                 </div>
 
@@ -98,124 +140,188 @@
                 </div>
             </div>
 
-            {{-- Right Column: Disposition Workflow --}}
+            {{-- Right Column: QU-05 decisions --}}
             <div class="col-md-6">
-                <h5 class="fw-bold text-dark mb-3">Quality Disposition Actions</h5>
+                <h5 class="fw-bold text-dark mb-3">Decide the faulty units</h5>
 
                 <div class="card border border-warning shadow-sm">
-                    <div class="card-header bg-warning-subtle py-2">
-                        <span class="fw-bold text-warning-emphasis fs-13">Apply Quality Action Strategy</span>
+                    <div class="card-header bg-warning-subtle py-2 d-flex justify-content-between align-items-center">
+                        <span class="fw-bold text-warning-emphasis fs-13">Rework, scrap or use as is</span>
+                        @if($ncr->source !== 'manual' && $total > 0)
+                            <span class="badge bg-white text-dark border font-monospace">{{ $fmtQty($undecided) }} / {{ $fmtQty($total) }} to decide</span>
+                        @endif
                     </div>
                     <div class="card-body">
-                        @if($ncr->status === 'open' || $ncr->status === 'under_review')
-                            <form method="POST" action="{{ route('production.quality.ncrs.disposition', $ncr->id) }}">
+                        @if($ncr->source === 'manual')
+                            {{-- QU-03 P-2: a manual NCR on a completed order is a record only --}}
+                            <div class="alert alert-light border py-2 px-3 mb-0 fs-13">
+                                Manual NCR on a completed order: this is a record only — no rework or scrap is started from it. Close it below once reviewed, or raise a CAPA for it (top right).
+                            </div>
+                        @elseif($canDecide)
+                            <form method="POST" action="{{ route('production.quality.ncrs.disposition', $ncr->id) }}" id="ncrDecisionForm">
                                 @csrf
-                                <div class="mb-3">
-                                    <label class="form-label text-muted fw-semibold fs-12">Select Disposition Strategy</label>
-                                    <select id="disposition_type_select" name="disposition_type" class="form-select form-select-sm" required>
-                                        <option value="rework">Generate Rework Order (RWK)</option>
-                                        <option value="scrap">Scrap &amp; Disposal Log</option>
-                                        <option value="use_as_is">Accept Deviation (Use As-Is)</option>
-                                    </select>
+                                <div class="row g-2 mb-3">
+                                    <div class="col-7">
+                                        <label class="form-label text-muted fw-semibold fs-12">Decision</label>
+                                        <select id="ncr_decision_select" name="decision" class="form-select form-select-sm" required>
+                                            <option value="rework" @selected(old('decision') === 'rework')>Rework</option>
+                                            <option value="scrap" @selected(old('decision') === 'scrap')>Scrap</option>
+                                            <option value="use_as_is" @selected(old('decision') === 'use_as_is') @disabled($waivers->isEmpty())>
+                                                Use as is{{ $waivers->isEmpty() ? ' — needs a valid deviation waiver' : '' }}
+                                            </option>
+                                        </select>
+                                    </div>
+                                    <div class="col-5">
+                                        <label class="form-label text-muted fw-semibold fs-12">Units</label>
+                                        <input type="number" name="quantity" class="form-control form-control-sm font-monospace"
+                                            value="{{ old('quantity', $fmtQty($undecided)) }}" min="0.0001" max="{{ $fmtQty($undecided) }}" step="any" required>
+                                    </div>
                                 </div>
 
-                                <input type="hidden" name="original_production_order_id" value="{{ $ncr->production_order_id }}">
-
-                                {{-- Rework specific inputs --}}
-                                <div id="rework_fields">
+                                {{-- Rework --}}
+                                <div id="ncr_rework_fields">
                                     <div class="mb-3">
-                                        <label class="form-label text-muted fw-semibold fs-12">Rework Work Center</label>
-                                        <select name="work_center_id" class="form-select form-select-sm">
-                                            @foreach($workCenters as $wc)
-                                                <option value="{{ $wc->id }}">{{ $wc->name }}</option>
+                                        <label class="form-label text-muted fw-semibold fs-12">Rework type</label>
+                                        <select name="rework_type" class="form-select form-select-sm">
+                                            @foreach(\App\Domains\Production\Models\ProductionReworkOrder::TYPES as $key => $label)
+                                                <option value="{{ $key }}" @selected(old('rework_type', 'reprocess') === $key)>{{ $label }}</option>
                                             @endforeach
                                         </select>
                                     </div>
-                                    <div class="row g-2 mb-3">
-                                        <div class="col-6">
-                                            <label class="form-label text-muted fw-semibold fs-12">Quantity to Rework</label>
-                                            <input type="number" name="quantity" class="form-control form-control-sm" value="1" min="1" step="any">
+                                    @if($isOutsourced)
+                                        <div class="mb-3">
+                                            <label class="form-label text-muted fw-semibold fs-12">Where</label>
+                                            <select name="rework_location" id="ncr_rework_location" class="form-select form-select-sm">
+                                                <option value="vendor" @selected(old('rework_location', 'vendor') === 'vendor')>Back to the vendor ({{ $ncr->operation?->vendor?->name ?? 'subcontract vendor' }}) — rework slip</option>
+                                                <option value="in_house" @selected(old('rework_location') === 'in_house')>In-house</option>
+                                            </select>
                                         </div>
+                                    @endif
+                                    <div class="row g-2 mb-3" id="ncr_in_house_fields">
                                         <div class="col-6">
-                                            <label class="form-label text-muted fw-semibold fs-12">Rework Cost Est. ({{ active_currency_symbol() }})</label>
-                                            <input type="number" name="cost_estimate" class="form-control form-control-sm" value="150" min="0" step="any">
-                                        </div>
-                                    </div>
-                                </div>
-
-                                {{-- Scrap specific inputs --}}
-                                <div id="scrap_fields" style="display: none;">
-                                    <div class="row g-2 mb-3">
-                                        <div class="col-6">
-                                            <label class="form-label text-muted fw-semibold fs-12">Quantity to Scrap</label>
-                                            <input type="number" id="scrap_qty_input" class="form-control form-control-sm" value="1" min="0.0001" step="any">
-                                        </div>
-                                        <div class="col-6">
-                                            <label class="form-label text-muted fw-semibold fs-12">Disposal Cost ({{ active_currency_symbol() }})</label>
-                                            <input type="number" name="cost" class="form-control form-control-sm" value="50" min="0" step="any">
-                                        </div>
-
-                                    </div>
-                                    <div class="row g-2 mb-3">
-                                        <div class="col-6">
-                                            <label class="form-label text-muted fw-semibold fs-12">{{ __('production.category') }}</label>
-                                            <select name="category" class="form-select form-select-sm">
-                                                <option value="finished_good" selected>{{ __('production.finished_good') }}</option>
-                                                <option value="wip_part">WIP Part</option>
-                                                <option value="raw_material">Raw Material</option>
+                                            <label class="form-label text-muted fw-semibold fs-12">Workstation</label>
+                                            <select name="work_center_id" class="form-select form-select-sm">
+                                                @foreach($workCenters as $wc)
+                                                    <option value="{{ $wc->id }}" @selected((int) old('work_center_id', $ncr->operation?->work_center_id) === (int) $wc->id)>{{ $wc->name }}</option>
+                                                @endforeach
                                             </select>
                                         </div>
                                         <div class="col-6">
-                                            <label class="form-label text-muted fw-semibold fs-12">Reason Code</label>
-                                            <input type="text" name="reason_code" class="form-control form-control-sm" value="defect">
+                                            <label class="form-label text-muted fw-semibold fs-12">Machine</label>
+                                            <select name="machine_id" class="form-select form-select-sm">
+                                                <option value="">— the workstation's machine —</option>
+                                                @foreach($machines as $m)
+                                                    <option value="{{ $m->id }}" @selected((int) old('machine_id', $ncr->operation?->machine_id) === (int) $m->id)>{{ $m->name }}</option>
+                                                @endforeach
+                                            </select>
                                         </div>
+                                    </div>
+                                    <div class="mb-3">
+                                        <label class="form-label text-muted fw-semibold fs-12">Instructions</label>
+                                        <textarea name="instructions" class="form-control form-control-sm" rows="2" placeholder="What to do to repair the units…">{{ old('instructions') }}</textarea>
                                     </div>
                                 </div>
 
-                                <script>
-                                    document.addEventListener('DOMContentLoaded', function () {
-                                        const dispSelect = document.getElementById('disposition_type_select');
-                                        const reworkFields = document.getElementById('rework_fields');
-                                        const scrapFields = document.getElementById('scrap_fields');
-                                        const scrapQtyInput = document.getElementById('scrap_qty_input');
+                                {{-- Scrap --}}
+                                <div id="ncr_scrap_fields" style="display:none;">
+                                    <div class="mb-3">
+                                        <label class="form-label text-muted fw-semibold fs-12">Scrap reason</label>
+                                        <input type="text" name="reason" class="form-control form-control-sm" value="{{ old('reason') }}" maxlength="500" placeholder="Why these units cannot be repaired…">
+                                    </div>
+                                </div>
 
-                                        function toggleFields() {
-                                            const type = dispSelect.value;
-                                            if (type === 'rework') {
-                                                reworkFields.style.display = 'block';
-                                                scrapFields.style.display = 'none';
-                                                // Make sure rework's quantity input is named "quantity"
-                                                reworkFields.querySelector('input[name="quantity"]').disabled = false;
-                                                scrapQtyInput.removeAttribute('name');
-                                            } else if (type === 'scrap') {
-                                                reworkFields.style.display = 'none';
-                                                scrapFields.style.display = 'block';
-                                                // Disable rework quantity and make scrap quantity named "quantity"
-                                                reworkFields.querySelector('input[name="quantity"]').disabled = true;
-                                                scrapQtyInput.setAttribute('name', 'quantity');
-                                            } else {
-                                                reworkFields.style.display = 'none';
-                                                scrapFields.style.display = 'none';
-                                                reworkFields.querySelector('input[name="quantity"]').disabled = true;
-                                                scrapQtyInput.removeAttribute('name');
-                                            }
-                                        }
-
-                                        dispSelect.addEventListener('change', toggleFields);
-                                        toggleFields(); // Run initial state check
-                                    });
-                                </script>
+                                {{-- Use as is (QU-06) --}}
+                                <div id="ncr_use_as_is_fields" style="display:none;">
+                                    <div class="mb-3">
+                                        <label class="form-label text-muted fw-semibold fs-12">Deviation waiver
+                                            <i class="feather-info text-muted ms-1" data-bs-toggle="tooltip" title="Only finalized waivers within their dates, for a QC plan of this NCR's QC record, are listed."></i></label>
+                                        <select name="deviation_id" class="form-select form-select-sm">
+                                            @foreach($waivers as $w)
+                                                <option value="{{ $w->id }}" @selected((int) old('deviation_id') === (int) $w->id)>
+                                                    {{ $w->deviation_number }} · {{ $w->plan?->name }} v{{ $w->plan?->version }} · valid to {{ $w->expiration_date?->format('d M Y') }}
+                                                </option>
+                                            @endforeach
+                                        </select>
+                                    </div>
+                                </div>
 
                                 <button type="submit" class="btn btn-warning btn-sm w-100">
-                                    <i class="feather-tool me-1"></i>Apply Quality Disposition
+                                    <i class="feather-check me-1"></i>Decide these units
                                 </button>
                             </form>
+                            <script>
+                                document.addEventListener('DOMContentLoaded', function () {
+                                    const sel = document.getElementById('ncr_decision_select');
+                                    const parts = {
+                                        rework: document.getElementById('ncr_rework_fields'),
+                                        scrap: document.getElementById('ncr_scrap_fields'),
+                                        use_as_is: document.getElementById('ncr_use_as_is_fields'),
+                                    };
+                                    const loc = document.getElementById('ncr_rework_location');
+                                    const inHouse = document.getElementById('ncr_in_house_fields');
+                                    function toggle() {
+                                        Object.entries(parts).forEach(([key, el]) => {
+                                            const on = sel.value === key;
+                                            el.style.display = on ? '' : 'none';
+                                            el.querySelectorAll('input, select, textarea').forEach(f => f.disabled = !on);
+                                        });
+                                        if (loc && inHouse && sel.value === 'rework') {
+                                            const vendor = loc.value === 'vendor';
+                                            inHouse.style.display = vendor ? 'none' : '';
+                                            inHouse.querySelectorAll('select').forEach(f => f.disabled = vendor);
+                                        }
+                                    }
+                                    sel.addEventListener('change', toggle);
+                                    if (loc) loc.addEventListener('change', toggle);
+                                    toggle();
+                                });
+                            </script>
+                        @elseif($ncr->status === 'closed')
+                            <div class="alert alert-light border py-2 px-3 mb-0 fs-13">Every unit is decided and the NCR is closed.</div>
                         @else
                             <div class="alert alert-info py-2 px-3 mb-0 fs-13">
-                                Disposition finalized as: <strong class="text-uppercase text-dark">{{ $ncr->disposition_type }}</strong>
-                                @if($ncr->reworkOrder)
-                                    <br class="mb-1">Rework Order: <a href="{{ route('production.rework.show', $ncr->reworkOrder->id) }}" class="fw-bold text-primary">{{ $ncr->reworkOrder->rework_number }}</a>
+                                Every unit of this NCR is decided.
+                                @if($hasOpenRework)
+                                    A rework order is still open — close the NCR after it is completed (or failed: its units come back here).
                                 @endif
+                            </div>
+                        @endif
+
+                        {{-- what was decided, part by part --}}
+                        @if($ncr->decisions->isNotEmpty())
+                            <div class="mt-3">
+                                <span class="fw-semibold text-muted d-block fs-11 text-uppercase mb-2">Decisions</span>
+                                <div class="table-responsive">
+                                    <table class="table table-sm table-bordered fs-12 mb-0">
+                                        <thead class="table-light">
+                                            <tr><th>When</th><th>Decision</th><th class="text-end">Units</th><th>Details</th></tr>
+                                        </thead>
+                                        <tbody>
+                                            @foreach($ncr->decisions as $d)
+                                                <tr class="{{ $d->status === 'failed' ? 'text-muted' : '' }}">
+                                                    <td class="text-nowrap">{{ optional($d->decided_at)->format('d M Y H:i') }}<div class="text-muted fs-11">{{ $d->decider?->name }}</div></td>
+                                                    <td>
+                                                        {{ $d->label() }}
+                                                        @if($d->status === 'failed')
+                                                            <span class="badge bg-soft-danger text-danger ms-1" title="The rework failed — its units came back to this NCR">rework failed</span>
+                                                        @endif
+                                                    </td>
+                                                    <td class="text-end font-monospace">{{ $fmtQty($d->quantity) }}</td>
+                                                    <td>
+                                                        @if($d->reworkOrder)
+                                                            <a href="{{ route('production.rework.show', $d->reworkOrder->id) }}" class="fw-bold text-primary">{{ $d->reworkOrder->rework_number }}</a>
+                                                            <span class="text-muted">· {{ $d->reworkOrder->typeLabel() }} · {{ $d->reworkOrder->rework_location === 'vendor' ? 'back to the vendor' : 'in-house' }} · {{ str_replace('_', ' ', $d->reworkOrder->status) }}</span>
+                                                        @elseif($d->decision === 'scrap')
+                                                            {{ $d->reason }}
+                                                        @elseif($d->deviation)
+                                                            Waiver <span class="font-monospace">{{ $d->deviation->deviation_number }}</span> · {{ $d->deviation->plan?->name }}
+                                                        @endif
+                                                    </td>
+                                                </tr>
+                                            @endforeach
+                                        </tbody>
+                                    </table>
+                                </div>
                             </div>
                         @endif
                     </div>
@@ -223,14 +329,14 @@
 
                 {{-- Verification E-Signature Closure --}}
                 <div class="mt-4">
-                    @if($ncr->status === 'disposition')
+                    @if(($ncr->status === 'disposition' && !$hasOpenRework) || ($ncr->source === 'manual' && $ncr->status !== 'closed'))
                         <div class="border p-3 rounded bg-light border-success">
                             <h6 class="fw-bold text-success mb-3"><i class="feather-check-circle me-1"></i>Verification & Closure Sign-off</h6>
                             <form method="POST" action="{{ route('production.quality.ncrs.close', $ncr->id) }}">
                                 @csrf
                                 <div class="mb-3">
-                                    <label class="form-label text-muted fs-12 fw-semibold">Digital E-Signature Token / Verification PIN</label>
-                                    <input type="text" name="esignature" class="form-control form-control-sm" placeholder="Enter authentication PIN to close NCR" required>
+                                    <label class="form-label text-muted fs-12 fw-semibold">E-signature (your login password)<i class="feather-info text-muted ms-1" data-bs-toggle="tooltip" title="Your e-signature is your login password."></i></label>
+                                    <input type="password" name="esignature" class="form-control form-control-sm" placeholder="Your login password" autocomplete="current-password" required>
                                 </div>
                                 <button type="submit" class="btn btn-success btn-sm w-100">Verify, Approve, and Close NCR</button>
                             </form>
@@ -241,7 +347,7 @@
                             <div>
                                 <strong class="d-block mb-1">Closed and Verified</strong>
                                 <span class="fs-12 text-success-800">Closed by Auditor (User ID: {{ $ncr->closed_by }}) at {{ $ncr->closed_at }}</span>
-                                <br><span class="font-monospace text-muted fs-10">Signature Pin: {{ $ncr->esignature_closed }}</span>
+                                <br><span class="font-monospace text-muted fs-10">E-signature ref: {{ $ncr->esignature_closed }}</span>
                             </div>
                         </div>
                     @endif

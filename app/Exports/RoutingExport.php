@@ -22,7 +22,7 @@ class RoutingExport implements FromCollection, WithHeadings, WithMapping
     public function collection()
     {
         $query = Routing::where('tenant_id', $this->tenantId)
-            ->with(['operations.workCenter', 'operations.section', 'operations.machine', 'operations.manualProduction']);
+            ->with(['operations.workCenter', 'operations.section', 'operations.machine', 'operations.manualProduction', 'operations.vendor']);
 
         if (!empty($this->filters['status'])) {
             $query->where('status', $this->filters['status']);
@@ -78,6 +78,12 @@ class RoutingExport implements FromCollection, WithHeadings, WithMapping
             'yield_percentage'   => 'Yield Percentage',
             'is_external'        => 'Is External',
             'cost_per_unit'      => 'Cost Per Unit',
+            // M-04 / N-26: outsourced setup — headings match the import columns so an export re-imports whole
+            'vendor_code'                 => 'Vendor Code',
+            // SF-1: the three times in hours (calendar time)
+            'vendor_dispatch_hours'       => 'Dispatch Time Hours',
+            'vendor_processing_hours'     => 'Processing Time Hours',
+            'vendor_receipt_hours'        => 'Receipt Time Hours',
         ];
     }
 
@@ -124,6 +130,10 @@ class RoutingExport implements FromCollection, WithHeadings, WithMapping
             'yield_percentage'   => $op?->expected_yield_percentage ?? '',
             'is_external'        => $op ? ($op->is_external ? 'Yes' : 'No') : '',
             'cost_per_unit'      => $op?->cost_per_unit ?? '',
+            'vendor_code'                 => ($op && $op->is_external) ? ($op->vendor?->code ?? '') : '',
+            'vendor_dispatch_hours'       => ($op && $op->is_external) ? (float) $op->vendor_dispatch_hours : '',
+            'vendor_processing_hours'     => ($op && $op->is_external) ? (float) $op->vendor_processing_hours : '',
+            'vendor_receipt_hours'        => ($op && $op->is_external) ? (float) $op->vendor_receipt_hours : '',
         ];
 
         return array_map(fn($col) => $values[$col] ?? '', $this->getActiveColumns());

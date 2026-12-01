@@ -12,7 +12,9 @@ class BarcodeController extends Controller
 {
     public function index(Request $request)
     {
-        $tenantId = current_tenant_id() ?? tenant_id() ?? 1;
+        $this->authorize('viewAny', Product::class);
+        $tenantId = current_tenant_id() ?? tenant_id() ?? auth()->user()?->tenant_id;
+        if (!$tenantId) abort(403, 'Tenant context missing.');
         $products = Product::where('tenant_id', $tenantId)->sellable()->get();
         $warehouses = Warehouse::where('tenant_id', $tenantId)->get();
 
@@ -21,7 +23,9 @@ class BarcodeController extends Controller
 
     public function getSerials(Request $request, Product $product)
     {
-        $tenantId = current_tenant_id() ?? tenant_id() ?? 1;
+        $this->authorize('view', $product);
+        $tenantId = current_tenant_id() ?? tenant_id() ?? auth()->user()?->tenant_id;
+        if (!$tenantId) abort(403, 'Tenant context missing.');
         $serials = \App\Domains\Inventory\Models\SerialNumber::where('tenant_id', $tenantId)
             ->where('product_id', $product->id)
             ->where('status', 'Available')
@@ -32,11 +36,17 @@ class BarcodeController extends Controller
 
     public function print(Request $request)
     {
-        $tenantId = current_tenant_id() ?? tenant_id() ?? 1;
+        $this->authorize('viewAny', Product::class);
+        $tenantId = current_tenant_id() ?? tenant_id() ?? auth()->user()?->tenant_id;
+        if (!$tenantId) abort(403, 'Tenant context missing.');
 
         $request->validate([
-            'product_id' => 'required|exists:products,id',
+            'product_id' => [
+                'required',
+                \Illuminate\Validation\Rule::exists('products', 'id')->where(fn($q) => $q->where('tenant_id', $tenantId)),
+            ],
             'print_type' => 'nullable|string|in:product,serial',
+            'copies'     => 'nullable|integer|min:1|max:500',
         ]);
 
         $product = Product::where('tenant_id', $tenantId)->findOrFail($request->product_id);
@@ -67,7 +77,7 @@ class BarcodeController extends Controller
         }
 
         if (empty($labels)) {
-            $copies = max(1, (int)$request->input('copies', 1));
+            $copies = min(500, max(1, (int)$request->input('copies', 1)));
             $barcodeValue = ($product->barcode ?: $product->sku) . $whSuffix;
             for ($i = 0; $i < $copies; $i++) {
                 $labels[] = [

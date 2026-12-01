@@ -85,7 +85,8 @@ class PurchaseOrderRepository
     {
         $year = now()->format('Y');
         $prefix = "PO-{$year}-";
-        $lastPo = PurchaseOrder::where('tenant_id', $tenantId)
+        $lastPo = PurchaseOrder::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
             ->where('purchase_order_number', 'like', "{$prefix}%")
             ->orderBy('id', 'desc')
             ->first();
@@ -95,7 +96,7 @@ class PurchaseOrderRepository
             $nextNum = ((int) $lastNumStr) + 1;
         }
         $candidate = $prefix . str_pad($nextNum, 6, '0', STR_PAD_LEFT);
-        while (PurchaseOrder::where('purchase_order_number', $candidate)->exists()) {
+        while (PurchaseOrder::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('purchase_order_number', $candidate)->exists()) {
             $nextNum++;
             $candidate = $prefix . str_pad($nextNum, 6, '0', STR_PAD_LEFT);
         }

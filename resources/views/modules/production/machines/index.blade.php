@@ -283,9 +283,7 @@
             </x-ui.odoo-form-ui>
         </div>
 
-        <div class="mt-4">
-            {{ $machines->links() }}
-        </div>
+        <x-ui.pagination :paginator="$machines" />
     </div>
 
     {{-- Import Machines Modal --}}

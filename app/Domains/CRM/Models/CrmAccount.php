@@ -32,7 +32,20 @@ class CrmAccount extends BaseModel
 
         static::creating(function ($account) {
             if (empty($account->account_number)) {
-                $account->account_number = 'ACC-' . date('Y') . '-' . str_pad((string)(static::whereYear('created_at', date('Y'))->count() + 1), 4, '0', STR_PAD_LEFT);
+                $tenantId = (int) ($account->tenant_id ?? require_tenant_id());
+                $year = date('Y');
+                $prefix = 'ACC-' . $year . '-';
+                $next = \App\Support\TenantSequence::next($tenantId, "account:{$year}", fn () => \App\Support\TenantSequence::highestSuffix(
+                    static::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('account_number', 'like', $prefix . '%')->pluck('account_number')
+                ));
+                $candidate = $prefix . str_pad((string) $next, 4, '0', STR_PAD_LEFT);
+                $attempts = 0;
+                while ($attempts < 100 && static::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('account_number', $candidate)->exists()) {
+                    $next = \App\Support\TenantSequence::next($tenantId, "account:{$year}", fn () => (int) $next);
+                    $candidate = $prefix . str_pad((string) $next, 4, '0', STR_PAD_LEFT);
+                    $attempts++;
+                }
+                $account->account_number = $candidate;
             }
             if (empty($account->owner_id) && auth()->check()) {
                 $account->owner_id = auth()->id();

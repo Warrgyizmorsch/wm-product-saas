@@ -7,7 +7,6 @@ use App\Domains\Production\Models\ProductionOrderOperation;
 use App\Domains\Production\Models\ProductionOrderReservation;
 use App\Domains\Production\Requests\Api\IssueMaterialApiRequest;
 use App\Domains\Production\Requests\Api\LogProgressApiRequest;
-use App\Domains\Production\Requests\Api\LogScrapApiRequest;
 use App\Domains\Production\Requests\Api\ReceiveFgApiRequest;
 use App\Domains\Production\Requests\Api\StoreProductionOrderApiRequest;
 use App\Domains\Production\Requests\Api\UpdateProductionOrderApiRequest;
@@ -201,7 +200,8 @@ class ProductionOrderApiController extends ApiBaseController
         Gate::authorize('release', $order);
 
         try {
-            $orderService->release($id, auth()->id());
+            // UR-12 (M-24): material not issued yet is a soft stop — send confirm_materials=true to release anyway
+            $orderService->release($id, auth()->id(), request()->boolean('confirm_materials'));
 
             return $this->successResponse(
                 new ProductionOrderDetailResource($order->fresh(['product'])),
@@ -276,44 +276,6 @@ class ProductionOrderApiController extends ApiBaseController
             );
 
             return $this->successResponse(null, 'Operation progress logged successfully.');
-        } catch (\Throwable $e) {
-            return $this->handleDomainException($e);
-        }
-    }
-
-    /**
-     * POST /api/v1/production/orders/{id}/log-scrap
-     * Log production scrap.
-     */
-    public function logScrap(LogScrapApiRequest $request, int $id, ProductionExecutionService $executionService): JsonResponse
-    {
-        $tenantId = $this->getTenantId();
-        $order = ProductionOrder::where('tenant_id', $tenantId)->findOrFail($id);
-
-        Gate::authorize('logProgress', $order);
-
-        if ($request->filled('operation_id')) {
-            ProductionOrderOperation::where('tenant_id', $tenantId)
-                ->where('production_order_id', $order->id)
-                ->findOrFail($request->validated('operation_id'));
-        }
-
-        try {
-            $executionService->logScrap(
-                $id,
-                $request->validated('operation_id'),
-                $request->validated('product_id'),
-                (float) ($request->validated('quantity') ?? 0),
-                $request->validated('reason'),
-                auth()->id(),
-                null,
-                (bool) $request->boolean('create_ncr'),
-                $request->filled('ncr_category') ? ['category' => $request->validated('ncr_category')] : [],
-                null,
-                $request->validated()
-            );
-
-            return $this->successResponse(null, 'Production scrap logged successfully.');
         } catch (\Throwable $e) {
             return $this->handleDomainException($e);
         }
@@ -537,7 +499,7 @@ class ProductionOrderApiController extends ApiBaseController
      * POST /api/v1/production/orders/{id}/close
      * Close and archive a completed production order.
      */
-    public function close(int $id, ProductionOrderService $orderService): JsonResponse
+    public function close(Request $request, int $id, ProductionOrderService $orderService): JsonResponse
     {
         $tenantId = $this->getTenantId();
         $order = ProductionOrder::where('tenant_id', $tenantId)->findOrFail($id);
@@ -545,7 +507,7 @@ class ProductionOrderApiController extends ApiBaseController
         Gate::authorize('close', $order);
 
         try {
-            $orderService->close($id, auth()->id());
+            $orderService->close($id, auth()->id(), $request->input('no_fg_reason'));
 
             return $this->successResponse(
                 new ProductionOrderDetailResource($order->fresh(['product'])),
@@ -630,44 +592,6 @@ class ProductionOrderApiController extends ApiBaseController
                 'status'             => $slip->status,
                 'items_count'        => count($validated['items']),
             ], "Request sent to store for additional materials (Requisition #{$slip->requisition_number}).");
-        } catch (\Throwable $e) {
-            return $this->handleDomainException($e);
-        }
-    }
-
-    /**
-     * POST /api/v1/production/orders/{id}/rework
-     * Register a rework loop on an operation.
-     */
-    public function logRework(Request $request, int $id, ProductionExecutionService $executionService): JsonResponse
-    {
-        $tenantId = $this->getTenantId();
-        $order = ProductionOrder::where('tenant_id', $tenantId)->findOrFail($id);
-
-        Gate::authorize('logProgress', $order);
-
-        $validated = $request->validate([
-            'operation_id' => 'nullable|exists:production_order_operations,id',
-            'quantity'     => 'required|numeric|min:0.0001',
-            'reason'       => 'nullable|string|max:255',
-        ]);
-
-        if (!empty($validated['operation_id'])) {
-            ProductionOrderOperation::where('tenant_id', $tenantId)
-                ->where('production_order_id', $order->id)
-                ->findOrFail($validated['operation_id']);
-        }
-
-        try {
-            $executionService->logRework(
-                $id,
-                isset($validated['operation_id']) ? (int) $validated['operation_id'] : null,
-                (float) $validated['quantity'],
-                $validated['reason'] ?? null,
-                auth()->id()
-            );
-
-            return $this->successResponse(null, 'Rework loop registered successfully.');
         } catch (\Throwable $e) {
             return $this->handleDomainException($e);
         }

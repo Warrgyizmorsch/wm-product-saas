@@ -434,6 +434,40 @@
 
                                 <!-- Card Body -->
                                 <div class="card-body p-3 bg-white" x-show="isOpExpanded(op.id)">
+                                    {{-- TF-01 "Previous OP materials": the operation works on the previous operation's output --}}
+                                    <input type="hidden" x-bind:name="'operation_input_flags[' + op.id + ']'" :value="usesPreviousOp(op) ? 1 : 0">
+                                    <div class="d-flex align-items-center flex-wrap gap-2 mb-2 fs-12" x-show="!op.is_deleted">
+                                        <div class="form-check form-switch mb-0">
+                                            <input class="form-check-input" type="checkbox" x-bind:id="'prev_op_' + op.id"
+                                                :checked="usesPreviousOp(op)" :disabled="!hasPreviousOp(op)"
+                                                @change="setUsesPreviousOp(op, $event.target.checked)">
+                                            <label class="form-check-label fw-semibold" x-bind:for="'prev_op_' + op.id">Previous OP materials</label>
+                                        </div>
+                                        <span class="text-muted fs-11" x-show="hasPreviousOp(op)">works on the previous operation's output (on by default for dependent operations; parallel operations may tick it)</span>
+                                        <span class="text-muted fs-11" x-show="!hasPreviousOp(op)">first operation — there is no previous output</span>
+                                    </div>
+                                    {{-- SF-2: outsourced operation — "Vendor-supplied materials" tick (the vendor uses its own materials; no rows,
+                                         nothing requested) + a visible note of what goes to the vendor (RV-01) --}}
+                                    <template x-if="isExternalOpId(op.id) && !op.is_deleted">
+                                        <div class="mb-2 fs-12">
+                                            <input type="hidden" x-bind:name="'operation_vendor_material_flags[' + op.id + ']'" :value="vendorSuppliesMaterials(op) ? 1 : 0">
+                                            <div class="d-flex align-items-center flex-wrap gap-2">
+                                                <div class="form-check form-switch mb-0">
+                                                    <input class="form-check-input" type="checkbox" x-bind:id="'vendor_mat_' + op.id"
+                                                        :checked="vendorSuppliesMaterials(op)"
+                                                        @change="setVendorSuppliesMaterials(op, $event.target.checked)">
+                                                    <label class="form-check-label fw-semibold" x-bind:for="'vendor_mat_' + op.id">Vendor-supplied materials</label>
+                                                </div>
+                                                <span class="text-muted fs-11">the vendor uses its own materials (not in our stock; they come on the vendor's bill)</span>
+                                            </div>
+                                            <div class="mt-1 px-2 py-1 rounded-2 border bg-soft-info text-info fs-11 d-inline-block">
+                                                <i class="feather-truck me-1"></i><span x-text="outsourcedNote(op)"></span>
+                                            </div>
+                                            <div class="mt-1 text-danger fs-11" x-show="outsourcedNeedsChoice(op)">
+                                                <i class="feather-alert-triangle me-1"></i>Tell what the vendor works on: tick Previous OP materials, add our materials, or tick Vendor-supplied materials.
+                                            </div>
+                                        </div>
+                                    </template>
                                     <template x-if="op.is_deleted">
                                         <div class="alert alert-danger border-danger bg-soft-danger py-2 px-3 mb-3 fs-12 d-flex align-items-center justify-content-between flex-wrap gap-2">
                                             <div class="text-dark">
@@ -657,7 +691,12 @@
                                     </div>
 
                                     <!-- When Operation has ZERO Materials -->
-                                    <div x-show="getItemsForOp(op.id).length === 0 && !op.is_deleted">
+                                    <div x-show="getItemsForOp(op.id).length === 0 && !op.is_deleted && usesPreviousOp(op)" class="fs-12 text-muted mb-0 px-1">
+                                        {{-- RV-02: using the previous output and adding more material are both normal --}}
+                                        <i class="feather-corner-down-right me-1"></i>Uses the previous operation's output. Needs more material?
+                                        <button type="button" class="btn btn-link btn-sm p-0 ms-1 fs-11" @click="addItemToOp(op.id)"><i class="feather-plus me-1"></i>Add material</button>
+                                    </div>
+                                    <div x-show="getItemsForOp(op.id).length === 0 && !op.is_deleted && !usesPreviousOp(op)">
                                         <div class="alert alert-light border border-dashed d-flex align-items-center justify-content-between p-3 mb-0 rounded-2">
                                             <div class="d-flex align-items-center text-muted fs-12">
                                                 <i class="feather-info text-secondary me-2 fs-16"></i>
@@ -781,7 +820,12 @@
                                                             </div>
                                                         </template>
                                                         <template x-if="!item.child_bom_loading && item.child_bom_versions.length === 0">
-                                                            <span class="text-muted fs-11">—</span>
+                                                            <div>
+                                                                <span class="text-muted fs-11">—</span>
+                                                                <template x-if="subBomWarning(item)">
+                                                                    <div class="fs-10 text-warning mt-0.5" x-text="subBomWarning(item)"></div>
+                                                                </template>
+                                                            </div>
                                                         </template>
                                                     </td>
                                                 </tr>

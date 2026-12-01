@@ -109,8 +109,6 @@
             </tbody>
         </x-ui.odoo-form-ui>
 
-        <div class="mt-4">
-            {{ $skills->links() }}
-        </div>
+        <x-ui.pagination :paginator="$skills" />
     </div>
 @endsection

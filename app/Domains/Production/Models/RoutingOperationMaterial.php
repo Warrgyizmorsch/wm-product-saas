@@ -32,6 +32,7 @@ class RoutingOperationMaterial extends BaseModel
         'consumption_type',
         'sequence',
         'notes',
+
     ];
 
     protected $casts = [

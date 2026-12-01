@@ -79,6 +79,7 @@ class ProductionDashboardApiController extends ApiBaseController
             'orders' => [
                 'total'       => array_sum($orderCounts),
                 'draft'       => (int) ($orderCounts[ProductionOrder::STATUS_DRAFT] ?? 0),
+                'locked'      => (int) ($orderCounts[ProductionOrder::STATUS_LOCKED] ?? 0),
                 'released'    => (int) ($orderCounts[ProductionOrder::STATUS_RELEASED] ?? 0),
                 'in_progress' => (int) ($orderCounts[ProductionOrder::STATUS_IN_PROGRESS] ?? 0),
                 'completed'   => (int) ($orderCounts[ProductionOrder::STATUS_COMPLETED] ?? 0),
@@ -116,9 +117,10 @@ class ProductionDashboardApiController extends ApiBaseController
 
         $tenantId = $this->getTenantId();
         $filters = [
-            'date_start' => $request->query('from_date', $request->query('date_start', now()->startOfDay()->toDateTimeString())),
-            'date_end'   => $request->query('to_date', $request->query('date_end', now()->endOfDay()->toDateTimeString())),
+            'date_start'     => $request->query('from_date', $request->query('date_start', now()->startOfDay()->toDateTimeString())),
+            'date_end'       => $request->query('to_date', $request->query('date_end', now()->endOfDay()->toDateTimeString())),
             'work_center_id' => $request->query('work_center_id'),
+            'machine_id'     => $request->query('machine_id'),
         ];
 
         /** @var DashboardRefreshService $refreshService */

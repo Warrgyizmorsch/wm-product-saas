@@ -13,10 +13,13 @@ class StoreNcrRequest extends FormRequest
 
     public function rules(): array
     {
+        // QU-03: a manual NCR is raised against a completed order (checked in NcrService), optionally on one of its QC records
         return [
-            'category'            => 'required|string|in:material,process,machine,human_error',
-            'description'         => 'required|string',
-            'production_order_id' => 'nullable|integer',
+            'category'              => 'required|string|in:material,process,machine,human_error',
+            'description'           => 'required|string',
+            'production_order_id'   => 'required|integer',
+            'quality_inspection_id' => 'nullable|integer',
+            'quantity'              => 'nullable|numeric|min:0',
         ];
     }
 }

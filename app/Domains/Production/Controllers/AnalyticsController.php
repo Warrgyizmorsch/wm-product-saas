@@ -19,7 +19,12 @@ class AnalyticsController extends Controller
         abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.intelligence.view'), 403);
         $tenantId = require_tenant_id();
 
-        $filters = $request->only(['date_start', 'date_end', 'machine_id', 'work_center_id']);
+        $filters = [
+            'date_start'     => $request->input('date_start', today()->subDays(6)->toDateString()),
+            'date_end'       => $request->input('date_end', today()->toDateString()),
+            'machine_id'     => $request->input('machine_id'),
+            'work_center_id' => $request->input('work_center_id'),
+        ];
         $period = $request->input('period', 'daily');
 
         // Compile trends using unified services
@@ -27,11 +32,11 @@ class AnalyticsController extends Controller
         $prodTrend  = $this->trendService->getProductionTrend($tenantId, $period, $filters);
         $downTrend  = $this->trendService->getDowntimeTrend($tenantId, $period, $filters);
 
-        $machines     = Machine::where('tenant_id', $tenantId)->get();
-        $workCenters  = WorkCenter::where('tenant_id', $tenantId)->get();
+        $machines     = Machine::where('tenant_id', $tenantId)->orderBy('name')->get();
+        $workCenters  = WorkCenter::where('tenant_id', $tenantId)->orderBy('name')->get();
 
         return view('modules.production.intelligence.analytics', compact(
-            'oeeTrend', 'prodTrend', 'downTrend', 'machines', 'workCenters'
+            'oeeTrend', 'prodTrend', 'downTrend', 'machines', 'workCenters', 'filters', 'period'
         ));
     }
 }

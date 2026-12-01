@@ -266,9 +266,7 @@
             </x-ui.odoo-form-ui>
         </div>
 
-        <div class="mt-4">
-            {{ $workCenters->links() }}
-        </div>
+        <x-ui.pagination :paginator="$workCenters" />
     </div>
 
     {{-- Import Work Centers Modal --}}

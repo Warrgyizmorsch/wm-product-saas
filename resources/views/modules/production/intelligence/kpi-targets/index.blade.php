@@ -44,9 +44,11 @@
                     </div>
 
                     <div class="mt-4 pt-3 border-top d-flex gap-2">
-                        <button type="submit" class="btn btn-primary">
-                            <i class="feather-save me-1"></i> {{ __('production.save_kpi_targets') }}
-                        </button>
+                        @can('manage', \App\Domains\Production\Models\ProductionKpiTarget::class)
+                            <button type="submit" class="btn btn-primary">
+                                <i class="feather-save me-1"></i> {{ __('production.save_kpi_targets') }}
+                            </button>
+                        @endcan
                         <a href="{{ route('production.intelligence.dashboard') }}" class="btn btn-secondary">
                             {{ __('production.cancel') }}
                         </a>

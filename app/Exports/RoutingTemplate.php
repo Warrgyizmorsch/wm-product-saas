@@ -34,15 +34,19 @@ class RoutingTemplate implements FromCollection, WithHeadings
             'Priority',
             'Is External',
             'Vendor Code',
-            'Subcontract Cost Per Unit',
+            // SF-1: outsourced times in hours, calendar time (blank = 0)
+            'Dispatch Time Hours',
+            'Processing Time Hours',
+            'Receipt Time Hours',
         ];
     }
 
     public function collection()
     {
         return collect([
-            ['RT-FG-OAK-01', 'Standard Oak Table Routing', '1.0.0', '10', 'Cutting Plank', 'OP-CUT', 'manufacturing', 'WC-CNC', 'SEC-CUT', 'MCH-CNC-01', '', '15', '0.5', '98', 'No', '', '', 'No', '', ''],
-            ['RT-FG-OAK-01', '', '', '20', 'Quality Check', 'OP-QC', 'inspection', 'WC-ASY', 'SEC-QC', '', 'QC Team A', '5', '', '100', 'No', '', '', 'No', '', ''],
+            ['RT-FG-OAK-01', 'Standard Oak Table Routing', '1.0.0', '10', 'Cutting Plank', 'OP-CUT', 'manufacturing', 'WC-CNC', 'SEC-CUT', 'MCH-CNC-01', '', '15', '0.5', '98', 'No', '', '', 'No', '', '', '', ''],
+            ['RT-FG-OAK-01', '', '', '20', 'Quality Check', 'OP-QC', 'inspection', 'WC-ASY', 'SEC-QC', '', 'QC Team A', '5', '', '100', 'No', '', '', 'No', '', '', '', ''],
+            ['RT-FG-OAK-01', '', '', '30', 'Polishing (job work)', 'OP-POL', 'outsourcing', '', '', '', '', '', '', '100', 'No', '', '', 'Yes', 'VEND-ACME', '6', '72', '6'],
         ]);
     }
 }

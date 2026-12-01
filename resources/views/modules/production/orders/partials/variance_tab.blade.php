@@ -4,26 +4,30 @@
         <div class="col-md-3">
             <div class="p-3 bg-light rounded border">
                 <div class="text-muted small">{{ __('production.planned_qty') }}</div>
-                <div class="fs-4 fw-bold text-dark">{{ $analysis['planned_quantity'] }}</div>
+                <div class="fs-4 fw-bold text-dark">{{ format_decimal($analysis['planned_quantity'], 4) }}</div>
             </div>
         </div>
         <div class="col-md-3">
             <div class="p-3 bg-light rounded border">
                 <div class="text-muted small">{{ __('production.actual_completed_qty') }}</div>
-                <div class="fs-4 fw-bold text-primary">{{ $analysis['actual_completed_quantity'] }} (Yield: {{ $analysis['yield_percentage'] }}%)</div>
+                <div class="fs-4 fw-bold text-primary">{{ format_decimal($analysis['actual_completed_quantity'], 4) }} (Yield: {{ format_decimal($analysis['yield_percentage'], 2) }}%)</div>
             </div>
         </div>
         <div class="col-md-3">
             <div class="p-3 bg-light rounded border">
                 <div class="text-muted small">{{ __('production.scrap_rejected') }}</div>
-                <div class="fs-4 fw-bold text-danger">{{ $analysis['scrap_quantity'] }} / {{ $analysis['rejected_quantity'] }}</div>
+                <div class="fs-4 fw-bold text-danger">{{ format_decimal($analysis['scrap_quantity'], 4) }} / {{ format_decimal($analysis['rejected_quantity'], 4) }}</div>
             </div>
         </div>
         <div class="col-md-3">
             <div class="p-3 bg-light rounded border">
                 <div class="text-muted small">{{ __('production.overall_time_variance') }}</div>
-                <div class="fs-4 fw-bold {{ $analysis['total_time_variance'] > 0 ? 'text-danger' : 'text-success' }}">
-                    {{ $analysis['total_time_variance'] > 0 ? '+' : '' }}{{ $analysis['total_time_variance'] }} min
+                @php
+                    $overallVar = (float) ($analysis['total_time_variance'] ?? 0);
+                    $overallSign = $overallVar > 0 ? '+' : ($overallVar < 0 ? '-' : '');
+                @endphp
+                <div class="fs-4 fw-bold {{ $overallVar > 0 ? 'text-danger' : 'text-success' }}">
+                    {{ $overallSign }}{{ format_duration(abs($overallVar)) }}
                 </div>
                 <span class="badge bg-secondary">{{ $analysis['time_classification'] }}</span>
             </div>
@@ -46,17 +50,21 @@
         </thead>
         <tbody>
             @foreach($analysis['operations'] as $op)
+            @php
+                $opVarMin = (float) ($op['total_time_variance'] ?? 0);
+                $opVarSign = $opVarMin > 0 ? '+' : ($opVarMin < 0 ? '-' : '');
+            @endphp
             <tr>
                 <td>{{ $op['operation_number'] }}</td>
                 <td>{{ $op['name'] }}</td>
-                <td>{{ $op['planned_total_time'] }} min</td>
-                <td>{{ $op['actual_total_time'] }} min</td>
+                <td>{{ format_duration((float) $op['planned_total_time']) }}</td>
+                <td>{{ format_duration((float) $op['actual_total_time']) }}</td>
                 <td>
-                    <span class="fw-bold {{ $op['total_time_variance'] > 0 ? 'text-danger' : 'text-success' }}">
-                        {{ $op['total_time_variance'] > 0 ? '+' : '' }}{{ $op['total_time_variance'] }} min
+                    <span class="fw-bold {{ $opVarMin > 0 ? 'text-danger' : 'text-success' }}">
+                        {{ $opVarSign }}{{ format_duration(abs($opVarMin)) }}
                     </span>
                 </td>
-                <td>{{ $op['actual_quantity'] }} / {{ $op['planned_quantity'] }}</td>
+                <td>{{ format_decimal($op['actual_quantity'], 4) }} / {{ format_decimal($op['planned_quantity'], 4) }}</td>
                 <td>
                     <span class="badge {{ $op['time_classification'] === 'SIGNIFICANT_VARIANCE' ? 'bg-danger' : ($op['time_classification'] === 'MINOR_VARIANCE' ? 'bg-warning text-dark' : 'bg-success') }}">
                         {{ $op['time_classification'] }}

@@ -16,12 +16,18 @@ class StockService
     /**
      * Get the net available stock for a product in a warehouse (quantity - reserved_qty).
      */
-    public static function getAvailableStock(int $productId, int $warehouseId): float
+    public static function getAvailableStock(int $productId, int $warehouseId, ?int $tenantId = null): float
     {
-        $stock = ProductWarehouseStock::query()
+        $tenantId = $tenantId ?? (tenant_id() ?? current_tenant_id() ?? auth()->user()?->tenant_id);
+        $query = ProductWarehouseStock::query()
             ->where('product_id', $productId)
-            ->where('warehouse_id', $warehouseId)
-            ->first();
+            ->where('warehouse_id', $warehouseId);
+
+        if ($tenantId !== null) {
+            $query->where('tenant_id', $tenantId);
+        }
+
+        $stock = $query->first();
 
         return $stock ? max(0.0, (float)$stock->available_qty) : 0.0;
     }
@@ -54,10 +60,74 @@ class StockService
                 $availableToReserve = max(0.0, (float)$stock->quantity - (float)$stock->reserved_qty);
             }
 
-            // General reservation allows reserving the full requested quantity
+            if ($qty > $availableToReserve + 0.0001) {
+                throw new \InvalidArgumentException("Cannot reserve {$qty}. Only {$availableToReserve} available stock on hand in this warehouse.");
+            }
+
+            $product = Product::withoutGlobalScopes()->find($productId);
+
+            // 1. Mark matching serial numbers as 'Reserved' if tracked (must have sufficient available physical serials)
+            if ($product && $product->track_serial_number) {
+                $query = SerialNumber::query()
+                    ->where('tenant_id', $tenantId)
+                    ->where('product_id', $productId)
+                    ->where('warehouse_id', $warehouseId)
+                    ->where('status', 'Available')
+                    ->lockForUpdate();
+
+                if (!empty($selectedSerials)) {
+                    $query->whereIn('serial_number', $selectedSerials);
+                } else {
+                    $query->limit((int)$qty);
+                }
+
+                $serials = $query->get();
+
+                if ($serials->count() < (int)$qty) {
+                    throw new \InvalidArgumentException("Cannot reserve {$qty} serial(s). Only {$serials->count()} available serial(s) found in this warehouse.");
+                }
+
+                foreach ($serials as $serial) {
+                    $serial->update([
+                        'status' => 'Reserved',
+                        'material_requirement_item_id' => ($referenceType === 'DeliveryOrder' || $referenceType === 'MaterialRequirement') ? $referenceItemId : $serial->material_requirement_item_id,
+                    ]);
+                }
+            }
+
+            // 2. Adjust batch availability if batch tracked (must have sufficient available physical batch stock)
+            if ($product && $product->track_batch) {
+                $batches = Batch::query()
+                    ->where('tenant_id', $tenantId)
+                    ->where('product_id', $productId)
+                    ->where('warehouse_id', $warehouseId)
+                    ->where('available_qty', '>', 0)
+                    ->orderBy('expiry_date', 'asc')
+                    ->lockForUpdate()
+                    ->get();
+
+                $totalBatchAvail = (float)$batches->sum('available_qty');
+                if ($qty > $totalBatchAvail + 0.0001) {
+                    throw new \InvalidArgumentException("Cannot reserve {$qty} batch units. Only {$totalBatchAvail} available batch stock found in this warehouse.");
+                }
+
+                $remainingToReserve = $qty;
+                foreach ($batches as $batch) {
+                    if ($remainingToReserve <= 0) break;
+                    $avail = (float)$batch->available_qty;
+                    if ($avail >= $remainingToReserve) {
+                        $batch->decrement('available_qty', $remainingToReserve);
+                        $remainingToReserve = 0;
+                    } else {
+                        $batch->update(['available_qty' => 0]);
+                        $remainingToReserve -= $avail;
+                    }
+                }
+            }
+
             $qtyToReserve = $qty;
 
-            // 1. Create or update the active reservation record
+            // 3. Create or update the active reservation record
             $reservation = StockReservation::query()
                 ->where('tenant_id', $tenantId)
                 ->where('product_id', $productId)
@@ -86,7 +156,7 @@ class StockService
                 ]);
             }
 
-            // 2. Adjust warehouse stock reservations
+            // 4. Adjust warehouse stock reservations
             if ($stock) {
                 $stock->increment('reserved_qty', $qtyToReserve);
                 $stock->update([
@@ -102,56 +172,6 @@ class StockService
                     'available_qty' => 0.0000,
                     'unit_cost' => 0.0000,
                 ]);
-            }
-
-            // 3. Mark matching serial numbers as 'Reserved' if tracked (capped by available physical serials)
-            $product = Product::find($productId);
-            $qtyToReservePhysical = min($qty, $availableToReserve);
-            if ($product && $product->track_serial_number && $qtyToReservePhysical > 0) {
-                $query = SerialNumber::query()
-                    ->where('tenant_id', $tenantId)
-                    ->where('product_id', $productId)
-                    ->where('warehouse_id', $warehouseId)
-                    ->where('status', 'Available');
-
-                if (!empty($selectedSerials)) {
-                    $query->whereIn('serial_number', $selectedSerials);
-                } else {
-                    $query->limit((int)$qtyToReservePhysical);
-                }
-
-                $serials = $query->get();
-
-                foreach ($serials as $serial) {
-                    $serial->update([
-                        'status' => 'Reserved',
-                        'material_requirement_item_id' => ($referenceType === 'DeliveryOrder' || $referenceType === 'MaterialRequirement') ? $referenceItemId : $serial->material_requirement_item_id,
-                    ]);
-                }
-            }
-
-            // 4. Adjust batch availability if batch tracked (capped by available physical batch stock)
-            if ($product && $product->track_batch && $qtyToReservePhysical > 0) {
-                $batches = Batch::query()
-                    ->where('tenant_id', $tenantId)
-                    ->where('product_id', $productId)
-                    ->where('warehouse_id', $warehouseId)
-                    ->where('available_qty', '>', 0)
-                    ->orderBy('expiry_date', 'asc')
-                    ->get();
-
-                $remainingToReserve = $qtyToReservePhysical;
-                foreach ($batches as $batch) {
-                    if ($remainingToReserve <= 0) break;
-                    $avail = (float)$batch->available_qty;
-                    if ($avail >= $remainingToReserve) {
-                        $batch->decrement('available_qty', $remainingToReserve);
-                        $remainingToReserve = 0;
-                    } else {
-                        $batch->update(['available_qty' => 0]);
-                        $remainingToReserve -= $avail;
-                    }
-                }
             }
 
             return $reservation;
@@ -399,7 +419,7 @@ class StockService
 
                 // Weighted Average cost recalculation only for non-FIFO products
                 if ($product->inventory_valuation_method === 'FIFO') {
-                    $newCost = $currentCost > 0 ? $currentCost : $unitCost;
+                    $newCost = ($currentQty <= 0) ? $unitCost : ($currentCost > 0 ? $currentCost : $unitCost);
                 } else {
                     $newCost = $newQty > 0 
                         ? (($currentQty * $currentCost) + ($quantity * $unitCost)) / $newQty 
@@ -538,7 +558,8 @@ class StockService
         string $referenceType,
         ?int $referenceId = null,
         array $serialNumbers = [],
-        ?int $batchId = null
+        ?int $batchId = null,
+        ?int $referenceItemId = null
     ): StockTransaction {
         return DB::transaction(function () use (
             $tenantId,
@@ -548,13 +569,14 @@ class StockService
             $referenceType,
             $referenceId,
             $serialNumbers,
-            $batchId
+            $batchId,
+            $referenceItemId
         ) {
             $product = Product::withoutGlobalScopes()->findOrFail($productId);
 
             // 1. Consume reservation if one existed for this document
             if ($referenceId) {
-                self::releaseStock($tenantId, $productId, $warehouseId, $quantity, $referenceType, $referenceId);
+                self::releaseStock($tenantId, $productId, $warehouseId, $quantity, $referenceType, $referenceId, $referenceItemId);
             }
 
             $stock = ProductWarehouseStock::query()
@@ -565,10 +587,28 @@ class StockService
                 ->first();
 
             $currentQty = $stock ? (float)$stock->quantity : 0.0;
-            if ($quantity > $currentQty + 0.0001) {
+            $reservedQty = $stock ? (float)($stock->reserved_qty ?? 0.0) : 0.0;
+            $unreserved = max(0.0, $currentQty - $reservedQty);
+
+            if (round($quantity, 4) > round($currentQty, 4)) {
                 throw \Illuminate\Validation\ValidationException::withMessages([
                     'quantity' => "Insufficient stock on hand for product '{$product->name}'. Requested: {$quantity}, Available on hand: {$currentQty}."
                 ]);
+            }
+
+            if (round($quantity, 4) > round($unreserved, 4)) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'quantity' => "Insufficient unreserved stock for product '{$product->name}'. Requested: {$quantity}, Available unreserved: {$unreserved} (Total on hand: {$currentQty}, Reserved: {$reservedQty})."
+                ]);
+            }
+
+            if ($product->track_serial_number) {
+                $providedSerials = array_filter($serialNumbers ?? []);
+                if (count($providedSerials) < (int)$quantity) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'serial_numbers' => "Product '{$product->name}' is serial-tracked and requires selecting exactly {$quantity} serial number(s). Found: " . count($providedSerials) . "."
+                    ]);
+                }
             }
 
             $currentCost = $stock ? (float)$stock->unit_cost : (float)$product->cost_price;
@@ -578,6 +618,7 @@ class StockService
             $remainingToDeduct = $quantity;
 
             $allocations = [];
+            $decrementedBatches = [];
 
             // 2. Valuation calculation (FIFO lot depletion vs Weighted Average cost pricing)
             if ($product->inventory_valuation_method === 'FIFO') {
@@ -607,6 +648,7 @@ class StockService
                                 $batch->update([
                                     'available_qty' => max(0.0, (float)$batch->available_qty - $remainingToDeduct)
                                 ]);
+                                $decrementedBatches[$lot->batch_id] = ($decrementedBatches[$lot->batch_id] ?? 0.0) + $remainingToDeduct;
                             }
                         }
 
@@ -632,6 +674,7 @@ class StockService
                                 $batch->update([
                                     'available_qty' => max(0.0, (float)$batch->available_qty - $lotBalance)
                                 ]);
+                                $decrementedBatches[$lot->batch_id] = ($decrementedBatches[$lot->batch_id] ?? 0.0) + $lotBalance;
                             }
                         }
 
@@ -680,6 +723,7 @@ class StockService
                                 $batch->update([
                                     'available_qty' => max(0.0, (float)$batch->available_qty - $remainingToDeduct)
                                 ]);
+                                $decrementedBatches[$lot->batch_id] = ($decrementedBatches[$lot->batch_id] ?? 0.0) + $remainingToDeduct;
                             }
                         }
                         if ($lot->batch_id) {
@@ -700,6 +744,7 @@ class StockService
                                 $batch->update([
                                     'available_qty' => max(0.0, (float)$batch->available_qty - $lotBalance)
                                 ]);
+                                $decrementedBatches[$lot->batch_id] = ($decrementedBatches[$lot->batch_id] ?? 0.0) + $lotBalance;
                             }
                         }
                         if ($lot->batch_id) {
@@ -721,12 +766,17 @@ class StockService
             }
 
             if ($batchId) {
-                $chosenBatch = Batch::find($batchId);
-                if ($chosenBatch) {
-                    $chosenBatch->decrement('quantity', min((float)$chosenBatch->quantity, $quantity));
-                    $chosenBatch->update([
-                        'available_qty' => max(0.0, (float)$chosenBatch->available_qty - $quantity)
-                    ]);
+                $alreadyDecremented = (float)($decrementedBatches[$batchId] ?? 0.0);
+                $remainingBatchDeduct = max(0.0, $quantity - $alreadyDecremented);
+                if ($remainingBatchDeduct > 0.0001) {
+                    $chosenBatch = Batch::find($batchId);
+                    if ($chosenBatch) {
+                        $deductQty = min((float)$chosenBatch->quantity, $remainingBatchDeduct);
+                        $chosenBatch->decrement('quantity', $deductQty);
+                        $chosenBatch->update([
+                            'available_qty' => max(0.0, (float)$chosenBatch->available_qty - $remainingBatchDeduct)
+                        ]);
+                    }
                 }
             }
 
@@ -778,10 +828,25 @@ class StockService
             // 5. Update Warehouse Stock totals
             if ($stock) {
                 $newQty = max(0.0, $currentQty - $quantity);
-                $stock->update([
+                $updateData = [
                     'quantity' => $newQty,
                     'available_qty' => max(0.0, $newQty - (float)$stock->reserved_qty)
-                ]);
+                ];
+
+                if ($product && $product->inventory_valuation_method === 'FIFO') {
+                    $nextLot = StockTransaction::where('tenant_id', $tenantId)
+                        ->where('product_id', $productId)
+                        ->where('warehouse_id', $warehouseId)
+                        ->where('type', 'IN')
+                        ->where('balance_qty', '>', 0)
+                        ->orderBy('created_at', 'asc')
+                        ->first();
+                    if ($nextLot) {
+                        $updateData['unit_cost'] = (float)$nextLot->unit_cost;
+                    }
+                }
+
+                $stock->update($updateData);
             }
 
             // Attach details of allocations and serials consumed to transaction
