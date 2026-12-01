@@ -748,8 +748,7 @@ class InvoiceController extends Controller
             ->orderBy('name')
             ->get();
 
-        $count = \App\Domains\Platform\Models\Transporter::where('tenant_id', $tenantId)->count() + 1;
-        $autoTransporterCode = 'TRP-' . str_pad($count, 4, '0', STR_PAD_LEFT);
+        $autoTransporterCode = \App\Domains\Platform\Models\Transporter::nextAutoCode((int) $tenantId);
 
         // Check if any goods have been dispatched for this invoice or its sales order
         $hasDispatched = DispatchOrderItem::whereHas('dispatchOrder', function ($q) use ($tenantId, $invoice) {

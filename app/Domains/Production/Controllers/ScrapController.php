@@ -3,49 +3,24 @@
 namespace App\Domains\Production\Controllers;
 
 use App\Domains\Production\Models\ProductionScrapDisposal;
-use App\Domains\Production\Requests\StoreScrapRequest;
 use App\Domains\Production\Repositories\ProductionQualityRepositoryInterface;
-use App\Domains\Production\Services\ScrapService;
 use App\Http\Controllers\Controller;
-use Illuminate\Http\Request;
 
+/**
+ * QU-05 (docs/quality_rework_scrap_map_2026-12-01.md §8): Quality → Scrap is the list of scrap decided on NCRs.
+ * There is no manual "log waste scrap" entry and no approval step any more (Q-3) — scrap is decided on the NCR page.
+ */
 class ScrapController extends Controller
 {
     public function __construct(
-        private readonly ScrapService $scrapService,
         private readonly ProductionQualityRepositoryInterface $qualityRepository
     ) {}
 
     public function index()
     {
         $this->authorize('view', ProductionScrapDisposal::class);
-        $scraps = $this->qualityRepository->paginateScrapDisposals([], 15)->withQueryString();
+        $scraps = $this->qualityRepository->paginateNcrScraps(require_tenant_id(), 10)->withQueryString();
 
         return view('modules.production.quality.scrap.index', compact('scraps'));
-    }
-
-    public function store(StoreScrapRequest $request)
-    {
-        $this->authorize('manage', ProductionScrapDisposal::class);
-        $tenantId = require_tenant_id();
-        $data = $request->validated();
-        if (isset($data['cost'])) {
-            $data['cost'] = convert_to_base($data['cost']);
-        }
-
-        $this->scrapService->createScrapDisposal($tenantId, $data);
-
-        return redirect()->back()->with('success', 'Scrap registered and pending disposal approval.');
-    }
-
-
-    public function approve(Request $request, int $id)
-    {
-        $this->authorize('approve', ProductionScrapDisposal::class);
-        $tenantId = require_tenant_id();
-        $userId = auth()->id();
-        $this->scrapService->approveDisposal($id, $userId, $tenantId);
-
-        return redirect()->back()->with('success', 'Scrap disposal approved.');
     }
 }

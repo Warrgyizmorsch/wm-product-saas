@@ -666,10 +666,8 @@ class AppServiceProvider extends ServiceProvider
             \App\Domains\Accounting\Listeners\PostCustomerPaymentJournal::class
         );
 
-        \Illuminate\Support\Facades\Event::listen(
-            \App\Domains\Purchase\Events\GoodsReceiptNoteApproved::class,
-            \App\Domains\Production\Listeners\ProcessSubcontractReceiptOnGrnApproved::class
-        );
+        // (the PO-based subcontract GRN listener was removed: no PR / PO in subcontracting,
+        // docs/production_ui_rules_review_2026-11-27.md SF-4 — receipts go through SubcontractReceiptService)
 
 
 
@@ -769,6 +767,11 @@ class AppServiceProvider extends ServiceProvider
         );
 
         \Illuminate\Support\Facades\Gate::policy(
+            \App\Domains\Production\Models\ProductionAlertConfiguration::class,
+            \App\Domains\Production\Policies\ManufacturingIntelligencePolicy::class
+        );
+
+        \Illuminate\Support\Facades\Gate::policy(
             \App\Domains\Production\Models\ProductionBom::class,
             \App\Domains\Production\Policies\ProductionBomPolicy::class
         );
@@ -804,6 +807,11 @@ class AppServiceProvider extends ServiceProvider
         );
 
         \Illuminate\Support\Facades\Gate::policy(
+            \App\Domains\Production\Models\ProductionEco::class,
+            \App\Domains\Production\Policies\ProductionEcoPolicy::class
+        );
+
+        \Illuminate\Support\Facades\Gate::policy(
             \App\Domains\Production\Models\ProductionPlan::class,
             \App\Domains\Production\Policies\ProductionPlanPolicy::class
         );
@@ -834,9 +842,10 @@ class AppServiceProvider extends ServiceProvider
         );
 
         // Quality Management Policies
+        // QR-07: Quality Plans have their own lifecycle policy (draft → pending → approved → historical)
         \Illuminate\Support\Facades\Gate::policy(
             \App\Domains\Production\Models\ProductionQualityPlan::class,
-            \App\Domains\Production\Policies\QualityManagementPolicy::class
+            \App\Domains\Production\Policies\QualityPlanPolicy::class
         );
         \Illuminate\Support\Facades\Gate::policy(
             \App\Domains\Production\Models\ProductionQualityInspection::class,

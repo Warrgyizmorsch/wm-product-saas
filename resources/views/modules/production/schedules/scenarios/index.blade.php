@@ -103,6 +103,8 @@
             </tbody>
         </x-ui.odoo-form-ui>
     </div>
+
+    <x-ui.pagination :paginator="$scenarios" />
 </div>
 
 <!-- Modal: Create New What-If Scenario using x-ui.modal component -->

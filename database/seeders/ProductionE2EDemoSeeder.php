@@ -8,10 +8,17 @@ use Illuminate\Database\Seeder;
 /**
  * ProductionE2EDemoSeeder
  *
- * Standalone Master Seeder for end-to-end production test data:
- * - Master Data: Products, Inventory, Shifts, Pay Grades, Employees, Work Centers, Sections, Machines, Batches, Staffing, Allocations, Calculations
- * - Engineering Data: Routings, Operations, Operation Materials, Approvals, BOMs, BOM Items, BOM Approvals
- * - Execution Data: Production Orders, Operations, Reservations, Requisitions, Issues, Batches, Receipts, Schedules, Schedule Operations, WIPs, WIP Transactions, Timelines
+ * Standalone Master Seeder for end-to-end production test data (docs/production_seeder_audit_2026-11-26.md):
+ * - Master Data: Products, Shifts, Pay Grades, Employees, Work Centers, Sections, Machines, Batches, Staffing,
+ *   Allocations; the calculation snapshots are made by the work-centre engine
+ * - Quality: 30 quality plans (section / process / product, every status) through QualityPlanService
+ * - Engineering Data: 12 routings (costed, QC plans linked, approved) and 17 BOMs (approved through the lifecycle)
+ * - Subcontracting (Part C of the doc, simplified SF-1..SF-5): 4 job-work vendors, outsourced operations with vendor and
+ *   the three times (routings 010–012), BOM "Vendor-supplied materials" ticks
+ * - Opening stock per product.
+ * - Production orders (TestProductionOrderSeeder): 3 completed (in-house QC in parts, two job works with GRNs + bills,
+ *   vendor-made) and 9 at mid stages (draft → requested → released → scheduled → running / QC waiting → QC failed record →
+ *   at the vendor → received waiting for QC → vendor-made waiting for receipt), all made through the services.
  *
  * Called by DatabaseSeeder after AddTestMastersSeeder (CleanBeforeHrmsSeeder has emptied the production and inventory
  * tables by then, HrmsDemoSeeder has added the HR data). It can also be run on its own:
@@ -35,9 +42,14 @@ class ProductionE2EDemoSeeder extends Seeder
         $this->command?->info("  STARTING PRODUCTION E2E DEMO SEEDER (Tenant: {$tenantId})");
         $this->command?->info("========================================================");
 
+        // order matters: the engine calculates the work centres (master), plans exist before routings link them,
+        // child BOMs before parents; the orders last, on top of the stock (docs/production_seeder_audit_2026-11-26.md Part D)
         $this->callWith(TestProductionMasterDataSeeder::class, ['tenantId' => $tenantId]);
+        $this->callWith(TestProductionQualitySeeder::class, ['tenantId' => $tenantId]);
         $this->callWith(TestProductionEngineeringSeeder::class, ['tenantId' => $tenantId]);
-        $this->callWith(TestProductionExecutionSeeder::class, ['tenantId' => $tenantId]);
+        $this->callWith(TestProductionStockSeeder::class, ['tenantId' => $tenantId]);
+        // production orders at every stage + completed ones, made through the services (Part D of the doc)
+        $this->callWith(TestProductionOrderSeeder::class, ['tenantId' => $tenantId]);
 
         $this->command?->info("========================================================");
         $this->command?->info("  PRODUCTION E2E DEMO SEEDER COMPLETED SUCCESSFULLY!");

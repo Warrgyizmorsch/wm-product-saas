@@ -23,8 +23,8 @@ class ReworkController extends Controller
     {
         $this->authorize('view', ProductionReworkOrder::class);
 
-        $filters = $request->only(['search', 'status']);
-        $reworks = $this->qualityRepository->paginateReworkOrders($filters, 15)->withQueryString();
+        $filters = $request->only(['search', 'status', 'sort_by', 'sort_order']);
+        $reworks = $this->qualityRepository->paginateReworkOrders($filters, 10)->withQueryString();
 
         return view('modules.production.quality.rework.index', compact('reworks'));
     }
@@ -37,6 +37,7 @@ class ReworkController extends Controller
         abort_if(!$rework, 404, 'Rework order not found.');
 
         $rework->loadMissing([
+            'operation',
             'operations.workCenter.machines',
             'operations.machine',
             'requisitionSlips.items.product',
@@ -58,7 +59,12 @@ class ReworkController extends Controller
         $this->authorize('manage', ProductionReworkOrder::class);
         $tenantId = require_tenant_id();
         $machineId = $request->filled('machine_id') ? (int) $request->input('machine_id') : null;
-        $this->reworkService->startOperation($id, $tenantId, $machineId);
+
+        try {
+            $this->reworkService->startOperation($id, $tenantId, $machineId);
+        } catch (\InvalidArgumentException $e) {
+            return redirect()->back()->with('error', $e->getMessage());
+        }
 
         return redirect()->back()->with('success', 'Rework operation started.');
     }
@@ -76,15 +82,19 @@ class ReworkController extends Controller
 
         $tenantId = require_tenant_id();
 
-        $slip = $this->reworkService->requestMaterial(
-            reworkId: $id,
-            tenantId: $tenantId,
-            productId: (int) $data['product_id'],
-            quantity: (float) $data['quantity'],
-            reworkOpId: !empty($data['rework_operation_id']) ? (int) $data['rework_operation_id'] : null,
-            reason: $data['remarks'] ?? null,
-            userId: auth()->id()
-        );
+        try {
+            $slip = $this->reworkService->requestMaterial(
+                reworkId: $id,
+                tenantId: $tenantId,
+                productId: (int) $data['product_id'],
+                quantity: (float) $data['quantity'],
+                reworkOpId: !empty($data['rework_operation_id']) ? (int) $data['rework_operation_id'] : null,
+                reason: $data['remarks'] ?? null,
+                userId: auth()->id()
+            );
+        } catch (\InvalidArgumentException $e) {
+            return redirect()->back()->withInput()->with('error', $e->getMessage());
+        }
 
         return redirect()->back()->with('success', "Material request submitted to store on Requisition Slip #{$slip->requisition_number}.");
     }
@@ -95,7 +105,11 @@ class ReworkController extends Controller
         $tenantId = require_tenant_id();
         $data = $request->validated();
 
-        $this->reworkService->completeOperation($id, $data, $tenantId);
+        try {
+            $this->reworkService->completeOperation($id, $data, $tenantId);
+        } catch (\InvalidArgumentException $e) {
+            return redirect()->back()->withInput()->with('error', $e->getMessage());
+        }
 
         return redirect()->back()->with('success', 'Rework operation completed.');
     }
@@ -110,9 +124,13 @@ class ReworkController extends Controller
             'remarks' => 'nullable|string|max:500',
         ]);
 
-        $this->reworkService->failRework($id, $data, $tenantId);
+        try {
+            $this->reworkService->failRework($id, $data, $tenantId);
+        } catch (\InvalidArgumentException $e) {
+            return redirect()->back()->withInput()->with('error', $e->getMessage());
+        }
 
-        return redirect()->back()->with('success', 'Rework order failed and rejected quantity successfully converted to scrap.');
+        return redirect()->back()->with('success', 'Rework order marked failed — its units are back on the NCR to be decided again.');
     }
 
     public function issueMaterial(
@@ -121,8 +139,9 @@ class ReworkController extends Controller
         ProductionMaterialService $materialService
     ) {
         $this->authorize('manage', ProductionReworkOrder::class);
+        $tenantId = require_tenant_id();
 
-        $rework = ProductionReworkOrder::findOrFail($id);
+        $rework = ProductionReworkOrder::where('tenant_id', $tenantId)->findOrFail($id);
         $data = $request->validated();
 
         $issue = $materialService->issueReworkMaterial(

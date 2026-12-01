@@ -63,8 +63,10 @@ Route::prefix('production')
         Route::get('orders/{order}/variance', [\App\Domains\Production\Controllers\ProductionVarianceController::class, 'show'])->name('orders.variance');
         Route::post('variances/create-eco', [\App\Domains\Production\Controllers\ProductionVarianceController::class, 'createEco'])->name('variances.create-eco');
 
-        // ── Tenant Subcontract Settings ───────────────────────────────────────
-        Route::get('settings', [\App\Domains\Production\Controllers\ProductionSettingsController::class, 'index'])->name('settings.index');
+        // ── Subcontract Settings (SF-6: the PR / PO workflow mode + auto-approval limit, read by "Raise PR / PO") ──
+        // (the Production Settings page was removed at the user's request, 2026-12-01; the remnant-policy save route
+        //  existed before it, without a screen, and stays so)
+        Route::get('settings/subcontract', [\App\Domains\Production\Controllers\ProductionSettingsController::class, 'subcontract'])->name('settings.subcontract');
         Route::post('settings/subcontract', [\App\Domains\Production\Controllers\ProductionSettingsController::class, 'updateSubcontract'])->name('settings.subcontract.update');
         Route::post('settings/remnant-policy', [\App\Domains\Production\Controllers\ProductionSettingsController::class, 'updateRemnantPolicy'])->name('settings.remnant-policy.update');
 
@@ -79,7 +81,9 @@ Route::prefix('production')
         Route::get('subcontract/delivery-challans/{challan}', [\App\Domains\Production\Controllers\SubcontractDeliveryChallanController::class, 'show'])->name('subcontract.delivery-challans.show');
         Route::get('subcontract/delivery-challans/{challan}/print', [\App\Domains\Production\Controllers\SubcontractDeliveryChallanController::class, 'print'])->name('subcontract.delivery-challans.print');
         Route::post('subcontract/delivery-challans/{challan}/dispatch', [\App\Domains\Production\Controllers\SubcontractDeliveryChallanController::class, 'dispatch'])->name('subcontract.delivery-challans.dispatch');
-        Route::post('subcontract/delivery-challans/{challan}/receive', [\App\Domains\Production\Controllers\SubcontractDeliveryChallanController::class, 'receive'])->name('subcontract.delivery-challans.receive');
+        // SF-4: the one receipt page (Subcontracting menu, order screen and MES floor all open it — no popup)
+        Route::get('subcontract/receipts/create', [\App\Domains\Production\Controllers\SubcontractReceiptController::class, 'create'])->name('subcontract.receipts.create');
+        Route::post('subcontract/receipts', [\App\Domains\Production\Controllers\SubcontractReceiptController::class, 'store'])->name('subcontract.receipts.store');
 
         // ── Import/Export (Centralized Master Data) ───────────────────────────
         Route::get('import-export/download-template/{type}', [ProductionImportExportController::class, 'downloadTemplate'])
@@ -99,6 +103,7 @@ Route::prefix('production')
 
         // ── BOM ───────────────────────────────────────────────────────────────
         Route::get('boms/check-child/{productId}', [ProductionBomController::class, 'checkChildBom'])->name('boms.check-child');
+        Route::get('boms/{bom}/explosion', [ProductionBomController::class, 'explosion'])->name('boms.explosion');
         Route::post('boms/{bom}/create-revision', [ProductionBomController::class, 'createRevision'])->name('boms.create-revision');
         Route::post('boms/{bom}/submit', [ProductionBomController::class, 'submitApproval'])->name('boms.submit');
         Route::post('boms/{bom}/approve', [ProductionBomController::class, 'approve'])->name('boms.approve');
@@ -206,6 +211,8 @@ Route::prefix('production')
         Route::post('plans/{plan}/create-order', [ProductionOrderController::class, 'createFromPlan'])->name('plans.create-order');
         Route::get('orders/ajax-engineering-status', [ProductionOrderController::class, 'getEngineeringStatus'])->name('orders.engineering-status'); // PO-IMPL-05
         Route::post('orders/bulk-action', [ProductionOrderController::class, 'bulkAction'])->name('orders.bulk-action');
+        // SF-6: "Raise PR / PO" for one outsourced operation (follows Subcontract Settings)
+        Route::post('orders/{order}/generate-subcontract-pr/{operation}', [ProductionOrderController::class, 'generateSubcontractPr'])->name('orders.generate-subcontract-pr');
         Route::post('orders/{order}/release', [ProductionOrderController::class, 'release'])->name('orders.release');
         Route::post('orders/{order}/issue', [ProductionOrderController::class, 'issueMaterial'])->name('orders.issue');
         Route::post('orders/{order}/return', [ProductionOrderController::class, 'returnMaterial'])->name('orders.return');
@@ -213,18 +220,19 @@ Route::prefix('production')
         Route::post('orders/{order}/release-remnant-allocation/{allocation}', [ProductionOrderController::class, 'releaseRemnantAllocation'])->name('orders.release-remnant-allocation');
         Route::post('orders/{order}/consume-remnant/{allocation}', [ProductionOrderController::class, 'consumeRemnantAllocation'])->name('orders.consume-remnant');
         Route::post('orders/{order}/log-progress', [ProductionOrderController::class, 'logProgress'])->name('orders.log-progress');
-        Route::post('orders/{order}/log-scrap', [ProductionOrderController::class, 'logScrap'])->name('orders.log-scrap');
-        Route::post('orders/{order}/log-rework', [ProductionOrderController::class, 'logRework'])->name('orders.log-rework');
+        // QU-05: no direct scrap / rework on the order page — faulty units are decided on their NCR
         Route::post('orders/{order}/receive-fg', [ProductionOrderController::class, 'receiveFg'])->name('orders.receive-fg');
         Route::post('orders/{order}/complete', [ProductionOrderController::class, 'complete'])->name('orders.complete');
         Route::post('orders/{order}/close', [ProductionOrderController::class, 'close'])->name('orders.close');
         Route::post('orders/{order}/cancel', [ProductionOrderController::class, 'cancel'])->name('orders.cancel');
         Route::post('orders/{order}/request-additional-material', [ProductionOrderController::class, 'requestAdditionalMaterial'])->name('orders.request-additional-material');
+        Route::post('orders/{order}/send-material-request', [ProductionOrderController::class, 'sendMaterialRequest'])->name('orders.send-material-request'); // UR-11
+        Route::post('orders/{order}/sub-assembly/merge', [ProductionOrderController::class, 'mergeSubAssembly'])->name('orders.sub-assembly.merge');       // UR-10
+        Route::post('orders/{order}/sub-assembly/split', [ProductionOrderController::class, 'splitSubAssembly'])->name('orders.sub-assembly.split');       // UR-10
         Route::post('orders/{order}/cost-adjustments', [\App\Domains\Production\Controllers\ProductionCostAdjustmentController::class, 'store'])->name('orders.cost-adjustments.store');
         Route::put('cost-adjustments/{adjustment}', [\App\Domains\Production\Controllers\ProductionCostAdjustmentController::class, 'update'])->name('cost-adjustments.update');
         Route::delete('cost-adjustments/{adjustment}', [\App\Domains\Production\Controllers\ProductionCostAdjustmentController::class, 'destroy'])->name('cost-adjustments.destroy');
         Route::get('cost-adjustments/{adjustment}/download', [\App\Domains\Production\Controllers\ProductionCostAdjustmentController::class, 'downloadAttachment'])->name('cost-adjustments.download');
-        Route::post('orders/{order}/generate-subcontract-pr/{operation}', [ProductionOrderController::class, 'generateSubcontractPr'])->name('orders.generate-subcontract-pr');
         Route::resource('orders', ProductionOrderController::class);
 
         // ── Work-in-Progress (WIP) Management ───────────────────────────────
@@ -233,6 +241,7 @@ Route::prefix('production')
         Route::post('wip/{wip}/adjust', [WipController::class, 'adjust'])->name('wip.adjust');
         Route::post('wip/{wip}/convert', [WipController::class, 'convertToFg'])->name('wip.convert');
         Route::post('wip/orders/{order}/convert-fg', [WipController::class, 'convertOrderToFg'])->name('wip.convert-order');
+        Route::post('wip/orders/{order}/final-qc', [WipController::class, 'finalQc'])->name('wip.final-qc'); // QR-18
         Route::get('wip', [WipController::class, 'index'])->name('wip.index');
         Route::get('wip/{wip}', [WipController::class, 'show'])->name('wip.show');
 
@@ -273,7 +282,12 @@ Route::prefix('production')
         Route::delete('calendars/{calendar}/holidays/{holiday}', [CalendarController::class, 'destroyHoliday'])->name('calendars.holidays.destroy');
 
         // ── Quality Plans & Operator Skills ───────────────────────────────────
-        Route::resource('quality-plans', QualityPlanController::class)->except(['show']);
+        // QR-07 / QR-12 / QR-16: lifecycle actions, View screen and the routing QC modal data
+        Route::post('quality-plans/{quality_plan}/submit', [QualityPlanController::class, 'submit'])->name('quality-plans.submit');
+        Route::post('quality-plans/{quality_plan}/approve', [QualityPlanController::class, 'approve'])->name('quality-plans.approve');
+        Route::post('quality-plans/{quality_plan}/reject', [QualityPlanController::class, 'reject'])->name('quality-plans.reject');
+        Route::post('quality-plans/{quality_plan}/retire', [QualityPlanController::class, 'retire'])->name('quality-plans.retire');
+        Route::resource('quality-plans', QualityPlanController::class);
         Route::resource('operator-skills', OperatorSkillController::class)->except(['show']);
 
         // ── MES / Shop Floor ──────────────────────────────────────────────────
@@ -290,9 +304,11 @@ Route::prefix('production')
         Route::post('mes/{op}/hold', [MesController::class, 'hold'])->name('mes.hold');
         Route::post('mes/{op}/cancel', [MesController::class, 'cancel'])->name('mes.cancel');
         Route::post('mes/{op}/andon-alert', [MesController::class, 'reportAndonAlert'])->name('mes.andon-alert');
-        Route::post('mes/{op}/quality-inspection', [MesController::class, 'recordQualityInspection'])->name('mes.quality-inspection');
+
         Route::post('mes/{op}/scrap', [MesController::class, 'recordOperationalScrap'])->name('mes.scrap');
-        Route::post('mes/{op}/disposition', [MesController::class, 'recordDisposition'])->name('mes.disposition');
+        // SF-6: "Raise PR / PO" for an outsourced operation from the MES floor (order-operation id)
+        Route::post('mes/subcontract/{orderOp}/procure', [MesController::class, 'raiseSubcontractPurchasing'])->name('mes.subcontract-procure');
+        // QU-05: the MES Rework / Scrap popup is gone — the row opens the NCR page, where the units are decided
         Route::post('mes/{op}/remnant', [MesController::class, 'saveRemnant'])->name('mes.remnant');
         Route::post('mes/{op}/return-material', [MesController::class, 'returnUnusedMaterial'])->name('mes.return-material');
 
@@ -353,12 +369,17 @@ Route::prefix('production')
         Route::get('intelligence/reports/{type}/export-excel', [ReportsController::class, 'exportExcel'])->name('intelligence.reports.export-excel');
         Route::get('intelligence/reports/{type}/export-pdf', [ReportsController::class, 'exportPdf'])->name('intelligence.reports.export-pdf');
         Route::get('intelligence/alerts', [AlertController::class, 'index'])->name('intelligence.alerts.index');
+        Route::post('intelligence/alerts/evaluate', [AlertController::class, 'evaluate'])->name('intelligence.alerts.evaluate');
         Route::post('intelligence/alerts/{id}', [AlertController::class, 'update'])->name('intelligence.alerts.update');
         Route::resource('kpi-targets', KpiTargetController::class)->only(['index', 'store']);
 
         // ── Phase 4 Quality Management ──────────────────────────────────────
         Route::get('quality/dashboard', [QualityDashboardController::class, 'index'])->name('quality.dashboard');
 
+        // QD: an order operation's QC is done on its inspection page (the MES board and operator screen redirect here)
+        Route::get('quality/operations/{op}/inspection', [\App\Domains\Production\Controllers\OperationInspectionController::class, 'show'])->name('quality.operation-inspection.show');
+        Route::post('quality/operations/{op}/inspection/add', [\App\Domains\Production\Controllers\OperationInspectionController::class, 'add'])->name('quality.operation-inspection.add');
+        Route::post('quality/inspections/{inspection}/perform', [\App\Domains\Production\Controllers\OperationInspectionController::class, 'perform'])->name('quality.operation-inspection.perform');
         Route::post('quality/quick-inspection', [QualityInspectionController::class, 'operatorQuickInspection'])->name('quality.inspections.quick');
         Route::post('quality/inspections/{id}/results', [QualityInspectionController::class, 'saveResults'])->name('quality.inspections.results');
         Route::post('quality/inspections/{id}/approve', [QualityInspectionController::class, 'approve'])->name('quality.inspections.approve');
@@ -368,7 +389,7 @@ Route::prefix('production')
         Route::post('quality/ncrs/{id}/close', [NcrController::class, 'close'])->name('quality.ncrs.close');
         Route::resource('quality/ncrs', NcrController::class)->only(['index', 'create', 'store', 'show']);
 
-        Route::post('quality/capas/{id}/rca', [CapaController::class, 'saveRca'])->name('quality.capas.rca');
+        // QU-04: a CAPA is raised from an NCR with its 5 Whys and actions in one form (no separate RCA step)
         Route::post('quality/capas/{id}/close', [CapaController::class, 'close'])->name('quality.capas.close');
         Route::resource('quality/capas', CapaController::class)->only(['index', 'create', 'store', 'show']);
 
@@ -380,10 +401,13 @@ Route::prefix('production')
         Route::get('quality/rework/{id}', [ReworkController::class, 'show'])->name('quality.rework.show');
         Route::resource('quality/rework', ReworkController::class)->only(['index', 'show']);
 
-        Route::post('quality/scrap/{id}/approve', [ScrapController::class, 'approve'])->name('quality.scrap.approve');
-        Route::resource('quality/scrap', ScrapController::class)->only(['index', 'store']);
+        // QU-05: Quality → Scrap lists the scrap decided on NCRs (no manual entry, no approval step — Q-3)
+        Route::resource('quality/scrap', ScrapController::class)->only(['index']);
 
+        // QU-06: deviation waivers per QC plan — draft (edit / delete) → finalized with the e-signature; delete only while unused
         Route::post('quality/deviations/{id}/approve', [DeviationController::class, 'approve'])->name('quality.deviations.approve');
+        Route::put('quality/deviations/{id}', [DeviationController::class, 'update'])->name('quality.deviations.update');
+        Route::delete('quality/deviations/{id}', [DeviationController::class, 'destroy'])->name('quality.deviations.destroy');
         Route::resource('quality/deviations', DeviationController::class)->only(['index', 'store']);
 
         // ── Label Printing (Printable HTML — no PDF package required) ───────────────
@@ -393,12 +417,14 @@ Route::prefix('production')
         Route::get('labels/products/{id}/sku', [LabelController::class, 'printProductSku'])->name('labels.products.sku');
 
         // ── Engineering Change Management (ECO) ──────────────────────────────
-        Route::post('ecos/{id}/submit', [\App\Domains\Production\Controllers\ProductionEcoController::class, 'submit'])->name('ecos.submit');
-        Route::post('ecos/{id}/approve', [\App\Domains\Production\Controllers\ProductionEcoController::class, 'approve'])->name('ecos.approve');
-        Route::post('ecos/{id}/reject', [\App\Domains\Production\Controllers\ProductionEcoController::class, 'reject'])->name('ecos.reject');
-        Route::post('ecos/{id}/release', [\App\Domains\Production\Controllers\ProductionEcoController::class, 'release'])->name('ecos.release');
-        Route::post('ecos/{id}/close', [\App\Domains\Production\Controllers\ProductionEcoController::class, 'close'])->name('ecos.close');
-        Route::post('ecos/{id}/cancel', [\App\Domains\Production\Controllers\ProductionEcoController::class, 'cancel'])->name('ecos.cancel');
+        Route::post('ecos/boms/{bom}/approve', [\App\Domains\Production\Controllers\ProductionEcoController::class, 'approveBom'])->name('ecos.boms.approve');
+        Route::post('ecos/boms/{bom}/reject', [\App\Domains\Production\Controllers\ProductionEcoController::class, 'rejectBom'])->name('ecos.boms.reject');
+        Route::post('ecos/routings/{routing}/approve', [\App\Domains\Production\Controllers\ProductionEcoController::class, 'approveRouting'])->name('ecos.routings.approve');
+        Route::post('ecos/routings/{routing}/reject', [\App\Domains\Production\Controllers\ProductionEcoController::class, 'rejectRouting'])->name('ecos.routings.reject');
+        Route::post('ecos/{eco}/complete', [\App\Domains\Production\Controllers\ProductionEcoController::class, 'complete'])->name('ecos.complete');
+        Route::post('ecos/{eco}/close', [\App\Domains\Production\Controllers\ProductionEcoController::class, 'complete'])->name('ecos.close');
+        Route::post('ecos/{eco}/cancel', [\App\Domains\Production\Controllers\ProductionEcoController::class, 'cancel'])->name('ecos.cancel');
+        Route::post('ecos/{eco}/notify', [\App\Domains\Production\Controllers\ProductionEcoController::class, 'notify'])->name('ecos.notify');
         Route::resource('ecos', \App\Domains\Production\Controllers\ProductionEcoController::class);
 
         // ── Planning Exceptions & At-Risk Orders ────────────────────────────────

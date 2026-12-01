@@ -48,7 +48,7 @@ class ScanLogController extends Controller
             });
         }
 
-        $logs = $query->orderBy('scanned_at', 'desc')->paginate(15)->withQueryString();
+        $logs = $query->orderBy('scanned_at', 'desc')->paginate(10)->withQueryString();
         $users = User::where('tenant_id', $tenantId)->orderBy('name')->get();
 
         return view('modules.production.mes.scan-logs.index', compact('logs', 'users'));

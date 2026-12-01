@@ -31,7 +31,7 @@ class WorkCenterSectionController extends Controller
         Gate::authorize('viewAny', WorkCenterSection::class);
 
         $filters  = $request->only(['work_center_id', 'status', 'search']);
-        $sections = $this->repository->paginateAll($filters, 15)->withQueryString();
+        $sections = $this->repository->paginateAll($filters, 10)->withQueryString();
 
         if ($request->wantsJson()) {
             return response()->json($sections);

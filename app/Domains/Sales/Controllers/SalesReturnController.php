@@ -157,9 +157,13 @@ class SalesReturnController extends Controller
             $invReturnedMap[$row->invoice_id . '_' . $row->product_id] = (float) $row->total_returned;
         }
 
-        $latest = SalesReturn::latest('id')->first();
+        $latest = SalesReturn::withoutGlobalScopes()->where('tenant_id', $tenantId)->latest('id')->first();
         $nextSeq = $latest ? intval(str_replace('RET-', '', $latest->return_number)) + 1 : 1;
         $nextReturnNumber = 'RET-' . str_pad($nextSeq, 4, '0', STR_PAD_LEFT);
+        while (SalesReturn::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('return_number', $nextReturnNumber)->exists()) {
+            $nextSeq++;
+            $nextReturnNumber = 'RET-' . str_pad($nextSeq, 4, '0', STR_PAD_LEFT);
+        }
 
         $prefillSalesOrderId = $salesOrderId;
         $prefillCustomerId   = $salesOrder?->customer_id;

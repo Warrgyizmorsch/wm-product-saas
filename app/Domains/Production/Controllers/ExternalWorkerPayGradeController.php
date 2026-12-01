@@ -52,7 +52,7 @@ class ExternalWorkerPayGradeController extends Controller
             'allocations as total_allocations_count',
         ])
         ->orderBy('name')
-        ->paginate(15)
+        ->paginate(10)
         ->withQueryString();
 
         $filters = $request->only(['status', 'search']);

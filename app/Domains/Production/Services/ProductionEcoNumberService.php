@@ -3,6 +3,7 @@
 namespace App\Domains\Production\Services;
 
 use App\Domains\Production\Models\ProductionEco;
+use App\Support\TenantSequence;
 
 class ProductionEcoNumberService
 {
@@ -14,18 +15,17 @@ class ProductionEcoNumberService
         $year = date('Y');
         $prefix = "ECO-{$year}-";
 
-        $latestEco = ProductionEco::where('tenant_id', $tenantId)
-            ->where('eco_number', 'LIKE', "{$prefix}%")
-            ->orderBy('id', 'desc')
-            ->first();
+        $next = TenantSequence::next(
+            $tenantId,
+            "eco:{$year}",
+            fn (): int => TenantSequence::highestSuffix(
+                ProductionEco::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('eco_number', 'LIKE', "{$prefix}%")
+                    ->pluck('eco_number')
+            )
+        );
 
-        if (!$latestEco) {
-            return "{$prefix}0001";
-        }
-
-        $lastSeq = (int) substr($latestEco->eco_number, strlen($prefix));
-        $nextSeq = str_pad((string) ($lastSeq + 1), 4, '0', STR_PAD_LEFT);
-
-        return "{$prefix}{$nextSeq}";
+        return $prefix . str_pad((string) $next, 4, '0', STR_PAD_LEFT);
     }
 }

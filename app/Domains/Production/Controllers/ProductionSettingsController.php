@@ -7,23 +7,13 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
 
+/**
+ * Production → Subcontract Settings (docs/production_ui_rules_review_2026-11-27.md SF-6): the PR / PO workflow mode and the
+ * auto-approval limit read by "Raise PR / PO". The Production Settings page was removed at the user's request (2026-12-01);
+ * the remnant-policy save action existed before that page, without a screen, and stays so.
+ */
 class ProductionSettingsController extends Controller
 {
-    public function index(): View
-    {
-        \Illuminate\Support\Facades\Gate::authorize('create', \App\Domains\Production\Models\WorkCenter::class);
-        $tenant = tenant();
-        $settings = is_array($tenant?->settings) ? $tenant->settings : [];
-
-        return view('modules.production.settings.index', [
-            'tenant' => $tenant,
-            'settings' => $settings,
-            'currentWorkflow' => $settings['subcontract_procurement_workflow'] ?? 'manual_pr_po',
-            'autoApprovalLimit' => convert_from_base((float) ($settings['subcontract_auto_approval_limit'] ?? 10000.00)),
-            'remnantReleasePolicy' => $settings['remnant_release_policy'] ?? 'immediate',
-        ]);
-    }
-
     public function updateRemnantPolicy(Request $request): RedirectResponse
     {
         \Illuminate\Support\Facades\Gate::authorize('create', \App\Domains\Production\Models\WorkCenter::class);
@@ -41,8 +31,26 @@ class ProductionSettingsController extends Controller
 
         $tenant->update(['settings' => $currentSettings]);
 
-        return redirect()->route('production.settings.index')
+        return redirect()->back()
             ->with('success', 'Remnant release policy updated successfully.');
+    }
+
+    /**
+     * The Subcontract Settings page (procurement mode + auto-approval limit). SF-6: read again by "Raise PR / PO"
+     * (SubcontractProcurementPolicyResolver).
+     */
+    public function subcontract(): View
+    {
+        \Illuminate\Support\Facades\Gate::authorize('create', \App\Domains\Production\Models\WorkCenter::class);
+        $tenant = tenant();
+        $settings = is_array($tenant?->settings) ? $tenant->settings : [];
+
+        return view('modules.production.settings.subcontract', [
+            'tenant' => $tenant,
+            'settings' => $settings,
+            'currentWorkflow' => $settings['subcontract_procurement_workflow'] ?? 'manual_pr_po',
+            'autoApprovalLimit' => convert_from_base((float) ($settings['subcontract_auto_approval_limit'] ?? 10000.00)),
+        ]);
     }
 
     public function updateSubcontract(Request $request): RedirectResponse
@@ -66,7 +74,7 @@ class ProductionSettingsController extends Controller
 
         $tenant->update(['settings' => $currentSettings]);
 
-        return redirect()->route('production.settings.index')
+        return redirect()->route('production.settings.subcontract')
             ->with('success', 'Subcontract procurement settings updated successfully.');
     }
 }

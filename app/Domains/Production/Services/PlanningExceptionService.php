@@ -38,6 +38,7 @@ class PlanningExceptionService
     // Planner Recommendations
     public const REC_EXPEDITE_PO              = 'EXPEDITE_PO';
     public const REC_RESCHEDULE_OPERATION     = 'RESCHEDULE_OPERATION';
+    /** @deprecated RT-11: there are no alternate machines any more — kept so old references still resolve. */
     public const REC_ASSIGN_ALTERNATE_MACHINE = 'ASSIGN_ALTERNATE_MACHINE';
     public const REC_REVIEW_SUBCONTRACT       = 'REVIEW_SUBCONTRACT';
     public const REC_REVIEW_PENDING_ECO       = 'REVIEW_PENDING_ECO';
@@ -66,6 +67,7 @@ class PlanningExceptionService
             ->where('tenant_id', $tenantId)
             ->whereIn('status', [
                 ProductionOrder::STATUS_DRAFT,
+                ProductionOrder::STATUS_LOCKED,
                 ProductionOrder::STATUS_RELEASED,
                 ProductionOrder::STATUS_IN_PROGRESS,
             ])
@@ -95,11 +97,13 @@ class PlanningExceptionService
         $openDowntimes = ProductionMachineDowntime::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->where('status', 'open')
+            ->blockingMachine()
             ->get();
 
         $openEcos = ProductionEco::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->whereIn('status', [
+                ProductionEco::STATUS_OPEN,
                 ProductionEco::STATUS_DRAFT,
                 ProductionEco::STATUS_UNDER_REVIEW,
                 ProductionEco::STATUS_APPROVED,
@@ -113,7 +117,8 @@ class PlanningExceptionService
 
         $openPurchaseOrders = PurchaseOrder::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
-            ->whereIn('status', ['issued', 'confirmed', 'partially_received'])
+            // H-02 / N-23: the real open PO statuses (Title Case, see GoodsReceiptNoteService)
+            ->whereIn('status', ['Approved', 'Partially Received'])
             ->with('items')
             ->get();
 
@@ -325,15 +330,24 @@ class PlanningExceptionService
     {
         if ($purchaseOrders->isEmpty()) return;
 
+        // N-23: only POs that bring something THIS order needs (its planned materials) or that were raised for it
+        $neededProducts = \App\Domains\Production\Models\ProductionOrderReservation::where('production_order_id', $order->id)
+            ->pluck('product_id')->map(fn ($id) => (int) $id)->all();
+        $purchaseOrders = $purchaseOrders->filter(fn ($po) => (int) $po->production_order_id === (int) $order->id
+            || $po->items->contains(fn ($item) => in_array((int) $item->product_id, $neededProducts, true)));
+        if ($purchaseOrders->isEmpty()) return;
+
         foreach ($order->operations as $op) {
             if ($op->status === ProductionOrderOperation::STATUS_COMPLETED) continue;
 
             $opPlannedStart = $op->actual_start_time ?? ($order->start_date ? Carbon::parse($order->start_date) : now());
 
             foreach ($purchaseOrders as $po) {
-                $expectedDelivery = $po->expected_delivery_date ? Carbon::parse($po->expected_delivery_date) : null;
+                // H-02: the PO column is delivery_date (expected_delivery_date is only a request alias)
+                $expectedDelivery = $po->delivery_date ? Carbon::parse($po->delivery_date) : null;
                 if ($expectedDelivery && $expectedDelivery->isAfter($opPlannedStart)) {
-                    $delayDays = $expectedDelivery->diffInDays($opPlannedStart);
+                    // N-23: Carbon 3 diffInDays is signed — count the days the delivery is late, as a positive number
+                    $delayDays = (int) floor(abs($opPlannedStart->diffInDays($expectedDelivery)));
                     if ($delayDays > 0) {
                         $exceptions[] = [
                             'type' => self::TYPE_LATE_INCOMING_SUPPLY,
@@ -387,41 +401,46 @@ class PlanningExceptionService
     private function evaluateMachineUnavailableVector(ProductionOrder $order, Collection $downtimes, array &$exceptions): void
     {
         foreach ($order->operations as $op) {
-            if ($op->status === ProductionOrderOperation::STATUS_COMPLETED || !$op->machine_id) continue;
+            if ($op->status === ProductionOrderOperation::STATUS_COMPLETED) continue;
 
-            $activeDowntime = $downtimes->firstWhere('machine_id', $op->machine_id);
-            if ($activeDowntime) {
-                // Check if valid alternate machine exists on routing operation
-                $hasAlternate = false;
-                if ($op->routing_operation_id) {
-                    $hasAlternate = \App\Domains\Production\Models\RoutingOperationAlternateMachine::withoutGlobalScopes()
-                        ->where('routing_operation_id', $op->routing_operation_id)
-                        ->exists();
-                }
-
-                if ($hasAlternate) {
-                    $exceptions[] = [
-                        'type' => self::TYPE_MACHINE_UNAVAILABLE,
-                        'severity' => self::SEVERITY_MEDIUM,
-                        'production_order_id' => $order->id,
-                        'operation_id' => $op->id,
-                        'operation_name' => $op->name,
-                        'reason' => "Primary Machine '{$op->machine?->name}' is down ({$activeDowntime->reason}), but alternate machine is available.",
-                        'risk_driver' => 'Machine Downtime (Alternate Available)',
-                        'recommended_action' => self::REC_ASSIGN_ALTERNATE_MACHINE,
-                        'evidence' => "Machine #{$op->machine_id} has active downtime ID #{$activeDowntime->id}.",
-                    ];
-                } else {
+            // RT-06 / RT-07 / RT-11: an operation has ONE resource — its machine OR its manual batch — and there are no alternate
+            // machines. When that resource is down the only moves are: close the downtime, or reschedule the operation.
+            if ($op->machine_id) {
+                $activeDowntime = $downtimes->first(fn ($dt) => (int) $dt->machine_id === (int) $op->machine_id
+                    && (!method_exists($dt, 'blocksMachine') || $dt->blocksMachine()));
+                if ($activeDowntime) {
+                    $since = $activeDowntime->start_time ? $activeDowntime->start_time->format('d M H:i') : 'unknown';
                     $exceptions[] = [
                         'type' => self::TYPE_MACHINE_UNAVAILABLE,
                         'severity' => self::SEVERITY_CRITICAL,
                         'production_order_id' => $order->id,
                         'operation_id' => $op->id,
                         'operation_name' => $op->name,
-                        'reason' => "Assigned Machine '{$op->machine?->name}' is down ({$activeDowntime->reason}) with NO alternate machine defined.",
-                        'risk_driver' => 'Machine Breakdown (No Alternate)',
-                        'recommended_action' => self::REC_ASSIGN_ALTERNATE_MACHINE,
-                        'evidence' => "Machine #{$op->machine_id} open breakdown since {$activeDowntime->start_time}.",
+                        'reason' => "Assigned machine '{$op->machine?->name}' is down ({$activeDowntime->reason}) since {$since}. The operation has no other machine.",
+                        'risk_driver' => $activeDowntime->end_time ? 'Machine Downtime (Planned)' : 'Machine Breakdown (Open)',
+                        'recommended_action' => self::REC_RESCHEDULE_OPERATION,
+                        'evidence' => "Machine #{$op->machine_id} has open downtime ID #{$activeDowntime->id}.",
+                    ];
+                }
+
+                continue;
+            }
+
+            // A manual batch is unavailable when it, or its section, is inactive.
+            if ($op->section_manual_production_id) {
+                $batch = $op->manualProduction;
+                $section = $batch?->section;
+                if (!$batch || !$batch->active || !$section || !$section->isActive()) {
+                    $exceptions[] = [
+                        'type' => self::TYPE_MACHINE_UNAVAILABLE,
+                        'severity' => self::SEVERITY_CRITICAL,
+                        'production_order_id' => $order->id,
+                        'operation_id' => $op->id,
+                        'operation_name' => $op->name,
+                        'reason' => 'Assigned manual batch' . ($batch ? " '{$batch->batch_name}'" : '') . ' is inactive' . ($section && !$section->isActive() ? ' (its section is inactive)' : '') . '. The operation has no other resource.',
+                        'risk_driver' => 'Manual Batch Unavailable',
+                        'recommended_action' => self::REC_RESCHEDULE_OPERATION,
+                        'evidence' => "Manual batch #{$op->section_manual_production_id} is not available.",
                     ];
                 }
             }
@@ -495,7 +514,18 @@ class PlanningExceptionService
     {
         if ($openEcos->isEmpty()) return;
 
-        $matchingEco = $openEcos->firstWhere('product_id', $order->product_id);
+        $matchingEco = $openEcos->first(function (ProductionEco $eco) use ($order): bool {
+            if ($eco->product_id !== null && (int) $eco->product_id === (int) $order->product_id) {
+                return true;
+            }
+
+            if ($eco->current_routing_id !== null && $order->routing_id !== null
+                && (int) $eco->current_routing_id === (int) $order->routing_id) {
+                return true;
+            }
+
+            return false;
+        });
         if ($matchingEco) {
             $exceptions[] = [
                 'type' => self::TYPE_PENDING_ECO_IMPACT,
@@ -563,12 +593,19 @@ class PlanningExceptionService
         foreach ($order->operations as $op) {
             if (!$op->is_external || $op->status === ProductionOrderOperation::STATUS_COMPLETED) continue;
 
-            $leadTimeDays = (int) $op->subcontract_lead_time_days ?: 3;
-            $startDate = $op->actual_start_time ?? ($order->start_date ? Carbon::parse($order->start_date) : now());
-            $expectedReturn = $startDate->copy()->addDays($leadTimeDays);
+            // N-18 / H-02: one rule for the expected return (buffers + lead time from the real dispatch / scheduled start);
+            // a dispatch slip at the vendor with its own expected-back date wins
+            $leadTimeDays = app(SubcontractDates::class)->totalDays($op);
+            $slipDue = \App\Domains\Production\Models\DeliveryChallan::where('production_order_operation_id', $op->id)
+                ->whereIn('status', \App\Domains\Production\Models\DeliveryChallan::AT_VENDOR_STATUSES)
+                ->whereNotNull('expected_return_date')
+                ->min('expected_return_date');
+            $expectedReturn = $slipDue
+                ? Carbon::parse($slipDue)->endOfDay()
+                : app(SubcontractDates::class)->expectedReturnDate($op, $op->actual_start_time ? Carbon::parse($op->actual_start_time) : null);
 
             if (now()->isAfter($expectedReturn)) {
-                $overdueDays = now()->diffInDays($expectedReturn);
+                $overdueDays = (int) floor(abs(now()->diffInDays($expectedReturn)));
                 $exceptions[] = [
                     'type' => self::TYPE_SUBCONTRACT_DELAY,
                     'severity' => self::SEVERITY_HIGH,

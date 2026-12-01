@@ -42,21 +42,22 @@ class ReportSingleSheetExport extends ReportSheetExport
                 ['Order Number', 'Finished Good', 'Consuming Operation', 'Work Center', 'Material', 'SKU', 'UOM', 'Planned Qty', 'Issued Qty', 'Consumed Qty', 'Floor Stock WIP', 'Consumption %', 'Unit Cost (' . active_currency() . ')', 'Planned Cost (' . active_currency() . ')', 'Consumed Cost (' . active_currency() . ')', 'Issued Cost (' . active_currency() . ')', 'Variance Cost (' . active_currency() . ')'],
                 collect($reportData['data'])->map(fn($r) => [
                     $r['order_number'], $r['finished_good'], $r['operation_name'] ?? 'Intake', $r['work_center'] ?? '', $r['material_name'], $r['material_sku'], $r['uom'],
-                    $r['planned_qty'], $r['issued_qty'], $r['consumed_qty'] ?? 0, $r['floor_balance'] ?? 0, ($r['consumption_pct'] ?? 0) . '%',
-                    number_format($r['unit_cost'], 2, '.', ''), number_format($r['planned_cost'], 2, '.', ''),
-                    number_format($r['consumed_cost'] ?? 0, 2, '.', ''),
-                    number_format($r['issued_cost'], 2, '.', ''), number_format($r['variance_cost'], 2, '.', ''),
+                    $this->num($r['planned_qty']), $this->num($r['issued_qty']), $this->num($r['consumed_qty'] ?? 0), $this->num($r['floor_balance'] ?? 0), ($r['consumption_pct'] ?? 0) . '%',
+                    $this->money($r['unit_cost']), $this->money($r['planned_cost']),
+                    $this->money($r['consumed_cost'] ?? 0),
+                    $this->money($r['issued_cost']), $this->money($r['variance_cost']),
                 ])->toArray(),
                 'Material Consumption',
             ],
             'cost-variance' => [
-                ['Order Number', 'Product', 'SKU', 'Status', 'Planned Cost (' . active_currency() . ')', 'Actual Material (' . active_currency() . ')', 'Actual Labor (' . active_currency() . ')', 'Actual Machine (' . active_currency() . ')', 'Actual Overhead (' . active_currency() . ')', 'Adjustments (' . active_currency() . ')', 'Actual Total (' . active_currency() . ')', 'Variance Amount (' . active_currency() . ')', 'Variance %'],
+                ['Order Number', 'Product', 'SKU', 'Status', 'Planned Cost (' . active_currency() . ')', 'Actual Material (' . active_currency() . ')', 'Actual Labor (' . active_currency() . ')', 'Actual Machine (' . active_currency() . ')', 'Actual Subcontract (' . active_currency() . ')', 'Actual Overhead (' . active_currency() . ')', 'Adjustments (' . active_currency() . ')', 'Actual Total (' . active_currency() . ')', 'Variance Amount (' . active_currency() . ')', 'Variance %'],
                 collect($reportData['data'])->map(fn($r) => [
                     $r['order_number'], $r['product_name'], $r['product_sku'], ucfirst($r['status']),
-                    number_format($r['planned_cost'], 2, '.', ''), number_format($r['actual_material_cost'], 2, '.', ''),
-                    number_format($r['actual_labor_cost'], 2, '.', ''), number_format($r['actual_machine_cost'], 2, '.', ''),
-                    number_format($r['actual_overhead_cost'], 2, '.', ''), number_format($r['adjustments'], 2, '.', ''),
-                    number_format($r['actual_total_cost'], 2, '.', ''), number_format($r['variance_amount'], 2, '.', ''),
+                    $this->money($r['planned_cost']), $this->money($r['actual_material_cost']),
+                    $this->money($r['actual_labor_cost']), $this->money($r['actual_machine_cost']),
+                    $this->money($r['actual_subcontract_cost'] ?? 0),
+                    $this->money($r['actual_overhead_cost']), $this->money($r['adjustments']),
+                    $this->money($r['actual_total_cost']), $this->money($r['variance_amount']),
                     $r['variance_pct'] . '%',
                 ])->toArray(),
                 'Cost Variance',
@@ -114,5 +115,17 @@ class ReportSingleSheetExport extends ReportSheetExport
         };
 
         parent::__construct($title, $headers, $rows);
+    }
+
+    private function money(mixed $baseAmount): string
+    {
+        return $this->num((float) convert_from_base((float) $baseAmount));
+    }
+
+    private function num(mixed $val): string
+    {
+        $formatted = number_format((float) $val, 4, '.', '');
+        $trimmed = rtrim(rtrim($formatted, '0'), '.');
+        return $trimmed === '-0' || $trimmed === '' ? '0' : $trimmed;
     }
 }

@@ -4,6 +4,7 @@ namespace App\Domains\Production\Services;
 
 use App\Domains\Production\Models\ProductionBom;
 use App\Domains\Production\Models\ProductionEco;
+use App\Domains\Production\Models\ProductionOrder;
 use App\Domains\Production\Models\Routing;
 use InvalidArgumentException;
 
@@ -37,8 +38,11 @@ class RoutingRecommendationService
             }
 
             $avgVariancePct = $item['average_variance_percentage'];
-            $scrapRate = ($item['scrap_occurrences'] / $sampleSize) * 100;
-            $altMachineRate = ($item['alternate_machine_occurrences'] / $sampleSize) * 100;
+            $avgVarianceSign = $avgVariancePct >= 0 ? '+' : '';
+            $avgSetupVarPct = (float) ($item['average_setup_variance_percentage'] ?? 0.0);
+            $avgSetupVarSign = $avgSetupVarPct >= 0 ? '+' : '';
+            $scrapRate = round(($item['scrap_occurrences'] / $sampleSize) * 100, 2);
+            $altMachineRate = round(($item['alternate_machine_occurrences'] / $sampleSize) * 100, 2);
 
             // 1. High Run Time Variance Recommendation
             if ($avgVariancePct > 15.0) {
@@ -52,7 +56,7 @@ class RoutingRecommendationService
                     'operation_name' => $item['operation_name'],
                     'title' => "Review Standard Run Time for Operation '{$item['operation_name']}'",
                     'description' => "Operation '{$item['operation_name']}' consistently exceeds standard run time across completed orders.",
-                    'evidence' => "Exceeded standard runtime in {$item['significant_variance_count']} of {$sampleSize} orders (avg variance: +{$avgVariancePct}%).",
+                    'evidence' => "Exceeded standard runtime in {$item['significant_variance_count']} of {$sampleSize} orders (avg variance: {$avgVarianceSign}{$avgVariancePct}%).",
                     'suggested_action' => "Increase standard run time in routing definition via ECO.",
                     'sample_size' => $sampleSize,
                     'affected_orders_count' => $item['significant_variance_count'],
@@ -61,7 +65,29 @@ class RoutingRecommendationService
                 ];
             }
 
-            // 2. High Scrap Factor Recommendation
+            // 2. High Setup Time Variance Recommendation
+            if (($item['average_setup_planned_time'] ?? 0) > 0 && $avgSetupVarPct > 15.0) {
+                $setupSigCount = (int) ($item['setup_significant_count'] ?? 0);
+                $recommendations[] = [
+                    'type' => self::TYPE_REVIEW_SETUP_TIME,
+                    'tenant_id' => $tenantId,
+                    'product_id' => $item['product_id'],
+                    'product_name' => $item['product_name'],
+                    'routing_id' => $item['routing_id'],
+                    'routing_operation_id' => $item['routing_operation_id'],
+                    'operation_name' => $item['operation_name'],
+                    'title' => "Review Setup Time Standard for Operation '{$item['operation_name']}'",
+                    'description' => "Operation '{$item['operation_name']}' consistently takes longer than planned setup time.",
+                    'evidence' => "Setup variance averaged {$avgSetupVarSign}{$avgSetupVarPct}% across {$sampleSize} orders ({$setupSigCount} significantly over setup baseline).",
+                    'suggested_action' => "Review and adjust standard setup time per run or per piece in the routing via ECO.",
+                    'sample_size' => $sampleSize,
+                    'affected_orders_count' => $setupSigCount,
+                    'average_variance_percentage' => round($avgSetupVarPct, 2),
+                    'eco_applicable' => true,
+                ];
+            }
+
+            // 3. High Scrap Factor Recommendation
             if ($scrapRate >= 50.0) {
                 $recommendations[] = [
                     'type' => self::TYPE_REVIEW_SCRAP_FACTOR,
@@ -77,12 +103,12 @@ class RoutingRecommendationService
                     'suggested_action' => "Update BOM material scrap percentage allowance via ECO.",
                     'sample_size' => $sampleSize,
                     'affected_orders_count' => $item['scrap_occurrences'],
-                    'average_variance_percentage' => round($scrapRate, 2),
+                    'average_variance_percentage' => $scrapRate,
                     'eco_applicable' => true,
                 ];
             }
 
-            // 3. Alternate Machine Assignment Recommendation
+            // 4. Primary Machine Reassignment Recommendation (RT-06: 1 machine per routing op, shopfloor executed on another machine in section)
             if ($altMachineRate >= 50.0 && abs($avgVariancePct) > 10.0) {
                 $recommendations[] = [
                     'type' => self::TYPE_REVIEW_MACHINE_ASSIGNMENT,
@@ -92,13 +118,13 @@ class RoutingRecommendationService
                     'routing_id' => $item['routing_id'],
                     'routing_operation_id' => $item['routing_operation_id'],
                     'operation_name' => $item['operation_name'],
-                    'title' => "Review Machine Assignment for Operation '{$item['operation_name']}'",
-                    'description' => "Operation is frequently executed on alternate machines instead of primary assigned machine.",
-                    'evidence' => "Ran on alternate machine in {$item['alternate_machine_occurrences']} of {$sampleSize} orders ({$altMachineRate}% of executions).",
-                    'suggested_action' => "Reassign primary machine or update alternate machine routing standards via ECO.",
+                    'title' => "Review Primary Machine Assignment for Operation '{$item['operation_name']}'",
+                    'description' => "Operation is frequently executed on a different machine than its scheduled primary machine, causing runtime variance.",
+                    'evidence' => "Executed on a different machine in {$item['alternate_machine_occurrences']} of {$sampleSize} orders ({$altMachineRate}% of executions).",
+                    'suggested_action' => "Reassign the operation's primary machine in the routing via ECO.",
                     'sample_size' => $sampleSize,
                     'affected_orders_count' => $item['alternate_machine_occurrences'],
-                    'average_variance_percentage' => round($altMachineRate, 2),
+                    'average_variance_percentage' => $altMachineRate,
                     'eco_applicable' => true,
                 ];
             }
@@ -112,21 +138,34 @@ class RoutingRecommendationService
      */
     public function createDraftEcoFromRecommendation(array $recommendation, int $userId): ProductionEco
     {
-        $tenantId = $recommendation['tenant_id'];
-        $productId = $recommendation['product_id'];
+        $tenantId = (int) $recommendation['tenant_id'];
+        $productId = (int) $recommendation['product_id'];
 
-        // Locate current active/approved BOM and Routing
+        // Locate current active/scheduled BOM without querying dropped routings.product_id
         $currentBom = ProductionBom::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->where('product_id', $productId)
-            ->where('status', 'approved')
+            ->whereIn('status', [ProductionBom::STATUS_APPROVED, ProductionBom::STATUS_SCHEDULED, ProductionBom::STATUS_DRAFT])
+            ->orderByRaw("CASE WHEN status = 'approved' THEN 1 WHEN status = 'scheduled' THEN 2 ELSE 3 END")
+            ->orderByDesc('revision')
             ->first();
 
-        $currentRouting = Routing::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('product_id', $productId)
-            ->where('status', 'approved')
-            ->first();
+        $routingId = $recommendation['routing_id'] ?? $currentBom?->routing_id;
+        if (!$routingId) {
+            $routingId = ProductionOrder::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('product_id', $productId)
+                ->whereNotNull('routing_id')
+                ->orderByDesc('id')
+                ->value('routing_id');
+        }
+
+        $currentRouting = $routingId
+            ? Routing::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->whereIn('status', [Routing::STATUS_ACTIVE, Routing::STATUS_SCHEDULED])
+                ->find($routingId)
+            : null;
 
         $changeType = ProductionEco::CHANGE_TYPE_ROUTING;
         if (($recommendation['type'] ?? '') === self::TYPE_REVIEW_SCRAP_FACTOR) {
@@ -134,7 +173,11 @@ class RoutingRecommendationService
         }
 
         $title = "ECO: " . ($recommendation['title'] ?? 'Routing Optimization');
-        $description = ($recommendation['description'] ?? '') . "\nEvidence: " . ($recommendation['evidence'] ?? '') . "\nAction: " . ($recommendation['suggested_action'] ?? '');
+        $description = trim(implode("\n", array_filter([
+            $recommendation['description'] ?? null,
+            !empty($recommendation['evidence']) ? 'Evidence: ' . $recommendation['evidence'] : null,
+            !empty($recommendation['suggested_action']) ? 'Action: ' . $recommendation['suggested_action'] : null,
+        ])));
 
         return $this->ecoService->createEco([
             'tenant_id' => $tenantId,
@@ -143,8 +186,6 @@ class RoutingRecommendationService
             'product_id' => $productId,
             'current_bom_id' => $currentBom?->id,
             'current_routing_id' => $currentRouting?->id,
-            'proposed_bom_id' => $currentBom?->id, // Draft ECO points to proposed BOM/Routing copy
-            'proposed_routing_id' => $currentRouting?->id,
             'description' => $description,
             'status' => ProductionEco::STATUS_DRAFT,
         ], $userId);

@@ -64,6 +64,13 @@ class MesExecutionService
                 );
             }
 
+            // UR-07: an operation that needs a sub-assembly made inside this order never starts before ALL the operations that make it are completed
+            if ($orderOp) {
+                app(ProductionReadinessService::class)->assertSubAssembliesComplete($orderOp);
+                // TT-04: the material issued for this operation must still cover the next unit to make
+                app(ProductionReadinessService::class)->assertMaterialToStart($orderOp);
+            }
+
             // Sync with underlying ProductionOrderOperation and check skills qualification
             // Skills validation is opt-in: only enforced if tenant has skills configured
             if ($operatorId && $orderOp) {
@@ -190,6 +197,35 @@ class MesExecutionService
 
             // Validate machine if provided
             $resolvedMachineId = $machineId ?? $schedOp->machine_id;
+
+            // RT-06 / RT-07: an operation has ONE resource — a machine OR a manual batch. A manual-batch operation runs on its batch:
+            // no machine is assigned at start, the batch must be active, and one batch (crew) runs one operation at a time.
+            if (!$schedOp->machine_id && $schedOp->section_manual_production_id) {
+                if ($machineId) {
+                    throw new InvalidArgumentException("Operation #{$schedOp->sequence} runs on a manual batch; a machine cannot be assigned to it.");
+                }
+
+                $batch = \App\Domains\Production\Models\SectionManualProduction::withoutGlobalScopes()
+                    ->where('tenant_id', $schedOp->schedule->order->tenant_id)
+                    ->whereNull('deleted_at')
+                    ->lockForUpdate()
+                    ->find($schedOp->section_manual_production_id);
+                if (!$batch || !$batch->active) {
+                    throw new InvalidArgumentException('The manual batch of this operation is inactive. Cannot start the operation.');
+                }
+
+                $batchBusy = ProductionScheduleOperation::withoutGlobalScopes()
+                    ->where('tenant_id', $schedOp->schedule->order->tenant_id)
+                    ->where('section_manual_production_id', $batch->id)
+                    ->whereNull('machine_id')
+                    ->where('status', ProductionScheduleOperation::STATUS_RUNNING)
+                    ->where('id', '!=', $scheduleOpId)
+                    ->exists();
+                if ($batchBusy) {
+                    throw new InvalidArgumentException("Manual batch [{$batch->batch_name}] is already running another operation. Cannot start a second operation on the same batch simultaneously.");
+                }
+            }
+
             if ($resolvedMachineId) {
                 // Lock machine row to prevent concurrent assignment
                 Machine::withoutGlobalScopes()
@@ -254,16 +290,35 @@ class MesExecutionService
                 $order->save();
             }
 
-            // Transition machine state if machine is used
+            // Transition machine state if machine is used (closing any open operation-scoped pause on this machine)
             $resolvedMachineId = $machineId ?? $schedOp->machine_id;
             if ($resolvedMachineId) {
-                app(MachineStateService::class)->transitionState(
-                    $schedOp->schedule->order->tenant_id,
-                    $resolvedMachineId,
-                    'Running',
-                    'Production Started',
-                    $operatorId
-                );
+                $tenantIdForMachine = $schedOp->schedule->order->tenant_id;
+                $openPauseDowntimes = ProductionMachineDowntime::where('tenant_id', $tenantIdForMachine)
+                    ->where('machine_id', $resolvedMachineId)
+                    ->where('status', ProductionMachineDowntime::STATUS_OPEN)
+                    ->operationPauses()
+                    ->get();
+
+                foreach ($openPauseDowntimes as $openPause) {
+                    app(DowntimeService::class)->endDowntime(
+                        $tenantIdForMachine,
+                        $openPause->id,
+                        $operatorId,
+                        'Another operation started on machine',
+                        'Running'
+                    );
+                }
+
+                if ($openPauseDowntimes->isEmpty()) {
+                    app(MachineStateService::class)->transitionState(
+                        $tenantIdForMachine,
+                        $resolvedMachineId,
+                        'Running',
+                        'Production Started',
+                        $operatorId
+                    );
+                }
             }
 
             app(ProductionEventService::class)->writeEvent($schedOp->schedule->order->tenant_id, [
@@ -278,6 +333,11 @@ class MesExecutionService
                 'event_source' => 'MesExecutionService',
                 'triggered_by' => $operatorId,
             ]);
+
+            // QD-02: a QC operation gets its open inspection record (with its plans) when it starts
+            if ($schedOp->orderOperation instanceof ProductionOrderOperation) {
+                app(QualityInspectionService::class)->openOperationInspection($schedOp->orderOperation, $operatorId);
+            }
         });
     }
 
@@ -319,12 +379,13 @@ class MesExecutionService
             $userId = $operatorId ?? auth()->id() ?? null;
             if ($machineId) {
                 $tenantId = $schedOp->schedule->order->tenant_id;
-                $hasOpenDowntime = ProductionMachineDowntime::where('tenant_id', $tenantId)
+                $hasBlockingDowntime = ProductionMachineDowntime::where('tenant_id', $tenantId)
                     ->where('machine_id', $machineId)
                     ->where('status', ProductionMachineDowntime::STATUS_OPEN)
+                    ->blockingMachine()
                     ->exists();
 
-                if (!$hasOpenDowntime) {
+                if (!$hasBlockingDowntime) {
                     $reason = $remarks ?? 'Operation Paused';
                     $category = 'Operator Pause';
                     if (str_contains(strtolower($reason), 'material')) {
@@ -388,6 +449,48 @@ class MesExecutionService
                 );
             }
 
+            // TT-04: resuming is starting work again — the material issued for the operation must still cover the next unit
+            if ($resumeOrderOp = ProductionOrderOperation::find($schedOp->production_order_operation_id)) {
+                app(ProductionReadinessService::class)->assertMaterialToStart($resumeOrderOp);
+            }
+
+            $tenantId = $schedOp->schedule->order->tenant_id;
+            $machineId = $schedOp->machine_id;
+            if (!$machineId && $schedOp->section_manual_production_id) {
+                $batchBusy = ProductionScheduleOperation::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('section_manual_production_id', $schedOp->section_manual_production_id)
+                    ->whereNull('machine_id')
+                    ->where('status', ProductionScheduleOperation::STATUS_RUNNING)
+                    ->where('id', '!=', $scheduleOpId)
+                    ->exists();
+                if ($batchBusy) {
+                    throw new InvalidArgumentException('Manual batch is already running another operation. Cannot resume simultaneously.');
+                }
+            }
+
+            if ($machineId) {
+                Machine::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->lockForUpdate()
+                    ->findOrFail($machineId);
+
+                $this->validateMachineForExecution($machineId, $tenantId);
+
+                $conflict = ProductionScheduleOperation::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('machine_id', $machineId)
+                    ->where('status', ProductionScheduleOperation::STATUS_RUNNING)
+                    ->where('id', '!=', $scheduleOpId)
+                    ->exists();
+
+                if ($conflict) {
+                    throw new InvalidArgumentException(
+                        'Machine is already running another operation. Cannot resume simultaneously.'
+                    );
+                }
+            }
+
             $now = now();
             $pausedSeconds = 0;
             if ($schedOp->last_paused_at) {
@@ -406,26 +509,43 @@ class MesExecutionService
                 $orderOp->save();
             }
 
-            $machineId = $schedOp->machine_id;
             $userId = $operatorId ?? auth()->id() ?? null;
             if ($machineId) {
-                // Find and close open downtime
-                $activeDowntime = ProductionMachineDowntime::where('tenant_id', $schedOp->schedule->order->tenant_id)
+                // Find and close open downtime for this op (and any superseded operation-pause on this machine)
+                $activeDowntime = ProductionMachineDowntime::where('tenant_id', $tenantId)
                     ->where('machine_id', $machineId)
                     ->where('production_order_operation_id', $schedOp->production_order_operation_id)
                     ->where('status', ProductionMachineDowntime::STATUS_OPEN)
                     ->first();
+
+                $otherPauseDowntimes = ProductionMachineDowntime::where('tenant_id', $tenantId)
+                    ->where('machine_id', $machineId)
+                    ->where('status', ProductionMachineDowntime::STATUS_OPEN)
+                    ->operationPauses()
+                    ->when($activeDowntime, fn ($q) => $q->where('id', '!=', $activeDowntime->id))
+                    ->get();
+
+                foreach ($otherPauseDowntimes as $otherPause) {
+                    app(DowntimeService::class)->endDowntime(
+                        $tenantId,
+                        $otherPause->id,
+                        $userId,
+                        'Superseded by operation resume',
+                        'Running'
+                    );
+                }
+
                 if ($activeDowntime) {
                     app(DowntimeService::class)->endDowntime(
-                        $schedOp->schedule->order->tenant_id,
+                        $tenantId,
                         $activeDowntime->id,
                         $userId,
                         'Operation Resumed',
                         'Running'
                     );
-                } else {
+                } elseif ($otherPauseDowntimes->isEmpty()) {
                     app(MachineStateService::class)->transitionState(
-                        $schedOp->schedule->order->tenant_id,
+                        $tenantId,
                         $machineId,
                         'Running',
                         'Operation Resumed',
@@ -472,8 +592,12 @@ class MesExecutionService
                 ->lockForUpdate()
                 ->findOrFail($scheduleOpId);
 
-            $isExtOp = (bool) ($schedOp->orderOperation?->is_external ?? false);
-            if (!$schedOp->isRunning() && !$schedOp->isPaused() && !($isExtOp && in_array($schedOp->status, [ProductionScheduleOperation::STATUS_READY, ProductionScheduleOperation::STATUS_RUNNING]))) {
+            // N-10 / SC-02: outsourced work is never "completed" here — it is received (SubcontractReceiptService), which
+            // checks the slip at the vendor, the approved PO and creates the system GRN
+            if ((bool) ($schedOp->orderOperation?->is_external ?? false)) {
+                throw new InvalidArgumentException('This is an outsourced operation: record the vendor\'s work with "Record subcontract receipt" (shop floor) or on the dispatch slip (Subcontracting menu).');
+            }
+            if (!$schedOp->isRunning() && !$schedOp->isPaused()) {
                 throw new InvalidArgumentException(
                     "Only running or paused operations can be completed. Current status: [{$schedOp->status}]."
                 );
@@ -496,6 +620,9 @@ class MesExecutionService
             // Sync ProductionOrderOperation
             $orderOp = ProductionOrderOperation::find($schedOp->production_order_operation_id);
             if ($orderOp) {
+                // UR-07: no completing while the operations that make its sub-assembly are still open (the transaction rolls back)
+                app(ProductionReadinessService::class)->assertSubAssembliesComplete($orderOp);
+
                 $produced = (float) ($data['quantity_produced'] ?? 0);
                 $rejected = (float) ($data['quantity_rejected'] ?? 0);
                 $scrapped = (float) ($data['quantity_scrapped'] ?? 0);
@@ -547,9 +674,18 @@ class MesExecutionService
 
                 $isQcRequired = (bool) ($orderOp->quality_required || ($orderOp->routingOperation?->quality_required ?? false));
 
-                if ($rejected > 0 && !$isQcRequired) {
-                    throw new InvalidArgumentException('Rejected quantity cannot be logged directly on operations where Quality Check is not required.');
+                // QU-05: rejected units come only from a failed QC record and are decided on its NCR; output scrap of faulty
+                // units is decided there too (material scrap goes through the MES material box) — a log carries good output only
+                if ($rejected > 0 || $scrapped > 0) {
+                    throw new InvalidArgumentException('Log good output only: rejected units come from a failed QC and are reworked or scrapped on their NCR.');
                 }
+
+                // PX-09: output may not exceed what the material issued to the order covers (manager override is logged)
+                app(ProductionReadinessService::class)->assertWithinReadyQty(
+                    $orderOp,
+                    (float) ($produced + $rejected + $scrapped),
+                    $operatorId ? \App\Models\User::find($operatorId) : auth()->user()
+                );
 
                 // Create progress log
                 $progressLog = ProductionOrderProgressLog::create([
@@ -586,9 +722,19 @@ class MesExecutionService
                 $newGoodTotalOutput = (float) $orderOp->quantity_produced + ($isQcRequired ? 0.0 : $produced);
                 $isTargetReached = ($targetQty <= 0) || ($newGoodTotalOutput >= ($targetQty - 0.0001)) || !empty($data['force_complete']);
 
-                if ($isTargetReached && $isQcRequired && $this->qualityGateIsPendingOrFailed($orderOp)) {
+                // QF-02: units still waiting for QC (this log's output included) keep the operation open too
+                $waitingForQc = $isQcRequired ? $this->getPendingQcQuantity($orderOp->id) : 0.0;
+                if ($isTargetReached && $isQcRequired && $waitingForQc > 0.0001 && !empty($data['force_complete'])) {
+                    $waitingLabel = rtrim(rtrim(number_format($waitingForQc, 4, '.', ''), '0'), '.');
+                    throw new InvalidArgumentException("{$waitingLabel} unit(s) of this operation are waiting for QC. Inspect them before completing the operation.");
+                }
+                if ($isTargetReached && $isQcRequired && ($waitingForQc > 0.0001 || $this->qualityGateIsPendingOrFailed($orderOp))) {
                     if (!empty($data['force_complete'])) {
-                        throw new InvalidArgumentException('This operation requires an approved passed quality inspection before completion.');
+                        throw new InvalidArgumentException(
+                            app(OrderOperationQualityService::class)->isSubAssemblyQc($orderOp)
+                                ? 'This operation makes a semi used later in this order. Perform its quality check before completing it.'
+                                : 'This operation requires an approved passed quality inspection before completion.'
+                        );
                     }
                     $isTargetReached = false;
                 }
@@ -625,84 +771,20 @@ class MesExecutionService
                             ->where('sequence', '>', $orderOp->sequence)
                             ->exists();
 
+                    // PX-18: the order's produced quantity is the cumulative good output of the final FG operation
+                    // (partial logs included), not just the last "complete" quantity.
                     if ($isFinalFgOp) {
-                        $order->quantity_produced += $produced;
+                        $order->quantity_produced = max(
+                            (float) $order->quantity_produced,
+                            (float) $orderOp->quantity_produced + ($isQcRequired ? $produced : 0.0)
+                        );
                     }
                     $order->quantity_rejected += $rejected;
                     $order->quantity_scrapped += $scrapped;
                     $order->save();
                 }
 
-                // Handle automatic Rework Order & NCR creation when rejected quantity is logged from shopfloor
-                if ($rejected > 0 && $order) {
-                    app(ProductionExecutionService::class)->logRework(
-                        $schedOp->production_order_id,
-                        $orderOp->id,
-                        $rejected,
-                        $data['remarks'] ?? 'Automatic log rework from MES shopfloor operation execution.',
-                        $operatorId,
-                        $batchId
-                    );
-
-                    $ncr = \App\Domains\Production\Models\ProductionNcr::create([
-                        'tenant_id' => $order->tenant_id,
-                        'ncr_number' => 'NCR-AUTO-' . strtoupper(uniqid()),
-                        'category' => 'process',
-                        'status' => 'open',
-                        'disposition_type' => 'rework',
-                        'production_order_id' => $schedOp->production_order_id,
-                        'production_order_operation_id' => $orderOp->id,
-                        'batch_id' => $batchId,
-                        'machine_id' => $schedOp->machine_id,
-                        'operator_id' => $operatorId,
-                        'description' => "Automatic NCR generated due to rejected quantity logged during MES shopfloor operation execution.",
-                    ]);
-
-                    app(\App\Domains\Production\Services\ReworkService::class)->createReworkOrder($order->tenant_id, $ncr->id, [
-                        'original_production_order_id' => $order->id,
-                        'work_center_id' => $orderOp->work_center_id,
-                    ]);
-                }
-
-                // Handle automatic Scrap Disposal & NCR creation when scrapped quantity is logged from shopfloor
-                if ($scrapped > 0 && $order) {
-                    \App\Domains\Production\Models\ProductionOrderScrap::create([
-                        'tenant_id' => $order->tenant_id,
-                        'company_id' => $order->company_id ?? company_id(),
-                        'branch_id' => $order->branch_id ?? branch_id(),
-                        'production_order_id' => $schedOp->production_order_id,
-                        'production_order_operation_id' => $orderOp->id,
-                        'production_batch_id' => $batchId,
-                        'product_id' => $orderOp->product_id ?? $orderOp->source_product_id ?? $order->product_id,
-                        'quantity' => $scrapped,
-                        'reason' => $data['remarks'] ?? 'Automatic log scrap from MES shopfloor operation execution.',
-                        'recorded_by' => $operatorId,
-                        'recorded_at' => $now,
-                        'stock_transaction_id' => null,
-                    ]);
-
-                    $ncr = \App\Domains\Production\Models\ProductionNcr::create([
-                        'tenant_id' => $order->tenant_id,
-                        'ncr_number' => 'NCR-AUTO-' . strtoupper(uniqid()),
-                        'category' => 'process',
-                        'status' => 'open',
-                        'disposition_type' => 'scrap',
-                        'production_order_id' => $schedOp->production_order_id,
-                        'production_order_operation_id' => $orderOp->id,
-                        'batch_id' => $batchId,
-                        'machine_id' => $schedOp->machine_id,
-                        'operator_id' => $operatorId,
-                        'description' => "Automatic NCR generated due to scrapped quantity logged during MES shopfloor operation execution.",
-                    ]);
-
-                    app(ScrapService::class)->createScrapDisposal($order->tenant_id, [
-                        'ncr_id' => $ncr->id,
-                        'category' => 'finished_good',
-                        'reason_code' => 'defect',
-                        'quantity' => $scrapped,
-                        'cost' => $scrapped * ($order->product->unit_cost ?? 1.00),
-                    ]);
-                }
+                // QU-05: a log carries good output only (guard above) — rejected / scrapped units are decided on their NCR
 
                 // Update schedule operation status
                 if ($isTargetReached) {
@@ -850,9 +932,9 @@ class MesExecutionService
                 throw new InvalidArgumentException('Quantities cannot be negative.');
             }
 
-            $isQcRequired = (bool) ($orderOp->quality_required || ($orderOp->routingOperation?->quality_required ?? false));
-            if ($rejected > 0 && !$isQcRequired) {
-                throw new InvalidArgumentException('Rejected quantity cannot be logged directly on operations where Quality Check is not required.');
+            // QU-05: a log carries good output only — rejected units come from a failed QC and are decided on their NCR
+            if ($rejected > 0 || $scrapped > 0) {
+                throw new InvalidArgumentException('Log good output only: rejected units come from a failed QC and are reworked or scrapped on their NCR.');
             }
 
             $batchId = !empty($data['production_batch_id']) ? (int) $data['production_batch_id'] : (!empty($data['batch_id']) ? (int) $data['batch_id'] : null);
@@ -1079,6 +1161,33 @@ class MesExecutionService
         }
     }
 
+    /**
+     * QR-05 / QR-17: after work is logged on the last maker operation of a semi made inside the order, the operator is
+     * reminded that the semi needs its quality check before the next operation can use it. Null when not applicable.
+     */
+    public function pendingSemiQcMessage(int $scheduleOpId): ?string
+    {
+        $schedOp = ProductionScheduleOperation::find($scheduleOpId);
+        $orderOp = $schedOp?->orderOperation;
+        if (!$orderOp instanceof ProductionOrderOperation) {
+            return null;
+        }
+        if (!app(OrderOperationQualityService::class)->isSubAssemblyQc($orderOp)) {
+            return null;
+        }
+
+        $pending = $this->getPendingQcQuantity($orderOp->id);
+        if ($pending <= 0.0001 && $orderOp->status === ProductionOrderOperation::STATUS_COMPLETED) {
+            return null;
+        }
+
+        $product = $orderOp->source_product_id ? \App\Domains\Inventory\Models\Product::find($orderOp->source_product_id) : null;
+        $label = $product ? trim(($product->sku ? $product->sku . ' - ' : '') . $product->name) : 'this semi';
+        $qty = rtrim(rtrim(number_format($pending, 4, '.', ''), '0'), '.');
+
+        return "Semi {$label} has been produced ({$qty} unit(s) waiting for QC). Perform its quality check — it can't be used by the next operation until the check passes.";
+    }
+
     private function qualityGateIsPendingOrFailed(ProductionOrderOperation $operation): bool
     {
         $isQcRequired = (bool) ($operation->quality_required || ($operation->routingOperation?->quality_required ?? false));
@@ -1088,10 +1197,7 @@ class MesExecutionService
 
         return !ProductionQualityInspection::where('tenant_id', $operation->tenant_id)
             ->where('production_order_id', $operation->production_order_id)
-            ->where(function ($q) use ($operation) {
-                $q->where('production_order_operation_id', $operation->id)
-                    ->orWhereNull('production_order_operation_id');
-            })
+            ->where('production_order_operation_id', $operation->id) // QF-01: the operation's own inspections only
             ->where('status', 'approved')
             ->whereIn('result', ['passed', 'partially_passed'])
             ->exists();
@@ -1120,7 +1226,7 @@ class MesExecutionService
         $executableQty = (float) $eval['ready_qty'];
         $claimedQty = (float) $eval['claimed_qty'];
         $remainingExecutableQty = (float) $eval['remaining_executable_qty'];
-        $isReady = ($eval['overall_status'] !== ProductionReadinessService::STATUS_BLOCKED) && $remainingExecutableQty > 0;
+        $isReady = !in_array($eval['overall_status'], [ProductionReadinessService::STATUS_BLOCKED, ProductionReadinessService::STATUS_WAITING_PREDECESSOR], true) && $remainingExecutableQty > 0;
 
         return [
             'is_ready' => $isReady,

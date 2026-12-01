@@ -7,6 +7,7 @@ use App\Domains\Production\Models\ProductionOrder;
 use App\Domains\Production\Services\PlanningExceptionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\View\View;
 
 class PlanningExceptionController extends Controller
@@ -38,9 +39,20 @@ class PlanningExceptionController extends Controller
             ]);
         }
 
+        $allOrders = collect($analysis['orders']);
+        $perPage = 10;
+        $currentPage = LengthAwarePaginator::resolveCurrentPage();
+        $orders = (new LengthAwarePaginator(
+            $allOrders->forPage($currentPage, $perPage)->values(),
+            $allOrders->count(),
+            $perPage,
+            $currentPage,
+            ['path' => $request->url(), 'pageName' => 'page']
+        ))->withQueryString();
+
         return view('modules.production.exceptions.index', [
             'summary' => $analysis['summary'],
-            'orders' => $analysis['orders'],
+            'orders' => $orders,
             'filters' => $filters,
         ]);
     }

@@ -955,6 +955,7 @@ class MaintenanceWorkOrderService
                 $downtime = ProductionMachineDowntime::where('tenant_id', $tenantId)
                     ->where('machine_id', $wo->machine_id)
                     ->where('status', ProductionMachineDowntime::STATUS_OPEN)
+                    ->blockingMachine()
                     ->latest('id')
                     ->first();
             }

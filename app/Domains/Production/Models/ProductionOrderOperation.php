@@ -18,6 +18,10 @@ class ProductionOrderOperation extends BaseModel
     public const STATUS_COMPLETED = 'completed';
     public const STATUS_SKIPPED   = 'skipped';
     public const STATUS_CANCELLED = 'cancelled';
+    // Outsourced operation states (docs/subcontracting_module_audit_2026-11-26.md N-12): set by the dispatch slip /
+    // the subcontract receipt only, never by the readiness refresh (C-01)
+    public const STATUS_VENDOR_DISPATCHED     = 'vendor_dispatched';
+    public const STATUS_SUBCONTRACT_QC_PENDING = 'subcontract_qc_pending';
 
     public const STATUSES = [
         self::STATUS_WAITING,
@@ -27,6 +31,8 @@ class ProductionOrderOperation extends BaseModel
         self::STATUS_COMPLETED,
         self::STATUS_SKIPPED,
         self::STATUS_CANCELLED,
+        self::STATUS_VENDOR_DISPATCHED,
+        self::STATUS_SUBCONTRACT_QC_PENDING,
     ];
 
     protected $fillable = [
@@ -39,6 +45,8 @@ class ProductionOrderOperation extends BaseModel
         'source_bom_id',
         'source_routing_id',
         'bom_level',
+        'plan_key',
+        'execution_order',
         'target_produced_qty',
         'is_intermediate',
         'quantity_claimed',
@@ -66,13 +74,11 @@ class ProductionOrderOperation extends BaseModel
         'executed_by',
         'is_external',
         'vendor_id',
-        'subcontract_lead_time_days',
-        'subcontract_cost_per_unit',
-        'subcontract_service_product_id',
-        'material_supply_type',
-        'subcontract_input_type',
-        'dispatch_buffer_days',
-        'return_buffer_days',
+        'vendor_dispatch_hours',      // SF-1: our floor → vendor (hours)
+        'vendor_processing_hours',    // SF-1: the vendor's work (hours)
+        'vendor_receipt_hours',       // SF-1: vendor → our floor (hours)
+        'uses_previous_op_output', // TF-01: BOM "Previous OP materials" — works on the previous operation's output
+        'vendor_supplies_materials', // SF-2: BOM "Vendor-supplied materials" — the vendor uses its own materials
         'purchase_order_id',
         'purchase_order_item_id',
         'quality_required',
@@ -90,6 +96,7 @@ class ProductionOrderOperation extends BaseModel
     protected $casts = [
         'sequence'                => 'integer',
         'bom_level'               => 'integer',
+        'execution_order'         => 'integer',
         'section_id'              => 'integer',
         'section_manual_production_id' => 'integer',
         'selected_routing_material_ids' => 'array',
@@ -104,10 +111,11 @@ class ProductionOrderOperation extends BaseModel
         'processing_time_actual'  => 'float',
         'is_external'             => 'boolean',
         'quality_required'        => 'boolean',
-        'subcontract_lead_time_days'=> 'integer',
-        'subcontract_cost_per_unit' => 'float',
-        'dispatch_buffer_days'      => 'integer',
-        'return_buffer_days'        => 'integer',
+        'uses_previous_op_output' => 'boolean',
+        'vendor_supplies_materials' => 'boolean',
+        'vendor_dispatch_hours'     => 'float',
+        'vendor_processing_hours'   => 'float',
+        'vendor_receipt_hours'      => 'float',
         'quantity_produced'       => 'float',
         'quantity_rejected'       => 'float',
         'quantity_scrapped'       => 'float',
@@ -144,6 +152,86 @@ class ProductionOrderOperation extends BaseModel
             'operation_id',
             'predecessor_operation_id'
         )->withPivot('dependency_type')->withTimestamps();
+    }
+
+    /** @var array<int, int>|null memo for subAssemblyPredecessorIds() */
+    protected ?array $subAssemblyPredecessorIdsMemo = null;
+
+    /**
+     * UR-07 — ids of the operations that make a sub-assembly this operation needs (dependency type cross_assembly / sub_assembly).
+     * Such a link is ALWAYS strict finish-to-start: no overlap / transfer-batch early start, in the scheduler, the planner moves and
+     * the checks. (Links of other types — FS inside a routing — keep the routing's own overlap setting.)
+     *
+     * @return array<int, int>
+     */
+    public function subAssemblyPredecessorIds(): array
+    {
+        if ($this->subAssemblyPredecessorIdsMemo === null) {
+            $deps = $this->relationLoaded('predecessorDependencies')
+                ? $this->predecessorDependencies
+                : $this->predecessorDependencies()->get();
+
+            $this->subAssemblyPredecessorIdsMemo = $deps
+                ->filter(fn ($p) => in_array($p->pivot->dependency_type ?? null, ['cross_assembly', 'sub_assembly'], true))
+                ->pluck('id')
+                ->map(fn ($id) => (int) $id)
+                ->values()
+                ->all();
+        }
+
+        return $this->subAssemblyPredecessorIdsMemo;
+    }
+
+    /**
+     * "OP-010 — op1 · test-semi-01 (L3)": operation number and name, plus the product it makes and its BOM level when it belongs to a
+     * sub-assembly. Operation names and numbers repeat on every BOM level, so lists and selects need this to tell them apart.
+     */
+    public function contextLabel(): string
+    {
+        $label = trim(($this->operation_number ? $this->operation_number . ' — ' : '') . html_entity_decode((string) $this->name, ENT_QUOTES, 'UTF-8'));
+
+        if ((int) ($this->bom_level ?? 1) > 1) {
+            $label .= ' · ' . ($this->sourceProduct?->name ?? 'sub-assembly') . ' (L' . (int) $this->bom_level . ')';
+
+            // UR-10: the same sub-assembly can be made once for each operation that needs it — say which one this set is for
+            $for = $this->ownerLabel();
+            if ($for !== null) {
+                $label .= ' → ' . $for;
+            }
+        }
+
+        return $label;
+    }
+
+    /** @var array<int, \Illuminate\Support\Collection> plan key => operation, per order (loaded once per request) */
+    protected static array $planKeyMaps = [];
+
+    /**
+     * UR-10: the operation this sub-assembly operation was made for ("OP-020"), taken from its plan key; null for the order's own operations
+     * and for operations of orders created before the per-operation plan.
+     */
+    public function ownerLabel(): ?string
+    {
+        $key = (string) ($this->plan_key ?? '');
+        $slash = strrpos($key, '/');
+        if ($key === '' || $slash === false) {
+            return null;
+        }
+
+        $setKey = substr($key, 0, $slash);
+        $arrow = strrpos($setKey, '>');
+        if ($arrow === false) {
+            return null;
+        }
+        $ownerKey = substr($setKey, 0, $arrow);
+
+        $map = static::$planKeyMaps[$this->production_order_id] ??= static::where('production_order_id', $this->production_order_id)
+            ->whereNotNull('plan_key')
+            ->get(['id', 'plan_key', 'operation_number', 'sequence', 'name'])
+            ->keyBy('plan_key');
+        $owner = $map->get($ownerKey);
+
+        return $owner ? ($owner->operation_number ?: ('OP-' . str_pad((string) $owner->sequence, 3, '0', STR_PAD_LEFT))) : null;
     }
 
     public function successorDependencies(): \Illuminate\Database\Eloquent\Relations\BelongsToMany
@@ -224,6 +312,12 @@ class ProductionOrderOperation extends BaseModel
         return $this->belongsTo(RoutingOperation::class, 'routing_operation_id');
     }
 
+    /** QR-17: snapshot of the Quality Plans this order operation must run (routing copy + looped-semi plans). */
+    public function qualityPlanLinks(): HasMany
+    {
+        return $this->hasMany(ProductionOrderOperationQualityPlan::class, 'production_order_operation_id')->orderBy('sort_order')->orderBy('id');
+    }
+
     public function previousOperation(): BelongsTo
     {
         return $this->belongsTo(self::class, 'previous_operation_id');
@@ -285,10 +379,6 @@ class ProductionOrderOperation extends BaseModel
         return $this->belongsTo(\App\Domains\Purchase\Models\PurchaseOrderItem::class, 'purchase_order_item_id');
     }
 
-    public function subcontractServiceProduct(): BelongsTo
-    {
-        return $this->belongsTo(\App\Domains\Inventory\Models\Product::class, 'subcontract_service_product_id');
-    }
 
     public function progressLogs(): HasMany
     {
@@ -332,7 +422,35 @@ class ProductionOrderOperation extends BaseModel
 
     public function isWipJobWork(): bool
     {
-        return $this->isOutsourced() && ($this->subcontract_input_type === 'previous_operation_wip' || $this->routingOperation?->subcontract_input_type === 'previous_operation_wip');
+        // SF-2 / TF-01: the dispatch slip sends the previous operation's output when the BOM ticks "Previous OP materials"
+        return $this->isOutsourced() && (bool) $this->uses_previous_op_output;
+    }
+
+    /** SF-2: the BOM material rows of this operation — on an outsourced operation, our materials sent to the vendor */
+    public function bomMaterialRows(): \Illuminate\Support\Collection
+    {
+        return $this->getExpectedComponents();
+    }
+
+    /**
+     * SF-2 / SF-4: a dispatch slip is needed only when something of ours goes to the vendor — the previous operation's
+     * output (BOM "Previous OP materials") or BOM material rows. A vendor-supplied-only operation is received directly.
+     */
+    public function needsDispatchSlip(): bool
+    {
+        return $this->isOutsourced() && ($this->isWipJobWork() || $this->bomMaterialRows()->isNotEmpty());
+    }
+
+    /** SF-1: total vendor time in hours (dispatch + processing + receipt) */
+    public function vendorTotalHours(): float
+    {
+        return (float) ($this->vendor_dispatch_hours ?? 0) + (float) ($this->vendor_processing_hours ?? 0) + (float) ($this->vendor_receipt_hours ?? 0);
+    }
+
+    /** An outsourced operation in a vendor-side state that only the dispatch slip / subcontract receipt may change (C-01). */
+    public function isAtVendorState(): bool
+    {
+        return in_array($this->status, [self::STATUS_VENDOR_DISPATCHED, self::STATUS_SUBCONTRACT_QC_PENDING], true);
     }
 
     public function getTargetProducedQtyAttribute(): float
@@ -568,6 +686,9 @@ class ProductionOrderOperation extends BaseModel
                 fn ($q) => $q->where('is_alternative', false)
             )
             ->with(['material.uom'])
-            ->get();
+            ->get()
+            // SF-2: a BOM material row is always our material (sent to the vendor on an outsourced operation);
+            // the vendor's own materials are only the operation tick, never rows
+            ->values();
     }
 }

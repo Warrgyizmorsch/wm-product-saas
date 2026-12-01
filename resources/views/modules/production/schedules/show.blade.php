@@ -24,11 +24,14 @@
 
         @if(!$schedule->isFrozen())
             <x-ui.action-dropdown id="scheduleHeaderActionsDropdown">
+                {{-- SW-09: only a forward-planned schedule can move its start date --}}
+                @if(($schedule->scheduling_type ?? \App\Domains\Production\Models\ProductionSchedule::TYPE_FORWARD) === \App\Domains\Production\Models\ProductionSchedule::TYPE_FORWARD)
                 <li>
                     <a href="javascript:void(0)" class="dropdown-item py-1.5 fs-12" data-bs-toggle="modal" data-bs-target="#rescheduleStartModal">
                         <i class="feather-calendar me-2 text-warning fs-12"></i>{{ __('production.change_schedule_start_date') }}
                     </a>
                 </li>
+                @endif
                 <li>
                     <form method="POST" action="{{ route('production.schedules.cancel', $schedule->id) }}" onsubmit="return confirmFormSubmit(event, '{{ __('production.cancel_schedule_confirm', ['number' => $schedule->schedule_number]) }}', { title: '{{ __('production.cancel_schedule') }}', variant: 'danger', confirmButtonText: '{{ __('production.cancel_schedule') }}' });">
                         @csrf
@@ -270,7 +273,7 @@
                                 <th style="width: 5%" class="text-center">{{ __('production.seq') }}</th>
                                 <th style="width: 14%">{{ __('production.operations') }}</th>
                                 <th style="width: 11%">{{ __('production.work_centers') }}</th>
-                                <th style="width: 11%">{{ __('production.planned_machine') ?? 'Planned Machine' }}</th>
+                                <th style="width: 11%">{{ __('production.planned_machine') ?? 'Planned Machine' }} / Manual batch</th>
                                 <th style="width: 10%">{{ __('production.actual_machine') }}</th>
                                 <th style="width: 7%">{{ __('production.status') }}</th>
                                 <th style="width: 8%">{{ __('production.duration') }}</th>
@@ -288,7 +291,7 @@
                                     <td class="fw-bold text-center align-middle text-muted">{{ $loop->iteration }}</td>
                                     <td class="align-middle">
                                         @if($op->orderOperation?->sourceProduct && $op->orderOperation->source_product_id !== $schedule->order?->product_id)
-                                            <span class="badge bg-soft-secondary text-dark border font-monospace mb-1" style="font-size: 10px;">{{ $op->orderOperation->sourceProduct->name }}</span><br>
+                                            <span class="badge bg-soft-secondary text-dark border font-monospace mb-1" style="font-size: 10px;" title="Sub-assembly operation — executed before the operation that needs it">{{ $op->orderOperation->sourceProduct->name }} (L{{ (int) ($op->orderOperation->bom_level ?? 1) }})</span><br>
                                         @endif
                                         <span class="fw-semibold text-dark">{{ $op->orderOperation->name ?? '—' }}</span>
                                         <br><small class="text-muted font-monospace">{{ $op->orderOperation->operation_number ?? '' }}</small>
@@ -303,11 +306,10 @@
                                         @if($op->orderOperation && $op->orderOperation->is_external)
                                             @php
                                                 $isWipJobWork = $op->orderOperation->isWipJobWork();
-                                                $supplyType = $op->orderOperation->material_supply_type ?? 'company_supplied';
-                                                $isVendorSupplied = ($supplyType === 'vendor_supplied');
+                                                $isVendorSupplied = (bool) $op->orderOperation->vendor_supplies_materials; // SF-2
                                             @endphp
-                                            <br><span class="badge {{ $isWipJobWork ? 'bg-soft-primary text-primary border border-primary-subtle' : ($isVendorSupplied ? 'bg-soft-info text-info border border-info-subtle' : 'bg-soft-warning text-dark border border-warning') }} font-monospace mt-1"><i class="feather-external-link me-1"></i>SUBCONTRACT ({{ $isWipJobWork ? 'Previous Op WIP Job Work' : ($isVendorSupplied ? 'Vendor Supplied' : 'Company Supplied') }}) — {{ $op->orderOperation->vendor->name ?? 'Vendor' }}</span>
-                                            <br><small class="text-warning font-monospace fs-11">Lead: {{ $op->orderOperation->subcontract_lead_time_days ?? 0 }}d | Buffer: {{ $op->orderOperation->dispatch_buffer_days ?? 0 }}d / {{ $op->orderOperation->return_buffer_days ?? 0 }}d</small>
+                                            <br><span class="badge {{ $isWipJobWork ? 'bg-soft-primary text-primary border border-primary-subtle' : ($isVendorSupplied ? 'bg-soft-info text-info border border-info-subtle' : 'bg-soft-warning text-dark border border-warning') }} font-monospace mt-1"><i class="feather-external-link me-1"></i>SUBCONTRACT ({{ $isWipJobWork ? 'Previous Op WIP Job Work' : ($isVendorSupplied ? 'Vendor uses own materials' : 'Our materials') }}) — {{ $op->orderOperation->vendor->name ?? 'Vendor' }}</span>
+                                            <br><small class="text-warning font-monospace fs-11">Dispatch {{ \App\Domains\Production\Services\SubcontractDates::formatHours($op->orderOperation->vendor_dispatch_hours) }} · processing {{ \App\Domains\Production\Services\SubcontractDates::formatHours($op->orderOperation->vendor_processing_hours) }} · receipt {{ \App\Domains\Production\Services\SubcontractDates::formatHours($op->orderOperation->vendor_receipt_hours) }}</small>
                                         @endif
                                     </td>
                                     <td class="align-middle">
@@ -347,6 +349,16 @@
                                             <span class="badge bg-soft-danger text-danger">{{ __('production.cancelled') }}</span>
                                         @else
                                             <span class="erp-badge-draft text-uppercase">{{ $op->status }}</span>
+                                        @endif
+                                        @php $rd = ($readinessByOrderOp ?? collect())->get($op->production_order_operation_id); @endphp
+                                        @if($rd && in_array($op->status, ['ready', 'waiting'], true))
+                                            @if($rd['overall_status'] === 'BLOCKED')
+                                                <small class="text-danger d-block fs-10 mt-1" title="{{ $rd['actionable_blockers'][0]['message'] ?? '' }}"><i class="feather-alert-circle me-1"></i>Blocked: {{ \Illuminate\Support\Str::limit($rd['actionable_blockers'][0]['message'] ?? 'see readiness', 60) }}</small>
+                                            @elseif($rd['overall_status'] === 'WAITING_PREDECESSOR')
+                                                <small class="text-muted d-block fs-10 mt-1"><i class="feather-clock me-1"></i>Waiting for the previous operation</small>
+                                            @elseif($rd['overall_status'] === 'PARTIALLY_READY')
+                                                <small class="text-warning d-block fs-10 mt-1">Ready {{ qty_format($rd['ready_qty']) }} of {{ qty_format($rd['target_qty']) }}</small>
+                                            @endif
                                         @endif
                                     </td>
                                     <td class="align-middle fs-11 text-dark fw-semibold">{{ number_format($op->planned_duration_minutes, 1) }} mins</td>
@@ -628,6 +640,9 @@
                                     </td>
                                     <td class="align-middle text-center">
                                         <span class="badge bg-soft-info text-info">{{ __('production.active_machines', ['count' => $detail['active_machines']]) }}</span>
+                                        @if(!empty($detail['active_batches']))
+                                            <span class="badge bg-soft-secondary text-secondary">{{ $detail['active_batches'] }} manual {{ \Illuminate\Support\Str::plural('batch', $detail['active_batches']) }}</span>
+                                        @endif
                                     </td>
                                     <td class="align-middle text-end font-monospace">{{ number_format($detail['scheduled_minutes'], 1) }} mins</td>
                                     <td class="align-middle text-end font-monospace">{{ number_format($detail['capacity_minutes'], 1) }} mins</td>

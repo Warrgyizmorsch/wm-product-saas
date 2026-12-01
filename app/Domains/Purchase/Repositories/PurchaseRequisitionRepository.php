@@ -176,12 +176,23 @@ class PurchaseRequisitionRepository
                         $order = \App\Domains\Production\Models\ProductionOrder::find($pr->source_id);
                         if ($order) {
                             $orderNum = $order->order_number;
-                            $extOp = \App\Domains\Production\Models\ProductionOrderOperation::where('tenant_id', $tenantId)
-                                ->where('production_order_id', $order->id)
-                                ->where('is_external', true)
-                                ->first();
+                            // Subcontract (Production SF-6): the PR line names its operation; older lines fall back to an
+                            // exact "Op #N " match in the notes (never the order's first outsourced op for every line)
+                            $extOp = null;
+                            if (!empty($item->production_order_operation_id)) {
+                                $extOp = \App\Domains\Production\Models\ProductionOrderOperation::where('tenant_id', $tenantId)
+                                    ->where('production_order_id', $order->id)
+                                    ->find($item->production_order_operation_id);
+                            }
+                            if (!$extOp) {
+                                $extOp = \App\Domains\Production\Models\ProductionOrderOperation::where('tenant_id', $tenantId)
+                                    ->where('production_order_id', $order->id)
+                                    ->where('is_external', true)
+                                    ->get()
+                                    ->first(fn ($o) => preg_match('/Op #' . preg_quote((string) ($o->operation_number ?: $o->sequence), '/') . '(?!\d)/', (string) ($item->notes ?? $pr->notes)) === 1);
+                            }
 
-                            if ($extOp && ($item->product_id === $extOp->subcontract_service_product_id || str_contains((string)$pr->notes, "Op #{$extOp->sequence}") || str_contains((string)$pr->notes, 'Subcontract Service'))) {
+                            if ($extOp && (!empty($item->production_order_operation_id) || str_contains((string)$pr->notes, 'Subcontract Service'))) {
                                 $isSubcontract = true;
                                 $opSeq = $extOp->sequence;
                                 $opName = $extOp->name;

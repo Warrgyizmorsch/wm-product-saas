@@ -458,9 +458,9 @@
                 cluster: pusherCluster || 'ap2',
                 forceTLS: true,
                 channelAuthorization: {
-                    endpoint: "{{ route('pusher.auth') }}",
+                    endpoint: '{{ route("broadcasting.auth") }}',
                     headers: {
-                        'X-CSRF-TOKEN': "{{ csrf_token() }}"
+                        'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '{{ csrf_token() }}'
                     }
                 }
             });
@@ -573,7 +573,7 @@
 
             // 2. Tenant Visitor Channel (Gate desk & general security alerts)
             if (currentTenantId > 0) {
-                const tenantChannelName = 'visitor-tenant-' + currentTenantId;
+                const tenantChannelName = 'private-visitor-tenant-' + currentTenantId;
                 const tenantChannel = pusher.subscribe(tenantChannelName);
 
                 visitorEvents.forEach(ev => {

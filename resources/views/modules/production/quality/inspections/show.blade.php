@@ -163,8 +163,8 @@
                         <form method="POST" action="{{ route('production.quality.inspections.approve', $inspection->id) }}">
                             @csrf
                             <div class="mb-3">
-                                <label class="form-label text-muted fs-12 fw-semibold">Auditor Verification Signature Hash / Token</label>
-                                <input type="text" name="esignature" class="form-control form-control-sm font-monospace" placeholder="Enter Signer Pin / Authentication Token" required>
+                                <label class="form-label text-muted fs-12 fw-semibold">E-signature (your login password)<i class="feather-info text-muted ms-1" data-bs-toggle="tooltip" title="Your e-signature is your login password."></i></label>
+                                <input type="password" name="esignature" class="form-control form-control-sm" placeholder="Your login password" autocomplete="current-password" required>
                             </div>
                             <button type="submit" class="btn btn-success btn-sm w-100">Approve, Audit and Lock Result</button>
                         </form>
@@ -175,7 +175,11 @@
                         <div>
                             <strong class="d-block mb-1">Approved and Locked</strong>
                             <span class="fs-12 text-success-800 d-block mb-1">Audited by user ID: {{ $inspection->audited_by }} at {{ $inspection->audited_at }}</span>
-                            <span class="font-monospace text-muted fs-10">Signature Pin: {{ $inspection->esignature }}</span>
+                            <span class="font-monospace text-muted fs-10">E-signature ref: {{ $inspection->esignature }}</span>
+                            {{-- QU-03: the NCR(s) raised on this QC record --}}
+                            @foreach($inspection->ncrs as $recNcr)
+                                <span class="d-block fs-12 mt-1">NCR: <a href="{{ route('production.ncrs.show', $recNcr->id) }}" class="fw-bold text-danger font-monospace">{{ $recNcr->ncr_number }}</a> <span class="text-muted">({{ $recNcr->sourceLabel() }}{{ $recNcr->quantity !== null ? ', ' . qty_format($recNcr->quantity) . ' unit(s)' : '' }})</span></span>
+                            @endforeach
                         </div>
                     </div>
                 @endif

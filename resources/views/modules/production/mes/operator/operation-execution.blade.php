@@ -272,24 +272,23 @@
                     $canQuality = $user && $accessService->allows($user, 'production.quality.view');
                     $canInventory = $user && $accessService->allows($user, 'inventory.transfers.view');
 
-                    $poItem = $op->purchaseOrderItem ?? \App\Domains\Purchase\Models\PurchaseOrderItem::where('production_order_operation_id', $op->id)->first();
-                    $po = $poItem?->purchaseOrder ?? $op->purchaseOrder;
-                    $prItem = \App\Domains\Purchase\Models\PurchaseRequisitionItem::whereHas('requisition', function($q) use ($order) {
-                        $q->where('source_type', 'ProductionOrder')->where('source_id', $order->id);
-                    })->first();
-                    $pr = $prItem?->requisition;
 
-                    $opWips = $order->wips->where('current_routing_operation_id', $op->id);
-                    $sentQty = $op->quantity_transferred_out ?? 0;
-                    $atVendorQty = $opWips->sum('quantity_available');
+                    // H-06: from the dispatch slips / receipts of this operation
+                    $scBalance = app(\App\Domains\Production\Services\SubcontractMaterialBalanceService::class)->getMaterialBalance($order->tenant_id, $order->id, $op->id);
+                    $sentQty = $scBalance['units_sent'];
+                    $atVendorQty = $scBalance['units_at_vendor'];
                     $receivedQty = $op->quantity_produced ?? 0;
                     $rejectedQty = $op->quantity_rejected ?? 0;
                     $scrappedQty = $op->quantity_scrapped ?? 0;
-                    $qcPending = $order->wips->where('current_routing_operation_id', $op->id)->where('status', 'quality_hold')->sum('quantity_available');
+                    $qcPending = (float) \App\Domains\Production\Models\ProductionSubcontractReceipt::where('production_order_operation_id', $op->id)
+                        ->where('status', 'qc_pending')->get()
+                        ->sum(fn ($r) => max(0, $r->received_qty - $r->scrapped_qty - $r->rejected_qty - $r->accepted_qty));
 
-                    $plannedDispatch = $order->start_date ? \Carbon\Carbon::parse($order->start_date)->subDays($op->dispatch_buffer_days ?? 0)->format('d/m/Y') : '—';
+                    // H-02 / N-18: dates from the operation's scheduled start
+                    $scDates = app(\App\Domains\Production\Services\SubcontractDates::class);
+                    $plannedDispatch = $scDates->leavesPlant($op)->format('d/m/Y');
                     $actualDispatch = $op->actual_start_time ? $op->actual_start_time->format('d/m/Y H:i') : '—';
-                    $expectedReturn = $order->start_date ? \Carbon\Carbon::parse($order->start_date)->addDays(($op->subcontract_lead_time_days ?? 0) + ($op->return_buffer_days ?? 0))->format('d/m/Y') : '—';
+                    $expectedReturn = $scDates->expectedReturnDate($op)->format('d/m/Y');
                     $actualReceipt = $op->actual_end_time ? $op->actual_end_time->format('d/m/Y H:i') : '—';
                 @endphp
 
@@ -299,15 +298,20 @@
                             <i class="feather-external-link text-warning fs-24 me-3"></i>
                             <div>
                                 <h5 class="fw-bold text-dark mb-0">External Subcontracted Operation</h5>
-                                <small class="text-dark">This operation is executed off-site by vendor <strong>{{ $op->vendor->name ?? 'Subcontractor' }}</strong>. Shop-floor machine execution is disabled; execution is tracked via Procurement & GRN.</small>
+                                <small class="text-dark">This operation is executed off-site by vendor <strong>{{ $op->vendor->name ?? 'Subcontractor' }}</strong>. Shop-floor machine execution is disabled; the work goes out on a dispatch slip and comes back on a receipt.</small>
                             </div>
                         </div>
                         <div class="d-flex gap-2">
-                            @if($canPurchase && $po && \Illuminate\Support\Facades\Route::has('purchase.orders.show'))
-                                <a href="{{ route('purchase.orders.show', $po->id) }}" class="btn btn-sm btn-outline-dark fw-semibold">
-                                    <i class="feather-shopping-cart me-1"></i>View PO
+                            {{-- SF-4: no PR / PO — dispatch slip and receipt page (redirects, no popup) --}}
+                            {{-- TT-01 / TT-03: only while something can be sent now --}}
+                            @if(app(\App\Domains\Production\Services\SubcontractMaterialBalanceService::class)->unitsSendableNow($op) > 0.0001)
+                                <a href="{{ route('production.subcontract.delivery-challans.create', ['production_order_id' => $order->id, 'operation_id' => $op->id]) }}" class="btn btn-sm btn-outline-primary fw-semibold">
+                                    <i class="feather-send me-1"></i>Dispatch slip
                                 </a>
                             @endif
+                            <a href="{{ route('production.subcontract.receipts.create', ['operation_id' => $op->id, 'source' => 'shop_floor']) }}" class="btn btn-sm btn-outline-success fw-semibold">
+                                <i class="feather-download-cloud me-1"></i>Receive from vendor
+                            </a>
                             @if($canQuality && \Illuminate\Support\Facades\Route::has('production.quality.rework.index'))
                                 <a href="{{ route('production.quality.rework.index') }}" class="btn btn-sm btn-outline-warning fw-semibold">
                                     <i class="feather-shield me-1"></i>Quality & Rework
@@ -320,12 +324,12 @@
                         <div class="col-md-3">
                             <span class="text-muted text-uppercase fs-10 fw-bold d-block">Subcontractor</span>
                             <strong class="text-dark">{{ $op->vendor->name ?? 'N/A' }} ({{ $op->vendor->code ?? '' }})</strong>
-                            <div class="text-muted fs-11 mt-0.5">Supply: {{ ucwords(str_replace('_', ' ', $op->material_supply_type ?? 'company_supplied')) }}</div>
+                            @if($op->vendor_supplies_materials)<div class="text-muted fs-11 mt-0.5"><i class="feather-package me-1"></i>Vendor uses own materials</div>@endif
                         </div>
                         <div class="col-md-3">
-                            <span class="text-muted text-uppercase fs-10 fw-bold d-block">Procurement Status</span>
-                            <div>PR: <strong>{{ $pr ? $pr->requisition_number . ' (' . ucfirst($pr->status) . ')' : 'Awaiting PR' }}</strong></div>
-                            <div>PO: <strong>{{ $po ? $po->po_number . ' (' . ucfirst($po->status) . ')' : 'Awaiting PO' }}</strong></div>
+                            <span class="text-muted text-uppercase fs-10 fw-bold d-block">Vendor times</span>
+                            <div>Dispatch <strong>{{ \App\Domains\Production\Services\SubcontractDates::formatHours($op->vendor_dispatch_hours) }}</strong> · processing <strong>{{ \App\Domains\Production\Services\SubcontractDates::formatHours($op->vendor_processing_hours) }}</strong></div>
+                            <div>Receipt <strong>{{ \App\Domains\Production\Services\SubcontractDates::formatHours($op->vendor_receipt_hours) }}</strong></div>
                         </div>
                         <div class="col-md-3">
                             <span class="text-muted text-uppercase fs-10 fw-bold d-block">Dispatch & Timing</span>
@@ -363,15 +367,24 @@
 
                             <div class="row g-2">
                                 @if($op->status !== 'running' && $op->status !== 'paused' && $op->status !== 'completed')
+                                    @php $startFlow = $readiness['readiness_evaluation']['dependency'] ?? null; @endphp
                                     <div class="col-12">
-                                        <form method="POST"
-                                            action="{{ route('production.mes.start', optional($scheduleOp)->id ?? $op->id) }}">
-                                            @csrf
-                                            <x-ui.button type="submit" variant="success" icon="feather-play"
-                                                class="btn-touch-large w-100">
+                                        @if(($startFlow['state'] ?? '') === 'waiting')
+                                            {{-- UR-07: waiting for its predecessor / the operations that make its sub-assembly — cannot start yet --}}
+                                            <div class="alert alert-info py-2 px-3 fs-12 mb-2"><i class="feather-clock me-1"></i><strong>{{ $startFlow['label'] }}</strong>@if(!empty($startFlow['detail'])) — {{ $startFlow['detail'] }}@endif</div>
+                                            <x-ui.button type="button" variant="secondary" icon="feather-lock" class="btn-touch-large w-100" disabled>
                                                 START OPERATION
                                             </x-ui.button>
-                                        </form>
+                                        @else
+                                            <form method="POST"
+                                                action="{{ route('production.mes.start', optional($scheduleOp)->id ?? $op->id) }}">
+                                                @csrf
+                                                <x-ui.button type="submit" variant="success" icon="feather-play"
+                                                    class="btn-touch-large w-100">
+                                                    START OPERATION
+                                                </x-ui.button>
+                                            </form>
+                                        @endif
                                     </div>
                                 @endif
 
@@ -424,24 +437,40 @@
                                     @if($isQcRequired && $touchPendingQcQty > 0)
                                         <div class="col">
                                             <x-ui.button variant="warning" icon="feather-shield-check"
-                                                class="btn-touch-large w-100 text-dark btn-badge-container" data-bs-toggle="modal"
-                                                data-bs-target="#quickQcModal">
+                                                class="btn-touch-large w-100 text-dark btn-badge-container"
+                                                href="{{ route('production.quality.operation-inspection.show', ['op' => $op->id, 'source' => 'operator']) }}">
                                                 QC CHECK
                                                 <span class="btn-badge-count">{{ number_format($touchPendingQcQty, 0) }}</span>
                                             </x-ui.button>
                                         </div>
                                     @endif
 
-                                    @if($touchRejectedQty > 0)
+                                    {{-- QU-05: rejected units are decided on their NCR page — buttons to the NCR / open rework order, no popup --}}
+                                    @php
+                                        $opNcrActions = $ncrActions[$op->id] ?? [];
+                                        $opNcrs = $opNcrActions['ncrs'] ?? [];
+                                        $opUndecided = array_sum(array_column($opNcrs, 'undecided'));
+                                    @endphp
+                                    @if(count($opNcrs) > 0)
                                         <div class="col">
                                             <x-ui.button variant="danger" icon="feather-alert-triangle"
-                                                class="btn-touch-large w-100 text-white btn-badge-container" data-bs-toggle="modal"
-                                                data-bs-target="#dispositionModal">
-                                                REWORK / SCRAP
-                                                <span class="btn-badge-count">{{ number_format($touchRejectedQty, 0) }}</span>
+                                                class="btn-touch-large w-100 text-white btn-badge-container"
+                                                href="{{ count($opNcrs) === 1 ? route('production.ncrs.show', $opNcrs[0]['id']) : route('production.ncrs.index', ['operation_id' => $op->id]) }}">
+                                                OPEN NCR
+                                                <span class="btn-badge-count">{{ qty_format($opUndecided) }}</span>
                                             </x-ui.button>
                                         </div>
                                     @endif
+                                    @foreach(($opNcrActions['reworks'] ?? []) as $rw)
+                                        <div class="col">
+                                            <x-ui.button variant="warning" icon="feather-refresh-cw"
+                                                class="btn-touch-large w-100 text-dark btn-badge-container"
+                                                href="{{ route('production.rework.show', $rw['id']) }}">
+                                                REWORK
+                                                <span class="btn-badge-count">{{ qty_format($rw['quantity']) }}</span>
+                                            </x-ui.button>
+                                        </div>
+                                    @endforeach
                                 @endif
 
                                 @if($op->status === 'completed')
@@ -452,14 +481,10 @@
                                         <i class="feather-check-circle text-success fs-48 mb-2 d-block"></i>
                                         <h5 class="fw-bold text-dark">Operation is Completed</h5>
                                         <p class="text-muted mb-0 fs-13">This operation's steps on the shop floor have finished successfully.</p>
-                                        @if($touchRejectedQty > 0)
-                                            <div class="mt-3">
-                                                <x-ui.button variant="danger" icon="feather-alert-triangle"
-                                                    class="btn-touch-large text-white px-4 btn-badge-container" data-bs-toggle="modal"
-                                                    data-bs-target="#dispositionModal">
-                                                    DISPOSITION REJECTED UNITS
-                                                    <span class="btn-badge-count">{{ number_format($touchRejectedQty, 0) }}</span>
-                                                </x-ui.button>
+                                        @if(!empty($ncrActions[$op->id] ?? []))
+                                            {{-- QU-05: rejected units are decided on their NCR page --}}
+                                            <div class="mt-3 d-flex justify-content-center gap-2">
+                                                @include('modules.production.mes.partials.ncr-actions', ['actions' => $ncrActions[$op->id], 'opId' => $op->id])
                                             </div>
                                         @endif
                                     </div>
@@ -678,160 +703,7 @@
         $touchRejectedQty = (float) ($op->quantity_rejected ?? 0.0);
     @endphp
 
-    <x-ui.modal id="quickQcModal" title="Shopfloor Quality Inspection Check" centered="true" size="lg"
-        formAction="{{ route('production.mes.quality-inspection', $op->id) }}" submitText="Submit QC Inspection"
-        closeText="Cancel">
-        <div class="bg-soft-warning p-3 rounded mb-3 border border-warning-subtle d-flex justify-content-between align-items-center">
-            <div>
-                <h6 class="fw-bold text-dark mb-1"><i class="feather-shield-check text-warning me-2"></i>{{ __('production.in_process_qc_inspection') }}</h6>
-                <span class="fs-11 text-muted">Order: <strong>{{ $order->order_number }}</strong> | Item: <strong>{{ $op->sourceProduct->name ?? $order->product->name }}</strong></span>
-            </div>
-            <span class="badge bg-warning text-dark fs-12 px-3 py-2 font-monospace">Pending QC: {{ number_format($touchPendingQcQty, 0) }}</span>
-        </div>
-
-        @php
-            $selectedPlanId = null;
-            // 1. Prioritize source product quality plan if operation processes an SFG
-            if ($op->source_product_id) {
-                foreach ($qualityPlans ?? [] as $qp) {
-                    if ($qp->product_id == $op->source_product_id) {
-                        $selectedPlanId = $qp->id;
-                        break;
-                    }
-                }
-            }
-            // 2. Prioritize in_process quality plan for order finished good
-            if (!$selectedPlanId) {
-                foreach ($qualityPlans ?? [] as $qp) {
-                    if ($qp->product_id == $order->product_id && ($qp->type ?? '') === 'in_process') {
-                        $selectedPlanId = $qp->id;
-                        break;
-                    }
-                }
-            }
-            // 3. Match any plan for order finished good
-            if (!$selectedPlanId) {
-                foreach ($qualityPlans ?? [] as $qp) {
-                    if ($qp->product_id == $order->product_id) {
-                        $selectedPlanId = $qp->id;
-                        break;
-                    }
-                }
-            }
-            // 4. Default to first available plan
-            if (!$selectedPlanId && count($qualityPlans ?? []) > 0) {
-                $selectedPlanId = $qualityPlans->first()->id;
-            }
-        @endphp
-
-        <div class="row g-3 text-start">
-            <div class="col-md-6">
-                <x-ui.odoo-form-ui type="select" label="Quality Plan" name="quality_plan_id"
-                    id="quality_plan_id_{{ $op->id }}" class="quality-plan-select"
-                    data-op-id="{{ $op->id }}" :required="true">
-                    <option value="">-- Select Quality Plan --</option>
-                    @foreach($qualityPlans ?? [] as $qp)
-                        <option value="{{ $qp->id }}" @selected($selectedPlanId == $qp->id)>
-                            {{ $qp->name }} ({{ strtoupper($qp->type ?? 'in_process') }})
-                        </option>
-                    @endforeach
-                </x-ui.odoo-form-ui>
-            </div>
-            <div class="col-md-6">
-                <x-ui.odoo-form-ui type="select" label="Quality Auditor / Inspector" name="audited_by" :required="true">
-                    @foreach($operators as $opUser)
-                        <option value="{{ $opUser->id }}" {{ (auth()->id() == $opUser->id) ? 'selected' : '' }}>
-                            {{ $opUser->name }} ({{ ucfirst($opUser->role ?? 'Operator') }})
-                        </option>
-                    @endforeach
-                </x-ui.odoo-form-ui>
-            </div>
-
-            <div class="col-md-12">
-                <label class="form-label fw-semibold fs-11 text-uppercase text-dark mb-1">
-                    <i class="feather-check-square text-primary me-1"></i>Quality Specification Checklist Parameters
-                </label>
-                <div class="p-3 border rounded bg-light fs-11" id="qualityChecklistContainer_{{ $op->id }}">
-                    {{-- Standard Fallback Checklist (Uses odoo-form-ui) --}}
-                    <div class="qc-plan-group" id="qc_plan_group_{{ $op->id }}_none" style="{{ empty($selectedPlanId) ? '' : 'display: none;' }}">
-                        <x-ui.odoo-form-ui type="checkbox" label="Visual Finish" name="parameter_values[visual]" value="pass" placeholder="Visual Surface Finish & Coating Inspection (Pass)" :checked="true" :disabled="!empty($selectedPlanId)" />
-                        <x-ui.odoo-form-ui type="checkbox" label="Dimensional Spec" name="parameter_values[dimensional]" value="pass" placeholder="Dimensional & Thickness Tolerance Within Specification (Pass)" :checked="true" :disabled="!empty($selectedPlanId)" />
-                        <x-ui.odoo-form-ui type="checkbox" label="Structural Test" name="parameter_values[structural]" value="pass" placeholder="Assembly & Structural Integrity Test (Pass)" :checked="true" :disabled="!empty($selectedPlanId)" />
-                    </div>
-
-                    {{-- Dynamic Quality Plan Checklist Parameters (All using odoo-form-ui) --}}
-                    @foreach($qualityPlans ?? [] as $qp)
-                        @php
-                            $isThisPlanActive = ($selectedPlanId == $qp->id);
-                        @endphp
-                        <div class="qc-plan-group" id="qc_plan_group_{{ $op->id }}_{{ $qp->id }}" style="{{ $isThisPlanActive ? '' : 'display: none;' }}">
-                            @forelse($qp->parameters as $param)
-                                @php
-                                    $uom = $param->unit_of_measure ?? '';
-                                    $hasMin = $param->min_value !== null && $param->min_value !== '';
-                                    $hasMax = $param->max_value !== null && $param->max_value !== '';
-                                    $specInfo = ($hasMin || $hasMax) ? ' [Spec: ' . ($hasMin ? $param->min_value : '') . ' - ' . ($hasMax ? $param->max_value : '') . ($uom ? ' ' . $uom : '') . ']' : ($uom ? ' (' . $uom . ')' : '');
-                                    $paramLabel = $param->name . $specInfo;
-                                    $measuredPlaceholder = 'Enter measured value' . ($uom ? ' (' . $uom . ')' : '');
-                                @endphp
-                                @if($param->type === 'numeric')
-                                    <x-ui.odoo-form-ui type="input" inputType="number" step="any"
-                                        label="{{ $paramLabel }}"
-                                        name="parameter_values[{{ $param->id }}]"
-                                        id="param_{{ $op->id }}_{{ $param->id }}"
-                                        :placeholder="$measuredPlaceholder"
-                                        :required="$param->is_mandatory"
-                                        :disabled="!$isThisPlanActive" />
-                                @elseif($param->type === 'text')
-                                    <x-ui.odoo-form-ui type="input" inputType="text"
-                                        label="{{ $paramLabel }}"
-                                        name="parameter_values[{{ $param->id }}]"
-                                        id="param_{{ $op->id }}_{{ $param->id }}"
-                                        placeholder="Enter observation / inspection notes..."
-                                        :required="$param->is_mandatory"
-                                        :disabled="!$isThisPlanActive" />
-                                @else
-                                    <x-ui.odoo-form-ui type="checkbox"
-                                        label="{{ $param->name }}"
-                                        name="parameter_values[{{ $param->id }}]"
-                                        id="param_{{ $op->id }}_{{ $param->id }}"
-                                        value="pass"
-                                        placeholder="{{ $param->name }} (Pass)"
-                                        :checked="true"
-                                        :disabled="!$isThisPlanActive" />
-                                @endif
-                            @empty
-                                <div class="text-muted fs-12 py-1">
-                                    <i class="feather-info text-primary me-1"></i>{{ __('production.quality_plan') }}<strong>{{ $qp->name }}</strong>{{ __('production.no_checklist_parameters') }}</div>
-                            @endforelse
-                        </div>
-                    @endforeach
-                </div>
-            </div>
-
-            <div class="col-md-4">
-                <x-ui.odoo-form-ui type="input" label="Accepted Qty (Good Usable Output)" name="accepted_qty" id="operator_qc_accepted_qty" inputType="number" step="any" min="0" max="{{ (float) $touchPendingQcQty }}" value="{{ (float) $touchPendingQcQty }}" :required="true" />
-            </div>
-            <div class="col-md-4">
-                <x-ui.odoo-form-ui type="input" label="Rejected Qty (Defective Output)" name="rejected_qty" id="operator_qc_rejected_qty" inputType="number" step="any" min="0" max="{{ (float) $touchPendingQcQty }}" value="0" :required="true" />
-            </div>
-            <div class="col-md-4">
-                <x-ui.odoo-form-ui type="select" label="Defect Reason (If Rejected)" name="defect_reason">
-                    <option value="">-- None / Meets Quality Standard --</option>
-                    <option value="Surface Scratch / Coating Damage">{{ __('production.surface_scratch_defect') }}</option>
-                    <option value="Out of Dimension / Thickness Error">{{ __('production.dimension_thickness_error') }}</option>
-                    <option value="Chipped Edge / Structural Defect">{{ __('production.chipped_edge_defect') }}</option>
-                    <option value="Raw Material Defect">{{ __('production.raw_material_defect') }}</option>
-                    <option value="Machine Calibration Error">Machine Calibration Error</option>
-                    <option value="Operator Assembly Error">Operator Assembly Error</option>
-                </x-ui.odoo-form-ui>
-            </div>
-
-            <div class="col-md-12">
-                <x-ui.odoo-form-ui type="textarea" label="Inspection Remarks & Quality Notes" name="remarks" placeholder="Enter measured dimensions, batch details, or quality observations..." rows="2" />
-            </div>
-        </div>
-    </x-ui.modal>
+    {{-- QD: QC is done on the operation's inspection page (QC CHECK button) --}}
     {{-- Unified Material Disposition Modal (Scrap, Offcut, Return Unused) --}}
     @include('modules.production.partials.material-disposition-modal', [
         'op' => $op,
@@ -841,121 +713,6 @@
     ])
 
 
-    {{-- Rejected Quantity Disposition Modal --}}
-    <x-ui.modal id="dispositionModal" title="REJECTED OUTPUT DISPOSITION — {{ html_entity_decode($op->name ?? 'Op #' . $op->sequence, ENT_QUOTES, 'UTF-8') }}" centered="true" size="lg"
-        formAction="{{ route('production.mes.disposition', $op->id) }}" submitText="Submit Disposition" closeText="Cancel">
-        <div class="bg-soft-danger p-3 rounded mb-3 border border-danger-subtle d-flex justify-content-between align-items-center">
-            <div>
-                <h6 class="fw-bold text-danger mb-1"><i class="feather-alert-triangle me-2"></i>Quality Rejection Disposition</h6>
-                <span class="fs-11 text-muted">Order: <strong>{{ $order->order_number }}</strong> | Item: <strong>{{ $op->sourceProduct->name ?? $order->product->name }}</strong></span>
-            </div>
-            <span class="badge bg-danger text-white fs-12 px-3 py-2 font-monospace">Rejected Qty: {{ number_format($touchRejectedQty, 0) }}</span>
-        </div>
-
-        @php
-            $isOutsourcedOp = (bool) ($op->is_external || $op->isOutsourced() || ($op->work_center_id === null && !config('production.temp_flow')));
-            $vendorName = $op->vendor->name ?? 'Subcontract Vendor';
-        @endphp
-
-        <div class="row g-3 text-start">
-            <div class="col-md-6">
-                <x-ui.odoo-form-ui type="select" label="Disposition Choice" name="disposition_type" :required="true">
-                    <option value="rework" selected>Rework (Create Repair Order & Reprocess Defect)</option>
-                    <option value="scrap">Scrap (Scrap Material & Evaluate Replacement)</option>
-                </x-ui.odoo-form-ui>
-            </div>
-            <div class="col-md-6">
-                <x-ui.odoo-form-ui type="input" label="Quantity to Dispose" name="quantity" inputType="number" step="any" value="{{ $touchRejectedQty }}" :required="true" />
-            </div>
-
-            @if($isOutsourcedOp)
-                <div class="col-md-12">
-                    <label class="form-label fw-bold text-dark fs-11">Rework Location / Pathway <span class="text-danger">*</span></label>
-                    <select class="form-select form-select-sm" name="rework_location" id="reworkLocationOp" onchange="toggleReworkFieldsOp(this.value)">
-                        <option value="vendor_rework" selected>Return to Subcontract Vendor (Generate Return Gate Pass / DC)</option>
-                        <option value="internal_repair">Perform In-House Repair (Internal Workstation)</option>
-                    </select>
-                </div>
-
-                <div id="vendorReworkBannerOp" class="col-md-12">
-                    <div class="alert alert-info border border-info-subtle p-2.5 rounded fs-11 mb-0">
-                        <i class="feather-truck me-1"></i>
-                        <strong>Subcontract Vendor Rework</strong>: A Rework Delivery Challan (Return Gate Pass) will be created to dispatch <strong>{{ number_format($touchRejectedQty, 0) }} unit(s)</strong> back to <strong>{{ $vendorName }}</strong> for rework/rectification.
-                    </div>
-                </div>
-            @endif
-
-            <div class="col-md-12 p-0 m-0">
-                <div id="internalReworkFieldsOp" class="row g-3 m-0" style="{{ $isOutsourcedOp ? 'display: none;' : '' }}">
-                    <div class="col-md-6">
-                        <x-ui.odoo-form-ui type="select" label="Target Workstation / Process (For Rework)" name="work_center_id">
-                            @foreach($workCenters ?? [] as $wc)
-                                <option value="{{ $wc->id }}" {{ ($op->work_center_id == $wc->id) ? 'selected' : '' }}>
-                                    {{ $wc->name }} ({{ $wc->code }})
-                                </option>
-                            @endforeach
-                        </x-ui.odoo-form-ui>
-                    </div>
-                    <div class="col-md-6">
-                        <x-ui.odoo-form-ui type="select" label="Target Machine / Equipment" name="machine_id">
-                            <option value="">-- Default Workstation Machine --</option>
-                            @foreach($machines ?? [] as $m)
-                                <option value="{{ $m->id }}" {{ ($op->machine_id == $m->id) ? 'selected' : '' }}>
-                                    {{ $m->name }} ({{ $m->code ?? 'MACH' }})
-                                </option>
-                            @endforeach
-                        </x-ui.odoo-form-ui>
-                    </div>
-
-                    <div class="col-md-6">
-                        <x-ui.odoo-form-ui type="select" label="Assigned Repair Technician" name="assigned_to">
-                            @foreach($operators as $tech)
-                                <option value="{{ $tech->id }}" {{ (auth()->id() == $tech->id) ? 'selected' : '' }}>
-                                    {{ $tech->name }} ({{ ucfirst($tech->role ?? 'Technician') }})
-                                </option>
-                            @endforeach
-                        </x-ui.odoo-form-ui>
-                    </div>
-                </div>
-            </div>
-
-            <div class="col-md-6">
-                <x-ui.odoo-form-ui type="select" label="Rework Strategy" name="rework_type">
-                    <option value="reprocess" selected>Reprocess / Re-run Machine</option>
-                    <option value="repair">Manual Touch-up / Spot Repair</option>
-                    <option value="re_machining">Re-machining / Trim Specification</option>
-                    <option value="re_coating">Strip & Re-surface / Re-paint</option>
-                </x-ui.odoo-form-ui>
-            </div>
-            <div class="col-md-6">
-                <x-ui.odoo-form-ui type="input" :label="'Estimated Repair Cost (' . active_currency_symbol() . ')'" name="cost_estimate" inputType="number" step="0.01" value="50.00" />
-            </div>
-
-            <div class="col-md-12">
-                <x-ui.odoo-form-ui type="textarea" label="Reason / Defect Description" name="reason"
-                    placeholder="Explain defect cause (e.g. Surface Scratch, Dimension Out of Spec)..." rows="2" />
-            </div>
-            <div class="col-md-12">
-                <x-ui.odoo-form-ui type="textarea" label="Detailed Rework Instructions for Vendor / Technician" name="instructions"
-                    placeholder="Provide step-by-step repair instructions..." rows="2" />
-            </div>
-        </div>
-        @if($isOutsourcedOp)
-            <script>
-                function toggleReworkFieldsOp(val) {
-                    const internalDiv = document.getElementById('internalReworkFieldsOp');
-                    const vendorBanner = document.getElementById('vendorReworkBannerOp');
-                    if (val === 'internal_repair') {
-                        if (internalDiv) internalDiv.style.display = 'flex';
-                        if (vendorBanner) vendorBanner.style.display = 'none';
-                    } else {
-                        if (internalDiv) internalDiv.style.display = 'none';
-                        if (vendorBanner) vendorBanner.style.display = 'block';
-                    }
-                }
-            </script>
-        @endif
-    </x-ui.modal>
 
     @push('scripts')
         <script>
@@ -998,151 +755,6 @@
                     });
                 }
 
-                // Dynamic Quality Plan Checklist Synchronization (aligned with Shopfloor MES)
-                const qualityPlansMap = @json($qualityPlans->keyBy('id'));
-
-                function updateQualityChecklist(selectEl) {
-                    if (!selectEl) return;
-                    const form = selectEl.closest('form');
-                    const container = form ? form.querySelector('[id^="qualityChecklistContainer_"]') : null;
-                    if (!container) return;
-
-                    const opId = container.id.replace('qualityChecklistContainer_', '');
-                    const planId = selectEl.value;
-
-                    // Toggle pre-rendered odoo-form-ui parameter groups
-                    const allGroups = container.querySelectorAll('.qc-plan-group');
-                    if (allGroups.length > 0) {
-                        allGroups.forEach(group => {
-                            group.style.display = 'none';
-                            group.querySelectorAll('input, select, textarea').forEach(input => {
-                                input.disabled = true;
-                            });
-                        });
-
-                        const targetGroup = planId
-                            ? container.querySelector('#qc_plan_group_' + opId + '_' + planId)
-                            : container.querySelector('#qc_plan_group_' + opId + '_none');
-
-                        if (targetGroup) {
-                            targetGroup.style.display = 'block';
-                            targetGroup.querySelectorAll('input, select, textarea').forEach(input => {
-                                input.disabled = false;
-                            });
-                            return;
-                        }
-
-                        const fallback = container.querySelector('#qc_plan_group_' + opId + '_none');
-                        if (fallback) {
-                            fallback.style.display = 'block';
-                            fallback.querySelectorAll('input, select, textarea').forEach(input => {
-                                input.disabled = false;
-                            });
-                            return;
-                        }
-                    }
-
-                    // Dynamic fallback using identical odoo-form-ui structure
-                    const plan = qualityPlansMap[planId];
-                    if (plan && plan.parameters && plan.parameters.length > 0) {
-                        let html = '';
-                        plan.parameters.forEach((param) => {
-                            const isMandatory = param.is_mandatory ? '<span class="text-danger">*</span>' : '';
-                            const uom = param.unit_of_measure || param.uom || '';
-                            const hasMin = param.min_value !== null && param.min_value !== undefined && param.min_value !== '';
-                            const hasMax = param.max_value !== null && param.max_value !== undefined && param.max_value !== '';
-                            const specInfo = (hasMin || hasMax) ? ` [Spec: ${hasMin ? param.min_value : ''} - ${hasMax ? param.max_value : ''} ${uom}]` : (uom ? ` (${uom})` : '');
-                            const label = `${param.name}${specInfo}`;
-
-                            if (param.type === 'numeric') {
-                                html += `
-                                <div class="odoo-form-group">
-                                    <label class="odoo-form-label" for="param_${opId}_${param.id}">
-                                        ${label} ${isMandatory}
-                                    </label>
-                                    <div class="flex-grow-1">
-                                        <input type="number" step="any" class="odoo-form-control" name="parameter_values[${param.id}]" id="param_${opId}_${param.id}" placeholder="Enter measured value (${uom})" ${param.is_mandatory ? 'required' : ''}>
-                                    </div>
-                                </div>
-                            `;
-                            } else if (param.type === 'text') {
-                                html += `
-                                <div class="odoo-form-group">
-                                    <label class="odoo-form-label" for="param_${opId}_${param.id}">
-                                        ${label} ${isMandatory}
-                                    </label>
-                                    <div class="flex-grow-1">
-                                        <input type="text" class="odoo-form-control" name="parameter_values[${param.id}]" id="param_${opId}_${param.id}" placeholder="Enter observation / inspection notes..." ${param.is_mandatory ? 'required' : ''}>
-                                    </div>
-                                </div>
-                            `;
-                            } else {
-                                html += `
-                                <div class="odoo-form-group">
-                                    <label class="odoo-form-label" for="param_${opId}_${param.id}">${param.name}</label>
-                                    <div class="flex-grow-1">
-                                        <div class="form-check">
-                                            <input class="form-check-input" type="checkbox" checked name="parameter_values[${param.id}]" value="pass" id="param_${opId}_${param.id}">
-                                            <label class="form-check-label" for="param_${opId}_${param.id}">${param.name} (Pass)</label>
-                                        </div>
-                                    </div>
-                                </div>
-                            `;
-                            }
-                        });
-                        container.innerHTML = html;
-                    } else {
-                        container.innerHTML = `
-                        <div class="odoo-form-group">
-                            <label class="odoo-form-label" for="chkVisual${opId}">Visual Finish</label>
-                            <div class="flex-grow-1">
-                                <div class="form-check">
-                                    <input class="form-check-input" type="checkbox" checked name="parameter_values[visual]" value="pass" id="chkVisual${opId}">
-                                    <label class="form-check-label" for="chkVisual${opId}">Visual Surface Finish & Coating Inspection (Pass)</label>
-                                </div>
-                            </div>
-                        </div>
-                        <div class="odoo-form-group">
-                            <label class="odoo-form-label" for="chkDim${opId}">Dimensional Spec</label>
-                            <div class="flex-grow-1">
-                                <div class="form-check">
-                                    <input class="form-check-input" type="checkbox" checked name="parameter_values[dimensional]" value="pass" id="chkDim${opId}">
-                                    <label class="form-check-label" for="chkDim${opId}">Dimensional & Thickness Tolerance Within Specification (Pass)</label>
-                                </div>
-                            </div>
-                        </div>
-                        <div class="odoo-form-group">
-                            <label class="odoo-form-label" for="chkFunc${opId}">Structural Test</label>
-                            <div class="flex-grow-1">
-                                <div class="form-check">
-                                    <input class="form-check-input" type="checkbox" checked name="parameter_values[structural]" value="pass" id="chkFunc${opId}">
-                                    <label class="form-check-label" for="chkFunc${opId}">Assembly & Structural Integrity Test (Pass)</label>
-                                </div>
-                            </div>
-                        </div>
-                    `;
-                    }
-                }
-
-                if (window.jQuery) {
-                    window.jQuery(document).on('change change.select2', 'select[name="quality_plan_id"]', function () {
-                        updateQualityChecklist(this);
-                    });
-
-                    window.jQuery(document).on('shown.bs.modal', function (e) {
-                        const select = e.target.querySelector('select[name="quality_plan_id"]');
-                        if (select) {
-                            updateQualityChecklist(select);
-                        }
-                    });
-                }
-
-                document.querySelectorAll('select[name="quality_plan_id"]').forEach(selectEl => {
-                    selectEl.addEventListener('change', function () {
-                        updateQualityChecklist(this);
-                    });
-                    updateQualityChecklist(selectEl);
-                });
 
                 // Live Operation Timer (HH:MM:SS format)
                 const liveTimerEl = document.getElementById('opLiveTimer');
@@ -1215,54 +827,6 @@
                     });
                 }
 
-                // Operator Quick QC Modal Form Validation
-                const quickQcForm = document.querySelector('#quickQcModal form');
-                if (quickQcForm) {
-                    quickQcForm.addEventListener('submit', function (e) {
-                        const acceptedInput = quickQcForm.querySelector('input[name="accepted_qty"]');
-                        const rejectedInput = quickQcForm.querySelector('input[name="rejected_qty"]');
-                        const accepted = parseFloat(acceptedInput ? acceptedInput.value : 0) || 0;
-                        const rejected = parseFloat(rejectedInput ? rejectedInput.value : 0) || 0;
-                        const total = accepted + rejected;
-                        const maxPending = {{ (float) $touchPendingQcQty }};
-
-                        const showWarning = function (msg) {
-                            if (typeof window.confirmAction === 'function') {
-                                window.confirmAction({
-                                    title: 'Quality Inspection Alert',
-                                    message: msg,
-                                    variant: 'warning',
-                                    confirmButtonText: 'OK',
-                                    hideCancel: true,
-                                    cancelButtonText: ''
-                                });
-                            } else {
-                                alert(msg);
-                            }
-                        };
-
-                        if (maxPending <= 0) {
-                            e.preventDefault();
-                            showWarning('Quality inspection cannot be logged: There are no units pending QC for this operation. Output must be logged first.');
-                            return false;
-                        }
-                        if (accepted < 0 || rejected < 0) {
-                            e.preventDefault();
-                            showWarning('Quantities cannot be negative.');
-                            return false;
-                        }
-                        if (total <= 0) {
-                            e.preventDefault();
-                            showWarning('Total inspected quantity (Accepted + Rejected) must be greater than zero.');
-                            return false;
-                        }
-                        if (total > maxPending + 0.0001) {
-                            e.preventDefault();
-                            showWarning('Total units logged for QC (' + total + ') cannot exceed the pending QC units (' + maxPending + ').');
-                            return false;
-                        }
-                    });
-                }
             });
         </script>
     @endpush

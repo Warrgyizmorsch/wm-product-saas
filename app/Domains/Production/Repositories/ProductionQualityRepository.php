@@ -67,13 +67,25 @@ class ProductionQualityRepository implements ProductionQualityRepositoryInterfac
 
     public function paginateCapas(array $filters = [], int $perPage = 15): LengthAwarePaginator
     {
-        $query = ProductionCapa::with(['ncr.order', 'owner']);
+        $query = ProductionCapa::with(['ncr.order', 'raiser', 'closer']);
 
         if (!empty($filters['status'])) {
             $query->where('status', $filters['status']);
         }
 
-        return $query->orderBy('id', 'desc')->paginate($perPage);
+        if (!empty($filters['search'])) {
+            $search = '%' . trim((string) $filters['search']) . '%';
+            $query->where(function ($q) use ($search) {
+                $q->where('capa_number', 'like', $search)
+                    ->orWhere('corrective_action', 'like', $search)
+                    ->orWhere('preventive_action', 'like', $search)
+                    ->orWhereHas('ncr', fn ($nq) => $nq->where('ncr_number', 'like', $search));
+            });
+        }
+
+        $sortOrder = ($filters['sort_order'] ?? 'desc') === 'asc' ? 'asc' : 'desc';
+
+        return $query->orderBy('id', $sortOrder)->paginate($perPage);
     }
 
     public function createCapa(array $data): ProductionCapa
@@ -83,13 +95,26 @@ class ProductionQualityRepository implements ProductionQualityRepositoryInterfac
 
     public function paginateReworkOrders(array $filters = [], int $perPage = 15): LengthAwarePaginator
     {
-        $query = ProductionReworkOrder::with(['originalOrder.product', 'ncr']);
+        $query = ProductionReworkOrder::with(['originalOrder.product', 'ncr', 'operation']);
 
         if (!empty($filters['status'])) {
             $query->where('status', $filters['status']);
         }
 
-        return $query->orderBy('id', 'desc')->paginate($perPage);
+        if (!empty($filters['search'])) {
+            $search = '%' . trim((string) $filters['search']) . '%';
+            $query->where(function ($q) use ($search) {
+                $q->where('rework_number', 'like', $search)
+                    ->orWhereHas('ncr', fn ($nq) => $nq->where('ncr_number', 'like', $search))
+                    ->orWhereHas('originalOrder', fn ($oq) => $oq->where('order_number', 'like', $search));
+            });
+        }
+
+        $requestedSort = $filters['sort_by'] ?? 'id';
+        $sortBy = in_array($requestedSort, ['id', 'cost_estimate'], true) ? $requestedSort : 'id';
+        $sortOrder = ($filters['sort_order'] ?? 'desc') === 'asc' ? 'asc' : 'desc';
+
+        return $query->orderBy($sortBy, $sortOrder)->paginate($perPage);
     }
 
     public function createReworkOrder(array $data): ProductionReworkOrder
@@ -108,6 +133,16 @@ class ProductionQualityRepository implements ProductionQualityRepositoryInterfac
         return $query->orderBy('id', 'desc')->paginate($perPage);
     }
 
+    /** QU-05: Quality → Scrap lists the scrap decided on NCRs */
+    public function paginateNcrScraps(int $tenantId, int $perPage = 15): LengthAwarePaginator
+    {
+        return \App\Domains\Production\Models\ProductionOrderScrap::where('tenant_id', $tenantId)
+            ->whereNotNull('ncr_id')
+            ->with(['order.product', 'operation', 'product', 'ncr'])
+            ->orderBy('id', 'desc')
+            ->paginate($perPage);
+    }
+
     public function createScrapDisposal(array $data): ProductionScrapDisposal
     {
         return ProductionScrapDisposal::create($data);
@@ -117,6 +152,7 @@ class ProductionQualityRepository implements ProductionQualityRepositoryInterfac
     {
         return ProductionReworkOrder::with([
             'originalOrder.product',
+            'operation',
             'ncr',
             'operations.workCenter',
             'operations.machine',
@@ -134,7 +170,7 @@ class ProductionQualityRepository implements ProductionQualityRepositoryInterfac
 
     public function findCapa(int $id): ?ProductionCapa
     {
-        return ProductionCapa::with(['ncr.order', 'owner'])->find($id);
+        return ProductionCapa::with(['ncr.order.product', 'ncr.operation', 'raiser', 'closer'])->find($id);
     }
 
     public function getQualityDashboardKpis(int $tenantId): array
@@ -160,7 +196,8 @@ class ProductionQualityRepository implements ProductionQualityRepositoryInterfac
         $passedInspections = ProductionQualityInspection::where('tenant_id', $tenantId)->where('result', 'passed')->count();
         $failedInspections = ProductionQualityInspection::where('tenant_id', $tenantId)->where('result', 'failed')->count();
 
-        $scrapCount = ProductionScrapDisposal::where('tenant_id', $tenantId)->count();
+        // QU-05: the scrap decided on NCRs (same list as Quality → Scrap)
+        $scrapCount = \App\Domains\Production\Models\ProductionOrderScrap::where('tenant_id', $tenantId)->whereNotNull('ncr_id')->count();
         $reworkCount = ProductionReworkOrder::where('tenant_id', $tenantId)->count();
 
         $ncrOpen = ProductionNcr::where('tenant_id', $tenantId)->where('status', 'open')->count();

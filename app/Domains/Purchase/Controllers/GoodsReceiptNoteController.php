@@ -51,6 +51,8 @@ class GoodsReceiptNoteController extends Controller
 
         $pendingOrders = $allOrders->filter(function ($order) {
             $rem = $order->items->sum(function ($item) {
+                // SF-6: subcontract (job-work) lines are received on Production's subcontract receipt page, never here
+                if (!empty($item->production_order_operation_id)) return 0;
                 return max(0, (float)$item->quantity - (float)($item->received_qty ?? 0));
             });
             return $rem > 0;
@@ -95,6 +97,7 @@ class GoodsReceiptNoteController extends Controller
             ->get()
             ->filter(function ($order) {
                 $rem = $order->items->sum(function ($item) {
+                    if (!empty($item->production_order_operation_id)) return 0; // SF-6: received on the subcontract receipt page
                     return max(0, (float)$item->quantity - (float)($item->received_qty ?? 0));
                 });
                 return $rem > 0;
@@ -166,8 +169,7 @@ class GoodsReceiptNoteController extends Controller
             ->orderBy('name')
             ->get();
 
-        $trpCount = \App\Domains\Platform\Models\Transporter::where('tenant_id', $tenantId)->count() + 1;
-        $autoCode = 'TRP-' . str_pad($trpCount, 4, '0', STR_PAD_LEFT);
+        $autoCode = \App\Domains\Platform\Models\Transporter::nextAutoCode((int) $tenantId);
 
         return view('modules.purchase.grns.create', compact(
             'approvedOrders',
@@ -193,7 +195,8 @@ class GoodsReceiptNoteController extends Controller
         // Group by product_id + line_type, not product_id alone — otherwise a split
         // purchase of the same product (e.g. 8 units to Stock, 2 to Asset) would
         // incorrectly merge into a single GRN receiving line.
-        $items = $order->items->groupBy(fn ($item) => $item->product_id . '|' . $item->line_type)->map(function ($productItems) use ($order) {
+        // SF-6: subcontract (job-work) lines are received on Production's subcontract receipt page (its GRN), not here
+        $items = $order->items->filter(fn ($item) => empty($item->production_order_operation_id))->groupBy(fn ($item) => $item->product_id . '|' . $item->line_type)->map(function ($productItems) use ($order) {
             $first = $productItems->first();
             $orderedQty = (float)$productItems->sum('quantity');
             $prevReceived = (float)$productItems->sum('received_qty');
@@ -419,8 +422,7 @@ class GoodsReceiptNoteController extends Controller
             ->orderBy('name')
             ->get();
 
-        $trpCount = \App\Domains\Platform\Models\Transporter::where('tenant_id', $tenantId)->count() + 1;
-        $autoCode = 'TRP-' . str_pad($trpCount, 4, '0', STR_PAD_LEFT);
+        $autoCode = \App\Domains\Platform\Models\Transporter::nextAutoCode((int) $tenantId);
 
         return view('modules.purchase.grns.edit', compact('grn', 'warehouses', 'vendors', 'transporters', 'autoCode'));
     }
