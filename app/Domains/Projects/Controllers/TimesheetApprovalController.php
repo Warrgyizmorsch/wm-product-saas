@@ -25,18 +25,24 @@ class TimesheetApprovalController extends Controller
         $this->authorize('approveAny', TimeLog::class);
 
         $filters = $request->only(['project_id', 'user_id']);
-        $pendingLogs = $this->timeLogs->getPendingApprovals($filters);
+        $perPage = (int) $request->input('per_page', 50);
+        $perPage = ($perPage > 0 && $perPage <= 100) ? $perPage : 50;
+
+        $pendingLogs = $this->timeLogs->paginatePendingApprovals($filters, $perPage);
 
         if ($request->wantsJson()) {
             return response()->json([
-                'count'     => $pendingLogs->count(),
-                'time_logs' => $pendingLogs,
+                'count'        => $pendingLogs->total(),
+                'per_page'     => $pendingLogs->perPage(),
+                'current_page' => $pendingLogs->currentPage(),
+                'last_page'    => $pendingLogs->lastPage(),
+                'time_logs'    => $pendingLogs->items(),
             ]);
         }
 
         $tenantId = require_tenant_id();
-        $projects = Project::query()->where('tenant_id', $tenantId)->orderBy('name')->get();
-        $users = User::query()->where('tenant_id', $tenantId)->orderBy('name')->get();
+        $projects = Project::query()->where('tenant_id', $tenantId)->orderBy('name')->get(['id', 'project_code', 'name']);
+        $users = User::query()->where('tenant_id', $tenantId)->orderBy('name')->get(['id', 'name', 'email']);
 
         return view('modules.projects.timelogs.approval', [
             'timeLogs' => $pendingLogs,

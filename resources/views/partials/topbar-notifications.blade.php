@@ -456,7 +456,13 @@
         try {
             const pusher = new Pusher(pusherKey, {
                 cluster: pusherCluster || 'ap2',
-                forceTLS: true
+                forceTLS: true,
+                channelAuthorization: {
+                    endpoint: "{{ route('pusher.auth') }}",
+                    headers: {
+                        'X-CSRF-TOKEN': "{{ csrf_token() }}"
+                    }
+                }
             });
 
             const visitorEvents = [
@@ -545,7 +551,7 @@
 
             // 1. User Channel (User-specific real-time alerts for HRMS, CRM, System)
             if (currentUserId > 0) {
-                const userChannelName = 'user-' + currentUserId;
+                const userChannelName = 'private-user-' + currentUserId;
                 const userChannel = pusher.subscribe(userChannelName);
 
                 // Bind all designated events

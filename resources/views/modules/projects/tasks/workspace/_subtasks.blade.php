@@ -10,7 +10,7 @@
         <form id="wsSubtaskAddForm" class="d-flex gap-2 align-items-center" action="{{ route('projects.tasks.subtasks.store', [$project, $task]) }}">
             @csrf
             <div class="flex-grow-1">
-                <x-ui.odoo-form-ui type="input" name="title" maxlength="255" placeholder="{{ __('projects.subtask_title_placeholder') }}" :required="true" />
+                <x-ui.odoo-form-ui type="input" name="title" maxlength="255" placeholder="{{ __('projects.subtask_title_placeholder') }}" aria-label="{{ __('projects.subtask_title_placeholder') }}" :required="true" />
             </div>
             <button type="submit" class="btn btn-outline-primary btn-sm text-nowrap">{{ __('projects.add') }}</button>
         </form>
@@ -88,6 +88,7 @@
                 checkbox.className = 'form-check-input flex-shrink-0';
                 checkbox.checked = !!subtask.isCompleted;
                 checkbox.disabled = !canManage;
+                checkbox.setAttribute('aria-label', subtask.title || 'Toggle subtask');
                 checkbox.onchange = function () {
                     checkbox.disabled = true;
                     wsRequest(subtask.toggleUrl, 'PATCH')
@@ -106,6 +107,7 @@
                 title.className = 'form-control form-control-sm border-0 bg-transparent p-0';
                 title.value = subtask.title;
                 title.readOnly = !canManage;
+                title.setAttribute('aria-label', subtask.title || 'Subtask title');
                 if (subtask.isCompleted) title.style.textDecoration = 'line-through';
                 title.onblur = function () {
                     if (canManage && title.value && title.value !== subtask.title) {
@@ -147,7 +149,9 @@
                     var remove = document.createElement('button');
                     remove.type = 'button';
                     remove.className = 'btn btn-link text-danger btn-sm p-0 flex-shrink-0';
-                    remove.innerHTML = '<i class="feather-x"></i>';
+                    remove.setAttribute('aria-label', 'Remove subtask ' + (subtask.title || ''));
+                    remove.title = 'Remove subtask';
+                    remove.innerHTML = '<i class="feather-x" aria-hidden="true"></i>';
                     remove.onclick = function () {
                         (window.confirmAction || function (msg, cb) { if (confirm(msg)) cb(); })(@js(__('projects.confirm_remove_subtask')), function () {
                             remove.disabled = true;

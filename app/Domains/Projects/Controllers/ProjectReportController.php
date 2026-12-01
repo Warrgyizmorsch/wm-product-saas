@@ -5,6 +5,7 @@ namespace App\Domains\Projects\Controllers;
 use App\Domains\CRM\Models\Customer;
 use App\Domains\Projects\DTO\ReportFilterDTO;
 use App\Domains\Projects\Exports\ProjectReportExport;
+use App\Domains\Projects\Exports\ProjectReportQueryExport;
 use App\Domains\Projects\Models\Issue;
 use App\Domains\Projects\Models\Milestone;
 use App\Domains\Projects\Models\Project;
@@ -14,7 +15,9 @@ use App\Domains\Projects\Services\ProjectReportService;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Services\Access\AccessService;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\View\View;
 use Maatwebsite\Excel\Facades\Excel;
 use Symfony\Component\HttpFoundation\Response;
@@ -215,32 +218,67 @@ class ProjectReportController extends Controller
         $tenantId = $this->getTenantId();
         $filters = ReportFilterDTO::fromRequest($request, $tenantId);
 
-        $data = match ($report) {
-            ProjectReportService::REPORT_SUMMARY               => $this->reportService->getProjectSummaryQuery($filters)->get(),
-            ProjectReportService::REPORT_TASK_STATUS           => $this->reportService->getTaskStatusQuery($filters)->get(),
-            ProjectReportService::REPORT_RESOURCE_UTILIZATION  => $this->reportService->getResourceUtilizationData($filters),
-            ProjectReportService::REPORT_TIMESHEET_BILLABILITY => $this->reportService->getTimesheetBillabilityQuery($filters)->get(),
-            ProjectReportService::REPORT_ISSUE_DEFECT_DENSITY  => $this->reportService->getIssueDefectDensityQuery($filters)->get(),
-            ProjectReportService::REPORT_MILESTONE_VARIANCE    => $this->reportService->getMilestoneVarianceQuery($filters)->get(),
-            ProjectReportService::REPORT_BUDGET_COST           => $this->reportService->getBudgetCostReportData($filters),
-            default                                            => collect(),
-        };
-
+        $source = $this->resolveExportSource($report, $filters);
         $filename = ProjectReportExport::filename($report);
 
         if ($format === 'csv') {
-            return Excel::download(
-                new ProjectReportExport($report, $data),
-                $filename . '.csv',
-                \Maatwebsite\Excel\Excel::CSV
-            );
+            return $this->streamCsvExport($report, $source, $filename . '.csv');
         }
 
+        $export = $source instanceof Builder
+            ? new ProjectReportQueryExport($report, $source)
+            : new ProjectReportExport($report, $source);
+
         return Excel::download(
-            new ProjectReportExport($report, $data),
+            $export,
             $filename . '.xlsx',
             \Maatwebsite\Excel\Excel::XLSX
         );
+    }
+
+    private function resolveExportSource(string $report, ReportFilterDTO $filters): Builder|Collection
+    {
+        return match ($report) {
+            ProjectReportService::REPORT_SUMMARY               => $this->reportService->getProjectSummaryQuery($filters),
+            ProjectReportService::REPORT_TASK_STATUS           => $this->reportService->getTaskStatusQuery($filters),
+            ProjectReportService::REPORT_RESOURCE_UTILIZATION  => $this->reportService->getResourceUtilizationData($filters),
+            ProjectReportService::REPORT_TIMESHEET_BILLABILITY => $this->reportService->getTimesheetBillabilityQuery($filters),
+            ProjectReportService::REPORT_ISSUE_DEFECT_DENSITY  => $this->reportService->getIssueDefectDensityQuery($filters),
+            ProjectReportService::REPORT_MILESTONE_VARIANCE    => $this->reportService->getMilestoneVarianceQuery($filters),
+            ProjectReportService::REPORT_BUDGET_COST           => $this->reportService->getBudgetCostReportData($filters),
+            default                                            => collect(),
+        };
+    }
+
+    private function streamCsvExport(string $report, Builder|Collection $source, string $downloadFilename): Response
+    {
+        $formatter = new ProjectReportExport($report);
+
+        return response()->streamDownload(function () use ($source, $formatter): void {
+            $handle = fopen('php://output', 'w');
+            if ($handle === false) {
+                return;
+            }
+
+            fputcsv($handle, $formatter->headings(), ',', '"', '\\');
+
+            if ($source instanceof Builder) {
+                $source->chunk(500, function (Collection $chunk) use ($handle, $formatter): void {
+                    foreach ($chunk as $row) {
+                        fputcsv($handle, $formatter->map($row), ',', '"', '\\');
+                    }
+                    unset($chunk);
+                });
+            } else {
+                foreach ($source as $row) {
+                    fputcsv($handle, $formatter->map($row), ',', '"', '\\');
+                }
+            }
+
+            fclose($handle);
+        }, $downloadFilename, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+        ]);
     }
 
     private function authorizeReports(): void
@@ -249,10 +287,6 @@ class ProjectReportController extends Controller
         abort_unless($user, 401);
 
         $tenantId = $this->getTenantId();
-
-        if ($user->role === 'super_admin' || $user->role === 'admin') {
-            return;
-        }
 
         abort_unless(
             $this->access->allows($user, 'projects.reports.view', ['tenant_id' => $tenantId])

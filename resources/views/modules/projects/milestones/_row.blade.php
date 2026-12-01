@@ -74,7 +74,7 @@
                 <span class="fw-semibold">{{ $rowTaskProgress }}%</span>
             </div>
             <div class="progress ht-6">
-                <div class="progress-bar bg-success" style="width: {{ $rowTaskProgress }}%"></div>
+                <div class="progress-bar bg-success" role="progressbar" aria-valuenow="{{ $rowTaskProgress }}" aria-valuemin="0" aria-valuemax="100" aria-label="{{ $milestone->name }} progress" style="width: {{ $rowTaskProgress }}%"></div>
             </div>
         </div>
 
@@ -122,12 +122,12 @@
                         <i class="feather-file-text me-1"></i>{{ __('projects.ready_to_invoice') }}
                     </a>
                 @elseif ((float)$milestone->billing_amount > 0)
-                    <span class="badge bg-light text-muted fs-10 text-uppercase">{{ __('projects.unbilled') }}</span>
+                    <span class="badge bg-secondary-subtle text-dark fs-10 text-uppercase">{{ __('projects.unbilled') }}</span>
                 @endif
             </div>
         @elseif ($project->budget_type === 'Time & Material')
             <div class="flex-shrink-0 text-end" style="min-width: 120px;">
-                <span class="badge bg-light text-muted border fs-10 text-uppercase">
+                <span class="badge bg-secondary-subtle text-dark border fs-10 text-uppercase">
                     <i class="feather-clock me-1"></i>{{ __('projects.billed_via_timesheets') }}
                 </span>
             </div>
@@ -223,7 +223,7 @@
                 <span class="fw-semibold">{{ $rowTaskProgress }}%</span>
             </div>
             <div class="progress ht-6">
-                <div class="progress-bar bg-success" style="width: {{ $rowTaskProgress }}%"></div>
+                <div class="progress-bar bg-success" role="progressbar" aria-valuenow="{{ $rowTaskProgress }}" aria-valuemin="0" aria-valuemax="100" aria-label="{{ $milestone->name }} progress" style="width: {{ $rowTaskProgress }}%"></div>
             </div>
         </div>
 

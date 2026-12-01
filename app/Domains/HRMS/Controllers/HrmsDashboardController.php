@@ -37,7 +37,8 @@ class HrmsDashboardController extends Controller
      */
     public function index(Request $request): View
     {
-        $tenantId = tenant_id() ?? app(\App\Core\Tenant\TenantContext::class)->id();
+        $user = auth()->user() ?? $request->user();
+        $tenantId = $user?->tenant_id ? (int) $user->tenant_id : (tenant_id() ?? app(\App\Core\Tenant\TenantContext::class)->id());
         $today = Carbon::today()->format('Y-m-d');
         $now = Carbon::now();
 
@@ -642,6 +643,9 @@ class HrmsDashboardController extends Controller
 
     public function getWebPunchData(?\App\Models\User $user, int $tenantId): array
     {
+        if ($user && $user->tenant_id) {
+            $tenantId = (int) $user->tenant_id;
+        }
         $today = Carbon::today()->format('Y-m-d');
         $now = Carbon::now();
         $currentEmployee = $this->resolveCurrentEmployee($user, $tenantId);
@@ -794,6 +798,9 @@ class HrmsDashboardController extends Controller
 
     public function getApprovalsData(?\App\Models\User $user, int $tenantId): array
     {
+        if ($user && $user->tenant_id) {
+            $tenantId = (int) $user->tenant_id;
+        }
         $scopeService = app(\App\Domains\HRMS\Services\HrmsScopeService::class);
 
         $pendingLeavesQuery = LeaveRequest::with(['employee.department', 'employee.designation', 'leaveType'])
@@ -823,6 +830,9 @@ class HrmsDashboardController extends Controller
 
     public function getLeaveBalancesData(?\App\Models\User $user, int $tenantId): array
     {
+        if ($user && $user->tenant_id) {
+            $tenantId = (int) $user->tenant_id;
+        }
         $currentEmployee = $this->resolveCurrentEmployee($user, $tenantId);
 
         $myAssignedPlan = null;
@@ -871,6 +881,9 @@ class HrmsDashboardController extends Controller
 
     public function getShiftData(?\App\Models\User $user, int $tenantId): array
     {
+        if ($user && $user->tenant_id) {
+            $tenantId = (int) $user->tenant_id;
+        }
         $today = Carbon::today()->format('Y-m-d');
         $now = Carbon::now();
         $currentEmployee = $this->resolveCurrentEmployee($user, $tenantId);
@@ -912,6 +925,9 @@ class HrmsDashboardController extends Controller
 
     public function getBroadcastsData(?\App\Models\User $user, int $tenantId): array
     {
+        if ($user && $user->tenant_id) {
+            $tenantId = (int) $user->tenant_id;
+        }
         $currentEmployee = $this->resolveCurrentEmployee($user, $tenantId);
 
         $isHrOrAdmin = $user && (
@@ -951,6 +967,9 @@ class HrmsDashboardController extends Controller
 
     public function getProbationData(?\App\Models\User $user, int $tenantId): array
     {
+        if ($user && $user->tenant_id) {
+            $tenantId = (int) $user->tenant_id;
+        }
         $scopeService = app(\App\Domains\HRMS\Services\HrmsScopeService::class);
         $query = Employee::with(['department'])
             ->where('tenant_id', $tenantId)
@@ -968,6 +987,9 @@ class HrmsDashboardController extends Controller
 
     public function getExitData(?\App\Models\User $user, int $tenantId): array
     {
+        if ($user && $user->tenant_id) {
+            $tenantId = (int) $user->tenant_id;
+        }
         $scopeService = app(\App\Domains\HRMS\Services\HrmsScopeService::class);
         $query = EmployeeExit::with(['employee.department'])
             ->where('tenant_id', $tenantId)
@@ -984,6 +1006,9 @@ class HrmsDashboardController extends Controller
 
     public function getKpiData(?\App\Models\User $user, int $tenantId): array
     {
+        if ($user && $user->tenant_id) {
+            $tenantId = (int) $user->tenant_id;
+        }
         $scopeService = app(\App\Domains\HRMS\Services\HrmsScopeService::class);
         $today = Carbon::today()->format('Y-m-d');
         
@@ -1040,6 +1065,9 @@ class HrmsDashboardController extends Controller
 
     public function getLateArrivalsData(?\App\Models\User $user, int $tenantId): array
     {
+        if ($user && $user->tenant_id) {
+            $tenantId = (int) $user->tenant_id;
+        }
         $scopeService = app(\App\Domains\HRMS\Services\HrmsScopeService::class);
         $now = Carbon::now();
         $query = Attendance::with(['employee.department'])
@@ -1058,6 +1086,9 @@ class HrmsDashboardController extends Controller
 
     public function getPenaltiesData(?\App\Models\User $user, int $tenantId): array
     {
+        if ($user && $user->tenant_id) {
+            $tenantId = (int) $user->tenant_id;
+        }
         $scopeService = app(\App\Domains\HRMS\Services\HrmsScopeService::class);
         $query = EmployeePenalty::with(['employee.department'])
             ->where('tenant_id', $tenantId)
@@ -1076,6 +1107,9 @@ class HrmsDashboardController extends Controller
 
     public function getApprovedLeavesData(?\App\Models\User $user, int $tenantId): array
     {
+        if ($user && $user->tenant_id) {
+            $tenantId = (int) $user->tenant_id;
+        }
         $scopeService = app(\App\Domains\HRMS\Services\HrmsScopeService::class);
         $today = Carbon::today()->format('Y-m-d');
         $query = LeaveRequest::with(['employee.department', 'leaveType'])
@@ -1094,6 +1128,9 @@ class HrmsDashboardController extends Controller
 
     public function getHolidaysData(?\App\Models\User $user, int $tenantId): array
     {
+        if ($user && $user->tenant_id) {
+            $tenantId = (int) $user->tenant_id;
+        }
         $today = Carbon::today()->format('Y-m-d');
         $upcomingHolidays = HolidayCalendar::where('tenant_id', $tenantId)
             ->where('status', true)
@@ -1107,6 +1144,9 @@ class HrmsDashboardController extends Controller
 
     public function getCelebrationsData(?\App\Models\User $user, int $tenantId): array
     {
+        if ($user && $user->tenant_id) {
+            $tenantId = (int) $user->tenant_id;
+        }
         $now = Carbon::now();
         $allActiveEmployees = Employee::select(['id', 'full_name', 'photo', 'date_of_birth', 'date_of_joining', 'department_id', 'designation_id'])
             ->with(['department:id,name', 'designation:id,name'])
@@ -1127,6 +1167,9 @@ class HrmsDashboardController extends Controller
 
     public function getDepartmentData(?\App\Models\User $user, int $tenantId): array
     {
+        if ($user && $user->tenant_id) {
+            $tenantId = (int) $user->tenant_id;
+        }
         $totalEmployees = Employee::where('tenant_id', $tenantId)->count();
         $departments = Department::where('tenant_id', $tenantId)
             ->withCount('employees')
@@ -1139,6 +1182,9 @@ class HrmsDashboardController extends Controller
 
     public function getNewJoineesData(?\App\Models\User $user, int $tenantId): array
     {
+        if ($user && $user->tenant_id) {
+            $tenantId = (int) $user->tenant_id;
+        }
         $now = Carbon::now();
         $today = Carbon::today()->format('Y-m-d');
         $newHiresList = Employee::with(['department', 'designation'])

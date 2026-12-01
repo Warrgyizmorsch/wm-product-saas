@@ -83,7 +83,7 @@
                     <div id="taskSubtasksList" class="mb-2"></div>
                     <form id="taskSubtaskAddForm" method="POST" action="" class="d-flex gap-2">
                         @csrf
-                        <input type="text" name="title" class="form-control form-control-sm" placeholder="{{ __('projects.subtask_title_placeholder') }}" required>
+                        <input type="text" name="title" class="form-control form-control-sm" placeholder="{{ __('projects.subtask_title_placeholder') }}" aria-label="{{ __('projects.subtask_title_placeholder') }}" required>
                         <button type="submit" class="btn btn-outline-primary btn-sm text-nowrap">{{ __('projects.add') }}</button>
                     </form>
                 </div>

@@ -27,6 +27,10 @@ class TaskRepository implements TaskRepositoryInterface
             $query->where('priority', $filters['priority']);
         }
 
+        if (!empty($filters['milestone_id'])) {
+            $query->where('milestone_id', $filters['milestone_id']);
+        }
+
         if (!empty($filters['assignee_id'])) {
             $query->where('assignee_id', $filters['assignee_id']);
         }

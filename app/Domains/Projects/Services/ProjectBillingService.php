@@ -134,6 +134,9 @@ class ProjectBillingService
             'unbilled_milestones_count'  => $unbilledMilestones->count(),
             'unbilled_tasks_count'       => $unbilledTasks->count(),
             'invoices'                   => $invoices,
+            'unbilled_logs'              => $unbilledLogs,
+            'unbilled_milestones'        => $unbilledMilestones,
+            'unbilled_tasks'             => $unbilledTasks,
         ];
     }
 

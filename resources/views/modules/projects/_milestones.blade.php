@@ -211,7 +211,7 @@
         <input type="hidden" name="tab" value="milestones">
         <div style="min-width: 220px;">
             <input type="text" name="search" class="form-control form-control-sm milestone-toolbar-search" value="{{ $milestoneSearch }}"
-                   placeholder="{{ __('projects.milestone_search_and_desc_placeholder') }}">
+                   placeholder="{{ __('projects.milestone_search_and_desc_placeholder') }}" aria-label="{{ __('projects.milestone_search_and_desc_placeholder') }}">
         </div>
 
         <button type="submit" class="btn btn-primary btn-sm milestone-toolbar-search-btn">

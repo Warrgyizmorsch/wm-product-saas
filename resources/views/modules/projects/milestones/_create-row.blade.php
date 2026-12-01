@@ -32,12 +32,12 @@
                 <div class="d-flex flex-wrap align-items-start gap-2">
                     <div class="flex-grow-1" style="min-width: 200px;">
                         <input type="text" class="form-control form-control-sm odoo-table-input milestone-create-name"
-                               placeholder="{{ __('projects.milestone_name') }}" maxlength="255">
+                               placeholder="{{ __('projects.milestone_name') }}" aria-label="{{ __('projects.milestone_name') }}" maxlength="255">
                         <div class="invalid-feedback d-block fs-11 milestone-create-error" data-field="name"></div>
                     </div>
 
                     <div style="min-width: 180px; width: 200px;">
-                        <select class="form-select form-select-sm odoo-table-select milestone-create-owner" data-select2-selector="user">
+                        <select class="form-select form-select-sm odoo-table-select milestone-create-owner" data-select2-selector="user" aria-label="{{ __('projects.select_user') }}">
                             <option value="">{{ __('projects.select_user') }}</option>
                             @foreach ($activeMemberOptions as $memberOption)
                                 <option value="{{ $memberOption->id }}" data-avatar="{{ $memberOption->avatar_url }}">{{ $memberOption->name }}</option>
@@ -47,26 +47,26 @@
                     </div>
 
                     <div style="min-width: 150px; width: 160px;">
-                        <input type="date" class="form-control form-control-sm odoo-table-input milestone-create-due-date">
+                        <input type="date" class="form-control form-control-sm odoo-table-input milestone-create-due-date" aria-label="{{ __('projects.due_date') }}">
                         <div class="invalid-feedback d-block fs-11 milestone-create-error" data-field="due_date"></div>
                     </div>
 
                     @if (isset($project) && $project->budget_type !== 'Time & Material' && $project->billing_method === 'Project Based' && (float)$project->budget_amount > 0)
                         <div style="min-width: 110px; width: 120px;">
                             <input type="number" step="0.1" min="0" max="100" class="form-control form-control-sm odoo-table-input milestone-create-billing-percentage"
-                                   placeholder="Installment %" title="{{ __('projects.installment_percentage') }}">
+                                   placeholder="Installment %" title="{{ __('projects.installment_percentage') }}" aria-label="{{ __('projects.installment_percentage') }}">
                             <div class="invalid-feedback d-block fs-11 milestone-create-error" data-field="billing_percentage"></div>
                         </div>
                     @elseif (isset($project) && $project->budget_type !== 'Time & Material' && $project->billing_method === 'Milestone Based')
                         <div style="min-width: 130px; width: 140px;">
                             <input type="number" step="0.01" min="0" class="form-control form-control-sm odoo-table-input milestone-create-billing-amount"
-                                   placeholder="{{ __('projects.deliverable_price') }}" title="{{ __('projects.deliverable_price') }}">
+                                   placeholder="{{ __('projects.deliverable_price') }}" title="{{ __('projects.deliverable_price') }}" aria-label="{{ __('projects.deliverable_price') }}">
                             <div class="invalid-feedback d-block fs-11 milestone-create-error" data-field="billing_amount"></div>
                         </div>
                     @elseif (isset($project) && $project->budget_type !== 'Time & Material' && $project->billing_method === 'Project Based')
                         <div style="min-width: 130px; width: 140px;">
                             <input type="number" step="0.01" min="0" class="form-control form-control-sm odoo-table-input milestone-create-billing-amount"
-                                   placeholder="{{ __('projects.installment_amount') }}">
+                                   placeholder="{{ __('projects.installment_amount') }}" aria-label="{{ __('projects.installment_amount') }}">
                             <div class="invalid-feedback d-block fs-11 milestone-create-error" data-field="billing_amount"></div>
                         </div>
                     @endif

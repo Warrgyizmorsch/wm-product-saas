@@ -66,6 +66,33 @@ class PusherBroadcastService
     }
 
     /**
+     * Canonical private channel name for user-targeted real-time notifications.
+     */
+    public static function userChannel(int|string $userId): string
+    {
+        return "private-user-{$userId}";
+    }
+
+    /**
+     * Sign a private Pusher channel subscription request using the app secret.
+     *
+     * @return array{auth: string}|null
+     */
+    public static function authorizePrivateChannel(string $socketId, string $channelName): ?array
+    {
+        $key = config('services.pusher.app_key') ?: env('PUSHER_APP_KEY');
+        $secret = config('services.pusher.app_secret') ?: env('PUSHER_APP_SECRET');
+
+        if (empty($key) || empty($secret)) {
+            return null;
+        }
+
+        $signature = hash_hmac('sha256', "{$socketId}:{$channelName}", $secret);
+
+        return ['auth' => "{$key}:{$signature}"];
+    }
+
+    /**
      * Get Pusher client configuration for frontend scripts.
      */
     public static function getClientConfig(): array

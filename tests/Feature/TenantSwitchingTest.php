@@ -108,6 +108,25 @@ class TenantSwitchingTest extends TestCase
         $response = $this->get(route('dashboard'));
 
         $response->assertOk();
+        $response->assertSessionHas('tenant_slug', 'tenant-b');
         $this->assertAuthenticatedAs($admin);
+    }
+
+    /** @test */
+    public function a_regular_tenant_user_cannot_escape_their_home_tenant_via_session()
+    {
+        $user = User::create([
+            'tenant_id' => $this->tenantA->id,
+            'name' => 'Regular User',
+            'email' => 'regular@tenant-a.test',
+            'password' => bcrypt('password'),
+        ]);
+
+        $response = $this->actingAs($user)
+            ->withSession(['tenant_slug' => 'tenant-b'])
+            ->get(route('dashboard'));
+
+        $response->assertOk();
+        $response->assertSessionHas('tenant_slug', 'tenant-a');
     }
 }

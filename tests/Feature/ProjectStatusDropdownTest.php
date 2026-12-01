@@ -101,7 +101,7 @@ class ProjectStatusDropdownTest extends TestCase
     }
 
     /** @test */
-    public function completed_project_dropdown_offers_only_completed_and_closed(): void
+    public function completed_project_dropdown_offers_only_completed(): void
     {
         $project = $this->createProject(['status' => Project::STATUS_COMPLETED]);
 
@@ -113,14 +113,13 @@ class ProjectStatusDropdownTest extends TestCase
 
         $options = $this->statusDropdownOptions($response->getContent());
 
-        $this->assertEqualsCanonicalizing(
-            [Project::STATUS_COMPLETED, Project::STATUS_CLOSED],
-            $options,
-        );
+        // Formal closure is handled via #modalCloseProject rather than the inline status dropdown.
+        $this->assertSame([Project::STATUS_COMPLETED], $options);
+        $this->assertNotContains(Project::STATUS_CLOSED, $options);
     }
 
     /** @test */
-    public function closed_project_dropdown_offers_only_closed(): void
+    public function closed_project_does_not_render_status_dropdown(): void
     {
         $project = $this->createProject(['status' => Project::STATUS_CLOSED]);
 
@@ -129,10 +128,10 @@ class ProjectStatusDropdownTest extends TestCase
             ->get(route('projects.show', $project));
 
         $response->assertOk();
-
-        $options = $this->statusDropdownOptions($response->getContent());
-
-        $this->assertSame([Project::STATUS_CLOSED], $options);
+        $response->assertDontSee('data-field="status"', false);
+        $response->assertDontSee('data-bs-target="#modalCloseProject"', false);
+        $response->assertSee(__('projects.project_is_closed'));
+        $response->assertSee(__('projects.statuses.' . Project::STATUS_CLOSED));
     }
 
     /** @test */

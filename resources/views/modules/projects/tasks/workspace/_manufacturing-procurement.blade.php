@@ -53,7 +53,7 @@
                 <form action="{{ route('projects.tasks.link-production-order', [$project, $task]) }}" method="POST" class="bg-light p-2.5 rounded border d-flex gap-2 align-items-center">
                     @csrf
                     <div class="flex-grow-1">
-                        <x-ui.odoo-form-ui type="select" name="production_order_id" :required="true">
+                        <x-ui.odoo-form-ui type="select" name="production_order_id" aria-label="{{ __('projects.select_production_order') }}" :required="true">
                             <option value="">-- {{ __('projects.select_production_order') }} --</option>
                             @foreach ($availableProductionOrders as $availPo)
                                 <option value="{{ $availPo->id }}">
@@ -157,7 +157,7 @@
                 <form action="{{ route('projects.tasks.link-purchase-requisition', [$project, $task]) }}" method="POST" class="bg-light p-2.5 rounded border d-flex gap-2 align-items-center">
                     @csrf
                     <div class="flex-grow-1">
-                        <x-ui.odoo-form-ui type="select" name="purchase_requisition_item_id" :required="true">
+                        <x-ui.odoo-form-ui type="select" name="purchase_requisition_item_id" aria-label="{{ __('projects.select_pr_item') }}" :required="true">
                             <option value="">-- {{ __('projects.select_pr_item') }} --</option>
                             @foreach ($availablePrItems as $availPrItem)
                                 <option value="{{ $availPrItem->id }}">

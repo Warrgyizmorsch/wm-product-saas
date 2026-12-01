@@ -223,6 +223,110 @@ class ProjectService
         ];
     }
 
+    /**
+     * SQL-aggregated equivalent of dashboardStats() so project overview pages do
+     * not have to hydrate thousands of Task models (and nested relations) into RAM.
+     */
+    public function dashboardStatsSummary(
+        Project $project,
+        Collection $taskLists,
+        Collection $milestones,
+        Collection $members,
+    ): array {
+        $taskStats = Task::query()
+            ->where('project_id', $project->id)
+            ->selectRaw(
+                'COUNT(*) as total_count, '
+                . 'COALESCE(SUM(CASE WHEN status = ? THEN 1 ELSE 0 END), 0) as completed_count, '
+                . 'COALESCE(SUM(CASE WHEN status = ? THEN 1 ELSE 0 END), 0) as cancelled_count, '
+                . 'COALESCE(SUM(CASE WHEN status IN (?, ?) THEN 1 ELSE 0 END), 0) as in_progress_count, '
+                . 'COALESCE(SUM(actual_hours), 0) as hours_tracked',
+                [
+                    Task::STATUS_COMPLETED,
+                    Task::STATUS_CANCELLED,
+                    Task::STATUS_IN_PROGRESS,
+                    Task::STATUS_REVIEW,
+                ]
+            )
+            ->first();
+
+        $totalTasks = (int) ($taskStats->total_count ?? 0);
+        $completedTasks = (int) ($taskStats->completed_count ?? 0);
+        $cancelledTasks = (int) ($taskStats->cancelled_count ?? 0);
+        $eligibleTasks = max($totalTasks - $cancelledTasks, 0);
+        $inProgressTasks = (int) ($taskStats->in_progress_count ?? 0);
+
+        $totalMilestones = $milestones->count();
+        $completedMilestones = $milestones->where('status', Milestone::STATUS_COMPLETED)->count();
+        $activeMilestones = $milestones->where('status', Milestone::STATUS_ACTIVE)->count();
+
+        $upcomingMilestones = $milestones
+            ->whereNotIn('status', [Milestone::STATUS_COMPLETED, Milestone::STATUS_CLOSED])
+            ->sortBy('due_date')
+            ->take(5)
+            ->values();
+
+        $hoursTracked = (float) ($taskStats->hours_tracked ?? 0.0);
+        $budgetHours = (float) ($project->budget_hours ?? 0);
+
+        $taskListAggregates = $taskLists->isNotEmpty()
+            ? Task::query()
+                ->where('project_id', $project->id)
+                ->whereNotNull('task_list_id')
+                ->selectRaw(
+                    'task_list_id, COUNT(*) as total_count, '
+                    . 'COALESCE(SUM(CASE WHEN status != ? THEN 1 ELSE 0 END), 0) as eligible_count, '
+                    . 'COALESCE(SUM(CASE WHEN status = ? THEN 1 ELSE 0 END), 0) as done_count',
+                    [Task::STATUS_CANCELLED, Task::STATUS_COMPLETED]
+                )
+                ->groupBy('task_list_id')
+                ->get()
+                ->keyBy('task_list_id')
+            : collect();
+
+        $taskListProgress = $taskLists->mapWithKeys(function (TaskList $taskList) use ($taskListAggregates) {
+            $row = $taskListAggregates->get($taskList->id);
+            $total = (int) ($row->total_count ?? 0);
+            $eligible = (int) ($row->eligible_count ?? 0);
+            $done = (int) ($row->done_count ?? 0);
+
+            return [$taskList->id => [
+                'total'    => $total,
+                'eligible' => $eligible,
+                'done'     => $done,
+                'percent'  => $eligible > 0 ? (int) round($done / $eligible * 100) : 0,
+            ]];
+        });
+
+        return [
+            'tasks' => [
+                'total'       => $totalTasks,
+                'eligible'    => $eligibleTasks,
+                'done'        => $completedTasks,
+                'in_progress' => $inProgressTasks,
+                'todo'        => max($totalTasks - $completedTasks - $cancelledTasks - $inProgressTasks, 0),
+                'percent'     => $eligibleTasks > 0 ? (int) round($completedTasks / $eligibleTasks * 100) : 0,
+            ],
+            'milestones' => [
+                'total'     => $totalMilestones,
+                'completed' => $completedMilestones,
+                'active'    => $activeMilestones,
+                'percent'   => $totalMilestones > 0 ? (int) round($completedMilestones / $totalMilestones * 100) : 0,
+                'upcoming'  => $upcomingMilestones,
+            ],
+            'members' => [
+                'total'  => $members->count(),
+                'active' => $members->where('is_active', true)->count(),
+            ],
+            'hours' => [
+                'tracked' => $hoursTracked,
+                'budget'  => $budgetHours,
+                'percent' => $budgetHours > 0 ? (int) round(min($hoursTracked / $budgetHours, 1) * 100) : null,
+            ],
+            'task_lists' => $taskListProgress,
+        ];
+    }
+
     public function getNextProjectCode(?int $tenantId = null, ?int $branchId = null): string
     {
         $tenantId = $tenantId ?? (tenant_id() ?? (app()->bound(\App\Core\Tenant\TenantContext::class) ? app(\App\Core\Tenant\TenantContext::class)->id() : null) ?? 1);

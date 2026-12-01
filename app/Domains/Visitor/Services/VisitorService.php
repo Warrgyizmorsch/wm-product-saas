@@ -373,7 +373,7 @@ class VisitorService
 
         // 2. Real-time Pusher WebSockets
         PusherBroadcastService::broadcast(
-            channels: ["private-user-{$pass->host_user_id}"],
+            channels: [PusherBroadcastService::userChannel($pass->host_user_id)],
             eventName: "visitor.{$eventType}",
             data: [
                 'pass_id'      => $pass->id,

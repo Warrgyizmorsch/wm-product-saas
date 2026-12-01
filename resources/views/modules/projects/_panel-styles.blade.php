@@ -36,6 +36,31 @@
                 border-top: 1px solid #e9ecef;
             }
 
+            /* WCAG 2.1 AA contrast refinements scoped to Projects module light surfaces */
+            html:not(.app-skin-dark) .erp-single-panel .text-muted {
+                color: #525f73 !important;
+            }
+            html:not(.app-skin-dark) .erp-single-panel .bg-soft-warning.text-warning,
+            html:not(.app-skin-dark) .erp-single-panel .badge.bg-warning-subtle.text-warning {
+                color: #8a5300 !important;
+            }
+            html:not(.app-skin-dark) .erp-single-panel .bg-soft-info.text-info,
+            html:not(.app-skin-dark) .erp-single-panel .badge.bg-info-subtle.text-info {
+                color: #0c5460 !important;
+            }
+            html:not(.app-skin-dark) .erp-single-panel .bg-soft-success.text-success,
+            html:not(.app-skin-dark) .erp-single-panel .badge.bg-success-subtle.text-success {
+                color: #116138 !important;
+            }
+            html:not(.app-skin-dark) .erp-single-panel .bg-soft-secondary.text-secondary,
+            html:not(.app-skin-dark) .erp-single-panel .badge.bg-secondary-subtle.text-secondary {
+                color: #475569 !important;
+            }
+            html:not(.app-skin-dark) .erp-single-panel .bg-soft-danger.text-danger,
+            html:not(.app-skin-dark) .erp-single-panel .badge.bg-danger-subtle.text-danger {
+                color: #a61b29 !important;
+            }
+
             /* Dark Mode Adaptations */
             html.app-skin-dark .project-content-card {
                 background-color: #121a2d !important;

@@ -129,7 +129,7 @@
                                 $greeting = $hour < 12 ? 'Good Morning' : ($hour < 17 ? 'Good Afternoon' : 'Good Evening');
                             @endphp
                             <div class="d-flex align-items-center gap-3 flex-wrap mb-2">
-                                <h5 class="fw-bold mb-0 text-dark fs-18" style="line-height: 1.3;">{{ $greeting }}, {{ auth()->user()?->name ?? ($currentEmployee?->full_name ?? 'Rahul Sharma') }}! 👋</h5>
+                                <h5 class="fw-bold mb-0 text-dark fs-18" style="line-height: 1.3;">{{ $greeting }}, {{ auth()->user()?->name ?? ($currentEmployee?->full_name ?? 'User') }}! 👋</h5>
                                 <span class="badge bg-soft-primary text-primary px-2.5 py-1 fs-11 fw-bold rounded-pill border border-primary border-opacity-20 d-inline-flex align-items-center gap-1.5">
                                     <i class="feather-shield text-primary"></i> Role: {{ $roleDisplayName }}
                                 </span>

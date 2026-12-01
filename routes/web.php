@@ -118,6 +118,7 @@ Route::middleware(['tenant'])->group(function (): void {
             Route::post('/read-all', [\App\Http\Controllers\NotificationController::class, 'markAllRead'])->name('read-all');
             Route::delete('/{id}', [\App\Http\Controllers\NotificationController::class, 'destroy'])->name('destroy');
         });
+        Route::post('/pusher/auth', \App\Http\Controllers\PusherAuthController::class)->name('pusher.auth');
 
         // Universal User Profile & Account Settings
         Route::prefix('profile')->name('profile.')->group(function () {

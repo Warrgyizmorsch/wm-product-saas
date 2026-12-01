@@ -45,8 +45,10 @@
             </div>
 
             <div class="col-md-6">
-                <label class="form-label fw-bold fs-12 text-uppercase text-muted">{{ __('projects.linked_task') }}</label>
-                <x-ui.odoo-form-ui type="select" name="task_id" select2Selector="default">
+                <label for="createIssueTaskId" class="form-label fw-bold fs-12 text-uppercase text-muted">{{ __('projects.linked_task') }}</label>
+                <x-ui.odoo-form-ui type="select" id="createIssueTaskId" name="task_id"
+                    :searchable="false" data-ajax-url="{{ route('projects.lookups.tasks', $project) }}"
+                    data-placeholder="{{ __('projects.no_linked_task') }}">
                     <option value="">{{ __('projects.no_linked_task') }}</option>
                     @foreach ($allTasks as $t)
                         <option value="{{ $t->id }}" @selected(old('task_id') == $t->id)>
@@ -75,3 +77,39 @@
         </div>
     </form>
 </x-ui.modal>
+
+@push('scripts')
+<script>
+    document.addEventListener('DOMContentLoaded', function () {
+        const taskSelect = document.getElementById('createIssueTaskId');
+        if (!taskSelect || !window.jQuery || !jQuery.fn.select2) {
+            return;
+        }
+
+        const $taskSelect = jQuery(taskSelect);
+        if ($taskSelect.hasClass('select2-hidden-accessible')) {
+            $taskSelect.select2('destroy');
+        }
+
+        $taskSelect.select2({
+            theme: 'bootstrap-5',
+            width: '100%',
+            placeholder: taskSelect.getAttribute('data-placeholder') || '',
+            allowClear: true,
+            minimumInputLength: 0,
+            dropdownParent: jQuery('#createIssueModal'),
+            ajax: {
+                url: taskSelect.getAttribute('data-ajax-url'),
+                dataType: 'json',
+                delay: 250,
+                data: function (params) {
+                    return { q: params.term || '' };
+                },
+                processResults: function (data) {
+                    return { results: data.results || [] };
+                },
+            },
+        });
+    });
+</script>
+@endpush

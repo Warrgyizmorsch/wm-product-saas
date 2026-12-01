@@ -56,7 +56,7 @@ class ProjectReportService
             });
         }
 
-        return $query->orderBy('created_at', 'desc');
+        return $query->orderBy('created_at', 'desc')->orderBy('id', 'desc');
     }
 
     public function getProjectSummaryReport(ReportFilterDTO $filters, int $perPage = 10): LengthAwarePaginator
@@ -368,78 +368,162 @@ class ProjectReportService
      * Dynamically aggregate authoritative production actual cost for a project
      * using Production's authoritative costing services.
      */
-    public function getProjectProductionCost(Project $project): array
+    public function getProjectProductionCost(Project $project, ?Collection $preloadedOrders = null): array
     {
-        $orders = \App\Domains\Production\Models\ProductionOrder::query()
-            ->where('tenant_id', $project->tenant_id)
-            ->where(function ($q) use ($project) {
-                $q->where('project_id', $project->id)
-                  ->orWhereHas('projectTask', function ($tq) use ($project) {
-                      $tq->where('project_id', $project->id);
-                  });
-            })
-            ->with([
-                'reservations.product',
-                'issues.product',
-                'operations.routingOperation',
-                'operations.workCenter',
-            ])
-            ->get();
+        return $this->getProductionCostsForProjects(
+            (int) $project->tenant_id,
+            [(int) $project->id],
+            $preloadedOrders
+        )[(int) $project->id];
+    }
+
+    /**
+     * Batch-compute authoritative production actual costs for multiple projects
+     * without N+1 queries per project or per production order.
+     *
+     * @param int[] $projectIds
+     * @return array<int, array{total_cost: float, material_cost: float, labor_cost: float, machine_cost: float, overhead_cost: float, other_cost: float, order_count: int}>
+     */
+    private function getProductionCostsForProjects(int $tenantId, array $projectIds, ?Collection $preloadedOrders = null): array
+    {
+        $empty = [
+            'total_cost'    => 0.0,
+            'material_cost' => 0.0,
+            'labor_cost'    => 0.0,
+            'machine_cost'  => 0.0,
+            'overhead_cost' => 0.0,
+            'other_cost'    => 0.0,
+            'order_count'   => 0,
+        ];
+
+        $results = [];
+        foreach ($projectIds as $pid) {
+            $results[(int) $pid] = $empty;
+        }
+
+        if ($projectIds === []) {
+            return $results;
+        }
+
+        if ($preloadedOrders !== null) {
+            $orders = $preloadedOrders;
+            if ($orders instanceof \Illuminate\Database\Eloquent\Collection) {
+                $orders->loadMissing([
+                    'projectTask:id,project_id',
+                    'reservations.product',
+                    'issues.product',
+                    'operations.routingOperation',
+                    'operations.workCenter',
+                ]);
+            }
+        } else {
+            $orders = \App\Domains\Production\Models\ProductionOrder::query()
+                ->where('tenant_id', $tenantId)
+                ->where(function ($q) use ($projectIds) {
+                    $q->whereIn('project_id', $projectIds)
+                      ->orWhereHas('projectTask', function ($tq) use ($projectIds) {
+                          $tq->whereIn('project_id', $projectIds);
+                      });
+                })
+                ->with([
+                    'projectTask:id,project_id',
+                    'reservations.product',
+                    'issues.product',
+                    'operations.routingOperation',
+                    'operations.workCenter',
+                ])
+                ->get();
+        }
 
         if ($orders->isEmpty()) {
-            return [
-                'total_cost' => 0.0,
-                'material_cost' => 0.0,
-                'labor_cost' => 0.0,
-                'machine_cost' => 0.0,
-                'overhead_cost' => 0.0,
-                'other_cost' => 0.0,
-                'order_count' => 0,
-            ];
+            return $results;
         }
+
+        $orderIds = $orders->pluck('id')->all();
+        $manualTotalsByOrder = [];
+
+        $adjustmentRows = \App\Domains\Production\Models\ProductionCostAdjustment::query()
+            ->where('tenant_id', $tenantId)
+            ->whereIn('production_order_id', $orderIds)
+            ->selectRaw('production_order_id, cost_component, SUM(amount) as total_amount')
+            ->groupBy('production_order_id', 'cost_component')
+            ->get();
+
+        foreach ($adjustmentRows as $row) {
+            $oid = (int) $row->production_order_id;
+            $manualTotalsByOrder[$oid] ??= [
+                'material' => 0.0,
+                'labor'    => 0.0,
+                'machine'  => 0.0,
+                'overhead' => 0.0,
+                'other'    => 0.0,
+                'total'    => 0.0,
+            ];
+            $component = (string) $row->cost_component;
+            $amount = (float) $row->total_amount;
+            if (array_key_exists($component, $manualTotalsByOrder[$oid]) && $component !== 'total') {
+                $manualTotalsByOrder[$oid][$component] += $amount;
+            }
+            $manualTotalsByOrder[$oid]['total'] += $amount;
+        }
+
+        $emptyManual = [
+            'material' => 0.0,
+            'labor'    => 0.0,
+            'machine'  => 0.0,
+            'overhead' => 0.0,
+            'other'    => 0.0,
+            'total'    => 0.0,
+        ];
 
         $varianceService = app(\App\Domains\Production\Services\ProductionCostVarianceService::class);
         $adjustmentService = app(\App\Domains\Production\Services\ProductionCostAdjustmentService::class);
 
-        $totalCost = 0.0;
-        $matCost = 0.0;
-        $laborCost = 0.0;
-        $machineCost = 0.0;
-        $overheadCost = 0.0;
-        $otherCost = 0.0;
-
         foreach ($orders as $order) {
             $analysis = $varianceService->getCostAnalysis($order);
-            $finalSummary = $adjustmentService->getFinalCostingSummary($order, $analysis);
+            $finalSummary = $adjustmentService->getFinalCostingSummary(
+                $order,
+                $analysis,
+                $manualTotalsByOrder[(int) $order->id] ?? $emptyManual
+            );
 
-            $totalCost += (float) ($finalSummary['totals']['final'] ?? 0.0);
-            $matCost += (float) ($finalSummary['material']['final'] ?? 0.0);
-            $laborCost += (float) ($finalSummary['labor']['final'] ?? 0.0);
-            $machineCost += (float) ($finalSummary['machine']['final'] ?? 0.0);
-            $overheadCost += (float) ($finalSummary['overhead']['final'] ?? 0.0);
-            $otherCost += (float) ($finalSummary['other']['final'] ?? 0.0);
+            $matchedProjectIds = array_values(array_unique(array_filter([
+                $order->project_id ? (int) $order->project_id : null,
+                $order->projectTask?->project_id ? (int) $order->projectTask->project_id : null,
+            ])));
+
+            foreach (array_intersect($matchedProjectIds, $projectIds) as $pid) {
+                $results[$pid]['total_cost']    += (float) ($finalSummary['totals']['final'] ?? 0.0);
+                $results[$pid]['material_cost'] += (float) ($finalSummary['material']['final'] ?? 0.0);
+                $results[$pid]['labor_cost']    += (float) ($finalSummary['labor']['final'] ?? 0.0);
+                $results[$pid]['machine_cost']  += (float) ($finalSummary['machine']['final'] ?? 0.0);
+                $results[$pid]['overhead_cost'] += (float) ($finalSummary['overhead']['final'] ?? 0.0);
+                $results[$pid]['other_cost']    += (float) ($finalSummary['other']['final'] ?? 0.0);
+                $results[$pid]['order_count']++;
+            }
         }
 
-        return [
-            'total_cost' => round($totalCost, 2),
-            'material_cost' => round($matCost, 2),
-            'labor_cost' => round($laborCost, 2),
-            'machine_cost' => round($machineCost, 2),
-            'overhead_cost' => round($overheadCost, 2),
-            'other_cost' => round($otherCost, 2),
-            'order_count' => $orders->count(),
-        ];
+        foreach ($results as $pid => $summary) {
+            $results[$pid]['total_cost']    = round($summary['total_cost'], 2);
+            $results[$pid]['material_cost'] = round($summary['material_cost'], 2);
+            $results[$pid]['labor_cost']    = round($summary['labor_cost'], 2);
+            $results[$pid]['machine_cost']  = round($summary['machine_cost'], 2);
+            $results[$pid]['overhead_cost'] = round($summary['overhead_cost'], 2);
+            $results[$pid]['other_cost']    = round($summary['other_cost'], 2);
+        }
+
+        return $results;
     }
 
     // ──────────────────────────────────────────────────────────────────────────
     // 7. Budget vs. Actual Cost Report
     // ──────────────────────────────────────────────────────────────────────────
 
-    public function getBudgetCostReportData(ReportFilterDTO $filters): Collection
+    private function buildBudgetCostProjectQuery(ReportFilterDTO $filters): Builder
     {
         $query = Project::query()
             ->where('tenant_id', $filters->tenant_id)
-            ->with(['customer', 'changeRequests', 'timeLogs']);
+            ->with(['customer']);
 
         $this->applyProjectFilters($query, $filters);
 
@@ -450,13 +534,77 @@ class ProjectReportService
             });
         }
 
-        $projects = $query->orderBy('created_at', 'desc')->get();
+        return $query->orderBy('created_at', 'desc');
+    }
+
+    public function getBudgetCostReportData(ReportFilterDTO $filters): Collection
+    {
+        $projects = $this->buildBudgetCostProjectQuery($filters)->get();
+
+        return $this->hydrateBudgetCostRows($projects, $filters);
+    }
+
+    public function getBudgetCostReport(ReportFilterDTO $filters, int $perPage = 10): LengthAwarePaginator
+    {
+        if ($filters->cost_overrun_only) {
+            $all = $this->getBudgetCostReportData($filters);
+            $page = (int) request()->query('page', 1);
+
+            return new LengthAwarePaginator(
+                $all->forPage($page, $perPage)->values(),
+                $all->count(),
+                $perPage,
+                $page,
+                ['path' => request()->url(), 'query' => request()->query()]
+            );
+        }
+
+        $paginator = $this->buildBudgetCostProjectQuery($filters)
+            ->paginate($perPage)
+            ->withQueryString();
+
+        return $paginator->setCollection(
+            $this->hydrateBudgetCostRows($paginator->getCollection(), $filters)
+        );
+    }
+
+    private function hydrateBudgetCostRows(Collection $projects, ReportFilterDTO $filters): Collection
+    {
+        if ($projects->isEmpty()) {
+            return collect();
+        }
+
+        $projectIds = $projects->pluck('id')->map(fn ($id) => (int) $id)->all();
+
+        $crTotalsByProject = ChangeRequest::query()
+            ->where('tenant_id', $filters->tenant_id)
+            ->whereIn('project_id', $projectIds)
+            ->where('status', 'Approved')
+            ->selectRaw('project_id, COALESCE(SUM(impact_budget_amount), 0) as cr_amount, COALESCE(SUM(impact_budget_hours), 0) as cr_hours')
+            ->groupBy('project_id')
+            ->get()
+            ->keyBy('project_id');
+
+        $timeStatsByProject = TimeLog::query()
+            ->where('tenant_id', $filters->tenant_id)
+            ->whereIn('project_id', $projectIds)
+            ->selectRaw('project_id, COALESCE(SUM(hours), 0) as total_hours, COALESCE(SUM(hours * COALESCE(hourly_rate, 0)), 0) as total_cost')
+            ->groupBy('project_id')
+            ->get()
+            ->keyBy('project_id');
+
+        $productionCostsByProject = [];
+        foreach (array_chunk($projectIds, 25) as $chunkIds) {
+            $productionCostsByProject += $this->getProductionCostsForProjects((int) $filters->tenant_id, $chunkIds);
+        }
+
         $rows = collect();
 
         foreach ($projects as $project) {
-            $approvedCrs = $project->changeRequests->where('status', 'Approved');
-            $crBudgetAmount = (float) $approvedCrs->sum('impact_budget_amount');
-            $crBudgetHours  = (float) $approvedCrs->sum('impact_budget_hours');
+            $pid = (int) $project->id;
+            $crStats = $crTotalsByProject->get($pid);
+            $crBudgetAmount = (float) ($crStats->cr_amount ?? 0.0);
+            $crBudgetHours  = (float) ($crStats->cr_hours ?? 0.0);
 
             $revisedBudgetAmount = (float) ($project->budget_amount ?? 0);
             $revisedBudgetHours  = (float) ($project->budget_hours ?? 0);
@@ -464,13 +612,11 @@ class ProjectReportService
             $baseBudgetAmount = max(0.0, $revisedBudgetAmount - $crBudgetAmount);
             $baseBudgetHours  = max(0.0, $revisedBudgetHours - $crBudgetHours);
 
-            $timeLogs = $project->timeLogs;
-            $actualHours = (float) $timeLogs->sum('hours');
-            $timesheetCost  = (float) $timeLogs->sum(fn ($tl) => (float) $tl->hours * ((float) ($tl->hourly_rate ?? 0)));
+            $timeStats = $timeStatsByProject->get($pid);
+            $actualHours   = (float) ($timeStats->total_hours ?? 0.0);
+            $timesheetCost = (float) ($timeStats->total_cost ?? 0.0);
 
-            $productionCostData = $this->getProjectProductionCost($project);
-            $productionCost = (float) $productionCostData['total_cost'];
-
+            $productionCost = (float) ($productionCostsByProject[$pid]['total_cost'] ?? 0.0);
             $actualCost = $timesheetCost + $productionCost;
 
             $costVariance  = $revisedBudgetAmount - $actualCost;
@@ -515,20 +661,6 @@ class ProjectReportService
         }
 
         return $rows;
-    }
-
-    public function getBudgetCostReport(ReportFilterDTO $filters, int $perPage = 10): LengthAwarePaginator
-    {
-        $all = $this->getBudgetCostReportData($filters);
-        $page = (int) request()->query('page', 1);
-
-        return new LengthAwarePaginator(
-            $all->forPage($page, $perPage)->values(),
-            $all->count(),
-            $perPage,
-            $page,
-            ['path' => request()->url(), 'query' => request()->query()]
-        );
     }
 
     // ──────────────────────────────────────────────────────────────────────────

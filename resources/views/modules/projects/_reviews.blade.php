@@ -64,7 +64,7 @@
                 <p class="fs-12 mb-0 text-muted">{{ __('projects.pending_cr_approval_desc', ['default' => ':count change request(s) require project leadership review and budget authorization.', 'count' => $pendingCrCount]) }}</p>
             </div>
         </div>
-        <span class="badge bg-info text-white fs-12 px-3 py-2">{{ $pendingCrCount }} {{ __('projects.pending') }}</span>
+        <span class="badge bg-info text-dark fs-12 px-3 py-2">{{ $pendingCrCount }} {{ __('projects.pending') }}</span>
     </div>
 @endif
 
@@ -352,8 +352,8 @@
             </div>
 
             <div class="col-12">
-                <label class="form-label fw-bold fs-12 text-uppercase text-muted">{{ __('projects.evidence') }} ({{ __('projects.optional') }})</label>
-                <input type="file" name="evidence_file" class="form-control form-control-sm" accept=".pdf,.docx,.xlsx,.csv,.png,.jpg,.jpeg,.zip,.txt">
+                <label for="initiateReviewEvidenceFile" class="form-label fw-bold fs-12 text-uppercase text-muted">{{ __('projects.evidence') }} ({{ __('projects.optional') }})</label>
+                <input id="initiateReviewEvidenceFile" type="file" name="evidence_file" class="form-control form-control-sm" accept=".pdf,.docx,.xlsx,.csv,.png,.jpg,.jpeg,.zip,.txt">
                 <div class="form-text fs-11 text-muted">{{ __('projects.max_file_size_hint') }}</div>
             </div>
         </div>
@@ -399,8 +399,8 @@
             </div>
 
             <div class="col-12">
-                <label class="form-label fw-bold fs-12 text-uppercase text-muted">{{ __('projects.evidence') }} ({{ __('projects.optional') }})</label>
-                <input type="file" name="evidence_file" class="form-control form-control-sm" accept=".pdf,.docx,.xlsx,.csv,.png,.jpg,.jpeg,.zip,.txt">
+                <label for="signOffReviewEvidenceFile" class="form-label fw-bold fs-12 text-uppercase text-muted">{{ __('projects.evidence') }} ({{ __('projects.optional') }})</label>
+                <input id="signOffReviewEvidenceFile" type="file" name="evidence_file" class="form-control form-control-sm" accept=".pdf,.docx,.xlsx,.csv,.png,.jpg,.jpeg,.zip,.txt">
                 <div class="form-text fs-11 text-muted">{{ __('projects.max_file_size_hint') }}</div>
             </div>
         </div>
@@ -521,8 +521,8 @@
             </div>
 
             <div class="col-12">
-                <label class="form-label fw-bold fs-12 text-uppercase text-muted">{{ __('projects.document') }} <span class="text-danger">*</span></label>
-                <input type="file" name="file" class="form-control form-control-sm" required>
+                <label for="crEvidenceFile" class="form-label fw-bold fs-12 text-uppercase text-muted">{{ __('projects.document') }} <span class="text-danger">*</span></label>
+                <input id="crEvidenceFile" type="file" name="file" class="form-control form-control-sm" required>
                 <div class="form-text fs-11 text-muted">{{ __('projects.max_file_size_hint') }}</div>
             </div>
 

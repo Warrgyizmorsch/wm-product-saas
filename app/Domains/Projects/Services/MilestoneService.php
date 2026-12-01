@@ -239,7 +239,7 @@ class MilestoneService
      *
      * @return array{state: string, reason: ?string}
      */
-    public function resolveHealth(Milestone $milestone): array
+    public function resolveHealth(Milestone $milestone, ?bool $hasOpenDependencies = null): array
     {
         $inactiveStatuses = [
             Milestone::STATUS_DRAFT,
@@ -256,7 +256,9 @@ class MilestoneService
             return ['state' => self::HEALTH_NOT_APPLICABLE, 'reason' => null];
         }
 
-        if ($this->dependencies->hasOpenDependenciesForMilestone($milestone->id)) {
+        $isBlocked = $hasOpenDependencies ?? $this->dependencies->hasOpenDependenciesForMilestone($milestone->id);
+
+        if ($isBlocked) {
             return ['state' => self::HEALTH_BLOCKED, 'reason' => 'Waiting on an incomplete dependency'];
         }
 

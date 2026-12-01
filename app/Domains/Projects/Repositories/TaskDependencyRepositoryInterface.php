@@ -19,11 +19,19 @@ interface TaskDependencyRepositoryInterface
      * All dependency edges for a project as [task_id, depends_on_task_id] pairs,
      * used for in-memory cycle detection before inserting a new edge.
      */
-    public function allEdgesForProject(int $projectId): Collection;
+    public function allEdgesForProject(int $projectId, bool $lockForUpdate = false): Collection;
 
     /**
      * Whether any task under the given milestone depends on a task that
      * isn't Completed yet — used to derive the milestone's "Blocked" health state.
      */
     public function hasOpenDependenciesForMilestone(int $milestoneId): bool;
+
+    /**
+     * Milestone IDs across the given projects that have at least one incomplete dependency.
+     *
+     * @param int[] $projectIds
+     * @return array<int, true>
+     */
+    public function blockedMilestoneIdsForProjects(array $projectIds): array;
 }

@@ -24,9 +24,11 @@ use Illuminate\Support\Facades\Route;
 
 Route::prefix('projects')
     ->as('projects.')
+    ->middleware('throttle:120,1,projects')
     ->group(function (): void {
         Route::get('dashboard', [ProjectDashboardController::class, 'index'])->name('dashboard');
         Route::get('dashboard/export/{format}', [ProjectDashboardController::class, 'export'])
+            ->middleware('throttle:30,1,projects_export')
             ->name('dashboard.export')
             ->whereIn('format', ['csv', 'xlsx']);
 
@@ -40,6 +42,7 @@ Route::prefix('projects')
             Route::get('milestone-variance', [ProjectReportController::class, 'milestoneVariance'])->name('milestone-variance');
             Route::get('budget-cost', [ProjectReportController::class, 'budgetCost'])->name('budget-cost');
             Route::get('{report}/export/{format}', [ProjectReportController::class, 'export'])
+                ->middleware('throttle:30,1,projects_export')
                 ->name('export')
                 ->whereIn('report', ['summary', 'task-status', 'resource-utilization', 'timesheet-billability', 'issue-defect-density', 'milestone-variance', 'budget-cost'])
                 ->whereIn('format', ['xlsx', 'csv']);
@@ -49,10 +52,13 @@ Route::prefix('projects')
         Route::post('/', [ProjectController::class, 'store'])->name('store');
         Route::post('bulk-action', [ProjectController::class, 'bulkAction'])->name('bulk-action');
 
-        Route::get('export', [ProjectController::class, 'export'])->name('export');
+        Route::get('export', [ProjectController::class, 'export'])
+            ->middleware('throttle:30,1,projects_export')
+            ->name('export');
 
         Route::get('lookups/clients', [ProjectController::class, 'searchClients'])->name('lookups.clients');
         Route::get('lookups/owners', [ProjectController::class, 'searchOwners'])->name('lookups.owners');
+        Route::get('{project}/lookups/tasks', [ProjectController::class, 'searchTasks'])->name('lookups.tasks');
 
         Route::get('milestones', [MilestoneController::class, 'index'])->name('milestones.index');
         Route::get('tasks', [TaskController::class, 'index'])->name('tasks.index');
