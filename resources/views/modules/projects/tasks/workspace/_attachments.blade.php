@@ -23,18 +23,18 @@
                             </div>
                         </div>
                         <div class="d-flex gap-1">
-                            <a href="{{ route('projects.documents.preview', [$project, $doc]) }}" target="_blank" class="btn btn-sm btn-icon btn-light" title="{{ __('projects.preview') }}">
-                                <i class="feather-eye"></i>
+                            <a href="{{ route('projects.documents.preview', [$project, $doc]) }}" target="_blank" class="btn btn-sm btn-icon btn-light" title="{{ __('projects.preview') }}" aria-label="{{ __('projects.preview') }} {{ $doc->title }}">
+                                <i class="feather-eye" aria-hidden="true"></i>
                             </a>
-                            <a href="{{ route('projects.documents.download', [$project, $doc]) }}" class="btn btn-sm btn-icon btn-light" title="{{ __('projects.download') }}">
-                                <i class="feather-download"></i>
+                            <a href="{{ route('projects.documents.download', [$project, $doc]) }}" class="btn btn-sm btn-icon btn-light" title="{{ __('projects.download') }}" aria-label="{{ __('projects.download') }} {{ $doc->title }}">
+                                <i class="feather-download" aria-hidden="true"></i>
                             </a>
                             @can('delete', $doc)
                                 <form method="POST" action="{{ route('projects.documents.destroy', [$project, $doc]) }}" onsubmit="return confirm('{{ __('projects.confirm_delete_document') }}')" class="d-inline">
                                     @csrf
                                     @method('DELETE')
-                                    <button type="submit" class="btn btn-sm btn-icon btn-light text-danger" title="{{ __('projects.delete') }}">
-                                        <i class="feather-trash-2"></i>
+                                    <button type="submit" class="btn btn-sm btn-icon btn-light text-danger" title="{{ __('projects.delete') }}" aria-label="{{ __('projects.delete') }} {{ $doc->title }}">
+                                        <i class="feather-trash-2" aria-hidden="true"></i>
                                     </button>
                                 </form>
                             @endcan
@@ -59,8 +59,8 @@
 
         <div class="row g-3">
             <div class="col-12">
-                <label class="form-label fw-bold fs-12 text-uppercase text-muted">{{ __('projects.category') }} <span class="text-danger">*</span></label>
-                <x-ui.odoo-form-ui type="select" name="category" required>
+                <label for="taskDocCategory" class="form-label fw-bold fs-12 text-uppercase text-muted">{{ __('projects.category') }} <span class="text-danger">*</span></label>
+                <x-ui.odoo-form-ui type="select" id="taskDocCategory" name="category" required>
                     @foreach (\App\Domains\Projects\Models\ProjectDocument::CATEGORIES as $cat)
                         <option value="{{ $cat }}" @selected($cat === \App\Domains\Projects\Models\ProjectDocument::CATEGORY_ATTACHMENT)>
                             {{ __('projects.document_categories.' . $cat) }}
@@ -70,19 +70,19 @@
             </div>
 
             <div class="col-12">
-                <label class="form-label fw-bold fs-12 text-uppercase text-muted">{{ __('projects.file_name') }} ({{ __('ui.optional') }})</label>
-                <x-ui.odoo-form-ui type="input" name="title" :placeholder="__('projects.file_name')" />
+                <label for="taskDocTitle" class="form-label fw-bold fs-12 text-uppercase text-muted">{{ __('projects.file_name') }} ({{ __('ui.optional') }})</label>
+                <x-ui.odoo-form-ui type="input" id="taskDocTitle" name="title" :placeholder="__('projects.file_name')" />
             </div>
 
             <div class="col-12">
-                <label class="form-label fw-bold fs-12 text-uppercase text-muted">{{ __('projects.document') }} <span class="text-danger">*</span></label>
-                <input type="file" name="file" class="form-control form-control-sm" required>
+                <label for="taskDocFile" class="form-label fw-bold fs-12 text-uppercase text-muted">{{ __('projects.document') }} <span class="text-danger">*</span></label>
+                <input type="file" id="taskDocFile" name="file" class="form-control form-control-sm" required>
                 <div class="form-text fs-11 text-muted">{{ __('projects.max_file_size_hint') }}</div>
             </div>
 
             <div class="col-12">
-                <label class="form-label fw-bold fs-12 text-uppercase text-muted">{{ __('projects.file_remarks') }}</label>
-                <x-ui.odoo-form-ui type="textarea" name="remarks" rows="2" :placeholder="__('projects.file_remarks')" />
+                <label for="taskDocRemarks" class="form-label fw-bold fs-12 text-uppercase text-muted">{{ __('projects.file_remarks') }}</label>
+                <x-ui.odoo-form-ui type="textarea" id="taskDocRemarks" name="remarks" rows="2" :placeholder="__('projects.file_remarks')" />
             </div>
         </div>
 

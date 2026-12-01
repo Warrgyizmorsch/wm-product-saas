@@ -1,5 +1,7 @@
 @php
-    $timeLogs = $task->timeLogs()->with(['user', 'approver'])->orderByDesc('log_date')->orderByDesc('id')->get();
+    $timeLogs = $task->relationLoaded('timeLogs')
+        ? $task->timeLogs
+        : $task->timeLogs()->with(['user', 'approver'])->orderByDesc('log_date')->orderByDesc('id')->get();
     $totalHours = (float) $task->actual_hours;
     $canLogTime = auth()->user()?->can('create', [\App\Domains\Projects\Models\TimeLog::class, $project]);
     $isPrivilegedUser = (int) auth()->id() === (int) $project->owner_id
@@ -87,16 +89,16 @@
                                     <form method="POST" action="{{ route('projects.timesheets.approve', $log) }}" class="d-inline" onsubmit="return confirm('{{ __('projects.confirm_approve_timelog', ['default' => 'Approve this time entry?']) }}');">
                                         @csrf
                                         @method('PATCH')
-                                        <button type="submit" class="btn btn-sm btn-icon btn-light text-success me-1" title="{{ __('projects.approve', ['default' => 'Approve']) }}">
-                                            <i class="feather-check"></i>
+                                        <button type="submit" class="btn btn-sm btn-icon btn-light text-success me-1" title="{{ __('projects.approve', ['default' => 'Approve']) }}" aria-label="{{ __('projects.approve', ['default' => 'Approve']) }}">
+                                            <i class="feather-check" aria-hidden="true"></i>
                                         </button>
                                     </form>
                                     <form method="POST" action="{{ route('projects.timesheets.reject', $log) }}" class="d-inline" onsubmit="return promptRejectRemarks(event, this);">
                                         @csrf
                                         @method('PATCH')
                                         <input type="hidden" name="rejection_remarks" value="">
-                                        <button type="submit" class="btn btn-sm btn-icon btn-light text-warning me-1" title="{{ __('projects.reject', ['default' => 'Reject']) }}">
-                                            <i class="feather-x"></i>
+                                        <button type="submit" class="btn btn-sm btn-icon btn-light text-warning me-1" title="{{ __('projects.reject', ['default' => 'Reject']) }}" aria-label="{{ __('projects.reject', ['default' => 'Reject']) }}">
+                                            <i class="feather-x" aria-hidden="true"></i>
                                         </button>
                                     </form>
                                 @endif
@@ -105,8 +107,8 @@
                                     <form method="POST" action="{{ route('projects.tasks.timelogs.destroy', [$project, $task, $log]) }}" class="d-inline" onsubmit="return confirm('{{ __('projects.confirm_delete_timelog', ['default' => 'Delete this time entry?']) }}');">
                                         @csrf
                                         @method('DELETE')
-                                        <button type="submit" class="btn btn-sm btn-icon btn-light text-danger" title="{{ __('projects.delete', ['default' => 'Delete']) }}">
-                                            <i class="feather-trash-2"></i>
+                                        <button type="submit" class="btn btn-sm btn-icon btn-light text-danger" title="{{ __('projects.delete', ['default' => 'Delete']) }}" aria-label="{{ __('projects.delete', ['default' => 'Delete']) }}">
+                                            <i class="feather-trash-2" aria-hidden="true"></i>
                                         </button>
                                     </form>
                                 @endif

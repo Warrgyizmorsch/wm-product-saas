@@ -10,6 +10,7 @@ use App\Domains\Projects\Models\Project;
 use App\Domains\Projects\Models\ProjectMember;
 use App\Domains\Projects\Models\Task;
 use App\Domains\Projects\Models\TimeLog;
+use App\Domains\Projects\Repositories\TaskDependencyRepositoryInterface;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
@@ -22,42 +23,88 @@ class ProjectDashboardService
     public const HEALTH_AT_RISK  = 'at_risk';
     public const HEALTH_CRITICAL = 'critical';
 
+    /** @var array<string, list<int>> */
+    private array $projectIdsCache = [];
+
+    /** @var array<string, Collection> */
+    private array $activeProjectsCache = [];
+
+    /** @var array<string, array<int, true>> */
+    private array $blockedMilestonesCache = [];
+
+    /** @var array<string, array{distribution: array<string, int>, critical_open: int}> */
+    private array $issueDistributionCache = [];
+
+    private readonly TaskDependencyRepositoryInterface $dependencies;
+
     public function __construct(
         private readonly MilestoneService $milestoneService,
-    ) {}
+        ?TaskDependencyRepositoryInterface $dependencies = null,
+    ) {
+        $this->dependencies = $dependencies ?? app(TaskDependencyRepositoryInterface::class);
+    }
 
     public function getPortfolioKpis(ReportFilterDTO $filters): DashboardKpiDTO
     {
-        $projectQuery = $this->buildProjectQuery($filters);
-        $projectIds = (clone $projectQuery)->pluck('id')->toArray();
+        $filterKey = $this->filterCacheKey($filters);
+        unset($this->activeProjectsCache[$filterKey], $this->blockedMilestonesCache[$filterKey], $this->issueDistributionCache[$filterKey]);
 
-        $totalProjects = (clone $projectQuery)->count();
-        $activeProjectsQuery = (clone $projectQuery)->where('status', Project::STATUS_ACTIVE);
-        $activeProjectsCount = (clone $activeProjectsQuery)->count();
-        $completedProjectsCount = (clone $projectQuery)->whereIn('status', [Project::STATUS_COMPLETED, Project::STATUS_CLOSED])->count();
-        $onHoldProjectsCount = (clone $projectQuery)->where('status', Project::STATUS_ON_HOLD)->count();
+        $projectRows = $this->buildProjectQuery($filters)->get(['id', 'status', 'budget_amount', 'budget_hours']);
+        $projectIds = $projectRows->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $this->projectIdsCache[$filterKey] = $projectIds;
 
-        // Health derivation across active projects
-        $activeProjects = (clone $activeProjectsQuery)
-            ->with(['milestones', 'tasks', 'issues'])
-            ->get();
+        $totalProjects = $projectRows->count();
+        $activeProjectsCount = $projectRows->where('status', Project::STATUS_ACTIVE)->count();
+        $completedProjectsCount = $projectRows->whereIn('status', [Project::STATUS_COMPLETED, Project::STATUS_CLOSED])->count();
+        $onHoldProjectsCount = $projectRows->where('status', Project::STATUS_ON_HOLD)->count();
 
+        // Health derivation across active projects (reused by getProjectsHealthList)
         $onTrackCount = 0;
-        foreach ($activeProjects as $project) {
-            $health = $this->resolveProjectHealth($project);
-            if ($health['state'] === self::HEALTH_ON_TRACK) {
-                $onTrackCount++;
+        if ($activeProjectsCount > 0) {
+            $activeProjects = $this->getActiveProjects($filters);
+            $blockedMilestones = $this->getBlockedMilestoneIds($filters, $projectIds);
+
+            foreach ($activeProjects as $project) {
+                $health = $this->resolveProjectHealth($project, $blockedMilestones);
+                if ($health['state'] === self::HEALTH_ON_TRACK) {
+                    $onTrackCount++;
+                }
             }
+        } else {
+            $this->activeProjectsCache[$filterKey] = new \Illuminate\Database\Eloquent\Collection();
+            $this->blockedMilestonesCache[$filterKey] = [];
         }
 
         $healthScore = $activeProjectsCount > 0
             ? round(($onTrackCount / $activeProjectsCount) * 100, 1)
             : 100.0;
 
-        $totalBudgetAmount = (float) (clone $projectQuery)->sum('budget_amount');
-        $totalBudgetHours  = (float) (clone $projectQuery)->sum('budget_hours');
+        $totalBudgetAmount = (float) $projectRows->sum(fn ($p) => (float) ($p->budget_amount ?? 0));
+        $totalBudgetHours  = (float) $projectRows->sum(fn ($p) => (float) ($p->budget_hours ?? 0));
 
-        // Worklogs & Costs
+        if ($projectIds === []) {
+            return new DashboardKpiDTO(
+                total_projects: 0,
+                active_projects: 0,
+                completed_projects: 0,
+                on_hold_projects: 0,
+                portfolio_health_score: 100.0,
+                total_budget_amount: 0.0,
+                total_incurred_cost: 0.0,
+                cost_consumption_percent: null,
+                total_budget_hours: 0.0,
+                total_tracked_hours: 0.0,
+                hours_consumption_percent: null,
+                overdue_tasks_count: 0,
+                overdue_milestones_count: 0,
+                open_issues_count: 0,
+                critical_issues_count: 0,
+                unbilled_approved_hours: 0.0,
+                unbilled_amount: 0.0,
+            );
+        }
+
+        // Worklogs & Costs (single combined aggregate query)
         $timeLogQuery = TimeLog::query()
             ->where('tenant_id', $filters->tenant_id)
             ->whereIn('project_id', $projectIds);
@@ -69,10 +116,17 @@ class ProjectDashboardService
             $timeLogQuery->whereBetween('log_date', [$filters->start_date->toDateString(), $filters->end_date->toDateString()]);
         }
 
-        $totalTrackedHours = (float) (clone $timeLogQuery)->sum('hours');
-        $timesheetCost = (float) ((clone $timeLogQuery)
-            ->selectRaw('SUM(hours * COALESCE(hourly_rate, 0)) as cost')
-            ->value('cost') ?? 0.0);
+        $timeStats = $timeLogQuery->selectRaw('
+            COALESCE(SUM(hours), 0) as total_hours,
+            COALESCE(SUM(hours * COALESCE(hourly_rate, 0)), 0) as total_cost,
+            COALESCE(SUM(CASE WHEN is_billable = 1 AND approval_status = ? AND is_invoiced = 0 THEN hours ELSE 0 END), 0) as unbilled_hours,
+            COALESCE(SUM(CASE WHEN is_billable = 1 AND approval_status = ? AND is_invoiced = 0 THEN hours * COALESCE(hourly_rate, 0) ELSE 0 END), 0) as unbilled_amount
+        ', [TimeLog::STATUS_APPROVED, TimeLog::STATUS_APPROVED])->first();
+
+        $totalTrackedHours = (float) ($timeStats->total_hours ?? 0.0);
+        $timesheetCost = (float) ($timeStats->total_cost ?? 0.0);
+        $unbilledApprovedHours = (float) ($timeStats->unbilled_hours ?? 0.0);
+        $unbilledAmount = (float) ($timeStats->unbilled_amount ?? 0.0);
 
         $productionOrders = \App\Domains\Production\Models\ProductionOrder::query()
             ->where('tenant_id', $filters->tenant_id)
@@ -129,25 +183,10 @@ class ProjectDashboardService
             ->whereNotIn('status', [Milestone::STATUS_COMPLETED, Milestone::STATUS_CLOSED])
             ->count();
 
-        // Issues
-        $issuesQuery = Issue::query()
-            ->where('tenant_id', $filters->tenant_id)
-            ->whereIn('project_id', $projectIds)
-            ->whereNotIn('status', [Issue::STATUS_CLOSED, Issue::STATUS_RESOLVED]);
-
-        $openIssuesCount = (clone $issuesQuery)->count();
-        $criticalIssuesCount = (clone $issuesQuery)->where('severity', 'Critical')->count();
-
-        // Unbilled approved hours & amount
-        $unbilledQuery = (clone $timeLogQuery)
-            ->where('is_billable', true)
-            ->where('approval_status', TimeLog::STATUS_APPROVED)
-            ->where('is_invoiced', false);
-
-        $unbilledApprovedHours = (float) (clone $unbilledQuery)->sum('hours');
-        $unbilledAmount = (float) ((clone $unbilledQuery)
-            ->selectRaw('SUM(hours * COALESCE(hourly_rate, 0)) as amount')
-            ->value('amount') ?? 0.0);
+        // Issues (reuses grouped distribution query so project_issues is only scanned once)
+        $issueSummary = $this->loadIssueDistributionSummary($filters);
+        $openIssuesCount = $issueSummary['distribution']['open'];
+        $criticalIssuesCount = $issueSummary['critical_open'];
 
         return new DashboardKpiDTO(
             total_projects: $totalProjects,
@@ -170,7 +209,10 @@ class ProjectDashboardService
         );
     }
 
-    public function resolveProjectHealth(Project $project): array
+    /**
+     * @param array<int, true>|null $blockedMilestoneIds
+     */
+    public function resolveProjectHealth(Project $project, ?array $blockedMilestoneIds = null): array
     {
         if ($project->status !== Project::STATUS_ACTIVE) {
             return ['state' => 'not_applicable', 'reason' => null];
@@ -215,7 +257,10 @@ class ProjectDashboardService
 
         // 2. At Risk Check: Milestones behind pace
         foreach ($milestones as $milestone) {
-            $mHealth = $this->milestoneService->resolveHealth($milestone);
+            $hasOpenDeps = $blockedMilestoneIds !== null
+                ? isset($blockedMilestoneIds[$milestone->id])
+                : null;
+            $mHealth = $this->milestoneService->resolveHealth($milestone, $hasOpenDeps);
             if ($mHealth['state'] === MilestoneService::HEALTH_AT_RISK || $mHealth['state'] === MilestoneService::HEALTH_BLOCKED) {
                 return ['state' => self::HEALTH_AT_RISK, 'reason' => 'Milestone at risk: ' . $milestone->name];
             }
@@ -240,14 +285,11 @@ class ProjectDashboardService
 
     public function getProjectsHealthList(ReportFilterDTO $filters, int $limit = 10): Collection
     {
-        $projects = $this->buildProjectQuery($filters)
-            ->where('status', Project::STATUS_ACTIVE)
-            ->with(['customer', 'owner', 'milestones', 'tasks', 'issues'])
-            ->limit($limit)
-            ->get();
+        $projects = $this->getActiveProjects($filters)->take($limit)->values();
+        $blockedMilestones = $this->getBlockedMilestoneIds($filters, $this->resolveProjectIds($filters));
 
-        return $projects->map(function (Project $project) {
-            $health = $this->resolveProjectHealth($project);
+        return $projects->map(function (Project $project) use ($blockedMilestones) {
+            $health = $this->resolveProjectHealth($project, $blockedMilestones);
 
             $tasks = $project->tasks ?? collect();
             $eligibleTasks = $tasks->where('status', '!=', Task::STATUS_CANCELLED);
@@ -279,45 +321,85 @@ class ProjectDashboardService
 
     public function getResourceWorkload(ReportFilterDTO $filters, int $limit = 8): Collection
     {
-        $projectIds = $this->buildProjectQuery($filters)->pluck('id')->toArray();
+        $projectIds = $this->resolveProjectIds($filters);
+        if ($projectIds === []) {
+            return collect();
+        }
 
-        // Get members active on these projects
+        // Get members active on these projects with user names/emails in a single query
+        $memberTable = (new ProjectMember())->getTable();
         $members = ProjectMember::query()
+            ->join('users', 'users.id', '=', "{$memberTable}.user_id")
+            ->where("{$memberTable}.tenant_id", $filters->tenant_id)
+            ->whereIn("{$memberTable}.project_id", $projectIds)
+            ->where("{$memberTable}.is_active", true)
+            ->get([
+                "{$memberTable}.user_id",
+                "{$memberTable}.project_id",
+                "{$memberTable}.budget_hours",
+                'users.name as user_name',
+                'users.email as user_email',
+            ])
+            ->groupBy('user_id');
+
+        if ($members->isEmpty()) {
+            return collect();
+        }
+
+        $userIds = $members->keys()->map(fn ($id) => (int) $id)->all();
+
+        // Batch open task counts and logged hours across all members in 2 grouped queries (no N+1)
+        $openTasksByUserProject = [];
+        $openTaskRows = Task::query()
             ->where('tenant_id', $filters->tenant_id)
             ->whereIn('project_id', $projectIds)
-            ->where('is_active', true)
-            ->with('user')
-            ->get()
-            ->groupBy('user_id');
+            ->whereIn('assignee_id', $userIds)
+            ->whereNotIn('status', [Task::STATUS_COMPLETED, Task::STATUS_CANCELLED])
+            ->select('assignee_id', 'project_id', DB::raw('COUNT(*) as aggregate'))
+            ->groupBy('assignee_id', 'project_id')
+            ->get();
+
+        foreach ($openTaskRows as $row) {
+            $openTasksByUserProject[(int) $row->assignee_id][(int) $row->project_id] = (int) $row->aggregate;
+        }
+
+        $loggedHoursByUserProject = [];
+        $timeLogQuery = TimeLog::query()
+            ->where('tenant_id', $filters->tenant_id)
+            ->whereIn('user_id', $userIds)
+            ->whereIn('project_id', $projectIds);
+
+        if ($filters->start_date && $filters->end_date) {
+            $timeLogQuery->whereBetween('log_date', [$filters->start_date->toDateString(), $filters->end_date->toDateString()]);
+        }
+
+        $loggedHourRows = $timeLogQuery
+            ->select('user_id', 'project_id', DB::raw('SUM(hours) as total_hours'))
+            ->groupBy('user_id', 'project_id')
+            ->get();
+
+        foreach ($loggedHourRows as $row) {
+            $loggedHoursByUserProject[(int) $row->user_id][(int) $row->project_id] = (float) $row->total_hours;
+        }
 
         $userWorkload = collect();
 
         foreach ($members as $userId => $memberAssignments) {
-            $user = $memberAssignments->first()->user;
-            if (!$user) {
+            $firstMember = $memberAssignments->first();
+            if (!$firstMember || !$firstMember->user_name) {
                 continue;
             }
 
-            $assignedProjectIds = $memberAssignments->pluck('project_id')->toArray();
+            $uid = (int) $userId;
+            $assignedProjectIds = $memberAssignments->pluck('project_id')->map(fn ($id) => (int) $id)->all();
             $totalBudgetHours = (float) $memberAssignments->sum(fn ($m) => (float) $m->budget_hours);
 
-            $openTasksCount = Task::query()
-                ->where('tenant_id', $filters->tenant_id)
-                ->whereIn('project_id', $assignedProjectIds)
-                ->where('assignee_id', $userId)
-                ->whereNotIn('status', [Task::STATUS_COMPLETED, Task::STATUS_CANCELLED])
-                ->count();
-
-            $timeLogQuery = TimeLog::query()
-                ->where('tenant_id', $filters->tenant_id)
-                ->where('user_id', $userId)
-                ->whereIn('project_id', $assignedProjectIds);
-
-            if ($filters->start_date && $filters->end_date) {
-                $timeLogQuery->whereBetween('log_date', [$filters->start_date->toDateString(), $filters->end_date->toDateString()]);
+            $openTasksCount = 0;
+            $loggedHours = 0.0;
+            foreach ($assignedProjectIds as $pid) {
+                $openTasksCount += $openTasksByUserProject[$uid][$pid] ?? 0;
+                $loggedHours += $loggedHoursByUserProject[$uid][$pid] ?? 0.0;
             }
-
-            $loggedHours = (float) $timeLogQuery->sum('hours');
 
             $burnPercent = $totalBudgetHours > 0
                 ? (int) round(($loggedHours / $totalBudgetHours) * 100)
@@ -325,8 +407,8 @@ class ProjectDashboardService
 
             $userWorkload->push([
                 'user_id'          => $userId,
-                'user_name'        => $user->name,
-                'user_email'       => $user->email,
+                'user_name'        => $firstMember->user_name,
+                'user_email'       => $firstMember->user_email,
                 'project_count'    => count($assignedProjectIds),
                 'open_tasks'       => $openTasksCount,
                 'budget_hours'     => $totalBudgetHours,
@@ -340,7 +422,10 @@ class ProjectDashboardService
 
     public function getUpcomingMilestones(ReportFilterDTO $filters, int $limit = 5): Collection
     {
-        $projectIds = $this->buildProjectQuery($filters)->pluck('id')->toArray();
+        $projectIds = $this->resolveProjectIds($filters);
+        if ($projectIds === []) {
+            return collect();
+        }
 
         return Milestone::query()
             ->where('tenant_id', $filters->tenant_id)
@@ -355,37 +440,124 @@ class ProjectDashboardService
 
     public function getIssueSeverityDistribution(ReportFilterDTO $filters): array
     {
-        $projectIds = $this->buildProjectQuery($filters)->pluck('id')->toArray();
+        return $this->loadIssueDistributionSummary($filters)['distribution'];
+    }
 
-        $counts = Issue::query()
+    /**
+     * @return array{distribution: array<string, int>, critical_open: int}
+     */
+    private function loadIssueDistributionSummary(ReportFilterDTO $filters): array
+    {
+        $filterKey = $this->filterCacheKey($filters);
+        if (isset($this->issueDistributionCache[$filterKey])) {
+            return $this->issueDistributionCache[$filterKey];
+        }
+
+        $projectIds = $this->resolveProjectIds($filters);
+        if ($projectIds === []) {
+            return $this->issueDistributionCache[$filterKey] = [
+                'distribution' => [
+                    'critical' => 0,
+                    'high'     => 0,
+                    'medium'   => 0,
+                    'low'      => 0,
+                    'open'     => 0,
+                    'resolved' => 0,
+                    'total'    => 0,
+                ],
+                'critical_open' => 0,
+            ];
+        }
+
+        $rows = Issue::query()
             ->where('tenant_id', $filters->tenant_id)
             ->whereIn('project_id', $projectIds)
-            ->select('severity', DB::raw('count(*) as aggregate'))
+            ->selectRaw(
+                'severity, COUNT(*) as total_count, '
+                . 'SUM(CASE WHEN status NOT IN (?, ?) THEN 1 ELSE 0 END) as open_count, '
+                . 'SUM(CASE WHEN status IN (?, ?) THEN 1 ELSE 0 END) as resolved_count',
+                [Issue::STATUS_RESOLVED, Issue::STATUS_CLOSED, Issue::STATUS_RESOLVED, Issue::STATUS_CLOSED]
+            )
             ->groupBy('severity')
-            ->pluck('aggregate', 'severity')
-            ->toArray();
+            ->get();
 
-        $openCount = Issue::query()
-            ->where('tenant_id', $filters->tenant_id)
-            ->whereIn('project_id', $projectIds)
-            ->whereNotIn('status', [Issue::STATUS_RESOLVED, Issue::STATUS_CLOSED])
-            ->count();
+        $counts = [];
+        $openCount = 0;
+        $resolvedCount = 0;
+        $criticalOpen = 0;
 
-        $resolvedCount = Issue::query()
-            ->where('tenant_id', $filters->tenant_id)
-            ->whereIn('project_id', $projectIds)
-            ->whereIn('status', [Issue::STATUS_RESOLVED, Issue::STATUS_CLOSED])
-            ->count();
+        foreach ($rows as $row) {
+            $counts[$row->severity] = (int) $row->total_count;
+            $openCount += (int) $row->open_count;
+            $resolvedCount += (int) $row->resolved_count;
+            if ($row->severity === 'Critical') {
+                $criticalOpen = (int) $row->open_count;
+            }
+        }
 
-        return [
-            'critical' => (int) ($counts['Critical'] ?? 0),
-            'high'     => (int) ($counts['High'] ?? 0),
-            'medium'   => (int) ($counts['Medium'] ?? 0),
-            'low'      => (int) ($counts['Low'] ?? 0),
-            'open'     => $openCount,
-            'resolved' => $resolvedCount,
-            'total'    => array_sum($counts),
+        return $this->issueDistributionCache[$filterKey] = [
+            'distribution' => [
+                'critical' => (int) ($counts['Critical'] ?? 0),
+                'high'     => (int) ($counts['High'] ?? 0),
+                'medium'   => (int) ($counts['Medium'] ?? 0),
+                'low'      => (int) ($counts['Low'] ?? 0),
+                'open'     => $openCount,
+                'resolved' => $resolvedCount,
+                'total'    => array_sum($counts),
+            ],
+            'critical_open' => $criticalOpen,
         ];
+    }
+
+    /**
+     * @return list<int>
+     */
+    private function resolveProjectIds(ReportFilterDTO $filters): array
+    {
+        $key = $this->filterCacheKey($filters);
+
+        return $this->projectIdsCache[$key] ??= $this->buildProjectQuery($filters)
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+    }
+
+    private function getActiveProjects(ReportFilterDTO $filters): Collection
+    {
+        $key = $this->filterCacheKey($filters);
+
+        return $this->activeProjectsCache[$key] ??= $this->buildProjectQuery($filters)
+            ->where('status', Project::STATUS_ACTIVE)
+            ->with(['customer', 'owner', 'milestones', 'tasks', 'issues'])
+            ->get();
+    }
+
+    /**
+     * @param list<int> $projectIds
+     * @return array<int, true>
+     */
+    private function getBlockedMilestoneIds(ReportFilterDTO $filters, array $projectIds): array
+    {
+        $key = $this->filterCacheKey($filters);
+
+        return $this->blockedMilestonesCache[$key] ??= $this->dependencies->blockedMilestoneIdsForProjects($projectIds);
+    }
+
+    private function filterCacheKey(ReportFilterDTO $filters): string
+    {
+        return md5(json_encode([
+            $filters->tenant_id,
+            $filters->company_id,
+            $filters->branch_id,
+            $filters->project_id,
+            $filters->customer_id,
+            $filters->status,
+            $filters->priority,
+            $filters->user_id,
+            $filters->start_date?->toDateString(),
+            $filters->end_date?->toDateString(),
+            $filters->search,
+        ]));
     }
 
     public function buildProjectQuery(ReportFilterDTO $filters): Builder

@@ -228,7 +228,7 @@
             <i class="feather-clock text-muted fs-14 metadata-icon"></i>
             <div class="d-flex flex-column">
                 <span class="fs-13 fw-semibold text-dark">
-                    <span class="badge bg-light text-muted border fs-11 text-uppercase">{{ __('projects.billed_via_timesheets') }}</span>
+                    <span class="badge bg-secondary-subtle text-dark border fs-11 text-uppercase">{{ __('projects.billed_via_timesheets') }}</span>
                 </span>
                 <span class="fs-11 text-muted">{{ __('projects.billing_method') }}</span>
             </div>

@@ -396,8 +396,9 @@ class AccessService
      * The legacy users.role text column carries no tenant and is written
      * outside the RBAC screens, so 'admin'/'super_admin' there only makes a
      * platform admin on an account with no tenant. On a tenant-bound account
-     * it still opens everything inside that account's own tenant (Production
-     * relies on this), but never a platform.* permission or another tenant.
+     * it still opens legacy modules inside that account's own tenant (Production
+     * relies on this), but never a platform.* or projects.* permission or another
+     * tenant.
      *
      * @param array<string, mixed> $context
      */
@@ -412,6 +413,7 @@ class AccessService
         }
 
         return ! str_starts_with($permissionName, 'platform.')
+            && ! str_starts_with($permissionName, 'projects.')
             && $this->sameValue($context['tenant_id'] ?? $user->tenant_id, $user->tenant_id);
     }
 

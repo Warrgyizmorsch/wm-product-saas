@@ -48,9 +48,10 @@
             <div>
                 <div class="d-flex flex-wrap align-items-center gap-2">
                     <div @if ($canManageTaskLists)
-                            role="button" style="cursor: pointer;"
+                            role="button" tabindex="0" style="cursor: pointer;"
                             data-task-list-drawer-payload="@json($rowJsData)"
                             onclick="openTaskListCardDrawer(this)"
+                            onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openTaskListCardDrawer(this); }"
                         @endif class="fw-semibold text-dark fs-14">
                         {{ $taskList->name }}
                     </div>
@@ -77,7 +78,7 @@
                         <span class="fw-semibold">{{ $listStats['percent'] }}%</span>
                     </div>
                     <div class="progress ht-6">
-                        <div class="progress-bar bg-success" style="width: {{ $listStats['percent'] }}%"></div>
+                        <div class="progress-bar bg-success" role="progressbar" aria-valuenow="{{ $listStats['percent'] }}" aria-valuemin="0" aria-valuemax="100" aria-label="{{ $taskList->name }} progress" style="width: {{ $listStats['percent'] }}%"></div>
                     </div>
                 </div>
             @endif
@@ -134,10 +135,21 @@
         </div>
     </div>
 
-    @php $taskListVisibleLimit = 10; @endphp
+    @php
+        $taskListVisibleLimit = 10;
+        $tasksPerPage = 50;
+        $taskPageParam = 'task_page_' . $taskList->id;
+        $taskPage = max(1, (int) request($taskPageParam, 1));
+        $totalListTasks = $listTasks->count();
+        $totalTaskPages = (int) ceil($totalListTasks / $tasksPerPage);
+        if ($totalTaskPages > 0 && $taskPage > $totalTaskPages) {
+            $taskPage = $totalTaskPages;
+        }
+        $pagedListTasks = $listTasks->slice(($taskPage - 1) * $tasksPerPage, $tasksPerPage)->values();
+    @endphp
     <div id="{{ $taskListBodyId }}" class="collapse show" data-task-list-body>
         <div id="{{ $taskListBodyId }}Rows" class="p-3 pt-2" data-task-list-rows>
-            @forelse ($listTasks as $task)
+            @forelse ($pagedListTasks as $task)
                 <div data-task-row data-task-index="{{ $loop->index }}" @class(['d-none' => $loop->index >= $taskListVisibleLimit])>
                     @include('modules.projects.tasklists._task-row')
                 </div>
@@ -152,8 +164,8 @@
             @endforelse
         </div>
 
-        @if ($listTasks->count() > $taskListVisibleLimit)
-            @php $hiddenTaskCount = $listTasks->count() - $taskListVisibleLimit; @endphp
+        @if ($pagedListTasks->count() > $taskListVisibleLimit)
+            @php $hiddenTaskCount = $pagedListTasks->count() - $taskListVisibleLimit; @endphp
             <div class="px-3 pb-3">
                 <button type="button" class="btn btn-light btn-sm w-100 task-list-show-more" data-task-list-show-more
                         data-expanded="0"
@@ -163,6 +175,19 @@
                     <span data-show-more-label>{{ __('projects.show_more_tasks', ['count' => $hiddenTaskCount]) }}</span>
                     <i class="feather-chevron-down ms-1 task-list-show-more-icon"></i>
                 </button>
+            </div>
+        @endif
+
+        @if ($totalTaskPages > 1)
+            <div class="px-3 pb-3">
+                <x-ui.pagination
+                    :currentPage="$taskPage"
+                    :totalPages="$totalTaskPages"
+                    :totalResults="$totalListTasks"
+                    :perPage="$tasksPerPage"
+                    :pageParam="$taskPageParam"
+                    tab="tasklists"
+                />
             </div>
         @endif
     </div>

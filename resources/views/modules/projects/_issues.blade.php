@@ -58,7 +58,7 @@
         <input type="hidden" name="tab" value="issues">
         <div style="min-width: 220px;">
             <input type="text" name="search" class="form-control form-control-sm" value="{{ $issueSearch }}"
-                   placeholder="{{ __('projects.search_placeholder') }}">
+                   placeholder="{{ __('projects.search_placeholder') }}" aria-label="{{ __('projects.search_placeholder') }}">
         </div>
 
         <button type="submit" class="btn btn-primary btn-sm">
@@ -158,8 +158,8 @@
                         'Critical', 'urgent', 'critical' => 'badge bg-danger text-white',
                         'High', 'high' => 'badge bg-warning text-dark',
                         'Medium', 'medium' => 'badge bg-primary-subtle text-primary border border-primary-subtle',
-                        'Low', 'low' => 'badge bg-light text-muted border',
-                        default => 'badge bg-light text-muted',
+                        'Low', 'low' => 'badge bg-secondary-subtle text-dark border',
+                        default => 'badge bg-secondary-subtle text-dark',
                     };
                     $statusBadgeClass = match($issue->status) {
                         'Open' => 'badge bg-secondary-subtle text-secondary border',
@@ -218,7 +218,7 @@
                     </td>
                     <td class="text-end">
                         <div class="dropdown">
-                            <button class="btn btn-sm btn-icon btn-light" type="button" data-bs-toggle="dropdown">
+                            <button class="btn btn-sm btn-icon btn-light" type="button" data-bs-toggle="dropdown" aria-label="{{ __('projects.actions', ['default' => 'Actions']) }}">
                                 <i class="feather-more-vertical"></i>
                             </button>
                             <ul class="dropdown-menu dropdown-menu-end shadow-sm">

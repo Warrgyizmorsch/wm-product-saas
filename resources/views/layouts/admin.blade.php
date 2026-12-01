@@ -76,15 +76,18 @@
                             <img src="{{ $adminUser?->avatar_url ?? asset('assets/images/avatar/default.png') }}" alt=""
                                 onerror="this.onerror=null; this.src='{{ asset('assets/images/avatar/default.png') }}';">
                         </a>
-                        <div class="dropdown-menu dropdown-menu-end">
-                            <div class="dropdown-header">
-                                <div class="fw-semibold text-dark">{{ $adminUser?->name }}</div>
-                                <div class="fs-12 text-muted">{{ $adminUser?->email }}</div>
+                        <div class="dropdown-menu dropdown-menu-end nxl-h-dropdown nxl-user-dropdown ax-user-menu shadow-lg border" style="right: 0 !important; left: auto !important; min-width: 240px; max-width: calc(100vw - 20px);">
+                            <div class="dropdown-header px-3 py-2">
+                                <div class="fw-semibold text-dark text-truncate">{{ $adminUser?->name }}</div>
+                                <div class="fs-12 text-muted text-truncate">{{ $adminUser?->email }}</div>
                             </div>
-                            <div class="dropdown-divider"></div>
+                            <div class="dropdown-divider my-1"></div>
                             <form method="POST" action="{{ route('admin.logout') }}">
                                 @csrf
-                                <button type="submit" class="dropdown-item border-0 bg-transparent w-100 text-start"><i class="feather-log-out me-2"></i><span>Sign out</span></button>
+                                <button type="submit" class="dropdown-item border-0 bg-transparent w-100 text-start px-3 py-2 d-flex align-items-center gap-2">
+                                    <i class="feather-log-out text-danger"></i>
+                                    <span>Sign out</span>
+                                </button>
                             </form>
                         </div>
                     </div>

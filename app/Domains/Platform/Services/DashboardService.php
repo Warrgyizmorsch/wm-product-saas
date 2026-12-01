@@ -230,6 +230,10 @@ class DashboardService
      */
     public function payload(string $key, User $user, int $tenantId, array $filters): ?array
     {
+        if ($user->tenant_id) {
+            $tenantId = (int) $user->tenant_id;
+        }
+
         $widget = $this->registry->find($key);
 
         if ($widget === null) {
@@ -272,6 +276,10 @@ class DashboardService
      */
     public function preload(array $layout, User $user, int $tenantId, array $filters): array
     {
+        if ($user->tenant_id) {
+            $tenantId = (int) $user->tenant_id;
+        }
+
         $out = [];
 
         foreach ($layout as $item) {

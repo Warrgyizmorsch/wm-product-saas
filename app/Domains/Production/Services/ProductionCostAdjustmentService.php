@@ -199,10 +199,12 @@ class ProductionCostAdjustmentService
 
     /**
      * Merge automatic cost calculations with manual adjustments to produce Final Costing Summary.
+     *
+     * @param array{material: float, labor: float, machine: float, overhead: float, other: float, total: float}|null $preloadedManualTotals
      */
-    public function getFinalCostingSummary(ProductionOrder $order, array $automaticCosts): array
+    public function getFinalCostingSummary(ProductionOrder $order, array $automaticCosts, ?array $preloadedManualTotals = null): array
     {
-        $manual = $this->getAdjustmentTotalsByComponent($order);
+        $manual = $preloadedManualTotals ?? $this->getAdjustmentTotalsByComponent($order);
 
         $materialAuto = (float) ($automaticCosts['material']['actual'] ?? 0.0);
         $laborAuto    = (float) ($automaticCosts['labor']['actual'] ?? 0.0);

@@ -118,7 +118,8 @@
                                 <tr>
                                     <td class="text-center">
                                         <input type="checkbox" name="time_log_ids[]" value="{{ $log->id }}"
-                                               data-amount="{{ $amount }}" class="form-check-input check-time-log">
+                                               data-amount="{{ $amount }}" class="form-check-input check-time-log"
+                                               aria-label="{{ __('projects.select_time_log', ['default' => 'Select time log']) }} {{ $log->id }}">
                                     </td>
                                     <td class="fw-semibold text-dark">{{ $log->task?->title ?? '—' }}</td>
                                     <td>{{ $log->user?->name ?? '—' }}</td>
@@ -173,7 +174,8 @@
                                 <tr>
                                     <td class="text-center">
                                         <input type="checkbox" name="milestone_ids[]" value="{{ $ms->id }}"
-                                               data-amount="{{ (float)$ms->billing_amount }}" class="form-check-input check-milestone">
+                                               data-amount="{{ (float)$ms->billing_amount }}" class="form-check-input check-milestone"
+                                               aria-label="{{ __('projects.select_milestone', ['default' => 'Select milestone']) }} {{ $ms->name }}">
                                     </td>
                                     <td class="fw-semibold text-dark">{{ $ms->name }}</td>
                                     <td class="text-muted">{{ Str::limit($ms->description ?? '—', 50) }}</td>
@@ -225,7 +227,8 @@
                                 <tr>
                                     <td class="text-center">
                                         <input type="checkbox" name="task_ids[]" value="{{ $taskItem->id }}"
-                                               data-amount="{{ (float)$taskItem->billing_amount }}" class="form-check-input check-task">
+                                               data-amount="{{ (float)$taskItem->billing_amount }}" class="form-check-input check-task"
+                                               aria-label="{{ __('projects.select_task', ['default' => 'Select task']) }} {{ $taskItem->title }}">
                                     </td>
                                     <td class="fw-semibold text-dark">{{ $taskItem->title }}</td>
                                     <td class="text-muted">{{ $taskItem->taskList?->name ?? '—' }}</td>

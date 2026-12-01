@@ -10,7 +10,7 @@
         <form id="wsDependencyAddForm" class="d-flex gap-2 mb-3 align-items-center" action="{{ route('projects.tasks.dependencies.store', [$project, $task]) }}">
             @csrf
             <div class="flex-grow-1">
-                <x-ui.odoo-form-ui type="select" name="depends_on_task_id" :searchable="false" :required="true">
+                <x-ui.odoo-form-ui type="select" name="depends_on_task_id" aria-label="{{ __('projects.dependencies') }}" :searchable="false" :required="true">
                     <option value="">{{ __('projects.select_option') }}</option>
                     @foreach ($otherTasks as $otherTask)
                         <option value="{{ $otherTask['id'] }}">{{ $otherTask['label'] }}</option>
@@ -18,7 +18,7 @@
                 </x-ui.odoo-form-ui>
             </div>
             <div style="max-width: 160px;">
-                <x-ui.odoo-form-ui type="select" name="dependency_type" :searchable="false">
+                <x-ui.odoo-form-ui type="select" name="dependency_type" aria-label="{{ __('projects.dependency_type', ['default' => 'Dependency type']) }}" :searchable="false">
                     <option value="Finish-to-Start">Finish-to-Start</option>
                     <option value="Start-to-Start">Start-to-Start</option>
                     <option value="Finish-to-Finish">Finish-to-Finish</option>

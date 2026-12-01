@@ -216,11 +216,30 @@ class Project extends BaseModel
         return $missing;
     }
 
+    private ?string $contractLockReasonCache = null;
+    private bool $contractLockEvaluated = false;
+
+    public function refresh()
+    {
+        $this->contractLockEvaluated = false;
+        $this->contractLockReasonCache = null;
+
+        return parent::refresh();
+    }
+
     /**
      * Count of active team collaborators beyond the Project Owner and Manager.
      */
     public function activeTeamCollaboratorsCount(): int
     {
+        if ($this->relationLoaded('members')) {
+            return $this->members
+                ->where('is_active', true)
+                ->filter(fn (ProjectMember $member) => (int) $member->user_id !== (int) $this->owner_id
+                    && (!$this->manager_id || (int) $member->user_id !== (int) $this->manager_id))
+                ->count();
+        }
+
         return $this->members()
             ->where('is_active', true)
             ->where('user_id', '!=', $this->owner_id)
@@ -234,22 +253,7 @@ class Project extends BaseModel
      */
     public function isContractLocked(): bool
     {
-        // 1. Financial invoices have been issued
-        if ($this->invoices()->exists()) {
-            return true;
-        }
-
-        // 2. Approved timesheets exist
-        if ($this->timeLogs()->where('approval_status', TimeLog::STATUS_APPROVED)->exists()) {
-            return true;
-        }
-
-        // 3. Team collaborators are recruited beyond owner/manager
-        if ($this->activeTeamCollaboratorsCount() > 0) {
-            return true;
-        }
-
-        return false;
+        return $this->resolveContractLockReason() !== null;
     }
 
     /**
@@ -257,19 +261,33 @@ class Project extends BaseModel
      */
     public function contractLockReason(): ?string
     {
+        return $this->resolveContractLockReason();
+    }
+
+    private function resolveContractLockReason(): ?string
+    {
+        if ($this->contractLockEvaluated) {
+            return $this->contractLockReasonCache;
+        }
+
+        $this->contractLockEvaluated = true;
+
+        // 1. Financial invoices have been issued
         if ($this->invoices()->exists()) {
-            return __('projects.contract_locked_invoices');
+            return $this->contractLockReasonCache = __('projects.contract_locked_invoices');
         }
 
+        // 2. Approved timesheets exist
         if ($this->timeLogs()->where('approval_status', TimeLog::STATUS_APPROVED)->exists()) {
-            return __('projects.contract_locked_timesheets');
+            return $this->contractLockReasonCache = __('projects.contract_locked_timesheets');
         }
 
+        // 3. Team collaborators are recruited beyond owner/manager
         if ($this->activeTeamCollaboratorsCount() > 0) {
-            return __('projects.contract_locked_collaborators');
+            return $this->contractLockReasonCache = __('projects.contract_locked_collaborators');
         }
 
-        return null;
+        return $this->contractLockReasonCache = null;
     }
 
     /**

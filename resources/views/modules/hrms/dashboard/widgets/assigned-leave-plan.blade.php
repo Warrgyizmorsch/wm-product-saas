@@ -1,10 +1,5 @@
 @php
-    $leaveTypes = !empty($myLeaveTypesList) && count($myLeaveTypesList) > 0 ? $myLeaveTypesList : [
-        ['name' => 'Casual Leave', 'code' => 'CL', 'remaining' => 12, 'allocated' => 12, 'color' => '#3b82f6'],
-        ['name' => 'Sick Leave', 'code' => 'SL', 'remaining' => 12, 'allocated' => 12, 'color' => '#3b82f6'],
-        ['name' => 'Earned Leave', 'code' => 'EL', 'remaining' => 18, 'allocated' => 18, 'color' => '#3b82f6'],
-        ['name' => 'Unpaid Leave', 'code' => 'UL', 'remaining' => 0, 'allocated' => 0, 'color' => '#3b82f6'],
-    ];
+    $leaveTypes = !empty($myLeaveTypesList) && count($myLeaveTypesList) > 0 ? $myLeaveTypesList : [];
 @endphp
 
 <div class="card border-0 mb-0 h-100 shadow-sm" style="border-radius: 16px; background: #ffffff;">
@@ -21,10 +16,14 @@
             <!-- Standard Leave Plan Banner -->
             <div class="p-2.5 p-md-3 rounded-3 mb-2.5" style="background: #f8fafc; border: 1px solid #f1f5f9; border-radius: 12px;">
                 <div class="d-flex align-items-center justify-content-between mb-1">
-                    <span class="fw-bold text-dark" style="font-size: 14.5px; color: #1e293b !important; font-weight: 700;">{{ $myAssignedPlan->name ?? 'Standard Leave Plan' }}</span>
-                    <span class="badge px-2.5 py-1 fs-11 fw-bold rounded-2" style="background: #dcfce7; color: #15803d;">Active</span>
+                    <span class="fw-bold text-dark" style="font-size: 14.5px; color: #1e293b !important; font-weight: 700;">{{ $myAssignedPlan->name ?? 'No Leave Plan Assigned' }}</span>
+                    @if($myAssignedPlan)
+                        <span class="badge px-2.5 py-1 fs-11 fw-bold rounded-2" style="background: #dcfce7; color: #15803d;">Active</span>
+                    @else
+                        <span class="badge px-2.5 py-1 fs-11 fw-bold rounded-2" style="background: #f1f5f9; color: #64748b;">Not Set</span>
+                    @endif
                 </div>
-                <span class="fs-12 text-muted d-block" style="color: #64748b !important; font-weight: 400;">{{ $myAssignedPlan->description ?? 'Regular corporate leave plan' }}</span>
+                <span class="fs-12 text-muted d-block" style="color: #64748b !important; font-weight: 400;">{{ $myAssignedPlan->description ?? 'No corporate leave plan assigned yet.' }}</span>
             </div>
 
             <!-- Effective From Header -->
@@ -44,7 +43,7 @@
 
                 <!-- Rows -->
                 <div class="d-flex flex-column gap-1.5 pt-0.5">
-                    @foreach($leaveTypes as $index => $lt)
+                    @forelse($leaveTypes as $index => $lt)
                         @php
                             $ltName = is_array($lt) ? ($lt['name'] ?? 'Leave Type') : ($lt->name ?? 'Leave Type');
                             $ltCode = is_array($lt) ? ($lt['code'] ?? '') : ($lt->code ?? '');
@@ -78,7 +77,9 @@
                                 </button>
                             </div>
                         </div>
-                    @endforeach
+                    @empty
+                        <div class="text-center py-3 text-muted fs-12">No leave types assigned to this plan yet.</div>
+                    @endforelse
                 </div>
             </div>
         </div>

@@ -1,155 +1,8 @@
 @php
-    $leavesList = !empty($pendingLeaves) && count($pendingLeaves) > 0 ? $pendingLeaves : [
-        (object)[
-            'id' => 1,
-            'employee_id' => 1,
-            'employee' => (object)['full_name' => 'Rahul Sharma', 'employee_id' => 'DT-0001'],
-            'leaveType' => (object)['name' => 'Casual Leave'],
-            'start_date' => '2026-09-24',
-            'end_date' => '2026-09-26',
-            'reason' => 'Family occasion and personal travel',
-            'status' => 'pending'
-        ],
-        (object)[
-            'id' => 2,
-            'employee_id' => 4,
-            'employee' => (object)['full_name' => 'Priya Patel', 'employee_id' => 'DT-0004'],
-            'leaveType' => (object)['name' => 'Sick Leave'],
-            'start_date' => '2026-09-28',
-            'end_date' => '2026-09-29',
-            'reason' => 'Doctor appointment and medical leave',
-            'status' => 'pending'
-        ],
-        (object)[
-            'id' => 3,
-            'employee_id' => 12,
-            'employee' => (object)['full_name' => 'Amit Kumar', 'employee_id' => 'DT-0012'],
-            'leaveType' => (object)['name' => 'Earned Leave'],
-            'start_date' => '2026-10-01',
-            'end_date' => '2026-10-05',
-            'reason' => 'Annual family vacation',
-            'status' => 'pending'
-        ],
-        (object)[
-            'id' => 4,
-            'employee_id' => 18,
-            'employee' => (object)['full_name' => 'Neha Singh', 'employee_id' => 'DT-0018'],
-            'leaveType' => (object)['name' => 'Casual Leave'],
-            'start_date' => '2026-10-08',
-            'end_date' => '2026-10-09',
-            'reason' => 'Personal urgent work',
-            'status' => 'pending'
-        ],
-        (object)[
-            'id' => 5,
-            'employee_id' => 25,
-            'employee' => (object)['full_name' => 'Vikas Reddy', 'employee_id' => 'DT-0025'],
-            'leaveType' => (object)['name' => 'Unpaid Leave'],
-            'start_date' => '2026-10-12',
-            'end_date' => '2026-10-14',
-            'reason' => 'Relocation travel',
-            'status' => 'pending'
-        ],
-    ];
-
-    $wfhList = !empty($pendingWfh) && count($pendingWfh) > 0 ? $pendingWfh : [
-        (object)[
-            'id' => 1,
-            'employee_id' => 1,
-            'employee' => (object)['full_name' => 'Rahul Sharma', 'employee_id' => 'DT-0001'],
-            'type' => 'Full Day WFH',
-            'start_date' => '2026-09-25',
-            'end_date' => '2026-09-25',
-            'reason' => 'Internet maintenance at home office',
-            'status' => 'pending'
-        ],
-        (object)[
-            'id' => 2,
-            'employee_id' => 4,
-            'employee' => (object)['full_name' => 'Priya Patel', 'employee_id' => 'DT-0004'],
-            'type' => 'Flexible Remote',
-            'start_date' => '2026-09-29',
-            'end_date' => '2026-09-30',
-            'reason' => 'Attending remote client delivery sprint',
-            'status' => 'pending'
-        ],
-        (object)[
-            'id' => 3,
-            'employee_id' => 18,
-            'employee' => (object)['full_name' => 'Neha Singh', 'employee_id' => 'DT-0018'],
-            'type' => 'Full Day WFH',
-            'start_date' => '2026-10-02',
-            'end_date' => '2026-10-02',
-            'reason' => 'Severe weather forecast & transit delay',
-            'status' => 'pending'
-        ],
-    ];
-
-    $correctionsList = !empty($pendingCorrections) && count($pendingCorrections) > 0 ? $pendingCorrections : [
-        (object)[
-            'id' => 1,
-            'employee_id' => 1,
-            'employee' => (object)['full_name' => 'Rahul Sharma', 'employee_id' => 'DT-0001'],
-            'date' => '2026-09-22',
-            'type' => 'Missed Check-In',
-            'time' => '09:32 AM',
-            'reason' => 'Biometric scanner timeout at reception',
-            'status' => 'pending'
-        ],
-        (object)[
-            'id' => 2,
-            'employee_id' => 12,
-            'employee' => (object)['full_name' => 'Amit Kumar', 'employee_id' => 'DT-0012'],
-            'date' => '2026-09-21',
-            'type' => 'Missed Check-Out',
-            'time' => '06:45 PM',
-            'reason' => 'Left directly for client site visit',
-            'status' => 'pending'
-        ],
-        (object)[
-            'id' => 3,
-            'employee_id' => 25,
-            'employee' => (object)['full_name' => 'Vikas Reddy', 'employee_id' => 'DT-0025'],
-            'date' => '2026-09-20',
-            'type' => 'Shift Regularization',
-            'time' => '10:00 AM',
-            'reason' => 'Emergency server deployment overnight',
-            'status' => 'pending'
-        ],
-    ];
-
-    $expensesList = !empty($pendingExpenses) && count($pendingExpenses) > 0 ? $pendingExpenses : [
-        (object)[
-            'id' => 1,
-            'employee_id' => 1,
-            'employee' => (object)['full_name' => 'Rahul Sharma', 'employee_id' => 'DT-0001'],
-            'category' => 'Client Lunch & Travel',
-            'total_amount' => 3450.00,
-            'currency' => 'INR',
-            'reason' => 'Quarterly review dinner with enterprise partner',
-            'status' => 'pending'
-        ],
-        (object)[
-            'id' => 2,
-            'employee_id' => 18,
-            'employee' => (object)['full_name' => 'Neha Singh', 'employee_id' => 'DT-0018'],
-            'category' => 'Hardware & Peripheral',
-            'total_amount' => 1899.00,
-            'currency' => 'INR',
-            'reason' => 'USB-C hub & wireless mouse replacement',
-            'status' => 'pending'
-        ],
-        (object)[
-            'id' => 3,
-            'employee_id' => 12,
-            'employee' => (object)['full_name' => 'Amit Kumar', 'employee_id' => 'DT-0012'],
-            'category' => 'Flight & Hotel Booking',
-            'total_amount' => 12400.00,
-            'currency' => 'INR',
-            'reason' => 'Regional branch tech training summit',
-            'status' => 'pending'
-        ],
-    ];
+    $leavesList = !empty($pendingLeaves) && count($pendingLeaves) > 0 ? $pendingLeaves : [];
+    $wfhList = !empty($pendingWfh) && count($pendingWfh) > 0 ? $pendingWfh : [];
+    $correctionsList = !empty($pendingCorrections) && count($pendingCorrections) > 0 ? $pendingCorrections : [];
+    $expensesList = !empty($pendingExpenses) && count($pendingExpenses) > 0 ? $pendingExpenses : [];
 @endphp
 
 <style>
@@ -308,7 +161,7 @@
                             </tr>
                         </thead>
                         <tbody>
-                            @foreach($leavesList as $leave)
+                            @forelse($leavesList as $leave)
                                 @php
                                     $startDate = isset($leave->start_date) ? \Carbon\Carbon::parse($leave->start_date) : \Carbon\Carbon::today();
                                     $endDate = isset($leave->end_date) ? \Carbon\Carbon::parse($leave->end_date) : \Carbon\Carbon::today();
@@ -482,7 +335,18 @@
                                         </div>
                                     </td>
                                 </tr>
-                            @endforeach
+                            @empty
+                                <tr>
+                                    <td colspan="5" class="text-center py-4 text-muted">
+                                        <div class="d-flex flex-column align-items-center justify-content-center p-3">
+                                            <div class="d-flex align-items-center justify-content-center mb-2" style="width: 36px; height: 36px; background: #f0fdf4; border-radius: 50%; color: #16a34a;">
+                                                <i class="feather-check-circle fs-18"></i>
+                                            </div>
+                                            <span class="fs-12 text-secondary fw-medium">No pending leave requests.</span>
+                                        </div>
+                                    </td>
+                                </tr>
+                            @endforelse
                         </tbody>
                     </table>
                 </div>
@@ -502,7 +366,7 @@
                             </tr>
                         </thead>
                         <tbody>
-                            @foreach($wfhList as $wfh)
+                            @forelse($wfhList as $wfh)
                                 @php
                                     $wfhStart = isset($wfh->start_date) ? \Carbon\Carbon::parse($wfh->start_date) : \Carbon\Carbon::today();
                                     $wfhEnd = isset($wfh->end_date) ? \Carbon\Carbon::parse($wfh->end_date) : \Carbon\Carbon::today();
@@ -638,7 +502,18 @@
                                         </div>
                                     </td>
                                 </tr>
-                            @endforeach
+                            @empty
+                                <tr>
+                                    <td colspan="5" class="text-center py-4 text-muted">
+                                        <div class="d-flex flex-column align-items-center justify-content-center p-3">
+                                            <div class="d-flex align-items-center justify-content-center mb-2" style="width: 36px; height: 36px; background: #f0fdf4; border-radius: 50%; color: #16a34a;">
+                                                <i class="feather-check-circle fs-18"></i>
+                                            </div>
+                                            <span class="fs-12 text-secondary fw-medium">No pending WFH requests.</span>
+                                        </div>
+                                    </td>
+                                </tr>
+                            @endforelse
                         </tbody>
                     </table>
                 </div>
@@ -658,7 +533,7 @@
                             </tr>
                         </thead>
                         <tbody>
-                            @foreach($correctionsList as $corr)
+                            @forelse($correctionsList as $corr)
                                 @php
                                     $corrDate = isset($corr->date) ? \Carbon\Carbon::parse($corr->date) : \Carbon\Carbon::today();
                                     $empName = is_object($corr->employee) ? ($corr->employee->full_name ?? 'Employee') : 'Employee';
@@ -755,7 +630,18 @@
                                         </div>
                                     </td>
                                 </tr>
-                            @endforeach
+                            @empty
+                                <tr>
+                                    <td colspan="5" class="text-center py-4 text-muted">
+                                        <div class="d-flex flex-column align-items-center justify-content-center p-3">
+                                            <div class="d-flex align-items-center justify-content-center mb-2" style="width: 36px; height: 36px; background: #f0fdf4; border-radius: 50%; color: #16a34a;">
+                                                <i class="feather-check-circle fs-18"></i>
+                                            </div>
+                                            <span class="fs-12 text-secondary fw-medium">No pending punch regularization requests.</span>
+                                        </div>
+                                    </td>
+                                </tr>
+                            @endforelse
                         </tbody>
                     </table>
                 </div>
@@ -775,7 +661,7 @@
                             </tr>
                         </thead>
                         <tbody>
-                            @foreach($expensesList as $exp)
+                            @forelse($expensesList as $exp)
                                 @php
                                     $empName = is_object($exp->employee) ? ($exp->employee->full_name ?? 'Employee') : 'Employee';
                                     $empCode = is_object($exp->employee) ? ($exp->employee->employee_id ?? 'DT-0001') : 'DT-0001';
@@ -889,7 +775,18 @@
                                         </div>
                                     </td>
                                 </tr>
-                            @endforeach
+                            @empty
+                                <tr>
+                                    <td colspan="5" class="text-center py-4 text-muted">
+                                        <div class="d-flex flex-column align-items-center justify-content-center p-3">
+                                            <div class="d-flex align-items-center justify-content-center mb-2" style="width: 36px; height: 36px; background: #f0fdf4; border-radius: 50%; color: #16a34a;">
+                                                <i class="feather-check-circle fs-18"></i>
+                                            </div>
+                                            <span class="fs-12 text-secondary fw-medium">No pending expense requests.</span>
+                                        </div>
+                                    </td>
+                                </tr>
+                            @endforelse
                         </tbody>
                     </table>
                 </div>

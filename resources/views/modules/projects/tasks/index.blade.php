@@ -114,7 +114,7 @@
                         <tr class="cursor-pointer" onclick="window.location='{{ route('projects.tasks.show', [$task->project, $task]) }}'">
                             <td>
                                 <div class="d-flex align-items-center gap-2">
-                                    <span class="badge bg-light text-muted border fs-11 font-monospace">{{ $task->task_code }}</span>
+                                    <span class="badge bg-secondary-subtle text-dark border fs-11 font-monospace">{{ $task->task_code }}</span>
                                     <a href="{{ route('projects.tasks.show', [$task->project, $task]) }}" class="fw-semibold text-dark text-truncate text-decoration-none" onclick="event.stopPropagation();">
                                         {{ $task->title }}
                                     </a>
@@ -141,7 +141,7 @@
                                         <i class="feather-flag me-1"></i>{{ $task->milestone->name }}
                                     </span>
                                 @else
-                                    <span class="badge bg-light text-muted border fs-11">
+                                    <span class="badge bg-secondary-subtle text-dark border fs-11">
                                         {{ __('projects.no_milestone') }}
                                     </span>
                                 @endif

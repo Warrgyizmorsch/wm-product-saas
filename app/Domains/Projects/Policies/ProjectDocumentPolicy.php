@@ -55,8 +55,12 @@ class ProjectDocumentPolicy
         return $this->authorizeOnProject($user, $document->project, 'projects.documents.delete');
     }
 
-    private function authorizeOnProject(User $user, Project $project, string $permission): bool
+    private function authorizeOnProject(User $user, ?Project $project, string $permission): bool
     {
+        if ($project === null) {
+            return false;
+        }
+
         $isMemberOrLead = (int) $user->id === (int) $project->owner_id
             || (int) $user->id === (int) $project->manager_id
             || ($project->relationLoaded('members')

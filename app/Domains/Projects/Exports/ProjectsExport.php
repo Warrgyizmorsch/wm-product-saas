@@ -2,6 +2,7 @@
 
 namespace App\Domains\Projects\Exports;
 
+use App\Domains\Projects\Exports\Concerns\SanitizesFormulaCells;
 use App\Domains\Projects\Models\Project;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Date;
@@ -24,6 +25,8 @@ use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
  */
 class ProjectsExport implements FromQuery, ShouldAutoSize, WithEvents, WithHeadings, WithMapping, WithStyles, WithTitle
 {
+    use SanitizesFormulaCells;
+
     public function __construct(private readonly Builder $query)
     {
     }
@@ -50,7 +53,7 @@ class ProjectsExport implements FromQuery, ShouldAutoSize, WithEvents, WithHeadi
     public function map($project): array
     {
         /** @var Project $project */
-        return [
+        return $this->sanitizeExportRow([
             $project->project_code,
             $project->name,
             $project->customer?->name ?? '—',
@@ -59,7 +62,7 @@ class ProjectsExport implements FromQuery, ShouldAutoSize, WithEvents, WithHeadi
             $project->status_label,
             $project->start_date?->format('d M Y') ?? '—',
             $project->end_date?->format('d M Y') ?? '—',
-        ];
+        ]);
     }
 
     public function title(): string
@@ -94,10 +97,10 @@ class ProjectsExport implements FromQuery, ShouldAutoSize, WithEvents, WithHeadi
      * timezone (falling back to the app default) rather than server time —
      * centralized here so every future export variant shares one convention.
      */
-    public static function filename(): string
+    public static function filename(string $extension = 'xlsx'): string
     {
         $timezone = tenant()?->timezone ?: config('app.timezone');
 
-        return 'projects_' . Date::now($timezone)->format('Y-m-d_H-i') . '.xlsx';
+        return 'projects_' . Date::now($timezone)->format('Y-m-d_H-i') . '.' . ltrim($extension, '.');
     }
 }

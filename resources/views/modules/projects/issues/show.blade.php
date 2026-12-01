@@ -40,8 +40,8 @@
                 'Critical', 'urgent', 'critical' => 'badge bg-danger text-white',
                 'High', 'high' => 'badge bg-warning text-dark',
                 'Medium', 'medium' => 'badge bg-primary-subtle text-primary border border-primary-subtle',
-                'Low', 'low' => 'badge bg-light text-muted border',
-                default => 'badge bg-light text-muted',
+                'Low', 'low' => 'badge bg-secondary-subtle text-dark border',
+                default => 'badge bg-secondary-subtle text-dark',
             };
             $statusBadgeClass = match($issue->status) {
                 'Open' => 'badge bg-secondary-subtle text-secondary border',
@@ -407,8 +407,8 @@
                 </div>
 
                 <div class="col-12">
-                    <label class="form-label fw-bold fs-12 text-uppercase text-muted">{{ __('projects.document') }} <span class="text-danger">*</span></label>
-                    <input type="file" name="file" class="form-control form-control-sm" required>
+                    <label for="issueAttachmentFile" class="form-label fw-bold fs-12 text-uppercase text-muted">{{ __('projects.document') }} <span class="text-danger">*</span></label>
+                    <input id="issueAttachmentFile" type="file" name="file" class="form-control form-control-sm" required>
                     <div class="form-text fs-11 text-muted">{{ __('projects.max_file_size_hint') }}</div>
                 </div>
 

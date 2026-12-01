@@ -14,7 +14,7 @@
             </div>
             <div class="d-flex align-items-center gap-2 ms-auto">
                 <span class="badge bg-soft-warning text-warning fs-12 px-3 py-2">
-                    <i class="feather-clock me-1"></i>{{ $timeLogs->count() }} {{ __('projects.pending_entries', ['default' => 'Pending Entries']) }}
+                    <i class="feather-clock me-1"></i>{{ method_exists($timeLogs, 'total') ? $timeLogs->total() : $timeLogs->count() }} {{ __('projects.pending_entries', ['default' => 'Pending Entries']) }}
                 </span>
 
                 <form method="GET" action="{{ route('projects.timesheets.approval') }}" class="d-inline">
@@ -166,34 +166,13 @@
                                                 </button>
                                             </form>
 
-                                            <button type="button" class="btn btn-sm btn-light text-danger border px-2 py-1 fs-11" data-bs-toggle="modal" data-bs-target="#rejectModal{{ $log->id }}" title="{{ __('projects.reject', ['default' => 'Reject']) }}">
+                                            <button type="button"
+                                                    class="btn btn-sm btn-light text-danger border px-2 py-1 fs-11"
+                                                    onclick="openRejectTimeLogModal(@js(route('projects.timesheets.reject', $log)))"
+                                                    title="{{ __('projects.reject', ['default' => 'Reject']) }}">
                                                 <i class="feather-x me-1"></i>{{ __('projects.reject', ['default' => 'Reject']) }}
                                             </button>
                                         </div>
-
-                                        {{-- Modal: Reject Time Log --}}
-                                        <x-ui.modal id="rejectModal{{ $log->id }}"
-                                            :title="'<i class=\'feather-alert-triangle me-1 text-danger\'></i> <span class=\'text-danger fw-bold\'>' . e(__('projects.reject_time_log', ['default' => 'Reject Time Log'])) . '</span>'"
-                                            formAction="{{ route('projects.timesheets.reject', $log) }}"
-                                            formMethod="PATCH"
-                                            :centered="true"
-                                            class="text-start">
-
-                                            <p class="fs-12 text-muted mb-3">
-                                                {{ __('projects.reject_explanation', ['default' => 'Provide feedback explaining why this timesheet entry is being returned to the team member for correction:']) }}
-                                            </p>
-                                            <div class="mb-2">
-                                                <label class="form-label fs-11 text-uppercase text-muted fw-bold">{{ __('projects.rejection_remarks', ['default' => 'Rejection Remarks']) }}</label>
-                                                <x-ui.odoo-form-ui type="textarea" name="rejection_remarks" :rows="3" placeholder="{{ __('projects.rejection_remarks_placeholder', ['default' => 'e.g. Overlapping hours, incorrect task attribution...']) }}" :required="true" />
-                                            </div>
-
-                                            <x-slot:footer>
-                                                <button type="button" class="btn btn-light-brand" data-bs-dismiss="modal">{{ __('projects.cancel', ['default' => 'Cancel']) }}</button>
-                                                <button type="submit" class="btn btn-danger">
-                                                    {{ __('projects.confirm_rejection', ['default' => 'Reject Entry']) }}
-                                                </button>
-                                            </x-slot:footer>
-                                        </x-ui.modal>
                                     @endif
                                 </td>
                             </tr>
@@ -201,6 +180,57 @@
                     </tbody>
                 </x-ui.odoo-form-ui>
             </div>
+
+            @if ($timeLogs instanceof \Illuminate\Contracts\Pagination\LengthAwarePaginator && $timeLogs->hasPages())
+                <div class="pt-3">
+                    <x-ui.pagination :paginator="$timeLogs" />
+                </div>
+            @endif
         @endif
     </div>
+
+    {{-- Shared Modal: Reject Time Log (avoids duplicating a form/modal DOM per row) --}}
+    <x-ui.modal id="rejectTimeLogModal"
+        :title="'<i class=\'feather-alert-triangle me-1 text-danger\'></i> <span class=\'text-danger fw-bold\'>' . e(__('projects.reject_time_log', ['default' => 'Reject Time Log'])) . '</span>'"
+        formAction="#"
+        formMethod="PATCH"
+        :centered="true"
+        class="text-start">
+
+        <p class="fs-12 text-muted mb-3">
+            {{ __('projects.reject_explanation', ['default' => 'Provide feedback explaining why this timesheet entry is being returned to the team member for correction:']) }}
+        </p>
+        <div class="mb-2">
+            <label class="form-label fs-11 text-uppercase text-muted fw-bold">{{ __('projects.rejection_remarks', ['default' => 'Rejection Remarks']) }}</label>
+            <x-ui.odoo-form-ui type="textarea" name="rejection_remarks" :rows="3" placeholder="{{ __('projects.rejection_remarks_placeholder', ['default' => 'e.g. Overlapping hours, incorrect task attribution...']) }}" :required="true" />
+        </div>
+
+        <x-slot:footer>
+            <button type="button" class="btn btn-light-brand" data-bs-dismiss="modal">{{ __('projects.cancel', ['default' => 'Cancel']) }}</button>
+            <button type="submit" class="btn btn-danger">
+                {{ __('projects.confirm_rejection', ['default' => 'Reject Entry']) }}
+            </button>
+        </x-slot:footer>
+    </x-ui.modal>
+
+    <script>
+        function openRejectTimeLogModal(actionUrl) {
+            var modalEl = document.getElementById('rejectTimeLogModal');
+            if (!modalEl) return;
+
+            var form = modalEl.querySelector('form');
+            if (form) {
+                form.action = actionUrl;
+            }
+
+            var remarks = modalEl.querySelector('textarea[name="rejection_remarks"]');
+            if (remarks) {
+                remarks.value = '';
+            }
+
+            if (window.bootstrap) {
+                bootstrap.Modal.getOrCreateInstance(modalEl).show();
+            }
+        }
+    </script>
 @endsection

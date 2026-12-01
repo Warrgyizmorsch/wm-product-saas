@@ -2,6 +2,7 @@
 
 namespace App\Domains\Projects\Exports;
 
+use App\Domains\Projects\Exports\Concerns\SanitizesFormulaCells;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
@@ -19,14 +20,16 @@ use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 
 class ProjectReportExport implements FromCollection, ShouldAutoSize, WithEvents, WithHeadings, WithMapping, WithStyles, WithTitle, WithStrictNullComparison
 {
+    use SanitizesFormulaCells;
+
     public function __construct(
         private readonly string $reportType,
-        private readonly Collection $rows,
+        private readonly ?Collection $rows = null,
     ) {}
 
     public function collection(): Collection
     {
-        return $this->rows;
+        return $this->rows ?? collect();
     }
 
     public function title(): string
@@ -73,7 +76,7 @@ class ProjectReportExport implements FromCollection, ShouldAutoSize, WithEvents,
     public function map($row): array
     {
         if (is_array($row)) {
-            return match ($this->reportType) {
+            return $this->sanitizeExportRow(match ($this->reportType) {
                 'resource-utilization' => [
                     $row['user_name'] ?? '—',
                     $row['user_email'] ?? '—',
@@ -103,11 +106,11 @@ class ProjectReportExport implements FromCollection, ShouldAutoSize, WithEvents,
                     number_format($row['hours_variance'] ?? 0, 2),
                 ],
                 default => array_values($row),
-            };
+            });
         }
 
         // Eloquent Model row
-        return match ($this->reportType) {
+        return $this->sanitizeExportRow(match ($this->reportType) {
             'summary' => [
                 $row->project_code,
                 $row->name,
@@ -135,7 +138,7 @@ class ProjectReportExport implements FromCollection, ShouldAutoSize, WithEvents,
                 number_format((float) (($row->actual_hours ?? 0) - ($row->estimated_hours ?? 0)), 2),
             ],
             'timesheet-billability' => [
-                $row->date ? Carbon::parse($row->date)->format('d M Y') : '—',
+                ($logDate = $row->log_date ?? $row->date) ? Carbon::parse($logDate)->format('d M Y') : '—',
                 $row->user?->name ?? '—',
                 $row->project?->project_code ?? '—',
                 $row->project?->name ?? '—',
@@ -175,7 +178,7 @@ class ProjectReportExport implements FromCollection, ShouldAutoSize, WithEvents,
                 ($row->completion_percentage ?? 0) . '%',
             ],
             default => [json_encode($row)],
-        };
+        });
     }
 
     public function styles(Worksheet $sheet): array

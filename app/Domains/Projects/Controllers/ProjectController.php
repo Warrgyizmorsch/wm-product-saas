@@ -35,7 +35,7 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Maatwebsite\Excel\Facades\Excel;
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Filter keys shared by the listing and export actions — search, every
@@ -146,14 +146,37 @@ class ProjectController extends Controller
      * query itself comes from ProjectService, which delegates to the
      * repository so no filter logic is duplicated here.
      */
-    public function export(Request $request): BinaryFileResponse
+    public function export(Request $request): Response
     {
         $this->authorize('viewAny', Project::class);
 
         $filters = $request->only(self::LIST_FILTER_KEYS);
         $query = $this->projects->exportQuery($filters);
+        $export = new ProjectsExport($query);
 
-        return Excel::download(new ProjectsExport($query), ProjectsExport::filename());
+        if (strtolower((string) $request->query('format', 'xlsx')) === 'csv') {
+            return response()->streamDownload(function () use ($query, $export): void {
+                $handle = fopen('php://output', 'w');
+                if ($handle === false) {
+                    return;
+                }
+
+                fputcsv($handle, $export->headings(), ',', '"', '\\');
+
+                $query->chunk(500, function ($chunk) use ($handle, $export): void {
+                    foreach ($chunk as $project) {
+                        fputcsv($handle, $export->map($project), ',', '"', '\\');
+                    }
+                    unset($chunk);
+                });
+
+                fclose($handle);
+            }, ProjectsExport::filename('csv'), [
+                'Content-Type' => 'text/csv; charset=UTF-8',
+            ]);
+        }
+
+        return Excel::download($export, ProjectsExport::filename());
     }
 
     public function searchClients(Request $request): JsonResponse
@@ -184,6 +207,33 @@ class ProjectController extends Controller
 
         return response()->json([
             'results' => $results->map(fn(User $user) => ['id' => $user->id, 'text' => $user->name]),
+        ]);
+    }
+
+    public function searchTasks(Project $project, Request $request): JsonResponse
+    {
+        $this->authorize('view', $project);
+
+        $q = trim((string) $request->query('q', ''));
+
+        $results = Task::query()
+            ->where('project_id', $project->id)
+            ->when($q !== '', function ($query) use ($q): void {
+                $query->where(function ($sub) use ($q): void {
+                    $sub->where('task_code', 'like', '%' . $q . '%')
+                        ->orWhere('title', 'like', '%' . $q . '%');
+                });
+            })
+            ->orderBy('position')
+            ->orderBy('id')
+            ->limit(25)
+            ->get(['id', 'task_code', 'title']);
+
+        return response()->json([
+            'results' => $results->map(fn (Task $task) => [
+                'id'   => $task->id,
+                'text' => $task->task_number . ' - ' . $task->title,
+            ]),
         ]);
     }
 
@@ -237,7 +287,13 @@ class ProjectController extends Controller
 
     public function show(Project $project, Request $request): View
     {
-        $project->load(['customer', 'owner', 'manager']);
+        // Eager-load members once so policy checks, activeTeamCollaboratorsCount(), and collaborator widgets share one query.
+        $project->load([
+            'customer',
+            'owner',
+            'manager',
+            'members' => fn ($q) => $q->with('user')->latest('id'),
+        ]);
 
         $this->authorize('view', $project);
 
@@ -257,20 +313,30 @@ class ProjectController extends Controller
         $canViewBilling = auth()->user()->can('viewBilling', $project);
         $canGenerateInvoice = auth()->user()->can('generateInvoice', $project);
 
-        $members = $this->members->list($project);
+        $members = $project->members;
         $activeMembers = ($canManageMembers || $canManageMilestones || $canManageTaskLists || $canCreateTasks || $canUpdateProject || $canCreateIssues)
-            ? $this->members->activeMembers($project)
+            ? $members->where('is_active', true)->values()
             : collect();
         $milestones = $this->milestones->list($project);
-        $milestones->each(function (Milestone $milestone) {
-            $health = $this->milestones->resolveHealth($milestone);
-            $milestone->health_state = $health['state'];
-            $milestone->health_reason = $health['reason'];
-        });
+        if ($milestones->isNotEmpty()) {
+            $blockedMilestones = app(\App\Domains\Projects\Repositories\TaskDependencyRepositoryInterface::class)
+                ->blockedMilestoneIdsForProjects([$project->id]);
+            $milestones->each(function (Milestone $milestone) use ($blockedMilestones) {
+                $health = $this->milestones->resolveHealth($milestone, isset($blockedMilestones[$milestone->id]));
+                $milestone->health_state = $health['state'];
+                $milestone->health_reason = $health['reason'];
+            });
+        }
         $milestoneKpis = $this->milestones->buildKpiSummary($milestones);
         $taskLists = $this->taskLists->list($project);
-        $allTasks = $this->tasks->list($project);
-        $tasksByList = $allTasks->groupBy('task_list_id');
+        $selectedIssueTaskId = (int) old('task_id');
+        $allTasks = ($canCreateIssues && $selectedIssueTaskId > 0)
+            ? Task::query()
+                ->where('project_id', $project->id)
+                ->whereKey($selectedIssueTaskId)
+                ->get(['id', 'task_code', 'title'])
+            : collect();
+        $tasksByList = collect();
 
         $issues = $canViewIssues
             ? $project->issues()->with(['reporter', 'assignee', 'task'])->latest()->get()
@@ -281,18 +347,20 @@ class ProjectController extends Controller
             : collect();
 
         $reviews = $canViewReviews
-            ? $project->reviews()->with(['reviewer', 'creator', 'documents', 'project'])->latest('review_date')->latest('id')->get()
+            ? $project->reviews()->with(['reviewer', 'creator', 'documents'])->latest('review_date')->latest('id')->get()
+                ->each(fn (ProjectReview $review) => $review->setRelation('project', $project))
             : collect();
 
         $changeRequests = $canViewCRs
-            ? $project->changeRequests()->with(['requester', 'approver', 'creator', 'review', 'project'])->latest('id')->get()
+            ? $project->changeRequests()->with(['requester', 'approver', 'creator', 'review'])->latest('id')->get()
+                ->each(fn (ChangeRequest $changeRequest) => $changeRequest->setRelation('project', $project))
             : collect();
 
         $billingService = app(\App\Domains\Projects\Services\ProjectBillingService::class);
         $billingSummary = $canViewBilling ? $billingService->getBillingSummary($project) : [];
-        $unbilledTimeLogs = ($canViewBilling && $canGenerateInvoice) ? $billingService->getUnbilledTimeLogs($project) : collect();
-        $unbilledMilestones = ($canViewBilling && $canGenerateInvoice) ? $billingService->getUnbilledMilestones($project) : collect();
-        $unbilledTasks = ($canViewBilling && $canGenerateInvoice) ? $billingService->getUnbilledTasks($project) : collect();
+        $unbilledTimeLogs = ($canViewBilling && $canGenerateInvoice) ? ($billingSummary['unbilled_logs'] ?? collect()) : collect();
+        $unbilledMilestones = ($canViewBilling && $canGenerateInvoice) ? ($billingSummary['unbilled_milestones'] ?? collect()) : collect();
+        $unbilledTasks = ($canViewBilling && $canGenerateInvoice) ? ($billingSummary['unbilled_tasks'] ?? collect()) : collect();
         $serviceProducts = ($canViewBilling && $canGenerateInvoice)
             ? \App\Domains\Inventory\Models\Product::where('tenant_id', $project->tenant_id)
                 ->where('item_type', 'Service')
@@ -308,10 +376,7 @@ class ProjectController extends Controller
             fn($value) => trim((string) $value) !== '',
         );
         $hasActiveTaskFilters = $taskFilters !== [];
-
-        $filteredTasksByList = $hasActiveTaskFilters
-            ? $this->tasks->list($project, $taskFilters)->groupBy('task_list_id')
-            : $tasksByList;
+        $filteredTasksByList = $tasksByList;
 
         $productionOrders = \App\Domains\Production\Models\ProductionOrder::query()
             ->where('tenant_id', $project->tenant_id)
@@ -352,10 +417,10 @@ class ProjectController extends Controller
             ];
         }
 
-        $mfgCostData = app(\App\Domains\Projects\Services\ProjectReportService::class)->getProjectProductionCost($project);
-        $mfgCost = (float) ($mfgCostData['total_cost'] ?? 0.0);
-
+        $mfgCost = 0.0;
         if ($manufacturingSummary) {
+            $mfgCostData = app(\App\Domains\Projects\Services\ProjectReportService::class)->getProjectProductionCost($project, $productionOrders);
+            $mfgCost = (float) ($mfgCostData['total_cost'] ?? 0.0);
             $manufacturingSummary['total_cost'] = $mfgCost;
             $manufacturingSummary['material_cost'] = (float) ($mfgCostData['material_cost'] ?? 0.0);
             $manufacturingSummary['labor_cost'] = (float) ($mfgCostData['labor_cost'] ?? 0.0);
@@ -406,7 +471,7 @@ class ProjectController extends Controller
             'unbilledTasks' => $unbilledTasks,
             'serviceProducts' => $serviceProducts,
             'statusTransitions' => $canUpdateProject ? $this->projects->availableStatusTransitions($project) : [],
-            'customers' => $canUpdateProject ? Customer::query()->orderBy('name')->get() : collect(),
+            'customers' => $canUpdateProject ? Customer::query()->orderBy('name')->get(['id', 'name']) : collect(),
             'activeMemberOptions' => $activeMembers->pluck('user'),
             'milestones' => $milestones,
             'milestoneKpis' => $milestoneKpis,
@@ -424,11 +489,11 @@ class ProjectController extends Controller
             'taskStatuses' => Task::STATUSES,
             'taskPriorities' => Task::PRIORITIES,
             'canCreateTasks' => $canCreateTasks,
-            'dashboard' => $this->projects->dashboardStats($project, $taskLists, $tasksByList, $allTasks, $milestones, $members),
+            'dashboard' => $this->projects->dashboardStatsSummary($project, $taskLists, $milestones, $members),
             'recentActivities' => $this->activity->forProject($project, 5),
             'activeMembers' => $activeMembers,
             'tenantUsers' => ($canManageMembers || $canManageMilestones || $canManageTaskLists)
-                ? User::query()->where('tenant_id', $project->tenant_id)->orderBy('name')->get()
+                ? User::query()->where('tenant_id', $project->tenant_id)->orderBy('name')->get(['id', 'name', 'email'])
                 : collect(),
         ]);
     }

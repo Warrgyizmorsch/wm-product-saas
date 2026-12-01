@@ -15,6 +15,11 @@ class SendProjectNotificationEmailJob implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
+    public int $tries = 3;
+
+    /** @var array<int, int> */
+    public array $backoff = [10, 60, 180];
+
     public function __construct(
         public readonly int $tenantId,
         public readonly string $toEmail,
@@ -43,6 +48,7 @@ class SendProjectNotificationEmailJob implements ShouldQueue
                 });
             } catch (\Throwable $fallbackEx) {
                 Log::error("Project notification email fallback failed: " . $fallbackEx->getMessage());
+                throw $fallbackEx;
             }
         }
     }

@@ -984,6 +984,38 @@ return [
     'contract_amended_success' => 'Contractual :field has been successfully amended.',
     'only_owner_can_amend_contract' => 'Only the Project Owner or an Administrator can amend locked contractual settings.',
     'amend_value_same_as_current' => 'The selected new value is the same as the current setting.',
+
+    // Accessibility & UI Labels
+    'select_project' => 'Select project',
+    'select_time_log' => 'Select time log',
+    'select_milestone' => 'Select milestone',
+    'select_task' => 'Select task',
+    'dependency_type' => 'Dependency Type',
+    'interactive_gantt_planner' => 'Interactive Gantt Planner',
+    'pending_uat_review_title' => 'Client UAT Review Pending',
+    'pending_uat_review_desc' => 'A formal UAT review cycle is awaiting client or internal sign-off.',
+    'pending_cr_approval_title' => 'Change Requests Awaiting Approval',
+    'pending_cr_approval_desc' => ':count change request(s) require project leadership review and budget authorization.',
+    'calculated_installment_amount' => 'Calculated Installment Amount',
+    'time_and_material' => 'Time & Material',
+    'link' => 'Link',
+    'unlink' => 'Unlink',
+    'action' => 'Action',
+    'quantity' => 'Quantity',
+    'estimated_cost' => 'Estimated Cost',
+
+    // Controller, Request & Service Messages
+    'cr_deleted_success' => 'Change request deleted successfully.',
+    'review_deleted_success' => 'UAT review deleted successfully.',
+    'closure_date_after_start_date' => 'The closure date must be on or after the project start date.',
+    'end_time_must_be_after_start_time' => 'The end time must be after the start time.',
+    'invalid_review_link' => 'Linked review does not belong to this project.',
+    'review_must_be_rework_required' => 'A Change Request can only be linked to a review with status Rework Required.',
+    'approved_cr_immutable' => 'Approved or implemented change requests cannot be deleted.',
+    'change_request_deleted_title' => ':user deleted change request :number',
+    'project_closed_title' => 'Project :code closed',
+    'project_closed_description' => "Project ':name' was formally closed as ':status' by :closer.",
+    'document_file_not_found' => 'Physical file not found on disk storage.',
 ];
 
 
