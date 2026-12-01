@@ -27,7 +27,7 @@ class CapaController extends Controller
         $this->authorize('view', ProductionCapa::class);
 
         $filters = $request->only(['search', 'status', 'sort_by', 'sort_order']);
-        $capas = $this->qualityRepository->paginateCapas($filters, 15)->withQueryString();
+        $capas = $this->qualityRepository->paginateCapas($filters, 10)->withQueryString();
 
         return view('modules.production.quality.capas.index', compact('capas'));
     }

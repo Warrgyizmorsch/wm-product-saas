@@ -118,8 +118,6 @@
             </tbody>
         </x-ui.odoo-form-ui>
 
-        <div class="mt-4">
-            {{ $capas->links() }}
-        </div>
+        <x-ui.pagination :paginator="$capas" />
     </div>
 @endsection

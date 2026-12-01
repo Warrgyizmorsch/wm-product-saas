@@ -7,6 +7,7 @@ use App\Domains\Inventory\Models\Vendor;
 use App\Domains\Production\Services\SubcontractPerformanceService;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
 
 class SubcontractAnalyticsController extends Controller
 {
@@ -55,8 +56,16 @@ class SubcontractAnalyticsController extends Controller
         }
 
         $overall = $this->performanceService->getOverallMetrics($tenantId, $filters);
-        $comparison = $this->performanceService->getVendorComparisonTable($tenantId, $filters);
-        $delayedOps = $this->performanceService->getDelayedOperationsReport($tenantId, $filters);
+        $comparison = $this->paginateRows(
+            $this->performanceService->getVendorComparisonTable($tenantId, $filters),
+            $request,
+            'comparison_page'
+        );
+        $delayedOps = $this->paginateRows(
+            $this->performanceService->getDelayedOperationsReport($tenantId, $filters),
+            $request,
+            'delayed_page'
+        );
 
         $vendors = Vendor::where('tenant_id', $tenantId)->where('status', 'active')->get();
         $products = Product::where('tenant_id', $tenantId)->get();
@@ -69,5 +78,19 @@ class SubcontractAnalyticsController extends Controller
             'products',
             'filters'
         ));
+    }
+
+    private function paginateRows(array $rows, Request $request, string $pageName, int $perPage = 10): LengthAwarePaginator
+    {
+        $collection = collect($rows);
+        $currentPage = LengthAwarePaginator::resolveCurrentPage($pageName);
+
+        return (new LengthAwarePaginator(
+            $collection->forPage($currentPage, $perPage)->values(),
+            $collection->count(),
+            $perPage,
+            $currentPage,
+            ['path' => $request->url(), 'pageName' => $pageName]
+        ))->withQueryString();
     }
 }

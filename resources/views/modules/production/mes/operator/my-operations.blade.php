@@ -24,12 +24,16 @@
                 <h5 class="fw-bold text-dark mb-0">
                     <i class="feather-check-square me-2 text-primary"></i> My Assigned Operations
                 </h5>
+                @php
+                    $taskBadgeCount = $totalTasks ?? $assignments->count();
+                    $orderBadgeCount = $totalOrders ?? ($groupedAssignments instanceof \Illuminate\Contracts\Pagination\LengthAwarePaginator ? $groupedAssignments->total() : $groupedAssignments->count());
+                @endphp
                 <span class="badge bg-soft-primary text-primary font-monospace ms-1">
-                    {{ $assignments->count() }} {{ Str::plural('Task', $assignments->count()) }}
+                    {{ $taskBadgeCount }} {{ Str::plural('Task', $taskBadgeCount) }}
                 </span>
-                @if($groupedAssignments->count() > 0)
+                @if($orderBadgeCount > 0)
                     <span class="badge bg-soft-secondary text-secondary font-monospace ms-1">
-                        {{ $groupedAssignments->count() }} {{ Str::plural('Order', $groupedAssignments->count()) }}
+                        {{ $orderBadgeCount }} {{ Str::plural('Order', $orderBadgeCount) }}
                     </span>
                 @endif
             </div>
@@ -307,5 +311,7 @@
                 </div>
             @endforelse
         </div>
+
+        <x-ui.pagination :paginator="$groupedAssignments" />
     </div>
 @endsection

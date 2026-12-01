@@ -429,10 +429,6 @@
     </div>
 
     {{-- Pagination --}}
-    @if($orders->hasPages())
-        <div class="mt-3">
-            {{ $orders->links() }}
-        </div>
-    @endif
+    <x-ui.pagination :paginator="$orders" />
 </div>
 @endsection

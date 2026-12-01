@@ -27,7 +27,7 @@ class OperatorSkillController extends Controller
             })->orWhere('skill_code', 'like', $search);
         }
 
-        $skills = $query->orderBy('id', 'desc')->paginate(15)->withQueryString();
+        $skills = $query->orderBy('id', 'desc')->paginate(10)->withQueryString();
 
         return view('modules.production.skills.index', compact('skills'));
     }

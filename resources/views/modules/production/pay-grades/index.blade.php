@@ -140,8 +140,6 @@
             </tbody>
         </x-ui.odoo-form-ui>
 
-        <div class="mt-3">
-            {{ $payGrades->links() }}
-        </div>
+        <x-ui.pagination :paginator="$payGrades" />
     </div>
 @endsection

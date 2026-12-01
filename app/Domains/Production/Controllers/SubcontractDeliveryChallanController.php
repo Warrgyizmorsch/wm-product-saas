@@ -33,7 +33,7 @@ class SubcontractDeliveryChallanController extends Controller
         $tenantId = require_tenant_id();
 
         $filters = $request->only(['status', 'search']);
-        $challans = $this->repository->paginate($tenantId, $filters, 15);
+        $challans = $this->repository->paginate($tenantId, $filters, 10)->withQueryString();
         $statusCounts = $this->repository->getStatusCounts($tenantId);
 
         return view('modules.production.subcontract.challans.index', compact('challans', 'statusCounts'));

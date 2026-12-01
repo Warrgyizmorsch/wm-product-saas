@@ -193,13 +193,15 @@
                 @endforelse
             </tbody>
         </x-ui.odoo-form-ui>
+
+        <x-ui.pagination :paginator="$comparison" />
     </div>
 
     <!-- Delayed Vendor Operations Report -->
     <div class="mb-5">
         <div class="d-flex justify-content-between align-items-center mb-3">
             <h5 class="fw-bold text-dark mb-0"><i class="feather-alert-triangle me-2 text-danger"></i>Delayed Vendor Operations & Successor Impact Report</h5>
-            <span class="badge bg-soft-danger text-danger border font-monospace fs-11">{{ count($delayedOps) }} Overdue Ops</span>
+            <span class="badge bg-soft-danger text-danger border font-monospace fs-11">{{ $delayedOps->total() }} Overdue Ops</span>
         </div>
 
         <x-ui.odoo-form-ui type="table">
@@ -250,6 +252,8 @@
                 @endforelse
             </tbody>
         </x-ui.odoo-form-ui>
+
+        <x-ui.pagination :paginator="$delayedOps" />
     </div>
 
 </div>

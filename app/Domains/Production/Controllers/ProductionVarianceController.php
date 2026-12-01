@@ -8,6 +8,7 @@ use App\Domains\Production\Services\ProductionVarianceAnalysisService;
 use App\Domains\Production\Services\RoutingRecommendationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\View\View;
 
 class ProductionVarianceController extends Controller
@@ -50,7 +51,24 @@ class ProductionVarianceController extends Controller
             ]);
         }
 
+        $recommendations = $this->paginateRows($recommendations, $request, 'rec_page', 10);
+        $recurringVariances = $this->paginateRows($recurringVariances, $request, 'var_page', 10);
+
         return view('modules.production.variances.index', compact('recommendations', 'recurringVariances', 'search'));
+    }
+
+    private function paginateRows(array $rows, Request $request, string $pageName, int $perPage = 10): LengthAwarePaginator
+    {
+        $collection = collect($rows);
+        $currentPage = LengthAwarePaginator::resolveCurrentPage($pageName);
+
+        return (new LengthAwarePaginator(
+            $collection->forPage($currentPage, $perPage)->values(),
+            $collection->count(),
+            $perPage,
+            $currentPage,
+            ['path' => $request->url(), 'pageName' => $pageName]
+        ))->withQueryString();
     }
 
     /**

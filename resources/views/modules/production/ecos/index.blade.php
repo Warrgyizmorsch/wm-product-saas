@@ -366,11 +366,7 @@
             </tbody>
         </x-ui.odoo-form-ui>
 
-        @if($ecos->hasPages())
-            <div class="mt-3">
-                {{ $ecos->links() }}
-            </div>
-        @endif
+        <x-ui.pagination :paginator="$ecos" />
     </div>
 
     {{-- Modals rendered outside table markup --}}

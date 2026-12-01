@@ -24,7 +24,7 @@
     <!-- Recommendations Section -->
     <div class="d-flex align-items-center mb-3">
         <h5 class="fw-bold text-dark mb-0"><i class="feather-activity text-primary me-2"></i>Evidence-Based Routing Recommendations</h5>
-        <span class="badge bg-soft-primary text-primary ms-2">{{ count($recommendations) }} Actionable</span>
+        <span class="badge bg-soft-primary text-primary ms-2">{{ $recommendations->total() }} Actionable</span>
     </div>
 
     <x-ui.odoo-form-ui type="table">
@@ -83,6 +83,8 @@
         </tbody>
     </x-ui.odoo-form-ui>
 
+    <x-ui.pagination :paginator="$recommendations" />
+
     <!-- Recurring Operation Variances -->
     <div class="d-flex align-items-center mt-5 mb-3">
         <h5 class="fw-bold text-dark mb-0"><i class="feather-trending-up text-primary me-2"></i>Recurring Operation Performance Summary</h5>
@@ -130,6 +132,8 @@
             @endforelse
         </tbody>
     </x-ui.odoo-form-ui>
+
+    <x-ui.pagination :paginator="$recurringVariances" />
 </div>
 @endsection
 

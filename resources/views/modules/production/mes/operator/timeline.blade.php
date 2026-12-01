@@ -189,9 +189,7 @@
         </div>
 
         {{-- Pagination Links --}}
-        <div class="mt-4">
-            {{ $events->links() }}
-        </div>
+        <x-ui.pagination :paginator="$events" />
     @else
         <div class="text-center py-5 text-muted border rounded">
             <i class="feather-activity fs-36 mb-3 d-block"></i>

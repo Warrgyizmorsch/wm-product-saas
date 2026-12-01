@@ -19,7 +19,7 @@ class ScrapController extends Controller
     public function index()
     {
         $this->authorize('view', ProductionScrapDisposal::class);
-        $scraps = $this->qualityRepository->paginateNcrScraps(require_tenant_id(), 15)->withQueryString();
+        $scraps = $this->qualityRepository->paginateNcrScraps(require_tenant_id(), 10)->withQueryString();
 
         return view('modules.production.quality.scrap.index', compact('scraps'));
     }

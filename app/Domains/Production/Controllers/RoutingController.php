@@ -35,7 +35,7 @@ class RoutingController extends Controller
         Gate::authorize('viewAny', Routing::class);
 
         $filters  = $request->only(['status', 'search']);
-        $routings = $this->routingRepository->paginateAll($filters, 15)->withQueryString();
+        $routings = $this->routingRepository->paginateAll($filters, 10)->withQueryString();
 
         return view('modules.production.routing.index', compact('routings', 'filters'));
     }

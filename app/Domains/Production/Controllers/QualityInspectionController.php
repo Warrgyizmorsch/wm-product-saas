@@ -25,7 +25,7 @@ class QualityInspectionController extends Controller
         $this->authorize('view', ProductionQualityInspection::class);
 
         $filters = $request->only(['search', 'status', 'result']);
-        $inspections = $this->qualityRepository->paginateInspections($filters, 15)->withQueryString();
+        $inspections = $this->qualityRepository->paginateInspections($filters, 10)->withQueryString();
 
         return view('modules.production.quality.inspections.index', compact('inspections'));
     }

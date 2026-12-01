@@ -67,7 +67,7 @@ class ProductionScheduleController extends Controller
             );
         }
 
-        $schedules = $query->orderBy('id', 'desc')->paginate(15)->withQueryString();
+        $schedules = $query->orderBy('id', 'desc')->paginate(10)->withQueryString();
 
         $statusCounts = ProductionSchedule::selectRaw('status, count(*) as total')
             ->groupBy('status')
@@ -376,7 +376,8 @@ class ProductionScheduleController extends Controller
             ->where('production_schedule_id', $schedule->id)
             ->with(['changedBy', 'operation.orderOperation', 'operation.manualProduction', 'oldMachine', 'newMachine'])
             ->orderByDesc('created_at')
-            ->paginate(15);
+            ->paginate(10)
+            ->withQueryString();
 
         if ($request->ajax() || $request->wantsJson()) {
             return response()->json($logs);
@@ -667,15 +668,16 @@ class ProductionScheduleController extends Controller
         $this->authorize('viewAny', ProductionSchedule::class);
         $tenantId = require_tenant_id();
 
-        $scenarios = ProductionScheduleScenario::withoutGlobalScopes()
+        $query = ProductionScheduleScenario::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->with(['creator', 'sourceSchedule'])
-            ->orderBy('id', 'desc')
-            ->get();
+            ->orderBy('id', 'desc');
 
         if ($request->ajax() || $request->wantsJson()) {
-            return response()->json($scenarios);
+            return response()->json($query->get());
         }
+
+        $scenarios = $query->paginate(10)->withQueryString();
 
         return view('modules.production.schedules.scenarios.index', compact('scenarios'));
     }

@@ -58,8 +58,8 @@ class AlertController extends Controller
             ->where('tenant_id', $tenantId)
             ->where('event_type', 'Alert Fired')
             ->orderBy('created_at', 'desc')
-            ->limit(15)
-            ->get();
+            ->paginate(10)
+            ->withQueryString();
 
         return view('modules.production.intelligence.alerts', compact('alerts', 'recentEvents'));
     }

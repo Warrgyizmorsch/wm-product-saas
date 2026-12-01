@@ -27,7 +27,7 @@ class DeviationController extends Controller
             ->with(['approver', 'plan:id,name,version'])
             ->withCount('decisions')
             ->orderBy('id', 'desc')
-            ->paginate(15)
+            ->paginate(10)
             ->withQueryString();
 
         // W-3: approved plans only

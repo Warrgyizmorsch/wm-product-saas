@@ -61,7 +61,7 @@ class NcrController extends Controller
             $sortOrder = 'desc';
         }
 
-        $ncrs = $query->orderBy($sortBy, $sortOrder)->paginate(15)->withQueryString();
+        $ncrs = $query->orderBy($sortBy, $sortOrder)->paginate(10)->withQueryString();
 
         return view('modules.production.quality.ncrs.index', compact('ncrs'));
     }

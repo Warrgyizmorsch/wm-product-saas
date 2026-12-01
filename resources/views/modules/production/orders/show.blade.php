@@ -3257,11 +3257,7 @@
                                 </table>
                             </div>
 
-                            @if($costAdjustments->hasPages())
-                                <div class="mt-3">
-                                    {{ $costAdjustments->links() }}
-                                </div>
-                            @endif
+                            <x-ui.pagination :paginator="$costAdjustments" tab="vtab-cost-adjustments" />
                         </div>
 
                         {{-- Tab: Material Requests & Procurement --}}

@@ -24,7 +24,7 @@ class ReworkController extends Controller
         $this->authorize('view', ProductionReworkOrder::class);
 
         $filters = $request->only(['search', 'status', 'sort_by', 'sort_order']);
-        $reworks = $this->qualityRepository->paginateReworkOrders($filters, 15)->withQueryString();
+        $reworks = $this->qualityRepository->paginateReworkOrders($filters, 10)->withQueryString();
 
         return view('modules.production.quality.rework.index', compact('reworks'));
     }

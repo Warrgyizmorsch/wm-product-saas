@@ -218,17 +218,13 @@
                     </div>
 
                     {{-- Common Component Pagination Below Table --}}
-                    @if($totalPages > 1)
-                        <div class="mt-2 mb-3">
-                            <x-ui.pagination 
-                                :currentPage="$currentPage" 
-                                :totalPages="$totalPages" 
-                                :totalResults="$totalResults" 
-                                :perPage="10" 
-                                pageParam="page" 
-                            />
-                        </div>
-                    @endif
+                    <x-ui.pagination 
+                        :currentPage="$currentPage" 
+                        :totalPages="$totalPages" 
+                        :totalResults="$totalResults" 
+                        :perPage="10" 
+                        pageParam="page" 
+                    />
                 </form>
             @endif
 

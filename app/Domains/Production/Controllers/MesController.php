@@ -754,7 +754,7 @@ class MesController extends Controller
         $assignments = $query->get();
 
         // Group by Production Order, and sort operations within each order by sequence (then operation_number)
-        $groupedAssignments = $assignments
+        $allGrouped = $assignments
             ->groupBy(function ($assign) {
                 return $assign->operation->production_order_id ?? 0;
             })
@@ -770,6 +770,18 @@ class MesController extends Controller
                 return $first->operation->order->order_number ?? 'ZZZZZ';
             });
 
+        $totalTasks = $assignments->count();
+        $totalOrders = $allGrouped->count();
+        $perPage = 10;
+        $currentPage = \Illuminate\Pagination\LengthAwarePaginator::resolveCurrentPage();
+        $groupedAssignments = (new \Illuminate\Pagination\LengthAwarePaginator(
+            $allGrouped->forPage($currentPage, $perPage),
+            $totalOrders,
+            $perPage,
+            $currentPage,
+            ['path' => $request->url(), 'pageName' => 'page']
+        ))->withQueryString();
+
         // Get distinct production orders for operator's assignments to populate filter dropdown
         $userOrderIds = ProductionOperatorAssignment::where('production_operator_assignments.tenant_id', $tenantId)
             ->where('production_operator_assignments.user_id', $userId)
@@ -784,7 +796,7 @@ class MesController extends Controller
             ->orderBy('order_number')
             ->get();
 
-        return view('modules.production.mes.operator.my-operations', compact('assignments', 'groupedAssignments', 'orders'));
+        return view('modules.production.mes.operator.my-operations', compact('assignments', 'groupedAssignments', 'orders', 'totalTasks', 'totalOrders'));
     }
 
     /**

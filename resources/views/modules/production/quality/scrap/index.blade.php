@@ -38,6 +38,6 @@
                 </tbody>
             </table>
         </div>
-        {{ $scraps->links() }}
+        <x-ui.pagination :paginator="$scraps" />
     </div>
 @endsection

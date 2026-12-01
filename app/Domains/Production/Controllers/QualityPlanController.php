@@ -46,7 +46,7 @@ class QualityPlanController extends Controller
             $query->where('status', $request->input('status'));
         }
 
-        $plans = $query->orderByDesc('id')->paginate(15)->withQueryString();
+        $plans = $query->orderByDesc('id')->paginate(10)->withQueryString();
 
         return view('modules.production.quality.plans.index', compact('plans'));
     }

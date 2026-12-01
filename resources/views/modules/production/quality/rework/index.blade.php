@@ -155,8 +155,6 @@
             </tbody>
         </x-ui.odoo-form-ui>
 
-        <div class="mt-4">
-            {{ $reworks->links() }}
-        </div>
+        <x-ui.pagination :paginator="$reworks" />
     </div>
 @endsection

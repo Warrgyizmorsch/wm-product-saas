@@ -40,7 +40,7 @@ class ProductionOrderController extends Controller
         Gate::authorize('viewAny', ProductionOrder::class);
 
         $filters = $request->only(['search', 'status', 'production_mode', 'start_date', 'end_date', 'sort_by', 'sort_order']);
-        $orders = $this->orderRepository->paginateWithFilters($filters, 15)->withQueryString();
+        $orders = $this->orderRepository->paginateWithFilters($filters, 10)->withQueryString();
         $statusCounts = $this->orderRepository->getStatusCounts();
 
         return view('modules.production.orders.index', compact('orders', 'statusCounts'));
@@ -265,7 +265,8 @@ class ProductionOrderController extends Controller
         $costAdjustments = $order->costAdjustments()
             ->with(['creator', 'updater'])
             ->latest('adjustment_date')
-            ->paginate(10, ['*'], 'adjustments_page');
+            ->paginate(10, ['*'], 'adjustments_page')
+            ->withQueryString();
 
         $dailyManualAdjustments = $this->adjustmentService->getDailyAdjustments($order);
         $dailyHistory = $this->costService->getDailyCostHistory($order, $dailyManualAdjustments);

@@ -153,8 +153,6 @@
             </x-ui.odoo-form-ui>
         </div>
 
-        <div class="mt-4">
-            {{ $logs->links() }}
-        </div>
+        <x-ui.pagination :paginator="$logs" />
     </div>
 @endsection

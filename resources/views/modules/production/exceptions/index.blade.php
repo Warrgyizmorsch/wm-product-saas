@@ -154,5 +154,7 @@
             @endforelse
         </tbody>
     </x-ui.odoo-form-ui>
+
+    <x-ui.pagination :paginator="$orders" />
 </div>
 @endsection

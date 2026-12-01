@@ -49,7 +49,7 @@ class ProductionTimelineController extends Controller
             $query->whereDate('event_time', $request->input('date'));
         }
 
-        $events = $query->orderBy('event_time', 'desc')->paginate(30);
+        $events = $query->orderBy('event_time', 'desc')->paginate(10)->withQueryString();
 
         // Populate dropdown options
         $machines = Machine::where('tenant_id', $tenantId)->get();

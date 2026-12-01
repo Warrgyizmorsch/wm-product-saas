@@ -23,7 +23,7 @@ class PmScheduleController extends Controller
     {
         $tenantId = require_tenant_id();
         $filters  = $request->only(['machine_id', 'is_active', 'search']);
-        $schedules = $this->repository->paginatePmSchedules($tenantId, $filters, 15)->withQueryString();
+        $schedules = $this->repository->paginatePmSchedules($tenantId, $filters, 10)->withQueryString();
         $machines  = $this->machineRepository->getAll();
 
         return view('modules.production.maintenance.schedules.index', compact('schedules', 'machines', 'filters'));

@@ -162,9 +162,7 @@
                     </tbody>
                 </x-ui.odoo-form-ui>
 
-                <div class="mt-4">
-                    {{ $deviations->links() }}
-                </div>
+                <x-ui.pagination :paginator="$deviations" />
             </div>
         </div>
     </div>

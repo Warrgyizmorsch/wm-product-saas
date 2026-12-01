@@ -133,6 +133,8 @@
                     @endforelse
                 </tbody>
             </x-ui.odoo-form-ui>
+
+            <x-ui.pagination :paginator="$recentEvents" />
         </div>
     </div>
 @endsection

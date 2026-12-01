@@ -19,7 +19,7 @@ class ShiftController extends Controller
         abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.execute'), 403);
 
         $filters = $request->only(['search']);
-        $shifts = $this->workCenterRepository->paginateShifts($filters, 15)->withQueryString();
+        $shifts = $this->workCenterRepository->paginateShifts($filters, 10)->withQueryString();
 
         return view('modules.production.shifts.index', compact('shifts'));
     }

@@ -62,7 +62,7 @@ class ProductionEcoController extends Controller
             : 'created_at';
         $sortOrder = strtolower((string) $request->input('sort_order', 'desc')) === 'asc' ? 'asc' : 'desc';
 
-        $ecos = $query->orderBy($sortBy, $sortOrder)->paginate(15)->withQueryString();
+        $ecos = $query->orderBy($sortBy, $sortOrder)->paginate(10)->withQueryString();
 
         return view('modules.production.ecos.index', [
             'ecos' => $ecos,
