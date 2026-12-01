@@ -6,6 +6,7 @@ use App\Core\Database\BaseModel;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
@@ -19,6 +20,8 @@ class ProductionNcr extends BaseModel
         'tenant_id',
         'ncr_number',
         'category',
+        'source',
+        'quantity',
         'status',
         'disposition_type',
         'quality_inspection_id',
@@ -36,7 +39,27 @@ class ProductionNcr extends BaseModel
 
     protected $casts = [
         'closed_at' => 'datetime',
+        'quantity' => 'decimal:4',
     ];
+
+    /** QU-03: where an NCR comes from — a failed operation QC record, final QC rejects, or raised by hand on a completed order */
+    public const SOURCE_OPERATION_QC = 'operation_qc';
+    public const SOURCE_FINAL_QC = 'final_qc';
+    public const SOURCE_MANUAL = 'manual';
+    /** QU-05 Q-2: units rejected on a subcontract receipt get an NCR too, decided on the NCR page */
+    public const SOURCE_SUBCONTRACT_RECEIPT = 'subcontract_receipt';
+
+    public const SOURCE_LABELS = [
+        self::SOURCE_OPERATION_QC => 'Operation QC',
+        self::SOURCE_FINAL_QC => 'Final QC',
+        self::SOURCE_MANUAL => 'Manual',
+        self::SOURCE_SUBCONTRACT_RECEIPT => 'Subcontract receipt',
+    ];
+
+    public function sourceLabel(): string
+    {
+        return self::SOURCE_LABELS[$this->source] ?? 'Other';
+    }
 
     public function inspection(): BelongsTo
     {
@@ -71,6 +94,24 @@ class ProductionNcr extends BaseModel
     public function reworkOrder(): HasOne
     {
         return $this->hasOne(ProductionReworkOrder::class, 'ncr_id');
+    }
+
+    /** QU-05: an NCR can be split over several rework orders */
+    public function reworkOrders(): HasMany
+    {
+        return $this->hasMany(ProductionReworkOrder::class, 'ncr_id');
+    }
+
+    /** QU-05: what was decided on this NCR, part by part */
+    public function decisions(): HasMany
+    {
+        return $this->hasMany(ProductionNcrDecision::class, 'ncr_id');
+    }
+
+    /** QU-04 C-1: one CAPA per NCR */
+    public function capa(): HasOne
+    {
+        return $this->hasOne(ProductionCapa::class, 'ncr_id');
     }
 
     public function scrapDisposal(): HasOne

@@ -151,6 +151,86 @@ class SubcontractMaterialBalanceService
     }
 
     /**
+     * TT-01 / TT-03 (user, 2026-11-29): units a new dispatch slip could send right now — drives the Dispatch buttons.
+     * Units not yet sent; for WIP job work (previous OP materials ticked) also capped by the previous operation's good
+     * output not yet sent, so it waits for that output even when raw materials go too. Raw-material-only: no cap.
+     * SF-6 (user, 2026-12-01): a slip is made only against the operation's approved PO, so also capped by what that PO
+     * still allows — no approved PO, nothing can be sent.
+     */
+    public function unitsSendableNow(ProductionOrderOperation $op): float
+    {
+        if (!$op->needsDispatchSlip()
+            || in_array($op->status, [ProductionOrderOperation::STATUS_COMPLETED, ProductionOrderOperation::STATUS_CANCELLED, ProductionOrderOperation::STATUS_SKIPPED], true)) {
+            return 0.0;
+        }
+
+        $units = min($this->unitsNotYetSent($op), $this->unitsPoAllows($op));
+        if ($units > 0.0001 && $op->isWipJobWork()) {
+            $units = min($units, $this->availableWip($op)['available_wip']);
+        }
+
+        return max(0.0, round($units, 4));
+    }
+
+    // ─── SF-6: the subcontract PO a dispatch slip is made against ────────────────
+
+    /** PO statuses that are not (yet) approved — a slip can't be made against these. */
+    private const PO_NOT_APPROVED = ['draft', 'pending approval', 'pending_approval', 'cancelled', 'rejected'];
+
+    /** Lines of the operation's approved subcontract PO(s) (status past approval, not cancelled). */
+    public function approvedPoLines(ProductionOrderOperation $op): Collection
+    {
+        return \App\Domains\Purchase\Models\PurchaseOrderItem::where('production_order_operation_id', $op->id)
+            ->whereHas('order', fn ($q) => $q->where('tenant_id', $op->tenant_id)
+                ->whereNotIn(DB::raw('LOWER(status)'), self::PO_NOT_APPROVED))
+            ->with('order')
+            ->orderBy('id')
+            ->get();
+    }
+
+    /** The approved PO line a new slip / receipt goes against (the first approved line of the operation), or null. */
+    public function approvedPoLine(ProductionOrderOperation $op): ?\App\Domains\Purchase\Models\PurchaseOrderItem
+    {
+        return $this->approvedPoLines($op)->first();
+    }
+
+    /** Units the approved PO(s) still allow on dispatch slips: PO quantity − units already sent (rework slips excluded). */
+    public function unitsPoAllows(ProductionOrderOperation $op, ?int $exceptChallanId = null): float
+    {
+        $poQty = (float) $this->approvedPoLines($op)->sum('quantity');
+        if ($poQty <= 0) {
+            return 0.0;
+        }
+
+        $sent = (float) DeliveryChallan::where('tenant_id', $op->tenant_id)
+            ->where('production_order_operation_id', $op->id)
+            ->whereIn('status', DeliveryChallan::SENT_STATUSES)
+            ->where('type', '!=', 'vendor_rework')
+            ->when($exceptChallanId, fn ($q) => $q->where('id', '!=', $exceptChallanId))
+            ->sum('dispatched_wip_qty');
+
+        return max(0.0, round($poQty - $sent, 4));
+    }
+
+    /** Why no slip can be made against a PO yet (null = an approved PO exists). Names the open PR / draft PO, if any. */
+    public function poBlocker(ProductionOrderOperation $op): ?string
+    {
+        if ($this->approvedPoLine($op)) {
+            return null;
+        }
+
+        $doc = app(SubcontractProcurementOrchestrator::class)->existingDocument($op, (int) $op->tenant_id);
+        if ($doc instanceof \App\Domains\Purchase\Models\PurchaseOrder) {
+            return "Subcontract PO {$doc->purchase_order_number} for Op #{$op->operation_number} is {$doc->status}: a dispatch slip is made only against an approved PO. Approve it in Purchase first.";
+        }
+        if ($doc instanceof \App\Domains\Purchase\Models\PurchaseRequisition) {
+            return "Subcontract PR {$doc->requisition_number} for Op #{$op->operation_number} is not converted to a PO yet: a dispatch slip is made only against an approved PO.";
+        }
+
+        return "Op #{$op->operation_number} has no subcontract PO: raise the PR / PO first (order → Subcontract tab, or the MES board). A dispatch slip is made only against an approved PO.";
+    }
+
+    /**
      * Pre-filled lines of a new dispatch slip for the operation: the WIP line (job work) and the company materials for
      * $units, each capped at what may be sent.
      */
@@ -219,10 +299,19 @@ class SubcontractMaterialBalanceService
         if (in_array($op->status, [ProductionOrderOperation::STATUS_COMPLETED, ProductionOrderOperation::STATUS_CANCELLED, ProductionOrderOperation::STATUS_SKIPPED], true)) {
             $problems[] = "Operation #{$op->operation_number} is {$op->status}.";
         }
+        // SF-6: only against the operation's approved subcontract PO, and within what the PO still allows
+        $poBlocker = $this->poBlocker($op);
+        if ($poBlocker) {
+            $problems[] = $poBlocker;
+        }
+
         if ($units <= 0) {
             $problems[] = 'Enter the units of work sent to the vendor.';
         } elseif ($units > $this->unitsNotYetSent($op, $exceptChallanId) + 0.0001) {
             $problems[] = 'Units sent (' . self::fmt($units) . ') exceed what is still to be sent for this operation (' . self::fmt($this->unitsNotYetSent($op, $exceptChallanId)) . ').';
+        } elseif (!$poBlocker && $units > $this->unitsPoAllows($op, $exceptChallanId) + 0.0001) {
+            $poLine = $this->approvedPoLine($op);
+            $problems[] = 'Units sent (' . self::fmt($units) . ') exceed what the subcontract PO ' . ($poLine?->order?->purchase_order_number ?? '') . ' still allows (' . self::fmt($this->unitsPoAllows($op, $exceptChallanId)) . ' of ' . self::fmt((float) $this->approvedPoLines($op)->sum('quantity')) . ').';
         }
 
         $wipQty = 0.0;

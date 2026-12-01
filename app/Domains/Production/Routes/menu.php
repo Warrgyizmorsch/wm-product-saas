@@ -47,7 +47,7 @@ return [
             ['label' => 'production.delivery_challans_gate_passes', 'default' => 'Delivery Challans / Gate Passes', 'route' => 'production.subcontract.delivery-challans.index', 'permission' => 'production.mes.execute', 'active_routes' => ['production.subcontract.delivery-challans.*']],
             ['label' => 'production.vendor_sla_analytics', 'default' => 'Vendor SLA & Analytics', 'route' => 'production.subcontract.analytics', 'active_routes' => ['production.subcontract.analytics']],
             ['label' => 'production.subcontract_settings', 'default' => 'Subcontract Settings', 'route' => 'production.settings.subcontract', 'permission' => 'production.work_center.manage', 'active_routes' => ['production.settings.subcontract', 'production.settings.subcontract.*']],
-            ['label' => 'production.production_settings', 'default' => 'Production Settings', 'route' => 'production.settings.index', 'permission' => 'production.work_center.manage', 'active_routes' => ['production.settings.index', 'production.settings.remnant-policy.*']],
+            // (Production Settings removed at the user's request, 2026-12-01 — SF-6)
         ],
     ],
     [
@@ -69,8 +69,10 @@ return [
         'section' => 'production', 'order' => 60,
         'label' => 'production.performance', 'default' => 'Performance', 'icon' => 'feather-bar-chart-2',
         'children' => [
-            ['label' => 'production.variance_and_performance', 'default' => 'Variance & Performance', 'route' => 'production.variances.index', 'active_routes' => ['production.variances.*', 'production.orders.variance']],
+            ['label' => 'production.variance_and_performance', 'default' => 'Variance & Performance', 'route' => 'production.variances.index', 'permission' => 'production.intelligence.view', 'active_routes' => ['production.variances.*', 'production.orders.variance']],
             ['label' => 'production.executive_dashboard', 'default' => 'Executive Dashboard', 'route' => 'production.intelligence.dashboard', 'permission' => 'production.intelligence.view', 'active_routes' => ['production.intelligence.dashboard*']],
+            ['label' => 'production.work_center_intelligence', 'default' => 'Work Center Intelligence', 'route' => 'production.intelligence.work-centers', 'permission' => 'production.intelligence.view', 'active_routes' => ['production.intelligence.work-centers*']],
+            ['label' => 'production.historical_analytics', 'default' => 'Historical Analytics', 'route' => 'production.intelligence.analytics', 'permission' => 'production.intelligence.view', 'active_routes' => ['production.intelligence.analytics*']],
             ['label' => 'production.live_andon_board', 'default' => 'Live Andon Board', 'route' => 'production.intelligence.andon', 'permission' => 'production.intelligence.view', 'active_routes' => ['production.intelligence.andon*']],
             ['label' => 'production.manufacturing_reports', 'default' => 'Manufacturing Reports', 'route' => 'production.intelligence.reports.index', 'permission' => 'production.intelligence.view', 'active_routes' => ['production.intelligence.reports.*']],
             ['label' => 'production.production_alerts', 'default' => 'Production Alerts', 'route' => 'production.intelligence.alerts.index', 'permission' => 'production.intelligence.view', 'active_routes' => ['production.intelligence.alerts.*']],

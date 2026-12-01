@@ -41,6 +41,20 @@ Schedule::command('production:reconcile-readiness')
     ->everyFiveMinutes()
     ->withoutOverlapping();
 
+// Periodic threshold & downtime alert evaluation across active tenants.
+Artisan::command('production:check-alerts', function () {
+    $alertService = app(\App\Domains\Production\Services\AlertService::class);
+    $tenantIds = \App\Models\Tenant::query()->pluck('id');
+    foreach ($tenantIds as $tenantId) {
+        $alertService->checkAlerts((int) $tenantId);
+    }
+    $this->info('Checked production alerts for ' . $tenantIds->count() . ' tenant(s).');
+})->purpose('Evaluate production OEE, scrap, idle and breakdown alert rules for all tenants');
+
+Schedule::command('production:check-alerts')
+    ->everyFifteenMinutes()
+    ->withoutOverlapping();
+
 // Tenant storage usage: drop deleted files, record untracked ones.
 Schedule::command('tenant:storage-sync')
     ->dailyAt('02:30')

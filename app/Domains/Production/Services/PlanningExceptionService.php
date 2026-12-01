@@ -102,6 +102,7 @@ class PlanningExceptionService
         $openEcos = ProductionEco::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->whereIn('status', [
+                ProductionEco::STATUS_OPEN,
                 ProductionEco::STATUS_DRAFT,
                 ProductionEco::STATUS_UNDER_REVIEW,
                 ProductionEco::STATUS_APPROVED,
@@ -511,7 +512,18 @@ class PlanningExceptionService
     {
         if ($openEcos->isEmpty()) return;
 
-        $matchingEco = $openEcos->firstWhere('product_id', $order->product_id);
+        $matchingEco = $openEcos->first(function (ProductionEco $eco) use ($order): bool {
+            if ($eco->product_id !== null && (int) $eco->product_id === (int) $order->product_id) {
+                return true;
+            }
+
+            if ($eco->current_routing_id !== null && $order->routing_id !== null
+                && (int) $eco->current_routing_id === (int) $order->routing_id) {
+                return true;
+            }
+
+            return false;
+        });
         if ($matchingEco) {
             $exceptions[] = [
                 'type' => self::TYPE_PENDING_ECO_IMPACT,

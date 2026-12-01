@@ -539,7 +539,8 @@ class ProductionReadinessService
 
         $mat = $this->evaluateMaterialDimensionPooled($op, (int) $op->tenant_id, $target);
         $limit = (float) $mat['ready_qty'];
-        $already = (float) $op->quantity_produced + (float) $op->quantity_rejected + (float) $op->quantity_scrapped;
+        // TT-04: units waiting for QC were made from the material too (they are not in quantity_produced until they pass)
+        $already = $this->unitsMade($op);
 
         if ($already + $additionalUnits <= $limit + 0.0001) {
             return;
@@ -568,6 +569,90 @@ class ProductionReadinessService
         throw new \InvalidArgumentException(
             "Cannot log {$additionalUnits} units on operation {$op->operation_number}: the material issued to this order covers only {$limit} of {$target} units"
             . " ({$already} already logged, {$room} left). Limiting material: {$name}. Issue the missing material first."
+        );
+    }
+
+    /** TT-04: units an operation has made from its material — good + waiting for QC + rejected + scrapped. */
+    private function unitsMade(ProductionOrderOperation $op): float
+    {
+        $pendingQc = app(MesExecutionService::class)->getPendingQcQuantity($op->id);
+
+        return round((float) $op->quantity_produced + $pendingQc + (float) $op->quantity_rejected + (float) $op->quantity_scrapped, 4);
+    }
+
+    /**
+     * TT-04 (user, 2026-11-29): the material of one in-house operation as the shop floor needs it — what is issued for it, what its
+     * output has used and what is left — built on the readiness Material column (UR-01: issued material only, pooled in execution
+     * order PX-06, a sub-assembly made in the order is one line RV-03). Null when no gate applies: not a BOM-linked order (legacy
+     * stock path), a subcontract operation (the dispatch slip checks the issue), or no order.
+     *
+     * @return array{target: float, covered: float, made: float, left: float, to_make: float, can_start: bool, state: string, limiting: ?string, materials: array}|null
+     */
+    public function operationMaterialBalance(ProductionOrderOperation $op): ?array
+    {
+        $op->loadMissing('order');
+        $order = $op->order;
+        if (!$order || $op->is_external || $op->isOutsourced() || !$this->usesPooledMaterial($op)) {
+            return null;
+        }
+
+        $target = (float) ($op->target_produced_qty > 0 ? $op->target_produced_qty : $order->quantity_ordered);
+        if ($target <= 0.0) {
+            return null;
+        }
+
+        $mat = $this->evaluateMaterialDimensionPooled($op, (int) $op->tenant_id, $target);
+        $pendingQc = app(MesExecutionService::class)->getPendingQcQuantity($op->id);
+        $made = round((float) $op->quantity_produced + $pendingQc + (float) $op->quantity_rejected + (float) $op->quantity_scrapped, 4);
+        $covered = (float) $mat['ready_qty'];                      // 0 when any material is below the 1-unit minimum (UR-01)
+        $left = max(0.0, round($covered - $made, 4));
+        // still to make = good units still needed (rejected / scrapped units used material but must be made again)
+        $toMake = max(0.0, round($target - (float) $op->quantity_produced - $pendingQc, 4));
+        $need = min(1.0, $toMake);                                  // "the 1 QT" of UR-01, or what is still to make when under 1
+
+        $lines = [];
+        foreach ($mat['materials'] ?? [] as $line) {
+            $used = round((float) $line['per_unit'] * $made, 4);
+            $lines[] = [
+                'name' => $line['name'],
+                'sub_assembly' => (bool) ($line['sub_assembly'] ?? false),
+                'required' => (float) $line['required'],
+                'issued' => (float) $line['issued'],
+                'per_unit' => (float) $line['per_unit'],
+                'used' => min((float) $line['issued'], $used),
+                'left' => max(0.0, round((float) $line['issued'] - $used, 4)),
+                'units_left' => (float) $line['per_unit'] > 0 ? max(0.0, round((float) $line['issued'] / (float) $line['per_unit'] - $made, 4)) : $toMake,
+            ];
+        }
+
+        $canStart = $lines === [] || $toMake <= 0.0 || ($left + 0.00005) >= $need;
+        $limiting = collect($lines)->sortBy('units_left')->first();
+
+        return [
+            'target' => round($target, 4),
+            'covered' => round($covered, 4),
+            'made' => $made,
+            'left' => $lines === [] ? $toMake : $left,
+            'to_make' => $toMake,
+            'can_start' => $canStart,
+            // full = enough for everything still to make; partial = enough for some of it; none = not even 1 unit
+            'state' => $lines === [] ? 'none_needed' : ($left + 0.00005 >= $toMake ? 'full' : ($canStart ? 'partial' : 'short')),
+            'limiting' => $limiting['name'] ?? null,
+            'materials' => $lines,
+        ];
+    }
+
+    /** TT-04: MES Start / Resume — refused when the material issued for the operation does not cover the next unit to make. */
+    public function assertMaterialToStart(ProductionOrderOperation $op): void
+    {
+        $bal = $this->operationMaterialBalance($op);
+        if ($bal === null || $bal['can_start']) {
+            return;
+        }
+
+        throw new \InvalidArgumentException(
+            "Cannot start operation {$op->operation_number}: the material issued for it covers " . qty_format($bal['covered']) . ' of ' . qty_format($bal['target'])
+            . ' units and ' . qty_format($bal['made']) . ' are already made, so nothing is left to work with. Issue [' . ($bal['limiting'] ?? 'the material') . '] to the order first.'
         );
     }
 

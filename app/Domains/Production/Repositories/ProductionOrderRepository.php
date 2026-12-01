@@ -74,12 +74,30 @@ class ProductionOrderRepository implements ProductionOrderRepositoryInterface
             ->whereNotIn('status', ['completed', 'cancelled', 'skipped'])
             ->whereHas('order', $liveOrder);
 
-        // SF-2: ops of live orders that send something of ours (previous output or BOM rows) and have nothing at a vendor
+        // SF-6: outsourced ops of live orders with no subcontract PR / PO yet (raised only by the "Raise PR / PO" button)
+        $prOpIds = \App\Domains\Purchase\Models\PurchaseRequisitionItem::whereNotNull('production_order_operation_id')
+            ->whereHas('requisition', fn ($q) => $q->where('tenant_id', $tenantId)->where('status', '!=', 'Cancelled'))
+            ->pluck('production_order_operation_id');
+        $poOpIds = \App\Domains\Purchase\Models\PurchaseOrderItem::whereNotNull('production_order_operation_id')
+            ->whereHas('order', fn ($q) => $q->where('tenant_id', $tenantId)->where('status', '!=', 'Cancelled'))
+            ->pluck('production_order_operation_id');
+        $awaitingProcurement = $openOp($Op::query())
+            ->whereNotIn('id', $prOpIds->merge($poOpIds)->unique()->values()->all())
+            ->count();
+
+        $poAwaitingApproval = \App\Domains\Purchase\Models\PurchaseOrder::where('tenant_id', $tenantId)
+            ->where('is_subcontract', true)
+            ->whereIn(\Illuminate\Support\Facades\DB::raw('LOWER(status)'), ['draft', 'pending approval', 'pending_approval'])
+            ->count();
+
+        // SF-2 / SF-6: ops of live orders that send something of ours (previous output or BOM rows), have nothing at a
+        // vendor and can send now (approved PO with units left)
+        $balance = app(\App\Domains\Production\Services\SubcontractMaterialBalanceService::class);
         $readyForDispatch = $openOp($Op::query())
             ->whereNotIn('status', [$Op::STATUS_VENDOR_DISPATCHED, $Op::STATUS_SUBCONTRACT_QC_PENDING])
             ->whereDoesntHave('deliveryChallans', fn ($q) => $q->whereIn('status', $Challan::AT_VENDOR_STATUSES))
             ->get()
-            ->filter(fn ($op) => $op->needsDispatchSlip())
+            ->filter(fn ($op) => $op->needsDispatchSlip() && $balance->unitsSendableNow($op) > 0.0001)
             ->count();
 
         // Dispatch slips still at a vendor (dispatched / partly received)
@@ -119,6 +137,8 @@ class ProductionOrderRepository implements ProductionOrderRepositoryInterface
             ->count();
 
         return [
+            'awaiting_subcontract_pr' => $awaitingProcurement,
+            'po_awaiting_approval' => $poAwaitingApproval,
             'ready_for_dispatch' => $readyForDispatch,
             'at_vendor' => $atVendor,
             'vendor_delayed' => $vendorDelayed,

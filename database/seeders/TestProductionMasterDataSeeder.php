@@ -51,7 +51,7 @@ class TestProductionMasterDataSeeder extends Seeder
             Schema::enableForeignKeyConstraints();
         }
 
-        $this->removeOldSubcontractSettings($tenantId);
+        // SF-6: the Subcontract Settings (PR / PO mode + limit) are read again — a seed keeps whatever the tenant chose
         $this->recalculateWorkCenters($tenantId);
 
         $this->command?->info("TestProductionMasterDataSeeder completed successfully for Tenant ID {$tenantId}.");
@@ -103,18 +103,6 @@ class TestProductionMasterDataSeeder extends Seeder
         }
     }
 
-    /**
-     * The subcontract PR / PO setting was removed (no PR / PO in subcontracting, docs/production_ui_rules_review_2026-11-27.md
-     * SF-4); an earlier seed left its two keys in the tenant settings — they are taken out. Other keys are kept.
-     */
-    private function removeOldSubcontractSettings(int $tenantId): void
-    {
-        $tenant = Tenant::findOrFail($tenantId);
-        $settings = is_array($tenant->settings) ? $tenant->settings : [];
-        unset($settings['subcontract_procurement_workflow'], $settings['subcontract_auto_approval_limit']);
-        $tenant->settings = $settings;
-        $tenant->save();
-    }
 
     /**
      * Everything the engineering and execution data stands on.

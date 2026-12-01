@@ -24,8 +24,95 @@
   - **Production Settings** (remnant release policy) stays as its own menu item.
   - **Open, to discuss:** since SF-4, nothing reads the two saved values (`subcontract_procurement_workflow`, `subcontract_auto_approval_limit`). The page text still mentions the removed Raise PR / PO button. `TestProductionMasterDataSeeder::removeOldSubcontractSettings` still takes the two keys out, so after a seed the page shows its defaults: Manual PR → PO and 10,000.
 
+## SF-6 PR / PO back; a dispatch slip only against a PO; Production Settings removed (2026-12-01)
+
+**User (verbatim):** "One final change to subcontracting. uh, for now, uh, what we will do is let the PO flow be there. That's why I have kept the screen. For now, let it be there how it used to work in the earlier times. The PRPO is generated, and against those PRPO the dispatch slip will be generated. Without those PO, dispatch slip cannot be generated. Dispatch slip will be generated against a PO only. So just implement this corrective action and in the subcontracting, and I think then subcontracting should be done. For now we will see later on. And also remove the production settings. I do not like the production settings option that you have given, and anything back related to it if you have set in backend. If not, then do again, swipe a code again and just do this change, go and implement it."
+
+**Replaces** point 3 of the final decisions (no PR/PO), the PO-less receipt GRN of point 4, and the Service Bill of point 5. The rest of SF-1..SF-5 stands. In particular, the routing keeps only vendor + 3 times.
+
+**Questions asked:** four were asked; the user picked "no preference" on each, so Claude's recommended options apply:
+1. **PR / PO line**
+   - Every subcontract line uses one **"Job Work" service item** per company (SKU `JOB-WORK`, created on first use).
+   - Quantity = the operation's target.
+   - The routing has no rate, so the PR carries no price and purchase types the price on the PO.
+   - The line is a non-stock *expense* line on account **5034 Job Work Charges** (the SF-5 account; the old flow used WIP 1204).
+2. **Receipt and bill**
+   - The receipt page stays (rejects, leftovers, QC). Its GRN is now written **against the operation's PO line**, so the PO fills up and closes.
+   - The vendor bill is the normal purchase bill made from that GRN (Purchase → Bills → Create, pre-filled from the GRN). The receipt's "Create vendor bill" link opens it; the Service Bill shortcut goes.
+   - Only regular receipts count against the PO. A receipt on a rework slip still writes a GRN with no PO, since rework is not bought twice.
+3. **Dispatch slip**
+   - It is made only against the operation's **approved** PO (status past approval, not cancelled).
+   - Units on slips (rework slips excluded) ≤ the PO line quantity.
+   - With no approved PO, the Dispatch buttons are hidden and the slip page refuses, showing **Raise PR / PO** instead.
+   - A vendor-only operation (no slip) needs the approved PO before its receipt.
+4. **Production Settings**
+   - The page, its menu item and its route go.
+   - The remnant-policy save route, which existed before 28 Nov without a screen, stays without one. The stored policy (default: release at once) keeps working in Inventory.
+   - **Subcontract Settings** stays, and its two values are read again.
+
+**How the three Subcontract Settings modes behave now:**
+
+| Mode | What "Raise PR / PO" creates |
+|---|---|
+| Manual PR → PO | a PR; purchase converts it to a PO and types the price |
+| Auto draft PO | a draft PO; purchase types the price and approves it |
+| Auto approved PO | approved only when it has a price within the limit; since the routing has no rate, it always falls back to a draft PO, with the reason in the PO notes |
+
+**Brought back from the pre-28 Nov code (`5f41758c`), adapted to the points above:**
+- `SubcontractProcurementOrchestrator` and `SubcontractProcurementPolicyResolver`.
+- The **Raise PR / PO** buttons:
+  - order → Subcontract tab, PR / PO column
+  - MES board (shows the PR / PO number once raised)
+- Routes `production.orders.generate-subcontract-pr` and `production.mes.subcontract-procure`.
+- The dashboard tiles "Awaiting PR" and "PO awaiting approval".
+- Purchase side, subcontract-only:
+  - the PR line ↔ operation link (column re-added)
+  - the PR → PO path: the operation's vendor, its own PO, the line as an expense, and the PO written back on the operation
+  - Purchase GRN screen guard: subcontract lines are received only on the receipt page
+
+**Not brought back:**
+- The old PO-GRN listener and receipt orchestrator: the receipt page books units.
+- The routing rate / service product: SF-1 stands.
+
+**Status:** Applied when coded. Needs `php artisan migrate` (new columns: PR line ↔ operation, dispatch slip ↔ PO line, receipt ↔ PO line).
+
 ## Interim limits (the user's own words: "Just for now, a working thing that will show a bill … We will go in detail later on")
 - The vendor bill is the existing Service Bill with a "Job Work" head; GST job-work items (value on slip, e-way bill, 1-year alert, ITC-04) are not built.
+
+## Joint testing (2026-11-29)
+- **TT-01** MES board, ORD-2026-000011 OP-010 (laser job work): the operation showed **Received** and still had a **Dispatch** button. Cause: the button showed on every outsourced operation that sends something of ours until the operation completed; it never checked what was left to send. All 24 units were sent and received, so the slip page said "still to send 0 unit(s)" and the server refuses such a slip (no wrong data possible). User (verbatim): "yes fix both but for dispatch just like recieved banner show dispached banner when materials are dispacted but not yet recieved."
+  - **Applied 2026-11-29:** Dispatch shows only while units are still unsent (`SubcontractMaterialBalanceService::unitsNotYetSent` > 0, the same count as the slip page). The slip banner now reads all the operation's slips (not only the latest): **Dispatched** while units are at the vendor and none are back, **Partly received** when some are back and some still out, **Draft gate pass** when only a draft exists, **Received** when everything sent is back. The banner tooltip gives the units sent / at the vendor.
+- **TT-02** Dispatch slip page, "Expected back" hint still had the old wording ("Scheduled start + dispatch buffer + vendor lead time + return buffer").
+  - **Applied 2026-11-29:** now "Today + dispatch time + processing time + receipt time (from the routing)", matching `SubcontractDates::expectedReturnDate($op, now())`, which the page uses.
+- **TT-03** MES board, ORD-2026-000011 OP-030 (zinc job work, sends OP-020's output): Dispatch showed while OP-020 had produced nothing, so the slip page offered 0 units. User (verbatim): "It depends upon the material requirements. If the materials for dispatch are needed from the previous operation, then it must wait for it because it can't be dispatched without the materials are ready. But if it has to send only the raw materials, it can do that."
+  - **Rule:** an outsourced operation with **Previous OP materials** ticked (WIP job work) shows Dispatch only when the previous operation has good output not yet sent (`availableWip`), even if raw materials go too. An operation that sends only our raw materials shows Dispatch while units are unsent (TT-01). The server checks were already in place (`dispatchProblems`).
+  - **Applied 2026-11-29:** one rule, `SubcontractMaterialBalanceService::unitsSendableNow`, used by every Dispatch button: MES board (tooltip gives the units that can go now), operator screen, order Subcontract tab, order operations row.
+- **TT-04** MES material tracking. User (verbatim): "Make sure MES flow does track how many raw materials are being issued and how many are left. Just as we track them for readiness, and in our order screen, so that MES floor cannot start any operation which does not have the material still issued for those operations. So accordingly we need to track those things and handle. You can check the rules for those from production orders readiness screen."
+  - **Found (2026-11-29):** the readiness Material column (UR-01, pooled issue PX-06, sub-assembly = one line RV-03) drives the operation status, and the MES board shows Start only on a "ready" operation. But (a) `MesExecutionService::startOperation` / `resumeOperation` never check material themselves (a stale "ready", or material returned after the last refresh, still starts); (b) the MES board shows no material figures; (c) the PX-09 log cap (`assertWithinReadyQty`) counts good + rejected + scrapped but not the units waiting for QC, so a QC operation could log more than its issued material covers.
+  - **Rule (Applied 2026-11-29):** one figure per in-house operation of a BOM-linked order, `ProductionReadinessService::operationMaterialBalance`, built on the readiness Material column: units the issued material covers (readiness ready qty), units already made (good + waiting for QC + rejected + scrapped), **units left = covered − made**; per material: issued for this operation, used (per unit × made), left.
+    - **Start / Resume** refused when the units left are below 1 (or below what is still to make, when that is under 1): "Cannot start Op N: the material issued covers C of T units and M are already made. Issue [material] first." No override (my call: the user said the floor "cannot start"; the PX-09 manager override stays for logging only).
+    - **Log output (PX-09)** now counts the units waiting for QC too.
+    - **MES board:** a Material badge on each in-house operation (green = enough for what is left to make, amber = covers part, red = nothing left) with a tooltip per material (issued · used · left); Start / Resume show a lock with the material reason when the gate refuses.
+    - Orders without BOM allocations (the legacy stock path) and subcontract operations (dispatch slip checks the issue) are not gated, as for PX-09.
+- **TT-05** Seeder: order whose child BOM material is short. User (verbatim): "have you created the case in Cedar where the child bomb materials are short and their operations are being added in the production order? If yes, so I cannot see such order in the MES dashboard, as the MES dashboard not updated just like the production orders detailed page screen to add the operations accordingly in the queue and everything. Please check this also and tell me if this has not been done, then do add a seeder for it and a order"
+  - **Found:** not done. No order in the database has maker operations (operations whose product is a sub-assembly), and every Part D quantity stays inside the opening stock. The MES board lists every scheduled operation of an order (maker operations included, ordered by planned start), so there was simply nothing to show.
+  - **Applied 2026-11-29:** new scenario in `TestProductionOrderSeeder` (Part D, ORD-2026-000013): test-semifinal-01 × 120 → semi-05 needs 480 (400 in stock, **80 made in the order**) and semi-06 needs 240 (200 in stock, **40 made**). Material requested and issued, scheduled and released; the semi-05 maker operations are run to completion (QC passed), the semi-06 makers wait to start (their saw is busy with ORD-000009's open cut), the semifinal-01 operations wait for the semi-06 makers (UR-07). Added to the local DB with only that scenario (the other 12 orders untouched).
+  - **Checked 2026-11-29:** the order is on the MES board with all 6 operations (maker rows show their own product in Item Details, ordered by planned start); the parent welding operation shows "Waiting for the operations that make its sub-assembly (2 not completed)". TT-04 gate proven in rolled-back runs: Start of the semi-06 cut with test-raw-01 not issued → refused; Resume of ORD-000009's cut (40 used, 10 to remake) → refused.
+  - **Seen, not changed:** the MES board shows Start on the semi-06 cut although its machine (the saw) is running ORD-000009's cut — clicking gives the existing "Machine is already running another operation" error. The board does not group maker operations under the operation that needs them (the order screen does). **User's decision 2026-11-29:** "Keep flat queue" — the MES board stays a flat queue (no drawers); the row order was then settled in TT-06.
+- **TT-06** MES board row order and the Mat label. After the walkthrough of ORD-2026-000013 (the semi-05 and semi-06 maker operations were interleaved because the board sorted by planned start), user (verbatim): "Yes, relabel it and also group the operations properly as per the requirements. because normally operations go through a sequence. If semi 6 has an operation in between for semi 5s, that could get confusing even after all these things. So make sure of the groupings, that groupings are properly. Keep the screening flat. We do not need drovers over here, but at least group them properly. For each material, keep its operations together. Do not bifurcate it or do not put other operations in between until unless those operations are needed for that material. For example, if at operation 6 for semi-final 1, if some materials are needed and they need to be reproduced, then put those operations in between operation 5 and 6. So keep the grouping properly like we are doing on the order screen. Do not mismatch the grouping like this."
+  - **Rule:** the MES board lists an order's operations in the order screen's execution order (UR-10 `execution_order`, `OperationMaterialService::orderedOperations`): each sub-assembly's maker operations together, in their own sequence, placed right before the operation that needs them; then that operation; and so on. Flat rows, no drawers. Orders planned before UR-10 (no execution order) fall back to the same rule as the order screen: deeper BOM level first, then sequence.
+  - **Label:** the Mat badge reads "Mat for N units" (N = units the issued material still covers), replacing "Mat: N left".
+  - **Applied 2026-11-29** in `mes/dashboard.blade.php`.
+- **TT-07** Rejected units: rework, scrap and more material (question, not built). User (verbatim): "now in order 9 where can I request more materials for a rework. or reproduction of a operation if I scrap all the rejected 10 units... how is that flow handled"
+  - **Today (code, 2026-11-29):**
+    - MES board → the operation's **Rework / Scrap** popup (`MesController::recordDisposition`). *Rework* opens a rework order (Quality & Rework), NCR → rework, rejected count drops at once; no material is requested. *Scrap* records the scrap (`quantity_scrapped` +N, rejected −N), closes the NCR, and explicitly requests nothing ("Scrap decoupled: does not automatically generate replacement PR").
+    - More material: order → **Materials** tab → **Request additional material** (`ProductionOrderController::requestAdditionalMaterial`, an "Ad-hoc" store request outside the plan); the store issues it on Material Requests.
+    - `ProductionMaterialService::evaluateAndIssueReplacementMaterial` exists but nothing calls it; the MES "RM Scrp" badge title says "Replacement Requested" although nothing is requested.
+  - **Gaps found:**
+    - G-1 Extra issued material is never credited to the operation: the pool gives each operation at most its planned need (per unit × target, `OperationMaterialService::poolAllocation`) and readiness caps the units covered at the target. After scrapping, ORD-000009's cut stays "Mat for 0 units": Start / Resume (TT-04) and logging (PX-09, without the manager override) stay blocked even after the extra material is issued — the 10 units cannot be remade.
+    - G-2 (TT-04 side effect) Rework drops the rejected count when the rework order is opened, so until it completes the material balance treats those 10 units' material as free (the cut could resume and log 10 more without material). Units in an open rework order should count as made.
+  - **Correction (2026-12-01, found in the quality audit):** a rework order *can* request material. Quality → Rework Orders → open the order → **Request material** (`ReworkController::requestMaterial`) raises a store requisition linked to the rework order, which the store issues on Material Requests. So "no material is requested" above means only that none is requested automatically. Remaking *scrapped* units still has no path (G-1 stands). Full findings: `docs/quality_management_audit_2026-12-01.md`.
+  - **Awaiting the user's decision** on the replacement flow.
 
 # Appendix: review log (verbatim user points, 2026-11-27/28)
 

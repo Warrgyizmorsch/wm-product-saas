@@ -67,6 +67,8 @@ class MesExecutionService
             // UR-07: an operation that needs a sub-assembly made inside this order never starts before ALL the operations that make it are completed
             if ($orderOp) {
                 app(ProductionReadinessService::class)->assertSubAssembliesComplete($orderOp);
+                // TT-04: the material issued for this operation must still cover the next unit to make
+                app(ProductionReadinessService::class)->assertMaterialToStart($orderOp);
             }
 
             // Sync with underlying ProductionOrderOperation and check skills qualification
@@ -427,6 +429,11 @@ class MesExecutionService
                 );
             }
 
+            // TT-04: resuming is starting work again — the material issued for the operation must still cover the next unit
+            if ($resumeOrderOp = ProductionOrderOperation::find($schedOp->production_order_operation_id)) {
+                app(ProductionReadinessService::class)->assertMaterialToStart($resumeOrderOp);
+            }
+
             $now = now();
             $pausedSeconds = 0;
             if ($schedOp->last_paused_at) {
@@ -593,8 +600,10 @@ class MesExecutionService
 
                 $isQcRequired = (bool) ($orderOp->quality_required || ($orderOp->routingOperation?->quality_required ?? false));
 
-                if ($rejected > 0 && !$isQcRequired) {
-                    throw new InvalidArgumentException('Rejected quantity cannot be logged directly on operations where Quality Check is not required.');
+                // QU-05: rejected units come only from a failed QC record and are decided on its NCR; output scrap of faulty
+                // units is decided there too (material scrap goes through the MES material box) — a log carries good output only
+                if ($rejected > 0 || $scrapped > 0) {
+                    throw new InvalidArgumentException('Log good output only: rejected units come from a failed QC and are reworked or scrapped on their NCR.');
                 }
 
                 // PX-09: output may not exceed what the material issued to the order covers (manager override is logged)
@@ -701,76 +710,7 @@ class MesExecutionService
                     $order->save();
                 }
 
-                // Handle automatic Rework Order & NCR creation when rejected quantity is logged from shopfloor
-                if ($rejected > 0 && $order) {
-                    app(ProductionExecutionService::class)->logRework(
-                        $schedOp->production_order_id,
-                        $orderOp->id,
-                        $rejected,
-                        $data['remarks'] ?? 'Automatic log rework from MES shopfloor operation execution.',
-                        $operatorId,
-                        $batchId
-                    );
-
-                    $ncr = \App\Domains\Production\Models\ProductionNcr::create([
-                        'tenant_id' => $order->tenant_id,
-                        'ncr_number' => 'NCR-AUTO-' . strtoupper(uniqid()),
-                        'category' => 'process',
-                        'status' => 'open',
-                        'disposition_type' => 'rework',
-                        'production_order_id' => $schedOp->production_order_id,
-                        'production_order_operation_id' => $orderOp->id,
-                        'batch_id' => $batchId,
-                        'machine_id' => $schedOp->machine_id,
-                        'operator_id' => $operatorId,
-                        'description' => "Automatic NCR generated due to rejected quantity logged during MES shopfloor operation execution.",
-                    ]);
-
-                    app(\App\Domains\Production\Services\ReworkService::class)->createReworkOrder($order->tenant_id, $ncr->id, [
-                        'original_production_order_id' => $order->id,
-                        'work_center_id' => $orderOp->work_center_id,
-                    ]);
-                }
-
-                // Handle automatic Scrap Disposal & NCR creation when scrapped quantity is logged from shopfloor
-                if ($scrapped > 0 && $order) {
-                    \App\Domains\Production\Models\ProductionOrderScrap::create([
-                        'tenant_id' => $order->tenant_id,
-                        'company_id' => $order->company_id ?? company_id(),
-                        'branch_id' => $order->branch_id ?? branch_id(),
-                        'production_order_id' => $schedOp->production_order_id,
-                        'production_order_operation_id' => $orderOp->id,
-                        'production_batch_id' => $batchId,
-                        'product_id' => $orderOp->product_id ?? $orderOp->source_product_id ?? $order->product_id,
-                        'quantity' => $scrapped,
-                        'reason' => $data['remarks'] ?? 'Automatic log scrap from MES shopfloor operation execution.',
-                        'recorded_by' => $operatorId,
-                        'recorded_at' => $now,
-                        'stock_transaction_id' => null,
-                    ]);
-
-                    $ncr = \App\Domains\Production\Models\ProductionNcr::create([
-                        'tenant_id' => $order->tenant_id,
-                        'ncr_number' => 'NCR-AUTO-' . strtoupper(uniqid()),
-                        'category' => 'process',
-                        'status' => 'open',
-                        'disposition_type' => 'scrap',
-                        'production_order_id' => $schedOp->production_order_id,
-                        'production_order_operation_id' => $orderOp->id,
-                        'batch_id' => $batchId,
-                        'machine_id' => $schedOp->machine_id,
-                        'operator_id' => $operatorId,
-                        'description' => "Automatic NCR generated due to scrapped quantity logged during MES shopfloor operation execution.",
-                    ]);
-
-                    app(ScrapService::class)->createScrapDisposal($order->tenant_id, [
-                        'ncr_id' => $ncr->id,
-                        'category' => 'finished_good',
-                        'reason_code' => 'defect',
-                        'quantity' => $scrapped,
-                        'cost' => $scrapped * ($order->product->unit_cost ?? 1.00),
-                    ]);
-                }
+                // QU-05: a log carries good output only (guard above) — rejected / scrapped units are decided on their NCR
 
                 // Update schedule operation status
                 if ($isTargetReached) {
@@ -918,9 +858,9 @@ class MesExecutionService
                 throw new InvalidArgumentException('Quantities cannot be negative.');
             }
 
-            $isQcRequired = (bool) ($orderOp->quality_required || ($orderOp->routingOperation?->quality_required ?? false));
-            if ($rejected > 0 && !$isQcRequired) {
-                throw new InvalidArgumentException('Rejected quantity cannot be logged directly on operations where Quality Check is not required.');
+            // QU-05: a log carries good output only — rejected units come from a failed QC and are decided on their NCR
+            if ($rejected > 0 || $scrapped > 0) {
+                throw new InvalidArgumentException('Log good output only: rejected units come from a failed QC and are reworked or scrapped on their NCR.');
             }
 
             $batchId = !empty($data['production_batch_id']) ? (int) $data['production_batch_id'] : (!empty($data['batch_id']) ? (int) $data['batch_id'] : null);

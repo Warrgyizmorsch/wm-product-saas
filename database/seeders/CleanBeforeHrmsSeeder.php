@@ -232,23 +232,41 @@ class CleanBeforeHrmsSeeder extends Seeder
     }
 
     /**
-     * The Purchase / Accounting rows of subcontract receipts (SF-4 / SF-5): each booked receipt writes a stock-free GRN
-     * (source_type subcontract_receipt) and its vendor bill is a Service Bill linked to that GRN. The receipts themselves
-     * are production rows (wiped above); left behind, these would point at deleted receipts and double the 5034 balance on
-     * the next seed. Only rows reachable from a subcontract-receipt GRN are removed.
+     * The Purchase / Accounting rows of subcontracting (SF-4 / SF-5 / SF-6):
+     *  - subcontract POs (is_subcontract / source_type = ProductionOrder) and subcontract PRs (source_type = mo);
+     *  - each booked receipt's stock-free GRN (source_type subcontract_receipt) and its vendor bill + journals.
+     * The production orders and receipts are wiped above; left behind, these POs/GRNs/bills would match the new
+     * production_order_operation_ids once ids restart at 1 (causing "0 unit(s) left to receive") and double 5034.
+     * Non-production POs/GRNs/bills are never touched.
      */
     private function wipeSubcontractPurchaseDocuments(int $tenantId): void
     {
-        if (! Schema::hasTable('goods_receipt_notes') || ! Schema::hasColumn('goods_receipt_notes', 'source_type')) {
-            return;
-        }
+        $grnIds = (Schema::hasTable('goods_receipt_notes') && Schema::hasColumn('goods_receipt_notes', 'source_type'))
+            ? DB::table('goods_receipt_notes')->where('tenant_id', $tenantId)->where('source_type', 'subcontract_receipt')->pluck('id')->all()
+            : [];
 
-        $grnIds = DB::table('goods_receipt_notes')->where('tenant_id', $tenantId)->where('source_type', 'subcontract_receipt')->pluck('id')->all();
-        if ($grnIds === []) {
-            return;
-        }
-        $billIds = Schema::hasTable('vendor_bills')
+        $billIds = ($grnIds !== [] && Schema::hasTable('vendor_bills'))
             ? DB::table('vendor_bills')->where('tenant_id', $tenantId)->whereIn('goods_receipt_note_id', $grnIds)->pluck('id')->all()
+            : [];
+
+        $poIds = Schema::hasTable('purchase_orders')
+            ? DB::table('purchase_orders')
+                ->where('tenant_id', $tenantId)
+                ->where(function ($q) {
+                    $q->where('is_subcontract', true)
+                        ->orWhere('source_type', 'ProductionOrder')
+                        ->orWhereNotNull('production_order_id');
+                })
+                ->pluck('id')
+                ->all()
+            : [];
+
+        $prIds = Schema::hasTable('purchase_requisitions')
+            ? DB::table('purchase_requisitions')
+                ->where('tenant_id', $tenantId)
+                ->where('source_type', 'mo')
+                ->pluck('id')
+                ->all()
             : [];
 
         $steps = [];
@@ -265,8 +283,43 @@ class CleanBeforeHrmsSeeder extends Seeder
             $steps['vendor_bill_items'] = fn ($q) => $q->whereIn('vendor_bill_id', $billIds);
             $steps['vendor_bills'] = fn ($q) => $q->whereIn('id', $billIds);
         }
-        $steps['goods_receipt_note_items'] = fn ($q) => $q->whereIn('goods_receipt_note_id', $grnIds);
-        $steps['goods_receipt_notes'] = fn ($q) => $q->whereIn('id', $grnIds);
+        if ($grnIds !== []) {
+            $steps['goods_receipt_note_items'] = fn ($q) => $q->whereIn('goods_receipt_note_id', $grnIds);
+            $steps['goods_receipt_notes'] = fn ($q) => $q->whereIn('id', $grnIds);
+        }
+        if ($poIds !== [] || Schema::hasTable('purchase_order_items')) {
+            $steps['purchase_order_items'] = fn ($q) => $q->where(function ($w) use ($poIds, $tenantId) {
+                if ($poIds !== []) {
+                    $w->whereIn('purchase_order_id', $poIds);
+                }
+                if (Schema::hasColumn('purchase_order_items', 'production_order_id')) {
+                    $w->orWhere(fn ($s) => $s->where('tenant_id', $tenantId)->whereNotNull('production_order_id'));
+                }
+                if (Schema::hasColumn('purchase_order_items', 'production_order_operation_id')) {
+                    $w->orWhere(fn ($s) => $s->where('tenant_id', $tenantId)->whereNotNull('production_order_operation_id'));
+                }
+            });
+        }
+        if ($poIds !== []) {
+            $steps['purchase_orders'] = fn ($q) => $q->whereIn('id', $poIds);
+        }
+        if ($prIds !== [] || (Schema::hasTable('purchase_requisition_items') && Schema::hasColumn('purchase_requisition_items', 'production_order_operation_id'))) {
+            $steps['purchase_requisition_items'] = fn ($q) => $q->where(function ($w) use ($prIds, $tenantId) {
+                if ($prIds !== []) {
+                    $w->whereIn('purchase_requisition_id', $prIds);
+                }
+                if (Schema::hasColumn('purchase_requisition_items', 'production_order_operation_id')) {
+                    $w->orWhere(fn ($s) => $s->where('tenant_id', $tenantId)->whereNotNull('production_order_operation_id'));
+                }
+            });
+        }
+        if ($prIds !== []) {
+            $steps['purchase_requisitions'] = fn ($q) => $q->whereIn('id', $prIds);
+        }
+
+        if ($steps === []) {
+            return;
+        }
 
         $rows = 0;
         foreach ($steps as $table => $scope) {
@@ -275,9 +328,10 @@ class CleanBeforeHrmsSeeder extends Seeder
             }
             $this->backup($table, $scope);
             $rows += $scope(DB::table($table))->delete();
+            $this->resetAutoIncrement($table);
         }
 
-        $this->report['subcontract GRNs / bills / journals'] = ['mode' => 'tenant rows', 'rows' => $rows];
+        $this->report['subcontract POs / GRNs / bills / journals'] = ['mode' => 'tenant rows', 'rows' => $rows];
     }
 
     /** Warehouses of the tenant except the ones InventoryMasterDemoSeeder creates. */

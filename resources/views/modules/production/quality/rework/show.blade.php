@@ -45,11 +45,17 @@
                         @endif
                     </strong>
                 </div>
+                <div class="text-muted fs-12 mt-1">
+                    Operation:
+                    <strong class="text-dark">
+                        {{ $rework->operation ? trim($rework->operation->operation_number . ' ' . $rework->operation->name) : ($rework->ncr?->source === 'final_qc' ? 'Whole order (final QC)' : '—') }}
+                    </strong>
+                </div>
             </div>
             <div class="d-flex align-items-center gap-2">
                 @if(in_array($rework->status, ['draft', 'scheduled', 'running']))
                     <button type="button" class="btn btn-outline-danger btn-sm" data-bs-toggle="modal" data-bs-target="#failReworkModal">
-                        <i class="feather-x-circle me-1"></i>Fail Rework &amp; Move to Scrap
+                        <i class="feather-x-circle me-1"></i>Fail Rework
                     </button>
                 @endif
                 @php
@@ -60,7 +66,45 @@
                         default => 'bg-soft-secondary text-secondary',
                     };
                 @endphp
-                <span class="badge {{ $badgeClass }} px-3 py-1.5 rounded-pill text-uppercase">{{ $rework->status === 'failed' ? 'FAILED / SCRAPPED' : $rework->status }}</span>
+                <span class="badge {{ $badgeClass }} px-3 py-1.5 rounded-pill text-uppercase">{{ $rework->status }}</span>
+            </div>
+        </div>
+
+        {{-- Rework Scope & Instructions (QU-05) --}}
+        <div class="row g-3 mb-4">
+            <div class="col-md-3">
+                <div class="border p-3 rounded bg-light-soft h-100">
+                    <span class="text-muted fs-10 text-uppercase d-block mb-1">Rework Quantity</span>
+                    <h5 class="fw-bold text-dark font-monospace mb-0">
+                        {{ $rework->quantity !== null ? qty_format($rework->quantity) . ' unit(s)' : '—' }}
+                    </h5>
+                </div>
+            </div>
+            <div class="col-md-3">
+                <div class="border p-3 rounded bg-light-soft h-100">
+                    <span class="text-muted fs-10 text-uppercase d-block mb-1">Rework Type</span>
+                    <div class="fw-bold text-dark fs-13">{{ $rework->typeLabel() }}</div>
+                </div>
+            </div>
+            <div class="col-md-2">
+                <div class="border p-3 rounded bg-light-soft h-100">
+                    <span class="text-muted fs-10 text-uppercase d-block mb-1">Location</span>
+                    <div class="fw-bold text-dark fs-13">
+                        @if($rework->rework_location === \App\Domains\Production\Models\ProductionReworkOrder::LOCATION_VENDOR)
+                            Back to vendor
+                        @elseif($rework->rework_location === \App\Domains\Production\Models\ProductionReworkOrder::LOCATION_IN_HOUSE)
+                            In-house
+                        @else
+                            —
+                        @endif
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="border p-3 rounded bg-light border-dashed h-100">
+                    <span class="text-muted fs-10 text-uppercase d-block mb-1">Instructions</span>
+                    <p class="mb-0 text-dark fs-12">{{ $rework->instructions ?: 'No instructions specified.' }}</p>
+                </div>
             </div>
         </div>
 
@@ -338,14 +382,14 @@
     @if(in_array($rework->status, ['draft', 'scheduled', 'running']))
         <x-ui.modal 
             id="failReworkModal" 
-            title="<span class='text-danger fw-bold'><i class='feather-alert-triangle me-2'></i>Fail Rework &amp; Move to Scrap</span>" 
+            title="<span class='text-danger fw-bold'><i class='feather-alert-triangle me-2'></i>Fail Rework &amp; Return Units to NCR</span>" 
             :centered="true" 
             formAction="{{ route('production.quality.rework.fail', $rework->id) }}" 
-            submitText="Confirm Failure &amp; Scrap">
+            submitText="Confirm Fail Rework">
             
             <div class="alert alert-soft-warning border-warning-subtle mb-3 fs-12">
                 <i class="feather-alert-octagon me-1"></i>
-                <strong>Warning:</strong> This action will permanently convert the unresolved rework quantity to <strong>Scrap</strong>. The quantity will <strong>not</strong> return to available production output.
+                <strong>Note:</strong> Failing this rework order returns its units to the linked NCR so they can be decided again there (scrap, another rework, or use as is with a waiver).
             </div>
 
             <x-ui.textarea 

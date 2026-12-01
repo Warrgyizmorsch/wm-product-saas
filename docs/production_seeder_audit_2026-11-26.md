@@ -769,6 +769,9 @@ See `docs/production_ui_rules_review_2026-11-27.md` (SF-1..SF-5). In the test da
 | ORD-2026-000010 | semi-09 · 40 | Laser job work **at the vendor** (slip dispatched) |
 | ORD-2026-000011 | semi-09 · 24 | **Received from the vendor, waiting for QC** (receipt qc_pending, no GRN yet) |
 | ORD-2026-000012 | semi-10 · 10 | Vendor-made, scheduled, **waiting for the receipt** |
+| ORD-2026-000013 | semifinal-01 · 120 | **Child BOM short (added 2026-11-29, TT-05):** semi-05 needs 480 (400 in stock → **80 made in the order**), semi-06 needs 240 (200 in stock → **40 made**). Issued, scheduled, released; the semi-05 makers (welding + powder coat) are done with QC passed; the semi-06 makers are ready / waiting (their saw is busy with ORD-000009's open cut); semifinal-01's own operations wait for the semi-06 makers (UR-07) |
+
+**Added 2026-11-29 (TT-05):** `TestProductionOrderSeeder` has a public `$only` list of scenario labels (null = all). ORD-2026-000013 was added to the local DB by running only "Stage 10" (the other 12 orders untouched), with a dry run first. `op()` / `runInHouse()` take an optional product SKU, because maker operations reuse the routing sequences of the order's own operations.
 
 **Checked (2026-11-28):**
 - 4 job-work bills post ₹6,000 to 5034 Job Work Charges, with 0 posting failures.

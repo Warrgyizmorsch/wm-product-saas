@@ -14,9 +14,10 @@ class UpdateAlertConfigurationRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'threshold' => 'required|numeric',
-            'severity'  => 'required|string|in:info,warning,critical',
-            'active'    => 'nullable|boolean',
+            'alert_type' => 'nullable|string|in:oee_below_threshold,scrap_rate_high,machine_idle_limit',
+            'threshold'  => 'required|numeric|min:0',
+            'severity'   => 'required|string|in:info,warning,critical',
+            'active'     => 'nullable|boolean',
         ];
     }
 }

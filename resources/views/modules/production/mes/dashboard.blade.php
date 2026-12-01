@@ -438,22 +438,19 @@
                 @forelse($activeSchedules as $schedule)
                     @php
                         $order = $schedule->order;
-                        $ops = $schedule->operations->sort(function ($a, $b) use ($order) {
-                            if ($a->planned_start && $b->planned_start && !$a->planned_start->equalTo($b->planned_start)) {
-                                return $a->planned_start <=> $b->planned_start;
+                        // TT-06: the order screen's execution order (UR-10) — each sub-assembly's maker operations together, in their own
+                        // sequence, right before the operation that needs them; flat rows, no drawers. Orders planned before UR-10
+                        // fall back to the order screen's rule (deeper BOM level first, then sequence) — OperationMaterialService::orderedOperations
+                        $opsPlanned = $schedule->operations->every(fn ($o) => $o->orderOperation && $o->orderOperation->execution_order !== null);
+                        $ops = $schedule->operations->sort(function ($a, $b) use ($opsPlanned) {
+                            $aOrderOp = $a->orderOperation;
+                            $bOrderOp = $b->orderOperation;
+                            if ($opsPlanned) {
+                                return [(int) $aOrderOp->execution_order, (int) $aOrderOp->id] <=> [(int) $bOrderOp->execution_order, (int) $bOrderOp->id];
                             }
 
-                            $aOrderOp = $a->orderOperation ?? $a;
-                            $bOrderOp = $b->orderOperation ?? $b;
-
-                            $aIsSfg = ($aOrderOp->source_product_id && (int) $aOrderOp->source_product_id !== (int) $order->product_id) || ($aOrderOp->is_intermediate ?? false);
-                            $bIsSfg = ($bOrderOp->source_product_id && (int) $bOrderOp->source_product_id !== (int) $order->product_id) || ($bOrderOp->is_intermediate ?? false);
-
-                            if ($aIsSfg !== $bIsSfg) {
-                                return $aIsSfg ? -1 : 1;
-                            }
-
-                            return $a->sequence <=> $b->sequence;
+                            return [(int) ($bOrderOp->bom_level ?? 0), (int) ($aOrderOp->sequence ?? $a->sequence), (int) ($aOrderOp->id ?? $a->id)]
+                                <=> [(int) ($aOrderOp->bom_level ?? 0), (int) ($bOrderOp->sequence ?? $b->sequence), (int) ($bOrderOp->id ?? $b->id)];
                         });
                         $totalOps = $ops->count();
                         $completedOps = $ops->filter(function ($o) use ($order) {
@@ -532,6 +529,17 @@
                                             $vendorName = $orderOp->vendor->name ?? $orderOp->vendor_name ?? 'Outsourced Vendor';
                                             $challans = $orderOp->relationLoaded('deliveryChallans') ? $orderOp->deliveryChallans : ($orderOp->deliveryChallans ?? collect());
                                             $latestChallan = $orderOp->relationLoaded('latestDeliveryChallan') ? $orderOp->latestDeliveryChallan : ($orderOp->latestDeliveryChallan ?? $challans->first());
+
+                                            // TT-04: material issued / used / left for this in-house operation (null = no gate: legacy order, subcontract, done)
+                                            $matBal = ($materialBalances ?? [])[$orderOp->id] ?? null;
+                                            $matBlocked = $matBal !== null && !$matBal['can_start'];
+                                            $matTip = '';
+                                            if ($matBal !== null) {
+                                                $matTip = 'Issued material is enough for ' . qty_format($matBal['left']) . ' more unit(s) — it covers ' . qty_format($matBal['covered']) . ' of ' . qty_format($matBal['target']) . ' units, ' . qty_format($matBal['made']) . ' already made, ' . qty_format($matBal['to_make']) . ' still to make';
+                                                foreach ($matBal['materials'] as $matLine) {
+                                                    $matTip .= "\n• " . $matLine['name'] . ($matLine['sub_assembly'] ? ' (sub-assembly)' : '') . ': issued ' . qty_format($matLine['issued']) . ' of ' . qty_format($matLine['required']) . ' · used ' . qty_format($matLine['used']) . ' · left ' . qty_format($matLine['left']);
+                                                }
+                                            }
 
                                             $moQty = 0.0;
                                             if ((float) ($orderOp->target_produced_qty ?? 0) > 0) {
@@ -631,15 +639,35 @@
                                                                 </span>
                                                             @endif
                                                             @php
-                                                                // SF-4: no PR / PO; receipt when the vendor has the work (or nothing of ours was sent)
+                                                                // SF-6: PR / PO by button; a dispatch slip / receipt only against the approved PO.
+                                                                // Receipt when the vendor has the work (or nothing of ours was sent and the PO is approved)
+                                                                $scDoc = app(\App\Domains\Production\Services\SubcontractProcurementOrchestrator::class)->existingDocument($orderOp, (int) $orderOp->tenant_id);
+                                                                $scPoApproved = (bool) app(\App\Domains\Production\Services\SubcontractMaterialBalanceService::class)->approvedPoLine($orderOp);
                                                                 $scAtVendor = \App\Domains\Production\Models\DeliveryChallan::where('production_order_operation_id', $orderOp->id)
                                                                     ->whereIn('status', \App\Domains\Production\Models\DeliveryChallan::AT_VENDOR_STATUSES)->exists();
-                                                                $scCanReceive = !$isCompleted && ($isVendorSupplied || $scAtVendor);
+                                                                $scCanReceive = !$isCompleted && (($isVendorSupplied && $scPoApproved) || $scAtVendor);
+                                                                // TT-01: Dispatch only while units are still unsent (same count as the slip page)
+                                                                // TT-03: WIP job work waits for the previous operation's good output not yet sent
+                                                                $scUnitsNotYetSent = ($needsSlip && !$isCompleted)
+                                                                    ? app(\App\Domains\Production\Services\SubcontractMaterialBalanceService::class)->unitsSendableNow($orderOp)
+                                                                    : 0.0;
                                                             @endphp
-                                                            @if($needsSlip && !$isCompleted)
+                                                            @if(!$scDoc && !$isCompleted)
+                                                                <form method="POST" action="{{ route('production.mes.subcontract-procure', $orderOp->id) }}" class="d-inline">
+                                                                    @csrf
+                                                                    <button type="submit" class="btn btn-sm btn-outline-primary fw-semibold px-2 py-1 fs-11 d-inline-flex align-items-center gap-1 text-nowrap"
+                                                                        title="Raise the subcontract PR / PO for this operation (follows Production → Subcontract Settings). A dispatch slip is made only against the approved PO.">
+                                                                        <i class="feather-shopping-cart fs-12"></i>Raise PR / PO</button>
+                                                                </form>
+                                                            @elseif($scDoc)
+                                                                <span class="badge {{ $scPoApproved ? 'bg-soft-primary text-primary border-primary-subtle' : 'bg-soft-warning text-dark border-warning-subtle' }} border fs-9"
+                                                                    title="{{ $scPoApproved ? 'Subcontract PO approved — dispatch slips go against it' : 'Not approved yet: purchase types the price and approves the PO; no dispatch slip until then' }}">
+                                                                    <i class="feather-shopping-cart me-1"></i>{{ $scDoc instanceof \App\Domains\Purchase\Models\PurchaseOrder ? $scDoc->purchase_order_number : $scDoc->requisition_number }} · {{ $scDoc->status }}</span>
+                                                            @endif
+                                                            @if($needsSlip && !$isCompleted && $scUnitsNotYetSent > 0.0001)
                                                                 <a href="{{ route('production.subcontract.delivery-challans.create', ['production_order_id' => $orderOp->production_order_id, 'operation_id' => $orderOp->id]) }}"
                                                                     class="btn btn-sm btn-primary fw-semibold px-2 py-1 fs-11 text-white shadow-sm d-inline-flex align-items-center gap-1 text-nowrap"
-                                                                    title="Dispatch slip: send our material / the previous operation's output to the vendor">
+                                                                    title="Dispatch slip: send our material / the previous operation's output to the vendor ({{ rtrim(rtrim(number_format($scUnitsNotYetSent, 4, '.', ''), '0'), '.') }} unit(s) can be sent now)">
                                                                     <i class="feather-truck fs-12"></i>Dispatch</a>
                                                             @endif
                                                             @if($scCanReceive)
@@ -652,32 +680,44 @@
                                                         @if($isVendorSupplied)
                                                             <span class="badge bg-soft-info text-info border border-info-subtle fs-9">
                                                                 <i class="feather-box me-1"></i>{{ __('production.vendor_supplied_material') }}</span>
-                                                        @elseif($latestChallan)
-                                                            @if($latestChallan->status === 'draft')
-                                                                <a href="{{ route('production.subcontract.delivery-challans.show', $latestChallan->id) }}"
-                                                                    class="badge bg-soft-warning text-dark border border-warning fs-9 text-decoration-none"
-                                                                    title="Draft Gate Pass pending dispatch">
-                                                                    <i class="feather-clock me-1"></i>{{ __('production.draft_gate_pass') }}</a>
-                                                            @elseif($latestChallan->status === 'partially_received')
-                                                                <a href="{{ route('production.subcontract.delivery-challans.show', $latestChallan->id) }}"
-                                                                    class="badge bg-soft-warning text-dark border border-warning fs-9 text-decoration-none"
-                                                                    title="Part of the work is back, the rest is still with the vendor">
-                                                                    <i class="feather-truck me-1"></i>Partly received</a>
-                                                            @elseif($latestChallan->status === 'dispatched')
-                                                                <a href="{{ route('production.subcontract.delivery-challans.show', $latestChallan->id) }}"
+                                                        @else
+                                                            @php
+                                                                // TT-01: the banner reads all the operation's slips, not only the latest
+                                                                $scSlips = collect($challans)->where('status', '!=', \App\Domains\Production\Models\DeliveryChallan::STATUS_CANCELLED)->sortByDesc('id');
+                                                                $scSent = $scSlips->whereIn('status', \App\Domains\Production\Models\DeliveryChallan::SENT_STATUSES);
+                                                                $scOut = $scSlips->whereIn('status', \App\Domains\Production\Models\DeliveryChallan::AT_VENDOR_STATUSES);
+                                                                $scDraft = $scSlips->where('status', \App\Domains\Production\Models\DeliveryChallan::STATUS_DRAFT)->first();
+                                                                $scUnitsSent = (float) $scSent->sum('dispatched_wip_qty');
+                                                                $scUnitsBack = (float) $scSent->sum('received_qty');
+                                                                $scUnitsOut = max(0.0, $scUnitsSent - $scUnitsBack);
+                                                                $scFmt = fn ($v) => rtrim(rtrim(number_format((float) $v, 4, '.', ''), '0'), '.');
+                                                                $scTip = $scFmt($scUnitsSent) . ' unit(s) sent · ' . $scFmt($scUnitsBack) . ' back · ' . $scFmt($scUnitsOut) . ' at the vendor';
+                                                            @endphp
+                                                            @if($scOut->isNotEmpty() && $scUnitsBack <= 0.0001)
+                                                                <a href="{{ route('production.subcontract.delivery-challans.show', $scOut->first()->id) }}"
                                                                     class="badge bg-soft-info text-info border border-info-subtle fs-9 text-decoration-none"
-                                                                    title="Material Dispatched to Vendor">
+                                                                    title="Dispatched to the vendor, nothing back yet: {{ $scTip }}">
                                                                     <i class="feather-truck me-1"></i>{{ __('production.dispatched') }}</a>
-                                                            @elseif($latestChallan->status === 'completed')
-                                                                <a href="{{ route('production.subcontract.delivery-challans.show', $latestChallan->id) }}"
+                                                            @elseif($scOut->isNotEmpty())
+                                                                <a href="{{ route('production.subcontract.delivery-challans.show', $scOut->first()->id) }}"
+                                                                    class="badge bg-soft-warning text-dark border border-warning fs-9 text-decoration-none"
+                                                                    title="Part of the work is back, the rest is still with the vendor: {{ $scTip }}">
+                                                                    <i class="feather-truck me-1"></i>Partly received</a>
+                                                            @elseif($scDraft)
+                                                                <a href="{{ route('production.subcontract.delivery-challans.show', $scDraft->id) }}"
+                                                                    class="badge bg-soft-warning text-dark border border-warning fs-9 text-decoration-none"
+                                                                    title="Draft gate pass, not dispatched yet">
+                                                                    <i class="feather-clock me-1"></i>{{ __('production.draft_gate_pass') }}</a>
+                                                            @elseif($scSent->isNotEmpty())
+                                                                <a href="{{ route('production.subcontract.delivery-challans.show', $scSent->first()->id) }}"
                                                                     class="badge bg-soft-success text-success border border-success-subtle fs-9 text-decoration-none"
-                                                                    title="Subcontract Received & Completed">
+                                                                    title="Everything sent is back from the vendor: {{ $scTip }}">
                                                                     <i class="feather-check-circle me-1"></i>{{ __('production.received') }}</a>
                                                             @endif
                                                         @endif
 
                                                         {{-- QC & Disposition Context Actions for Outsourced Operations --}}
-                                                        @if(($isQcRequired && ($pendingQcQty > 0 || $isCompleted)) || $rejectedQty > 0)
+                                                        @if(($isQcRequired && ($pendingQcQty > 0 || $isCompleted)) || $rejectedQty > 0 || !empty($ncrActions[$orderOp->id] ?? []))
                                                             <div class="d-flex flex-wrap align-items-center gap-1 mt-1">
                                                                 @if($isQcRequired)
                                                                     @if($pendingQcQty > 0)
@@ -693,14 +733,8 @@
                                                                         </span>
                                                                     @endif
                                                                 @endif
-                                                                @if($rejectedQty > 0)
-                                                                    <button type="button"
-                                                                        class="btn btn-xs btn-danger text-white fw-bold p-1 px-1.5 fs-10 d-inline-flex align-items-center gap-1 shadow-sm text-nowrap btn-badge-container"
-                                                                        data-bs-toggle="modal" data-bs-target="#dispositionModal{{ $op->id }}"
-                                                                        title="Disposition Rejected Qty">
-                                                                        <i class="feather-alert-triangle fs-11"></i>{{ __('production.rework_scrap') }}<span class="btn-badge-count">{{ number_format($rejectedQty, 0) }}</span>
-                                                                    </button>
-                                                                @endif
+                                                                {{-- QU-05: rejected units are decided on their NCR page — buttons to the NCR / open rework order, no popup --}}
+                                                                @include('modules.production.mes.partials.ncr-actions', ['actions' => $ncrActions[$orderOp->id] ?? [], 'opId' => $orderOp->id])
                                                             </div>
                                                         @endif
                                                     </div>
@@ -733,6 +767,20 @@
                                                                         <i class="feather-check-circle fs-12"></i>
                                                                     </button>
                                                                 </span>
+                                                            @elseif(in_array($op->status, ['paused', 'ready'], true) && $matBlocked)
+                                                                {{-- TT-04: Start / Resume refused while the issued material does not cover the next unit --}}
+                                                                <span class="action-icon-btn opacity-65 border-danger" data-bs-toggle="tooltip"
+                                                                    data-bs-placement="top" title="Waiting for material — issue [{{ $matBal['limiting'] ?? 'material' }}] to the order. {{ $matTip }}">
+                                                                    <i class="feather-lock fs-12 text-danger"></i>
+                                                                </span>
+                                                                @if($op->status === 'paused')
+                                                                    <span class="d-inline-block" data-bs-toggle="tooltip" data-bs-placement="top" title="Add Production Log">
+                                                                        <button type="button" class="action-icon-btn view-btn"
+                                                                            data-bs-toggle="modal" data-bs-target="#completeModal{{ $op->id }}">
+                                                                            <i class="feather-check-circle fs-12"></i>
+                                                                        </button>
+                                                                    </span>
+                                                                @endif
                                                             @elseif($op->status === 'paused')
                                                                 <form method="POST" action="{{ route('production.mes.resume', $op->id) }}"
                                                                     class="d-inline">
@@ -782,7 +830,7 @@
                                                         </div>
 
                                                         {{-- QC & Disposition Context Actions --}}
-                                                        @if(($isQcRequired && ($pendingQcQty > 0 || $isCompleted)) || $rejectedQty > 0)
+                                                        @if(($isQcRequired && ($pendingQcQty > 0 || $isCompleted)) || $rejectedQty > 0 || !empty($ncrActions[$orderOp->id] ?? []))
                                                             <div class="d-flex flex-wrap align-items-center gap-1 mt-1">
                                                                 @if($isQcRequired)
                                                                     @if($pendingQcQty > 0)
@@ -798,14 +846,8 @@
                                                                         </span>
                                                                     @endif
                                                                 @endif
-                                                                @if($rejectedQty > 0)
-                                                                    <button type="button"
-                                                                        class="btn btn-xs btn-danger text-white fw-bold p-1 px-1.5 fs-10 d-inline-flex align-items-center gap-1 shadow-sm text-nowrap btn-badge-container"
-                                                                        data-bs-toggle="modal" data-bs-target="#dispositionModal{{ $op->id }}"
-                                                                        title="Disposition Rejected Qty">
-                                                                        <i class="feather-alert-triangle fs-11"></i>{{ __('production.rework_scrap') }}<span class="btn-badge-count">{{ number_format($rejectedQty, 0) }}</span>
-                                                                    </button>
-                                                                @endif
+                                                                {{-- QU-05: rejected units are decided on their NCR page — buttons to the NCR / open rework order, no popup --}}
+                                                                @include('modules.production.mes.partials.ncr-actions', ['actions' => $ncrActions[$orderOp->id] ?? [], 'opId' => $orderOp->id])
                                                             </div>
                                                         @endif
                                                     </div>
@@ -851,6 +893,14 @@
                                                     @endif
                                                     @if($rmScrapQty > 0)
                                                         <span class="badge bg-soft-warning text-warning border border-warning-subtle" title="Raw Material Scrap Logged (Replacement Requested)">RM Scrp: {{ number_format($rmScrapQty, 0) }}</span>
+                                                    @endif
+                                                    @if($matBal !== null && $matBal['state'] !== 'none_needed')
+                                                        {{-- TT-04: issued material left for this operation --}}
+                                                        @php
+                                                            $matCls = ['full' => 'bg-soft-success text-success border border-success-subtle', 'partial' => 'bg-soft-warning text-dark border border-warning', 'short' => 'bg-soft-danger text-danger border border-danger-subtle'][$matBal['state']] ?? 'bg-light text-dark border';
+                                                        @endphp
+                                                        <span class="badge {{ $matCls }}" data-bs-toggle="tooltip" data-bs-placement="top" style="white-space: pre-line;"
+                                                            title="{{ $matTip }}"><i class="feather-package me-0.5"></i>Mat for {{ qty_format($matBal['left']) }} units</span>
                                                     @endif
                                                 </div>
 
@@ -1227,10 +1277,6 @@
                                 </x-ui.modal>
                             @endif
 
-                            @php
-                                $activeRejectedQty = (float) ($activeOrderOp->quantity_rejected ?? 0.0);
-                            @endphp
-
                             {{-- Unified Material Disposition Modal (Scrap, Offcut, Return Unused) --}}
                             @include('modules.production.partials.material-disposition-modal', [
                                 'op' => $activeOrderOp,
@@ -1239,145 +1285,6 @@
                                 'warehouses' => $warehouses
                             ])
 
-                            {{-- Disposition Rejected Quantity Modal --}}
-                            <x-ui.modal id="dispositionModal{{ $activeOp->id }}"
-                                title="REJECTED OUTPUT DISPOSITION — {{ html_entity_decode($activeOrderOp->name ?? 'Op #' . $activeOp->sequence, ENT_QUOTES, 'UTF-8') }}"
-                                class="text-start" size="lg">
-                                <form method="POST" action="{{ route('production.mes.disposition', $activeOrderOp->id) }}"
-                                    id="dispositionForm{{ $activeOp->id }}">
-                                    @csrf
-                                    <div
-                                        class="bg-soft-danger p-3 rounded mb-3 border border-danger-subtle d-flex justify-content-between align-items-center">
-                                        <div>
-                                            <h6 class="fw-bold text-danger mb-1"><i class="feather-alert-triangle me-2"></i>Quality
-                                                Rejection Disposition</h6>
-                                            <span class="fs-11 text-muted">Order: <strong>{{ $activeOrder->order_number }}</strong> |
-                                                Item:
-                                                <strong>{{ $activeOrderOp->sourceProduct->name ?? $activeOrder->product->name }}</strong></span>
-                                        </div>
-                                        <span class="badge bg-danger text-white fs-12 px-3 py-2 font-monospace">Rejected Qty:
-                                            {{ number_format($activeRejectedQty, 0) }}</span>
-                                    </div>
-
-                                    @php
-                                        $isOutsourcedOp = (bool) ($activeOrderOp->is_external || $activeOrderOp->isOutsourced() || ($activeOp->work_center_id === null && !config('production.temp_flow')));
-                                        $vendorName = $activeOrderOp->vendor->name ?? 'Subcontract Vendor';
-                                    @endphp
-
-                                    <div class="row g-3">
-                                        <div class="col-md-6">
-                                            <x-ui.odoo-form-ui type="select" label="Disposition Choice" name="disposition_type"
-                                                :required="true">
-                                                <option value="rework" selected>Rework (Create Repair Order & Reprocess Defect)</option>
-                                                <option value="scrap">Scrap (Scrap Material & Evaluate Replacement)</option>
-                                            </x-ui.odoo-form-ui>
-                                        </div>
-                                        <div class="col-md-6">
-                                            <x-ui.odoo-form-ui type="input" label="Quantity to Dispose" name="quantity"
-                                                inputType="number" step="any" value="{{ $activeRejectedQty }}" :required="true" />
-                                        </div>
-
-                                        @if($isOutsourcedOp)
-                                            <div class="col-md-12">
-                                                <label class="form-label fw-bold text-dark fs-11">Rework Location / Pathway <span class="text-danger">*</span></label>
-                                                <select class="form-select form-select-sm" name="rework_location" id="reworkLocation_{{ $activeOp->id }}" onchange="toggleReworkFields{{ $activeOp->id }}(this.value)">
-                                                    <option value="vendor_rework" selected>Return to Subcontract Vendor (Generate Return Gate Pass / DC)</option>
-                                                    <option value="internal_repair">Perform In-House Repair (Internal Workstation)</option>
-                                                </select>
-                                            </div>
-
-                                            <div id="vendorReworkBanner_{{ $activeOp->id }}" class="col-md-12">
-                                                <div class="alert alert-info border border-info-subtle p-2.5 rounded fs-11 mb-0">
-                                                    <i class="feather-truck me-1"></i>
-                                                    <strong>Subcontract Vendor Rework</strong>: A Rework Delivery Challan (Return Gate Pass) will be created to dispatch <strong>{{ number_format($activeRejectedQty, 0) }} unit(s)</strong> back to <strong>{{ $vendorName }}</strong> for rework/rectification.
-                                                </div>
-                                            </div>
-                                        @endif
-
-                                        <div class="col-md-12 p-0 m-0">
-                                            <div id="internalReworkFields_{{ $activeOp->id }}" class="row g-3 m-0" style="{{ $isOutsourcedOp ? 'display: none;' : '' }}">
-                                                <div class="col-md-6">
-                                                    <x-ui.odoo-form-ui type="select" label="Target Workstation / Process (For Rework)"
-                                                        name="work_center_id">
-                                                        @foreach($workCenters as $wc)
-                                                            <option value="{{ $wc->id }}" {{ ($activeOrderOp->work_center_id == $wc->id) ? 'selected' : '' }}>
-                                                                {{ $wc->name }} ({{ $wc->code }})
-                                                            </option>
-                                                        @endforeach
-                                                    </x-ui.odoo-form-ui>
-                                                </div>
-                                                <div class="col-md-6">
-                                                    <x-ui.odoo-form-ui type="select" label="Target Machine / Equipment" name="machine_id">
-                                                        <option value="">-- Default Workstation Machine --</option>
-                                                        @foreach($machines as $m)
-                                                            <option value="{{ $m->id }}" {{ ($activeOrderOp->machine_id == $m->id) ? 'selected' : '' }}>
-                                                                {{ $m->name }} ({{ $m->code ?? 'MACH' }})
-                                                            </option>
-                                                        @endforeach
-                                                    </x-ui.odoo-form-ui>
-                                                </div>
-
-                                                <div class="col-md-6">
-                                                    <x-ui.odoo-form-ui type="select" label="Assigned Repair Technician" name="assigned_to">
-                                                        @foreach($operators as $tech)
-                                                            <option value="{{ $tech->id }}" {{ (auth()->id() == $tech->id) ? 'selected' : '' }}>
-                                                                {{ $tech->name }} ({{ ucfirst($tech->role ?? 'Technician') }})
-                                                            </option>
-                                                        @endforeach
-                                                    </x-ui.odoo-form-ui>
-                                                </div>
-                                            </div>
-                                        </div>
-
-                                        <div class="col-md-6">
-                                            <x-ui.odoo-form-ui type="select" label="Rework Strategy" name="rework_type">
-                                                <option value="reprocess" selected>Reprocess / Re-run Machine</option>
-                                                <option value="repair">Manual Touch-up / Spot Repair</option>
-                                                <option value="re_machining">Re-machining / Trim Specification</option>
-                                                <option value="re_coating">Strip & Re-surface / Re-paint</option>
-                                            </x-ui.odoo-form-ui>
-                                        </div>
-                                        <div class="col-md-6">
-                                            <x-ui.odoo-form-ui type="input" :label="'Estimated Repair Cost (' . active_currency_symbol() . ')'" name="cost_estimate"
-                                                inputType="number" step="0.01" value="50.00" />
-                                        </div>
-
-                                        <div class="col-md-12">
-                                            <x-ui.odoo-form-ui type="textarea" label="Reason / Defect Description" name="reason"
-                                                placeholder="Explain defect cause (e.g. Surface Scratch, Dimension Out of Spec)..."
-                                                rows="2" />
-                                        </div>
-                                        <div class="col-md-12">
-                                            <x-ui.odoo-form-ui type="textarea" label="Detailed Rework Instructions for Vendor / Technician"
-                                                name="instructions"
-                                                placeholder="Provide step-by-step repair instructions..."
-                                                rows="2" />
-                                        </div>
-                                    </div>
-                                    @if($isOutsourcedOp)
-                                        <script>
-                                            function toggleReworkFields{{ $activeOp->id }}(val) {
-                                                const internalDiv = document.getElementById('internalReworkFields_{{ $activeOp->id }}');
-                                                const vendorBanner = document.getElementById('vendorReworkBanner_{{ $activeOp->id }}');
-                                                if (val === 'internal_repair') {
-                                                    if (internalDiv) internalDiv.style.display = 'flex';
-                                                    if (vendorBanner) vendorBanner.style.display = 'none';
-                                                } else {
-                                                    if (internalDiv) internalDiv.style.display = 'none';
-                                                    if (vendorBanner) vendorBanner.style.display = 'block';
-                                                }
-                                            }
-                                        </script>
-                                    @endif
-                                </form>
-                                <x-slot name="footer">
-                                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">{{ __('production.cancel') }}</button>
-                                    <button type="button" class="btn btn-danger fw-bold px-4"
-                                        onclick="document.getElementById('dispositionForm{{ $activeOp->id }}').submit();">
-                                        <i class="feather-check-circle me-1"></i>Submit Disposition
-                                    </button>
-                                </x-slot>
-                            </x-ui.modal>
                     @endforeach
                 @empty
                     <div class="card p-5 text-center border bg-white rounded-3 shadow-sm mb-4 mes-empty-card">

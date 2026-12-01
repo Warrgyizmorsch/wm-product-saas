@@ -747,6 +747,11 @@ class AppServiceProvider extends ServiceProvider
         );
 
         \Illuminate\Support\Facades\Gate::policy(
+            \App\Domains\Production\Models\ProductionAlertConfiguration::class,
+            \App\Domains\Production\Policies\ManufacturingIntelligencePolicy::class
+        );
+
+        \Illuminate\Support\Facades\Gate::policy(
             \App\Domains\Production\Models\ProductionBom::class,
             \App\Domains\Production\Policies\ProductionBomPolicy::class
         );
@@ -779,6 +784,11 @@ class AppServiceProvider extends ServiceProvider
         \Illuminate\Support\Facades\Gate::policy(
             \App\Domains\Production\Models\Routing::class,
             \App\Domains\Production\Policies\RoutingPolicy::class
+        );
+
+        \Illuminate\Support\Facades\Gate::policy(
+            \App\Domains\Production\Models\ProductionEco::class,
+            \App\Domains\Production\Policies\ProductionEcoPolicy::class
         );
 
         \Illuminate\Support\Facades\Gate::policy(

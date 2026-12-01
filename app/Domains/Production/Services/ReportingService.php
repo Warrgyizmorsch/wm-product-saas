@@ -114,25 +114,41 @@ class ReportingService
      */
     public function generateDowntimeReport(int $tenantId, array $filters = []): array
     {
-        $start = empty($filters['date_start']) ? Carbon::today()->subMonth() : Carbon::parse($filters['date_start']);
-        $end   = empty($filters['date_end']) ? Carbon::today()->endOfDay() : Carbon::parse($filters['date_end']);
+        $start = empty($filters['date_start']) ? Carbon::today()->subMonth()->startOfDay() : Carbon::parse($filters['date_start'])->startOfDay();
+        $end   = empty($filters['date_end']) ? Carbon::today()->endOfDay() : Carbon::parse($filters['date_end'])->endOfDay();
 
         $query = ProductionMachineDowntime::with(['machine', 'creator'])
             ->where('tenant_id', $tenantId)
-            ->whereBetween('start_time', [$start, $end]);
+            ->where(function ($q) use ($start, $end): void {
+                $q->whereBetween('start_time', [$start, $end])
+                    ->orWhere(function ($openQ) use ($start, $end): void {
+                        $openQ->where('start_time', '<', $end)
+                            ->where(fn ($sub) => $sub->whereNull('end_time')->orWhere('end_time', '>', $start));
+                    });
+            });
 
         if (!empty($filters['machine_id'])) {
-            $query->where('machine_id', $filters['machine_id']);
+            $query->where('machine_id', (int) $filters['machine_id']);
         }
 
         $downtimes = $query->orderBy('start_time', 'desc')->get();
 
-        $categorySummary = DB::table('production_machine_downtimes')
-            ->select('category', DB::raw('SUM(duration_minutes) as total_duration'), DB::raw('COUNT(*) as total_events'))
-            ->where('tenant_id', $tenantId)
-            ->whereBetween('start_time', [$start, $end])
-            ->groupBy('category')
-            ->get();
+        // Populate effective duration for open downtimes clipped within window without writing to DB
+        $effectiveEnd = $end->lt(now()) ? $end : now();
+        foreach ($downtimes as $dt) {
+            if ($dt->duration_minutes === null && $dt->start_time) {
+                $dt->duration_minutes = (int) round(max(0.0, (float) $dt->start_time->diffInSeconds($effectiveEnd, false) / 60.0));
+            }
+        }
+
+        // Compute category summary directly from filtered downtimes so machine_id & live open durations match
+        $categorySummary = $downtimes->groupBy('category')->map(function ($group, $category) {
+            return (object) [
+                'category'       => $category ?: 'Other',
+                'total_duration' => (float) $group->sum(fn ($d) => (float) ($d->duration_minutes ?? 0)),
+                'total_events'   => $group->count(),
+            ];
+        })->values();
 
         return [
             'period_start'     => $start->toDateString(),
@@ -194,11 +210,13 @@ class ReportingService
             $totalAttempted = $produced + $scrapped + $rejected;
             $yieldPct = $totalAttempted > 0 ? round(($produced / $totalAttempted) * 100, 1) : 100.0;
 
-            $durationDays = null;
+            $durationDisplay = '—';
             if ($order->actual_start_date && $order->actual_end_date) {
-                $durationDays = round($order->actual_start_date->diffInHours($order->actual_end_date) / 24, 1);
+                $mins = max(0.0, (float) $order->actual_start_date->diffInMinutes($order->actual_end_date, false));
+                $durationDisplay = format_duration($mins);
             } elseif ($order->start_date && $order->end_date) {
-                $durationDays = Carbon::parse($order->start_date)->diffInDays(Carbon::parse($order->end_date));
+                $mins = max(0.0, (float) Carbon::parse($order->start_date)->startOfDay()->diffInMinutes(Carbon::parse($order->end_date)->endOfDay(), false));
+                $durationDisplay = format_duration($mins);
             }
 
             $rows[] = [
@@ -206,7 +224,7 @@ class ReportingService
                 'order_number'   => $order->order_number,
                 'product_name'   => $order->product?->name ?? '—',
                 'product_sku'    => $order->product?->sku ?? '—',
-                'uom'            => $order->product?->uom?->code ?? 'Units',
+                'uom'            => $order->product?->uom?->code ?? '—',
                 'planned_qty'    => $planned,
                 'produced_qty'   => $produced,
                 'scrapped_qty'   => $scrapped,
@@ -217,7 +235,7 @@ class ReportingService
                 'end_date'       => $order->end_date ? Carbon::parse($order->end_date)->toDateString() : '—',
                 'actual_start'   => $order->actual_start_date ? $order->actual_start_date->toDateTimeString() : null,
                 'actual_end'     => $order->actual_end_date ? $order->actual_end_date->toDateTimeString() : null,
-                'duration'       => $durationDays !== null ? $durationDays . ' days' : '—',
+                'duration'       => $durationDisplay,
                 'status'         => $order->status,
             ];
         }
@@ -282,13 +300,15 @@ class ReportingService
 
         $reservations = $query->get();
 
-        // Batch load RoutingOperationMaterials for all operations in these orders
+        // Batch load RoutingOperationMaterials indexed by routing_operation_id
         $routingOpIds = $reservations->flatMap(fn($res) => $res->order?->operations ?? collect())
             ->pluck('routing_operation_id')
             ->filter()
             ->unique();
-        $routingMaterials = \App\Domains\Production\Models\RoutingOperationMaterial::whereIn('routing_operation_id', $routingOpIds)
-            ->get();
+        $routingMaterialsByOp = \App\Domains\Production\Models\RoutingOperationMaterial::withoutGlobalScopes()
+            ->whereIn('routing_operation_id', $routingOpIds)
+            ->get()
+            ->groupBy('routing_operation_id');
 
         $rows = [];
         $totalPlannedCost = 0.0;
@@ -305,40 +325,24 @@ class ReportingService
             $varianceQty = $issuedQty - $plannedQty;
             $variancePct = $plannedQty > 0 ? round(($varianceQty / $plannedQty) * 100, 1) : 0.0;
 
-            $unitCost = (float) ($res->product?->unit_cost ?? $res->product?->cost_price ?? 0.0);
+            $unitCost = (float) (($res->product?->unit_cost ?? 0) > 0 ? $res->product->unit_cost : ($res->product?->cost_price ?? 0.0));
             $plannedCost = $plannedQty * $unitCost;
             $issuedCost = $issuedQty * $unitCost;
             $varianceCost = $varianceQty * $unitCost;
 
-            // Resolve assigned operation for this material
-            $ops = $order?->operations ?? collect();
-            $matchedRoutingMat = $routingMaterials->first(function ($rm) use ($ops, $res) {
-                return $rm->material_id == $res->product_id && $ops->contains('routing_operation_id', $rm->routing_operation_id);
-            });
-
-            $matchedOp = null;
-            if ($matchedRoutingMat) {
-                $matchedOp = $ops->firstWhere('routing_operation_id', $matchedRoutingMat->routing_operation_id);
-            }
-            if (!$matchedOp && $ops->isNotEmpty()) {
-                $matchedOp = $ops->first(); // Initial intake stage
-            }
-
+            $matchedOp = $this->resolveOperationForReservation($order, $res, $routingMaterialsByOp);
             $opName = $matchedOp ? "Op #{$matchedOp->sequence}: {$matchedOp->name}" : 'General Issue';
             $wcName = $matchedOp?->workCenter?->name ?? '—';
 
-            // Calculate operation progress and actual consumption
+            // PX-02: scale per-component theoretical consumption by matching operation attempted progress (never op scalar qty_consumed)
             $orderPlanned = (float) ($order?->quantity_ordered ?? 0.0);
             $opTarget = (float) ($matchedOp?->target_produced_qty > 0 ? $matchedOp->target_produced_qty : $orderPlanned);
-            $opProduced = (float) ($matchedOp?->quantity_produced ?? 0.0);
-            $opProgress = $opTarget > 0 ? min(1.0, $opProduced / $opTarget) : 0.0;
+            $opDone = $matchedOp
+                ? ((float) $matchedOp->quantity_produced + (float) $matchedOp->quantity_rejected + (float) $matchedOp->quantity_scrapped)
+                : (float) ($order?->quantity_produced ?? 0.0);
+            $opProgress = $opTarget > 0 ? min(1.0, $opDone / $opTarget) : 0.0;
 
-            if ($matchedOp && (float) $matchedOp->quantity_consumed > 0) {
-                $theoreticalConsumed = (float) $matchedOp->quantity_consumed;
-            } else {
-                $theoreticalConsumed = round($plannedQty * $opProgress, 4);
-            }
-
+            $theoreticalConsumed = round($plannedQty * $opProgress, 4);
             $consumedQty = $issuedQty > 0 ? min($issuedQty, $theoreticalConsumed) : 0.0;
             $floorBalance = max(0.0, $issuedQty - $consumedQty);
             $consumptionPct = $plannedQty > 0 ? min(100.0, round(($consumedQty / $plannedQty) * 100, 1)) : 0.0;
@@ -352,7 +356,7 @@ class ReportingService
             $totalFloorBalanceCost += $floorBalanceCost;
             $totalVarianceCost += $varianceCost;
 
-            $uomCode = $res->uom?->code ?? $res->product?->uom?->code ?? 'Units';
+            $uomCode = $res->uom?->code ?? $res->product?->uom?->code ?? '—';
             if (!isset($uomGroups[$uomCode])) {
                 $uomGroups[$uomCode] = ['planned' => 0.0, 'issued' => 0.0, 'consumed' => 0.0, 'floor_balance' => 0.0, 'variance' => 0.0];
             }
@@ -426,6 +430,11 @@ class ReportingService
                 'issues.product',
                 'operations.routingOperation',
                 'operations.workCenter',
+                'operations.section',
+                'operations.machine',
+                'operations.machineUsed',
+                'operations.manualProduction',
+                'operations.scheduleOperation',
                 'costAdjustments',
             ]);
 
@@ -456,6 +465,8 @@ class ReportingService
         $totMachineActual = 0.0;
         $totOverheadPlanned = 0.0;
         $totOverheadActual = 0.0;
+        $totSubcontractActual = 0.0;
+        $totOtherActual = 0.0;
         $totAdjustments = 0.0;
 
         foreach ($orders as $order) {
@@ -476,6 +487,8 @@ class ReportingService
             $machActual = (float) ($finalSummary['machine']['final'] ?? 0.0);
             $ovhPlanned = (float) ($costs['overhead']['planned'] ?? 0.0);
             $ovhActual = (float) ($finalSummary['overhead']['final'] ?? 0.0);
+            $subcontractActual = (float) ($finalSummary['subcontract']['final'] ?? 0.0);
+            $otherActual = (float) ($finalSummary['other']['final'] ?? 0.0);
 
             $totPlannedCost += $plannedTotal;
             $totActualCost += $actualTotal;
@@ -488,23 +501,27 @@ class ReportingService
             $totMachineActual += $machActual;
             $totOverheadPlanned += $ovhPlanned;
             $totOverheadActual += $ovhActual;
+            $totSubcontractActual += $subcontractActual;
+            $totOtherActual += $otherActual;
             $totAdjustments += $adjustments;
 
             $rows[] = [
-                'id'                   => $order->id,
-                'order_number'         => $order->order_number,
-                'product_name'         => $order->product?->name ?? '—',
-                'product_sku'          => $order->product?->sku ?? '—',
-                'status'               => $order->status,
-                'planned_cost'         => $plannedTotal,
-                'actual_material_cost' => $matActual,
-                'actual_labor_cost'    => $laborActual,
-                'actual_machine_cost'  => $machActual,
-                'actual_overhead_cost' => $ovhActual,
-                'adjustments'          => $adjustments,
-                'actual_total_cost'    => $actualTotal,
-                'variance_amount'      => $variance,
-                'variance_pct'         => $variancePct,
+                'id'                      => $order->id,
+                'order_number'            => $order->order_number,
+                'product_name'            => $order->product?->name ?? '—',
+                'product_sku'             => $order->product?->sku ?? '—',
+                'status'                  => $order->status,
+                'planned_cost'            => $plannedTotal,
+                'actual_material_cost'    => $matActual,
+                'actual_labor_cost'       => $laborActual,
+                'actual_machine_cost'     => $machActual,
+                'actual_subcontract_cost' => $subcontractActual,
+                'actual_other_cost'       => $otherActual,
+                'actual_overhead_cost'    => $ovhActual,
+                'adjustments'             => $adjustments,
+                'actual_total_cost'       => $actualTotal,
+                'variance_amount'         => $variance,
+                'variance_pct'            => $variancePct,
             ];
         }
 
@@ -522,6 +539,8 @@ class ReportingService
             'machine_actual'       => $totMachineActual,
             'overhead_planned'     => $totOverheadPlanned,
             'overhead_actual'      => $totOverheadActual,
+            'subcontract_actual'   => $totSubcontractActual,
+            'other_actual'         => $totOtherActual,
             'total_adjustments'    => $totAdjustments,
         ];
 
@@ -535,13 +554,6 @@ class ReportingService
 
     /**
      * Generate a single Production Order Detail Report (Job Card / Shop Traveler).
-     *
-     * Returns a structured array with:
-     *  - order: header fields
-     *  - operations: each routing step with its work center, machine, timing & quantities
-     *  - materials: per-component planned vs issued with cost variance
-     *  - scraps: all scrap events with reason, operation, quantity
-     *  - wip: current WIP location (which operation still has open qty)
      */
     public function generateOrderDetailReport(int $tenantId, int $orderId): array
     {
@@ -552,10 +564,12 @@ class ReportingService
                 'creator',
                 'operations.workCenter',
                 'operations.machine',
+                'operations.machineUsed',
+                'operations.manualProduction',
                 'reservations.product.uom',
                 'scraps.product',
                 'scraps.operation',
-                'wips',
+                'wips.productionBatch',
             ])
             ->findOrFail($orderId);
 
@@ -567,28 +581,30 @@ class ReportingService
         $attempted = $produced + $scrapped + $rejected;
         $completionPct = $planned > 0 ? min(100.0, round(($produced / $planned) * 100, 1)) : 0.0;
         $yieldPct      = $attempted > 0 ? round(($produced / $attempted) * 100, 1) : 100.0;
+        $hasExternalOps = $order->operations->contains(fn ($op) => (bool) $op->is_external);
 
         $header = [
-            'id'             => $order->id,
-            'order_number'   => $order->order_number,
-            'product_name'   => $order->product?->name ?? '—',
-            'product_sku'    => $order->product?->sku ?? '—',
-            'uom'            => $order->product?->uom?->code ?? 'Units',
-            'status'         => $order->status,
+            'id'               => $order->id,
+            'order_number'     => $order->order_number,
+            'product_name'     => $order->product?->name ?? '—',
+            'product_sku'      => $order->product?->sku ?? '—',
+            'uom'              => $order->product?->uom?->code ?? '—',
+            'status'           => $order->status,
             'production_model' => $order->production_model ?? 'pure_manufacturing',
-            'planned_qty'    => $planned,
-            'produced_qty'   => $produced,
-            'scrapped_qty'   => $scrapped,
-            'rejected_qty'   => $rejected,
-            'completion_pct' => $completionPct,
-            'yield_pct'      => $yieldPct,
-            'start_date'     => $order->start_date?->toDateString() ?? '—',
-            'end_date'       => $order->end_date?->toDateString() ?? '—',
-            'actual_start'   => $order->actual_start_date?->toDateTimeString(),
-            'actual_end'     => $order->actual_end_date?->toDateTimeString(),
-            'created_by'     => $order->creator?->name ?? '—',
-            'bom_id'         => $order->bom_id,
-            'routing_id'     => $order->routing_id,
+            'is_external'      => (bool) ($order->is_external ?? false) || $hasExternalOps,
+            'planned_qty'      => $planned,
+            'produced_qty'     => $produced,
+            'scrapped_qty'     => $scrapped,
+            'rejected_qty'     => $rejected,
+            'completion_pct'   => $completionPct,
+            'yield_pct'        => $yieldPct,
+            'start_date'       => $order->start_date?->toDateString() ?? '—',
+            'end_date'         => $order->end_date?->toDateString() ?? '—',
+            'actual_start'     => $order->actual_start_date?->toDateTimeString(),
+            'actual_end'       => $order->actual_end_date?->toDateTimeString(),
+            'created_by'       => $order->creator?->name ?? '—',
+            'bom_id'           => $order->bom_id,
+            'routing_id'       => $order->routing_id,
         ];
 
         // ── 2. Operation Stages ───────────────────────────────────────────────
@@ -596,36 +612,43 @@ class ReportingService
         foreach ($order->operations as $op) {
             $timePlanned  = (float) ($op->total_time_planned ?? 0);
             $timeActual   = (float) (($op->setup_time_actual ?? 0) + ($op->processing_time_actual ?? 0));
-            $efficiencyPct = $timePlanned > 0 ? round(($timePlanned / max($timeActual, 0.01)) * 100, 1) : null;
+            $efficiencyPct = ($timePlanned > 0 && $timeActual > 0) ? round(($timePlanned / $timeActual) * 100, 1) : null;
+
+            $machineDisplay = $op->section_manual_production_id
+                ? ($op->manualProduction?->batch_name ? $op->manualProduction->batch_name . ' (Manual)' : 'Manual Batch')
+                : ($op->machineUsed?->name ?? $op->machine?->name ?? '—');
 
             $ops[] = [
-                'id'              => $op->id,
-                'sequence'        => $op->sequence,
-                'operation_number'=> $op->operation_number,
-                'name'            => $op->name,
-                'work_center'     => $op->workCenter?->name ?? '—',
-                'machine'         => $op->machine?->name ?? '—',
-                'status'          => $op->status,
-                'is_external'     => (bool) $op->is_external,
-                'quality_required'=> (bool) $op->quality_required,
-                'qty_produced'    => (float) $op->quantity_produced,
-                'qty_rejected'    => (float) $op->quantity_rejected,
-                'qty_scrapped'    => (float) $op->quantity_scrapped,
-                'setup_planned'   => (float) $op->setup_time_planned,
-                'setup_actual'    => (float) ($op->setup_time_actual ?? 0),
-                'process_planned' => (float) $op->processing_time_planned,
-                'process_actual'  => (float) ($op->processing_time_actual ?? 0),
-                'total_planned'   => $timePlanned,
-                'total_actual'    => $timeActual,
-                'efficiency_pct'  => $efficiencyPct,
-                'actual_start'    => $op->actual_start_time?->toDateTimeString(),
-                'actual_end'      => $op->actual_end_time?->toDateTimeString(),
+                'id'               => $op->id,
+                'sequence'         => $op->sequence,
+                'operation_number' => $op->operation_number,
+                'name'             => $op->name,
+                'work_center'      => $op->workCenter?->name ?? '—',
+                'machine'          => $machineDisplay,
+                'status'           => $op->status,
+                'is_external'      => (bool) $op->is_external,
+                'quality_required' => (bool) $op->quality_required,
+                'qty_produced'     => (float) $op->quantity_produced,
+                'qty_rejected'     => (float) $op->quantity_rejected,
+                'qty_scrapped'     => (float) $op->quantity_scrapped,
+                'setup_planned'    => (float) $op->setup_time_planned,
+                'setup_actual'     => (float) ($op->setup_time_actual ?? 0),
+                'process_planned'  => (float) $op->processing_time_planned,
+                'process_actual'   => (float) ($op->processing_time_actual ?? 0),
+                'total_planned'    => $timePlanned,
+                'total_actual'     => $timeActual,
+                'efficiency_pct'   => $efficiencyPct,
+                'actual_start'     => $op->actual_start_time?->toDateTimeString(),
+                'actual_end'       => $op->actual_end_time?->toDateTimeString(),
             ];
         }
 
         // ── 3. Material Consumption ───────────────────────────────────────────
         $routingOpIds = $order->operations->pluck('routing_operation_id')->filter()->unique();
-        $routingMaterials = \App\Domains\Production\Models\RoutingOperationMaterial::whereIn('routing_operation_id', $routingOpIds)->get();
+        $routingMaterialsByOp = \App\Domains\Production\Models\RoutingOperationMaterial::withoutGlobalScopes()
+            ->whereIn('routing_operation_id', $routingOpIds)
+            ->get()
+            ->groupBy('routing_operation_id');
 
         $materials = [];
         $totalPlannedCost = 0.0;
@@ -639,34 +662,21 @@ class ReportingService
             $reservedQty = (float) $res->quantity_reserved;
             $varQty      = $issuedQty - $plannedQty;
             $varPct      = $plannedQty > 0 ? round(($varQty / $plannedQty) * 100, 1) : 0.0;
-            $unitCost    = (float) ($res->product?->unit_cost ?? $res->product?->cost_price ?? 0.0);
+            $unitCost    = (float) (($res->product?->unit_cost ?? 0) > 0 ? $res->product->unit_cost : ($res->product?->cost_price ?? 0.0));
             $plannedCost = $plannedQty * $unitCost;
             $issuedCost  = $issuedQty  * $unitCost;
 
-            // Match consuming operation
-            $matchedRoutingMat = $routingMaterials->firstWhere('material_id', $res->product_id);
-            $matchedOp = null;
-            if ($matchedRoutingMat) {
-                $matchedOp = $order->operations->firstWhere('routing_operation_id', $matchedRoutingMat->routing_operation_id);
-            }
-            if (!$matchedOp && $order->operations->isNotEmpty()) {
-                $matchedOp = $order->operations->first(); // Initial intake stage
-            }
-
+            $matchedOp = $this->resolveOperationForReservation($order, $res, $routingMaterialsByOp);
             $opName = $matchedOp ? "Op #{$matchedOp->sequence}: {$matchedOp->name}" : 'General Issue';
             $wcName = $matchedOp?->workCenter?->name ?? '—';
 
-            // Calculate operation progress and actual consumption
             $opTarget = (float) ($matchedOp?->target_produced_qty > 0 ? $matchedOp->target_produced_qty : $planned);
-            $opProduced = (float) ($matchedOp?->quantity_produced ?? 0.0);
-            $opProgress = $opTarget > 0 ? min(1.0, $opProduced / $opTarget) : 0.0;
+            $opDone = $matchedOp
+                ? ((float) $matchedOp->quantity_produced + (float) $matchedOp->quantity_rejected + (float) $matchedOp->quantity_scrapped)
+                : $produced;
+            $opProgress = $opTarget > 0 ? min(1.0, $opDone / $opTarget) : 0.0;
 
-            if ($matchedOp && (float) $matchedOp->quantity_consumed > 0) {
-                $theoreticalConsumed = (float) $matchedOp->quantity_consumed;
-            } else {
-                $theoreticalConsumed = round($plannedQty * $opProgress, 4);
-            }
-
+            $theoreticalConsumed = round($plannedQty * $opProgress, 4);
             $consumedQty = $issuedQty > 0 ? min($issuedQty, $theoreticalConsumed) : 0.0;
             $floorBalance = max(0.0, $issuedQty - $consumedQty);
             $consumptionPct = $plannedQty > 0 ? min(100.0, round(($consumedQty / $plannedQty) * 100, 1)) : 0.0;
@@ -684,7 +694,7 @@ class ReportingService
                 'material_sku'       => $res->product?->sku  ?? '—',
                 'operation_name'     => $opName,
                 'work_center'        => $wcName,
-                'uom'                => $res->product?->uom?->code ?? 'Units',
+                'uom'                => $res->product?->uom?->code ?? '—',
                 'planned_qty'        => $plannedQty,
                 'reserved_qty'       => $reservedQty,
                 'issued_qty'         => $issuedQty,
@@ -710,7 +720,8 @@ class ReportingService
             'variance_cost'            => $totalIssuedCost - $totalPlannedCost,
         ];
 
-        // ── 4. Scrap Events ───────────────────────────────────────────────────
+        // ── 4. Scrap Events (batched disposal lookup to prevent N+1) ──────────
+        $disposalStatuses = $this->resolveScrapDisposalStatuses($tenantId, $order->scraps);
         $scrapEvents = [];
         foreach ($order->scraps as $scrap) {
             $scrapEvents[] = [
@@ -730,7 +741,7 @@ class ReportingService
                 'reason'           => $scrap->reason ?? '—',
                 'recorded_at'      => $scrap->recorded_at?->toDateTimeString() ?? '—',
                 'stock_posted'     => $scrap->isStockPosted(),
-                'disposal_status'  => $scrap->disposal?->status ?? ($scrap->isStockPosted() ? 'approved' : 'pending_approval'),
+                'disposal_status'  => $disposalStatuses[$scrap->id] ?? ($scrap->isStockPosted() ? 'approved' : 'pending_approval'),
             ];
         }
 
@@ -765,7 +776,7 @@ class ReportingService
                 'available_length'   => (float) $rem->available_length,
                 'current_quantity'   => (float) $rem->current_quantity,
                 'available_quantity' => (float) $rem->available_quantity,
-                'uom'                => $rem->product?->uom?->code ?? 'Units',
+                'uom'                => $rem->product?->uom?->code ?? '—',
                 'warehouse'          => $rem->warehouse?->name ?? 'Default Store',
                 'location'           => $rem->warehouse_location ?? '—',
                 'valuation'          => (float) $rem->total_valuation,
@@ -776,11 +787,9 @@ class ReportingService
         }
 
         // ── 5. Current WIP Location ───────────────────────────────────────────
-        // Find the WIP card(s) that still have available quantity (where units currently sit)
         $wipLocations = [];
         foreach ($order->wips as $wip) {
             if ((float) $wip->available_quantity > 0) {
-                // Resolve the operation name from the routing_operation_id link
                 $opName = '—';
                 $wcName = '—';
                 if ($wip->current_routing_operation_id) {
@@ -802,35 +811,50 @@ class ReportingService
             }
         }
 
-        // ── 6. Cost Estimation vs Actual Cost Analysis ────────────────────────
+        // ── 6. Cost Estimation vs Actual Cost Analysis (incl. Subcontract + Adjustments) ──
         $costAnalysis = $this->costService->getCostAnalysis($order);
-        $totVar = $costAnalysis['totals']['variance'] ?? 0;
+        $finalCosting = $this->adjustmentService->getFinalCostingSummary($order, $costAnalysis);
+        $plannedTotal = (float) ($costAnalysis['totals']['planned'] ?? 0.0);
+        $finalActualTotal = (float) ($finalCosting['totals']['final'] ?? ($costAnalysis['totals']['actual'] ?? 0.0));
+        $totVar = $finalActualTotal - $plannedTotal;
         $costEstimation = [
-            'material' => $costAnalysis['material'],
-            'labor'    => $costAnalysis['labor'],
-            'machine'  => $costAnalysis['machine'],
-            'overhead' => $costAnalysis['overhead'],
-            'totals'   => $costAnalysis['totals'],
-            'total'    => $costAnalysis['totals'],
-            'estimated' => [
-                'material_cost' => $costAnalysis['material']['planned'] ?? 0,
-                'labor_cost'    => $costAnalysis['labor']['planned'] ?? 0,
-                'machine_cost'  => $costAnalysis['machine']['planned'] ?? 0,
-                'overhead_cost' => $costAnalysis['overhead']['planned'] ?? 0,
-                'total_cost'    => $costAnalysis['totals']['planned'] ?? 0,
+            'material'      => $costAnalysis['material'],
+            'labor'         => $costAnalysis['labor'],
+            'machine'       => $costAnalysis['machine'],
+            'subcontract'   => $costAnalysis['subcontract'] ?? ['planned' => 0.0, 'actual' => 0.0, 'variance' => 0.0],
+            'overhead'      => $costAnalysis['overhead'],
+            'final_summary' => $finalCosting,
+            'totals'        => array_merge($costAnalysis['totals'], [
+                'final_actual' => $finalActualTotal,
+                'adjustments'  => (float) ($finalCosting['totals']['manual'] ?? 0.0),
+                'variance'     => $totVar,
+            ]),
+            'total'         => $costAnalysis['totals'],
+            'estimated'     => [
+                'material_cost'    => $costAnalysis['material']['planned'] ?? 0,
+                'labor_cost'       => $costAnalysis['labor']['planned'] ?? 0,
+                'machine_cost'     => $costAnalysis['machine']['planned'] ?? 0,
+                'subcontract_cost' => $costAnalysis['subcontract']['planned'] ?? 0,
+                'overhead_cost'    => $costAnalysis['overhead']['planned'] ?? 0,
+                'total_cost'       => $plannedTotal,
             ],
             'actual' => [
-                'material_cost' => $costAnalysis['material']['actual'] ?? 0,
-                'labor_cost'    => $costAnalysis['labor']['actual'] ?? 0,
-                'machine_cost'  => $costAnalysis['machine']['actual'] ?? 0,
-                'overhead_cost' => $costAnalysis['overhead']['actual'] ?? 0,
-                'total_cost'    => $costAnalysis['totals']['actual'] ?? 0,
+                'material_cost'    => $finalCosting['material']['final'] ?? ($costAnalysis['material']['actual'] ?? 0),
+                'labor_cost'       => $finalCosting['labor']['final'] ?? ($costAnalysis['labor']['actual'] ?? 0),
+                'machine_cost'     => $finalCosting['machine']['final'] ?? ($costAnalysis['machine']['actual'] ?? 0),
+                'subcontract_cost' => $finalCosting['subcontract']['final'] ?? ($costAnalysis['subcontract']['actual'] ?? 0),
+                'overhead_cost'    => $finalCosting['overhead']['final'] ?? ($costAnalysis['overhead']['actual'] ?? 0),
+                'other_cost'       => $finalCosting['other']['final'] ?? 0,
+                'adjustments'      => $finalCosting['totals']['manual'] ?? 0,
+                'total_cost'       => $finalActualTotal,
             ],
             'variance' => [
-                'material' => $costAnalysis['material']['variance'] ?? 0,
-                'labor'    => $costAnalysis['labor']['variance'] ?? 0,
-                'machine'  => $costAnalysis['machine']['variance'] ?? 0,
-                'overhead' => $costAnalysis['overhead']['variance'] ?? 0,
+                'material'    => ($finalCosting['material']['final'] ?? 0) - ($costAnalysis['material']['planned'] ?? 0),
+                'labor'       => ($finalCosting['labor']['final'] ?? 0) - ($costAnalysis['labor']['planned'] ?? 0),
+                'machine'     => ($finalCosting['machine']['final'] ?? 0) - ($costAnalysis['machine']['planned'] ?? 0),
+                'subcontract' => ($finalCosting['subcontract']['final'] ?? 0) - ($costAnalysis['subcontract']['planned'] ?? 0),
+                'overhead'    => ($finalCosting['overhead']['final'] ?? 0) - ($costAnalysis['overhead']['planned'] ?? 0),
+                'other'       => $finalCosting['other']['final'] ?? 0,
             ],
             'net_variance'    => $totVar,
             'variance_status' => $totVar > 0 ? 'OVER BUDGET' : ($totVar < 0 ? 'UNDER BUDGET' : 'ON TARGET'),
@@ -885,6 +909,21 @@ class ReportingService
 
         $salesOrders = $query->orderBy('order_date', 'desc')->get();
 
+        // Batch-load all linked PurchaseOrders once (avoiding N+1 per line item)
+        $prIds = $salesOrders->flatMap(fn ($so) => $so->materialRequirements->flatMap(fn ($mr) => $mr->items))
+            ->pluck('purchase_requisition_id')
+            ->filter()
+            ->unique()
+            ->values();
+        $posByPrId = $prIds->isEmpty()
+            ? collect()
+            : \App\Domains\Purchase\Models\PurchaseOrder::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->whereIn('purchase_requisition_id', $prIds)
+                ->with('vendor')
+                ->get()
+                ->keyBy('purchase_requisition_id');
+
         $rows = [];
         $totalOrders = $salesOrders->count();
         $totalOrderedQty = 0;
@@ -911,24 +950,33 @@ class ReportingService
                 $orderedQty = (float) ($item->quantity ?? 0);
                 $totalOrderedQty += $orderedQty;
 
-                // Match linked Production Order(s)
-                $linkedMo = $so->productionOrders->first(function ($po) use ($item) {
-                    return ($po->sales_order_item_id && $po->sales_order_item_id == $item->id)
-                        || ($po->product_id == $item->product_id);
+                // Match ALL linked Production Orders (supports split MOs per SO line)
+                $linkedMos = $so->productionOrders->filter(function ($po) use ($item) {
+                    return $po->sales_order_item_id && (int) $po->sales_order_item_id === (int) $item->id;
                 });
+                if ($linkedMos->isEmpty()) {
+                    $linkedMos = $so->productionOrders->filter(fn ($po) => (int) $po->product_id === (int) $item->product_id);
+                }
 
-                if ($linkedMo) {
-                    $moNo = $linkedMo->order_number ?? $linkedMo->code ?? "MO-{$linkedMo->id}";
-                    $moDate = $linkedMo->start_date ? $linkedMo->start_date->format('Y-m-d') : ($linkedMo->created_at ? $linkedMo->created_at->format('Y-m-d') : '—');
-                    $moDoneQty = (float) $linkedMo->quantity_produced;
-                    $moPendingQty = max(0, $orderedQty - $moDoneQty);
-                    $moDoneDate = $linkedMo->actual_end_date ? $linkedMo->actual_end_date->format('Y-m-d') : ($linkedMo->completed_at ? $linkedMo->completed_at->format('Y-m-d') : '—');
-                    $moStatus = ucfirst(str_replace('_', ' ', $linkedMo->status));
+                $primaryMo = $linkedMos->first();
+                if ($linkedMos->isNotEmpty()) {
+                    $moNo = $linkedMos->map(fn ($po) => $po->order_number ?? $po->code ?? "MO-{$po->id}")->implode(', ');
+                    $earliestStart = $linkedMos->map(fn ($po) => $po->start_date ?? $po->created_at)->filter()->sort()->first();
+                    $moDate = $earliestStart ? Carbon::parse($earliestStart)->format('Y-m-d') : '—';
+                    $moDoneQty = (float) $linkedMos->sum('quantity_produced');
+                    $moPendingQty = max(0.0, $orderedQty - $moDoneQty);
+                    $latestFinish = $linkedMos->map(fn ($po) => $po->actual_end_date ?? $po->completed_at)->filter()->sortDesc()->first();
+                    $moDoneDate = $latestFinish ? Carbon::parse($latestFinish)->format('Y-m-d') : '—';
 
-                    if (in_array($linkedMo->status, ['completed', 'closed']) || $moDoneQty >= $orderedQty) {
+                    $allCompleted = $linkedMos->every(fn ($po) => in_array($po->status, ['completed', 'closed'], true));
+                    $moStatus = $linkedMos->count() > 1
+                        ? ($allCompleted ? 'Completed' : 'In Progress (' . $linkedMos->count() . ' MOs)')
+                        : ucfirst(str_replace('_', ' ', (string) $primaryMo->status));
+
+                    if ($allCompleted || ($orderedQty > 0 && $moDoneQty >= $orderedQty)) {
                         $moColor = 'success';
                         $moCompletedCount++;
-                    } elseif ($moDoneQty > 0 || $linkedMo->status === 'in_progress') {
+                    } elseif ($moDoneQty > 0 || $linkedMos->contains(fn ($po) => $po->status === 'in_progress')) {
                         $moColor = 'warning';
                     } else {
                         $moColor = 'danger';
@@ -949,7 +997,8 @@ class ReportingService
                 $matReqItem = null;
                 $matReq = null;
                 foreach ($so->materialRequirements as $mr) {
-                    $foundItem = $mr->items->first(fn($mri) => $mri->sales_order_item_id == $item->id || $mri->product_id == $item->product_id);
+                    $foundItem = $mr->items->first(fn ($mri) => $mri->sales_order_item_id && (int) $mri->sales_order_item_id === (int) $item->id)
+                        ?? $mr->items->first(fn ($mri) => (int) $mri->product_id === (int) $item->product_id);
                     if ($foundItem) {
                         $matReqItem = $foundItem;
                         $matReq = $mr;
@@ -971,43 +1020,42 @@ class ReportingService
                     $reqColor = 'secondary';
                 }
 
-                // Match Purchase Order (PO)
+                // Match preloaded Purchase Order (PO)
                 $poNo = '—';
                 $supplierName = '—';
                 $poDate = '—';
                 $poColor = 'secondary';
 
-                if ($matReqItem?->purchaseRequisition) {
-                    $pr = $matReqItem->purchaseRequisition;
-                    $po = \App\Domains\Purchase\Models\PurchaseOrder::withoutGlobalScopes()
-                        ->where('tenant_id', $tenantId)
-                        ->where('purchase_requisition_id', $pr->id)
-                        ->with('vendor')
-                        ->first();
-                    if ($po) {
-                        $poNo = $po->purchase_order_number ?? "PO-{$po->id}";
-                        $supplierName = $po->vendor?->name ?? '—';
-                        $poDate = $po->date ? $po->date->format('Y-m-d') : '—';
-                        $poColor = in_array(strtolower($po->status), ['approved', 'completed', 'received']) ? 'success' : 'warning';
-                    }
+                if ($matReqItem?->purchase_requisition_id && $posByPrId->has($matReqItem->purchase_requisition_id)) {
+                    $po = $posByPrId->get($matReqItem->purchase_requisition_id);
+                    $poNo = $po->purchase_order_number ?? "PO-{$po->id}";
+                    $supplierName = $po->vendor?->name ?? '—';
+                    $poDate = $po->date ? $po->date->format('Y-m-d') : '—';
+                    $poColor = in_array(strtolower($po->status), ['approved', 'completed', 'received']) ? 'success' : 'warning';
                 }
 
-                // Match Dispatches / Deliveries
-                $dispatchedQty = 0;
+                // Match Dispatches / Deliveries without calling N+1 accessors
+                $dispatchedQty = 0.0;
                 $lastDeliveryDate = '—';
                 foreach ($so->dispatches as $dispatch) {
-                    $dItem = $dispatch->items->first(fn($di) => $di->product_id == $item->product_id);
-                    if ($dItem) {
-                        $dispatchedQty += (float) ($dItem->quantity_dispatched ?? 0);
+                    $matchedDispatches = $dispatch->items->filter(function ($di) use ($item, $matReqItem) {
+                        if ($di->sales_order_item_id && (int) $di->sales_order_item_id === (int) $item->id) {
+                            return true;
+                        }
+                        if ($matReqItem && $di->material_requirement_item_id && (int) $di->material_requirement_item_id === (int) $matReqItem->id) {
+                            return true;
+                        }
+                        return !$di->sales_order_item_id && (int) $di->product_id === (int) $item->product_id;
+                    });
+
+                    if ($matchedDispatches->isNotEmpty()) {
+                        $dispatchedQty += (float) $matchedDispatches->sum('quantity_dispatched');
                         if ($dispatch->delivered_at) {
                             $lastDeliveryDate = $dispatch->delivered_at->format('Y-m-d');
                         } elseif ($dispatch->dispatch_date) {
                             $lastDeliveryDate = $dispatch->dispatch_date->format('Y-m-d');
                         }
                     }
-                }
-                if ($dispatchedQty == 0 && $matReqItem?->dispatched_qty > 0) {
-                    $dispatchedQty = (float) $matReqItem->dispatched_qty;
                 }
 
                 $totalDeliveredQty += $dispatchedQty;
@@ -1036,7 +1084,7 @@ class ReportingService
                     'approval_date'          => $approvalDate,
                     // MO (Production)
                     'mo_no'                  => $moNo,
-                    'mo_id'                  => $linkedMo?->id,
+                    'mo_id'                  => $primaryMo?->id,
                     'mo_date'                => $moDate,
                     'mo_status'              => $moStatus,
                     'mo_done_qty'            => $moDoneQty,
@@ -1152,14 +1200,16 @@ class ReportingService
             });
         }
 
-        // Eager load necessary relationships including order operations for hierarchy resolution
+        // Eager load necessary relationships including order operations & manual batches
         $logs = $query->with([
             'order' => fn($q) => $q->withoutGlobalScopes()->with(['product.uom', 'operations']),
             'operation.workCenter',
+            'operation.section.workCenter',
             'operation.machine',
             'operation.machineUsed',
+            'operation.manualProduction',
             'operation.sourceProduct.uom',
-            'machine.workCenter',
+            'machine.section.workCenter',
             'user',
             'batch',
         ])
@@ -1186,6 +1236,7 @@ class ReportingService
         $wcMachineGroups = [];
         $productOutputGroups = [];
         $detailedLogs = [];
+        $progressScrapByStream = [];
 
         foreach ($logs as $log) {
             $carbonRecorded = $log->recorded_at ? Carbon::parse($log->recorded_at)->setTimezone($tz) : null;
@@ -1203,6 +1254,11 @@ class ReportingService
             $totalScrappedAll += $scrapQty;
             $totalRunMinutes += $runMin;
             $totalSetupMinutes += $setupMin;
+
+            if ($scrapQty > 0) {
+                $streamKey = ((int) $log->production_order_id) . '|' . ((int) $log->operation_id);
+                $progressScrapByStream[$streamKey] = ($progressScrapByStream[$streamKey] ?? 0.0) + $scrapQty;
+            }
 
             if ($log->production_order_id) {
                 $distinctOrders[$log->production_order_id] = true;
@@ -1232,17 +1288,25 @@ class ReportingService
                 }
             }
 
-            // Resolve Machine
-            $machine = $log->machine ?? $op?->machine ?? $op?->machineUsed;
-            $machineId = $machine?->id;
-            $machineName = $machine?->name ?? 'Unassigned Machine';
-            $machineCode = $machine?->code ?? '—';
-            if ($machineId) {
+            // Resolve Machine OR Manual Batch (WC-12)
+            $machine = $log->machine ?? $op?->machineUsed ?? $op?->machine;
+            if ($machine) {
+                $machineId   = $machine->id;
+                $machineName = $machine->name;
+                $machineCode = $machine->code ?? '—';
                 $distinctMachines[$machineId] = true;
+            } elseif ($op?->section_manual_production_id) {
+                $machineId   = null;
+                $machineName = $op->manualProduction?->batch_name ? $op->manualProduction->batch_name . ' (Manual)' : 'Manual Batch';
+                $machineCode = 'MANUAL';
+            } else {
+                $machineId   = null;
+                $machineName = 'Unassigned';
+                $machineCode = '—';
             }
 
-            // Resolve Work Center (from operation or machine)
-            $workCenter = $op?->workCenter ?? $machine?->workCenter;
+            // Resolve Work Center via operation, section, or machine's section (never dropped machine.work_center_id)
+            $workCenter = $op?->workCenter ?? $op?->section?->workCenter ?? $machine?->section?->workCenter;
             $wcId = $workCenter?->id;
             $wcName = $workCenter?->name ?? 'Unassigned Work Center';
             $wcCode = $workCenter?->code ?? '—';
@@ -1304,7 +1368,7 @@ class ReportingService
                     'product_id'        => $product?->id,
                     'product_name'      => $product?->name ?? '—',
                     'product_sku'       => $product?->sku ?? '—',
-                    'uom'               => $product?->uom?->code ?? 'Units',
+                    'uom'               => $product?->uom?->code ?? '—',
                     'output_qty'        => 0.0,
                     'in_process_qty'    => 0.0,
                     'rejected_qty'      => 0.0,
@@ -1321,8 +1385,8 @@ class ReportingService
                 $productOutputGroups[$productIdKey]['in_process_qty'] += $goodQty;
             }
 
-            // 3. Group by Work Center & Machine
-            $groupKey = ($wcId ?? 'none') . '_' . ($machineId ?? 'none');
+            // 3. Group by Work Center & Machine / Manual Batch
+            $groupKey = ($wcId ?? 'none') . '_' . ($machineId ?? ($op?->section_manual_production_id ? 'mb_' . $op->section_manual_production_id : 'none'));
             if (!isset($wcMachineGroups[$groupKey])) {
                 $wcMachineGroups[$groupKey] = [
                     'work_center_id'   => $wcId,
@@ -1361,7 +1425,7 @@ class ReportingService
                 'order_number'      => $order?->order_number ?? '—',
                 'product_name'      => $product?->name ?? '—',
                 'product_sku'       => $product?->sku ?? '—',
-                'uom'               => $product?->uom?->code ?? 'Units',
+                'uom'               => $product?->uom?->code ?? '—',
                 'output_type'       => $outputType,
                 'output_type_label' => strtoupper($outputType),
                 'stage_role'        => $stageRole,
@@ -1505,10 +1569,27 @@ class ReportingService
             'user'
         ])->latest('recorded_at')->get();
 
+        // Batch-resolve scrap disposal statuses (avoiding N+1 ProductionNcr + ProductionScrapDisposal queries)
+        $dailyDisposalStatuses = $this->resolveScrapDisposalStatuses($tenantId, $dailyScraps);
+
+        // Deduplicate operational scraps against progress log scraps 1-to-1 per (order, op) stream
+        $remainingProgressPool = $progressScrapByStream;
+        $unmatchedOperationalScrapQty = 0.0;
         $scrapList = [];
         $totalOperationalScrapQty = 0.0;
         foreach ($dailyScraps as $scr) {
-            $totalOperationalScrapQty += (float) $scr->quantity;
+            $qty = (float) $scr->quantity;
+            $totalOperationalScrapQty += $qty;
+            $streamKey = ((int) $scr->production_order_id) . '|' . ((int) $scr->operation_id);
+            $poolAvail = (float) ($remainingProgressPool[$streamKey] ?? 0.0);
+            if ($poolAvail > 0.0) {
+                $matched = min($poolAvail, $qty);
+                $remainingProgressPool[$streamKey] = $poolAvail - $matched;
+                $unmatchedOperationalScrapQty += max(0.0, $qty - $matched);
+            } else {
+                $unmatchedOperationalScrapQty += $qty;
+            }
+
             $dim = match($scr->measurement_type) {
                 'linear' => !empty($scr->length) ? number_format($scr->length, 1) . ' mm' . (($scr->pieces ?? 1) > 0 ? " ({$scr->pieces} pcs)" : '') : '',
                 'sheet'  => !empty($scr->length) ? number_format($scr->length, 0) . ' × ' . number_format($scr->width, 0) . ' mm' . ($scr->thickness ? " ({$scr->thickness}mm)" : '') . (($scr->pieces ?? 1) > 0 ? " ({$scr->pieces} pcs)" : '') : '',
@@ -1522,10 +1603,10 @@ class ReportingService
                 'order_number'     => $scr->order?->order_number ?? '—',
                 'product_name'     => $scr->product?->name ?? '—',
                 'product_sku'      => $scr->product?->sku ?? '—',
-                'uom'              => $scr->product?->uom?->code ?? 'Units',
+                'uom'              => $scr->product?->uom?->code ?? '—',
                 'operation'        => $scr->operation ? ("Op #{$scr->operation->sequence}: {$scr->operation->name}") : '—',
                 'work_center'      => $scr->operation?->workCenter?->name ?? '—',
-                'quantity'         => (float) $scr->quantity,
+                'quantity'         => $qty,
                 'measurement_type' => $scr->measurement_type ?? 'direct',
                 'dimensions'       => $dim,
                 'pieces'           => (int) ($scr->pieces ?? 1),
@@ -1535,7 +1616,7 @@ class ReportingService
                 'storage_location' => $scr->storage_location ?? '—',
                 'operator'         => $scr->user?->name ?? '—',
                 'stock_posted'     => $scr->isStockPosted(),
-                'disposal_status'  => $scr->disposal?->status ?? ($scr->isStockPosted() ? 'approved' : 'pending_approval'),
+                'disposal_status'  => $dailyDisposalStatuses[$scr->id] ?? ($scr->isStockPosted() ? 'approved' : 'pending_approval'),
                 'recorded_at'      => $scr->recorded_at?->format('Y-m-d H:i') ?? $scr->created_at?->format('Y-m-d H:i') ?? '—',
             ];
         }
@@ -1584,7 +1665,7 @@ class ReportingService
                 'dimensions'         => $dimensions,
                 'available_display'  => $avail,
                 'available_quantity' => (float) $rem->available_quantity,
-                'uom'                => $rem->product?->uom?->code ?? 'Units',
+                'uom'                => $rem->product?->uom?->code ?? '—',
                 'warehouse'          => $rem->warehouse?->name ?? 'Default Store',
                 'location'           => $rem->warehouse_location ?? '—',
                 'valuation'          => (float) $rem->total_valuation,
@@ -1600,9 +1681,9 @@ class ReportingService
             'component_produced'        => $componentProduced,
             'total_good_units'          => $fgProduced, // Backward compatibility alias for FG Produced
             'total_rejected'            => $totalRejectedAll,
-            'total_scrapped'            => round($totalScrappedAll + $totalOperationalScrapQty, 2),
-            'total_progress_scrapped'   => round($totalScrappedAll, 2),
-            'total_operational_scrapped'=> round($totalOperationalScrapQty, 2),
+            'total_scrapped'            => round($totalScrappedAll + $unmatchedOperationalScrapQty, 4),
+            'total_progress_scrapped'   => round($totalScrappedAll, 4),
+            'total_operational_scrapped'=> round($totalOperationalScrapQty, 4),
             'operational_scraps_count'  => count($dailyScraps),
             'fg_rejected'               => $fgRejected,
             'fg_scrapped'               => $fgScrapped,
@@ -1724,6 +1805,94 @@ class ReportingService
         }
 
         return true;
+    }
+
+    /**
+     * Resolve the consuming operation for a material reservation using PX-01/PO-12 scoping
+     * (source_bom_id + selected_routing_material_ids).
+     */
+    private function resolveOperationForReservation(?ProductionOrder $order, ProductionOrderReservation $res, \Illuminate\Support\Collection $routingMaterialsByOp): ?ProductionOrderOperation
+    {
+        if (!$order) {
+            return null;
+        }
+
+        $ops = $order->operations->sortBy('sequence');
+        foreach ($ops as $op) {
+            if (!$op->routing_operation_id) {
+                continue;
+            }
+            $opMaterials = $routingMaterialsByOp->get($op->routing_operation_id, collect());
+            $bomId = $op->source_bom_id ?: $order->bom_id;
+            $selectedIds = is_array($op->selected_routing_material_ids) ? $op->selected_routing_material_ids : null;
+
+            $matched = $opMaterials->first(function ($rm) use ($res, $bomId, $selectedIds): bool {
+                if ((int) $rm->material_id !== (int) $res->product_id) {
+                    return false;
+                }
+                if ($bomId && $rm->bom_id && (int) $rm->bom_id !== (int) $bomId) {
+                    return false;
+                }
+                if ($selectedIds !== null) {
+                    return in_array((int) $rm->id, array_map('intval', $selectedIds), true);
+                }
+                return !$rm->is_alternative;
+            });
+
+            if ($matched) {
+                return $op;
+            }
+        }
+
+        return $ops->first();
+    }
+
+    /**
+     * Batch-resolve scrap disposal statuses without triggering per-scrap N+1 queries.
+     *
+     * @return array<int, string> scrap_id => status
+     */
+    private function resolveScrapDisposalStatuses(int $tenantId, \Illuminate\Support\Collection $scraps): array
+    {
+        if ($scraps->isEmpty()) {
+            return [];
+        }
+
+        $ncrIds = $scraps->pluck('ncr_id')->filter()->unique()->values();
+        $orderIds = $scraps->whereNull('ncr_id')->pluck('production_order_id')->filter()->unique()->values();
+
+        $ncrsByOrderProduct = collect();
+        if ($orderIds->isNotEmpty()) {
+            $ncrsByOrderProduct = \App\Domains\Production\Models\ProductionNcr::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->whereIn('production_order_id', $orderIds)
+                ->get()
+                ->keyBy(fn ($n) => $n->production_order_id . '|' . ($n->product_id ?? 0));
+            $ncrIds = $ncrIds->merge($ncrsByOrderProduct->pluck('id'))->unique()->values();
+        }
+
+        $disposalsByNcr = $ncrIds->isEmpty()
+            ? collect()
+            : \App\Domains\Production\Models\ProductionScrapDisposal::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->whereIn('ncr_id', $ncrIds)
+                ->get()
+                ->keyBy('ncr_id');
+
+        $statuses = [];
+        foreach ($scraps as $scrap) {
+            $ncrId = $scrap->ncr_id;
+            if (!$ncrId) {
+                $ncr = $ncrsByOrderProduct->get($scrap->production_order_id . '|' . ($scrap->product_id ?? 0));
+                $ncrId = $ncr?->id;
+            }
+            $disposal = $ncrId ? $disposalsByNcr->get($ncrId) : null;
+            if ($disposal) {
+                $statuses[$scrap->id] = $disposal->status;
+            }
+        }
+
+        return $statuses;
     }
 }
 

@@ -35,6 +35,8 @@ interface ProductionQualityRepositoryInterface
 
     public function paginateScrapDisposals(array $filters = [], int $perPage = 15): LengthAwarePaginator;
 
+    public function paginateNcrScraps(int $tenantId, int $perPage = 15): LengthAwarePaginator;
+
     public function createScrapDisposal(array $data): ProductionScrapDisposal;
 
     public function findReworkOrder(int $id): ?ProductionReworkOrder;

@@ -99,7 +99,8 @@ class QualityInspectionController extends Controller
         $this->authorize('approve', ProductionQualityInspection::class);
         $tenantId = require_tenant_id();
         $userId = auth()->id();
-        $signature = $request->input('esignature') ?: 'SIGNED';
+        \App\Domains\Production\Support\ESignature::verify($request->input('esignature')); // QU-02
+        $signature = 'login-password';
 
         $this->inspectionService->approveInspection($id, $userId, $signature, $tenantId);
 

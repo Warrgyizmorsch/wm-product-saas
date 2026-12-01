@@ -11,9 +11,10 @@ use Illuminate\Http\Request;
 use InvalidArgumentException;
 
 /**
- * The one receipt page for outsourced work (docs/production_ui_rules_review_2026-11-27.md SF-4 / SF-5). The dispatch
- * slip ("Receive from vendor"), the order screen and the MES floor all redirect here — no popup. Each booked receipt
- * writes a GRN without a PO; "Create vendor bill" opens the Service Bill form (head "Job Work") for that GRN.
+ * The one receipt page for outsourced work (docs/production_ui_rules_review_2026-11-27.md SF-4 / SF-5 / SF-6). The
+ * dispatch slip ("Receive from vendor"), the order screen and the MES floor all redirect here — no popup. SF-6: each
+ * booked receipt writes a GRN against the operation's subcontract PO line; "Create vendor bill" opens the normal
+ * purchase bill for that GRN.
  */
 class SubcontractReceiptController extends Controller
 {
@@ -51,8 +52,14 @@ class SubcontractReceiptController extends Controller
             ->orderByDesc('id')
             ->get();
 
+        // SF-6: a regular receipt is written against the operation's approved subcontract PO (a rework slip needs none)
+        $poLine = ($challan?->purchase_order_item_id ? \App\Domains\Purchase\Models\PurchaseOrderItem::with('order')->find($challan->purchase_order_item_id) : null)
+            ?? app(\App\Domains\Production\Services\SubcontractMaterialBalanceService::class)->approvedPoLine($operation);
+        $poRequired = !$challan || $challan->type !== 'vendor_rework';
+        $poOpen = $poLine ? $this->receipts->poUnitsOpen($poLine) : 0.0;
+
         return view('modules.production.subcontract.receipts.create', compact(
-            'operation', 'slipsAtVendor', 'challan', 'needsSlip', 'openWithoutSlip', 'source', 'history'
+            'operation', 'slipsAtVendor', 'challan', 'needsSlip', 'openWithoutSlip', 'source', 'history', 'poLine', 'poRequired', 'poOpen'
         ));
     }
 

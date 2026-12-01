@@ -24,11 +24,14 @@
 
         @if(!$schedule->isFrozen())
             <x-ui.action-dropdown id="scheduleHeaderActionsDropdown">
+                {{-- SW-09: only a forward-planned schedule can move its start date --}}
+                @if(($schedule->scheduling_type ?? \App\Domains\Production\Models\ProductionSchedule::TYPE_FORWARD) === \App\Domains\Production\Models\ProductionSchedule::TYPE_FORWARD)
                 <li>
                     <a href="javascript:void(0)" class="dropdown-item py-1.5 fs-12" data-bs-toggle="modal" data-bs-target="#rescheduleStartModal">
                         <i class="feather-calendar me-2 text-warning fs-12"></i>{{ __('production.change_schedule_start_date') }}
                     </a>
                 </li>
+                @endif
                 <li>
                     <form method="POST" action="{{ route('production.schedules.cancel', $schedule->id) }}" onsubmit="return confirmFormSubmit(event, '{{ __('production.cancel_schedule_confirm', ['number' => $schedule->schedule_number]) }}', { title: '{{ __('production.cancel_schedule') }}', variant: 'danger', confirmButtonText: '{{ __('production.cancel_schedule') }}' });">
                         @csrf

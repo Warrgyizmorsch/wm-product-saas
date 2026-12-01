@@ -424,6 +424,11 @@ class ProductionScheduleController extends Controller
             return redirect()->back()->with('error', 'Cannot reschedule a schedule that is completed or cancelled.');
         }
 
+        // SW-09 (business rule): only a forward-planned schedule can move its start date; a backward schedule is planned from its due date
+        if (($schedule->scheduling_type ?? ProductionSchedule::TYPE_FORWARD) !== ProductionSchedule::TYPE_FORWARD) {
+            return redirect()->back()->with('error', 'The start date can only be changed on a forward-planned schedule. This schedule is planned backward from its due date — generate it again to change its dates.');
+        }
+
         $request->validate([
             'start_date' => 'required|date',
         ]);

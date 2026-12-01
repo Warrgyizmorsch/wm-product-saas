@@ -217,7 +217,7 @@
             &#9679; Current WIP Location:
             @foreach($reportData['wip_locations'] as $wip)
                 <strong>{{ $wip['operation'] }}</strong>@if($wip['work_center'] !== '—') @ {{ $wip['work_center'] }} @endif
-                &mdash; <strong>{{ number_format($wip['available'], 2) }} units</strong>@if(!$loop->last), @endif
+                &mdash; <strong>{{ format_decimal($wip['available'], 4) }}</strong>@if(!$loop->last), @endif
             @endforeach
         </div>
     @endif
@@ -226,7 +226,7 @@
     @if(!empty($reportData['cost_estimation']))
         @php
             $est = $reportData['cost_estimation'];
-            $var = $est['net_variance'] ?? 0;
+            $var = (float) ($est['net_variance'] ?? 0);
         @endphp
         <div class="section-title">{{ __('production.cost_estimation_vs_actual') }}</div>
         <table class="data-table" style="margin-bottom: 10px;">
@@ -242,48 +242,66 @@
             <tbody>
                 <tr>
                     <td style="font-weight:600;">{{ __('production.direct_material_cost') }}</td>
-                    <td class="text-right">{{ number_format($est['estimated']['material_cost'] ?? 0, 2) }}</td>
-                    <td class="text-right">{{ number_format($est['actual']['material_cost'] ?? 0, 2) }}</td>
+                    <td class="text-right">{{ format_currency($est['estimated']['material_cost'] ?? 0, 4) }}</td>
+                    <td class="text-right">{{ format_currency($est['actual']['material_cost'] ?? 0, 4) }}</td>
                     <td class="text-right" style="{{ ($est['variance']['material'] ?? 0) > 0 ? 'color:#dc2626;font-weight:bold' : 'color:#16a34a' }}">
-                        {{ ($est['variance']['material'] ?? 0) > 0 ? '+' : '' }}{{ number_format($est['variance']['material'] ?? 0, 2) }}
+                        {{ ($est['variance']['material'] ?? 0) > 0 ? '+' : '' }}{{ format_currency($est['variance']['material'] ?? 0, 4) }}
                     </td>
                     <td class="text-right">{{ ($est['variance']['material'] ?? 0) > 0 ? 'Unfavorable' : 'Favorable' }}</td>
                 </tr>
                 <tr>
                     <td style="font-weight:600;">{{ __('production.direct_labor_cost') }}</td>
-                    <td class="text-right">{{ number_format($est['estimated']['labor_cost'] ?? 0, 2) }}</td>
-                    <td class="text-right">{{ number_format($est['actual']['labor_cost'] ?? 0, 2) }}</td>
+                    <td class="text-right">{{ format_currency($est['estimated']['labor_cost'] ?? 0, 4) }}</td>
+                    <td class="text-right">{{ format_currency($est['actual']['labor_cost'] ?? 0, 4) }}</td>
                     <td class="text-right" style="{{ ($est['variance']['labor'] ?? 0) > 0 ? 'color:#dc2626;font-weight:bold' : 'color:#16a34a' }}">
-                        {{ ($est['variance']['labor'] ?? 0) > 0 ? '+' : '' }}{{ number_format($est['variance']['labor'] ?? 0, 2) }}
+                        {{ ($est['variance']['labor'] ?? 0) > 0 ? '+' : '' }}{{ format_currency($est['variance']['labor'] ?? 0, 4) }}
                     </td>
                     <td class="text-right">{{ ($est['variance']['labor'] ?? 0) > 0 ? 'Unfavorable' : 'Favorable' }}</td>
                 </tr>
                 <tr>
                     <td style="font-weight:600;">{{ __('production.machine_equipment_cost') }}</td>
-                    <td class="text-right">{{ number_format($est['estimated']['machine_cost'] ?? 0, 2) }}</td>
-                    <td class="text-right">{{ number_format($est['actual']['machine_cost'] ?? 0, 2) }}</td>
+                    <td class="text-right">{{ format_currency($est['estimated']['machine_cost'] ?? 0, 4) }}</td>
+                    <td class="text-right">{{ format_currency($est['actual']['machine_cost'] ?? 0, 4) }}</td>
                     <td class="text-right" style="{{ ($est['variance']['machine'] ?? 0) > 0 ? 'color:#dc2626;font-weight:bold' : 'color:#16a34a' }}">
-                        {{ ($est['variance']['machine'] ?? 0) > 0 ? '+' : '' }}{{ number_format($est['variance']['machine'] ?? 0, 2) }}
+                        {{ ($est['variance']['machine'] ?? 0) > 0 ? '+' : '' }}{{ format_currency($est['variance']['machine'] ?? 0, 4) }}
                     </td>
                     <td class="text-right">{{ ($est['variance']['machine'] ?? 0) > 0 ? 'Unfavorable' : 'Favorable' }}</td>
                 </tr>
                 <tr>
+                    <td style="font-weight:600;">{{ __('production.subcontract_cost') }}</td>
+                    <td class="text-right">{{ format_currency($est['estimated']['subcontract_cost'] ?? 0, 4) }}</td>
+                    <td class="text-right">{{ format_currency($est['actual']['subcontract_cost'] ?? 0, 4) }}</td>
+                    <td class="text-right" style="{{ ($est['variance']['subcontract'] ?? 0) > 0 ? 'color:#dc2626;font-weight:bold' : 'color:#16a34a' }}">
+                        {{ ($est['variance']['subcontract'] ?? 0) > 0 ? '+' : '' }}{{ format_currency($est['variance']['subcontract'] ?? 0, 4) }}
+                    </td>
+                    <td class="text-right">{{ ($est['variance']['subcontract'] ?? 0) > 0 ? 'Unfavorable' : 'Favorable' }}</td>
+                </tr>
+                <tr>
                     <td style="font-weight:600;">{{ __('production.factory_overhead') }}</td>
-                    <td class="text-right">{{ number_format($est['estimated']['overhead_cost'] ?? 0, 2) }}</td>
-                    <td class="text-right">{{ number_format($est['actual']['overhead_cost'] ?? 0, 2) }}</td>
+                    <td class="text-right">{{ format_currency($est['estimated']['overhead_cost'] ?? 0, 4) }}</td>
+                    <td class="text-right">{{ format_currency($est['actual']['overhead_cost'] ?? 0, 4) }}</td>
                     <td class="text-right" style="{{ ($est['variance']['overhead'] ?? 0) > 0 ? 'color:#dc2626;font-weight:bold' : 'color:#16a34a' }}">
-                        {{ ($est['variance']['overhead'] ?? 0) > 0 ? '+' : '' }}{{ number_format($est['variance']['overhead'] ?? 0, 2) }}
+                        {{ ($est['variance']['overhead'] ?? 0) > 0 ? '+' : '' }}{{ format_currency($est['variance']['overhead'] ?? 0, 4) }}
                     </td>
                     <td class="text-right">{{ ($est['variance']['overhead'] ?? 0) > 0 ? 'Unfavorable' : 'Favorable' }}</td>
                 </tr>
+                @if(abs((float) ($est['actual']['other_cost'] ?? 0)) > 0)
+                    <tr>
+                        <td style="font-weight:600;">{{ __('production.other_uncategorized_expenses') }}</td>
+                        <td class="text-right">{{ format_currency(0, 4) }}</td>
+                        <td class="text-right">{{ format_currency($est['actual']['other_cost'] ?? 0, 4) }}</td>
+                        <td class="text-right" style="color:#dc2626;font-weight:bold">+{{ format_currency($est['actual']['other_cost'] ?? 0, 4) }}</td>
+                        <td class="text-right">Unfavorable</td>
+                    </tr>
+                @endif
             </tbody>
             <tfoot>
                 <tr style="background:#f1f5f9; font-weight:bold;">
                     <td>{{ __('production.total_production_cost') }}:</td>
-                    <td class="text-right">{{ number_format($est['estimated']['total_cost'] ?? 0, 2) }}</td>
-                    <td class="text-right" style="color:#2563eb;">{{ number_format($est['actual']['total_cost'] ?? 0, 2) }}</td>
+                    <td class="text-right">{{ format_currency($est['estimated']['total_cost'] ?? 0, 4) }}</td>
+                    <td class="text-right" style="color:#2563eb;">{{ format_currency($est['actual']['total_cost'] ?? 0, 4) }}</td>
                     <td class="text-right" style="{{ $var > 0 ? 'color:#dc2626' : ($var < 0 ? 'color:#16a34a' : '') }}">
-                        {{ $var > 0 ? '+' : '' }}{{ number_format($var, 2) }}
+                        {{ $var > 0 ? '+' : '' }}{{ format_currency($var, 4) }}
                     </td>
                     <td class="text-right" style="{{ $var > 0 ? 'color:#dc2626' : ($var < 0 ? 'color:#16a34a' : '') }}">
                         {{ $est['variance_status'] ?? ($var > 0 ? 'OVER BUDGET' : 'UNDER BUDGET') }}
@@ -378,11 +396,11 @@
                         {{ number_format($mat['floor_balance'] ?? 0, 2) }}
                     </td>
                     <td class="text-right">{{ $mat['consumption_pct'] ?? 0 }}%</td>
-                    <td class="text-right" style="color:#64748b;">{{ number_format($mat['unit_cost'], 2) }}</td>
-                    <td class="text-right">{{ number_format($mat['planned_cost'], 2) }}</td>
-                    <td class="text-right" style="color:#16a34a;">{{ number_format($mat['consumed_cost'] ?? 0, 2) }}</td>
+                    <td class="text-right" style="color:#64748b;">{{ format_decimal(convert_from_base((float) $mat['unit_cost']), 4) }}</td>
+                    <td class="text-right">{{ format_decimal(convert_from_base((float) $mat['planned_cost']), 4) }}</td>
+                    <td class="text-right" style="color:#16a34a;">{{ format_decimal(convert_from_base((float) ($mat['consumed_cost'] ?? 0)), 4) }}</td>
                     <td class="text-right" style="{{ $mat['variance_cost'] > 0 ? 'color:#dc2626;font-weight:bold' : ($mat['variance_cost'] < 0 ? 'color:#16a34a;font-weight:bold' : 'color:#94a3b8') }}">
-                        {{ $mat['variance_cost'] > 0 ? '+' : '' }}{{ number_format($mat['variance_cost'], 2) }}
+                        {{ $mat['variance_cost'] > 0 ? '+' : '' }}{{ format_decimal(convert_from_base((float) $mat['variance_cost']), 4) }}
                     </td>
                 </tr>
             @empty
@@ -390,14 +408,14 @@
             @endforelse
         </tbody>
         @if(!empty($reportData['materials']))
-            @php $ms = $reportData['material_summary']; $vc = $ms['variance_cost'] ?? 0; @endphp
+            @php $ms = $reportData['material_summary']; $vc = (float) ($ms['variance_cost'] ?? 0); @endphp
             <tfoot>
                 <tr style="background:#f1f5f9; font-weight:bold;">
                     <td colspan="9" class="text-right" style="border:1px solid #cbd5e1; padding:3px 5px; color:#334155;">Totals:</td>
-                    <td class="text-right" style="border:1px solid #cbd5e1; padding:3px 5px;">{{ number_format($ms['total_planned_cost'], 2) }}</td>
-                    <td class="text-right" style="border:1px solid #cbd5e1; padding:3px 5px; color:#16a34a;">{{ number_format($ms['total_consumed_cost'] ?? 0, 2) }}</td>
+                    <td class="text-right" style="border:1px solid #cbd5e1; padding:3px 5px;">{{ format_decimal(convert_from_base((float) $ms['total_planned_cost']), 4) }}</td>
+                    <td class="text-right" style="border:1px solid #cbd5e1; padding:3px 5px; color:#16a34a;">{{ format_decimal(convert_from_base((float) ($ms['total_consumed_cost'] ?? 0)), 4) }}</td>
                     <td class="text-right" style="border:1px solid #cbd5e1; padding:3px 5px; {{ $vc > 0 ? 'color:#dc2626' : ($vc < 0 ? 'color:#16a34a' : '') }}">
-                        {{ $vc > 0 ? '+' : '' }}{{ number_format($vc, 2) }}
+                        {{ $vc > 0 ? '+' : '' }}{{ format_decimal(convert_from_base($vc), 4) }}
                     </td>
                 </tr>
             </tfoot>
@@ -464,7 +482,7 @@
                     <th>Physical Measurements</th>
                     <th class="text-right">Available for Reuse</th>
                     <th>Warehouse / Location</th>
-                    <th class="text-right">Valuation</th>
+                    <th class="text-right">Valuation ({{ active_currency_symbol() }})</th>
                     <th class="text-center">Status</th>
                 </tr>
             </thead>
@@ -483,7 +501,7 @@
                             {{ $rem['warehouse'] }}
                             @if($rem['location'] !== '—')<br><small style="color:#64748b;">{{ $rem['location'] }}</small>@endif
                         </td>
-                        <td class="text-right">{{ number_format($rem['valuation'], 2) }}</td>
+                        <td class="text-right">{{ format_currency($rem['valuation'], 4) }}</td>
                         <td class="text-center" style="text-transform:uppercase; font-size:7pt;">{{ str_replace('_', ' ', $rem['status']) }}</td>
                     </tr>
                 @endforeach
@@ -626,17 +644,17 @@
                     </td>
                     <td>{{ $r['material_name'] }}<br><span style="font-family:monospace; color:#64748b; font-size:7pt;">{{ $r['material_sku'] }}</span></td>
                     <td class="text-center">{{ $r['uom'] }}</td>
-                    <td class="text-right">{{ number_format($r['planned_qty'], 2) }}</td>
-                    <td class="text-right" style="color:#2563eb; font-weight:bold;">{{ number_format($r['issued_qty'], 2) }}</td>
-                    <td class="text-right" style="color:#16a34a; font-weight:bold;">{{ number_format($r['consumed_qty'] ?? 0, 2) }}</td>
+                    <td class="text-right">{{ format_decimal($r['planned_qty'], 4) }}</td>
+                    <td class="text-right" style="color:#2563eb; font-weight:bold;">{{ format_decimal($r['issued_qty'], 4) }}</td>
+                    <td class="text-right" style="color:#16a34a; font-weight:bold;">{{ format_decimal($r['consumed_qty'] ?? 0, 4) }}</td>
                     <td class="text-right" style="{{ ($r['floor_balance'] ?? 0) > 0 ? 'color:#d97706; font-weight:bold;' : 'color:#94a3b8;' }}">
-                        {{ number_format($r['floor_balance'] ?? 0, 2) }}
+                        {{ format_decimal($r['floor_balance'] ?? 0, 4) }}
                     </td>
                     <td class="text-right">{{ $r['consumption_pct'] ?? 0 }}%</td>
-                    <td class="text-right">{{ number_format($r['planned_cost'], 2) }}</td>
-                    <td class="text-right" style="color:#16a34a;">{{ number_format($r['consumed_cost'] ?? 0, 2) }}</td>
+                    <td class="text-right">{{ format_decimal(convert_from_base((float) $r['planned_cost']), 4) }}</td>
+                    <td class="text-right" style="color:#16a34a;">{{ format_decimal(convert_from_base((float) ($r['consumed_cost'] ?? 0)), 4) }}</td>
                     <td class="text-right" style="{{ $r['variance_cost'] > 0 ? 'color:#dc2626;font-weight:bold' : ($r['variance_cost'] < 0 ? 'color:#16a34a;font-weight:bold' : 'color:#94a3b8') }}">
-                        {{ $r['variance_cost'] > 0 ? '+' : '' }}{{ number_format($r['variance_cost'], 2) }}
+                        {{ $r['variance_cost'] > 0 ? '+' : '' }}{{ format_decimal(convert_from_base((float) $r['variance_cost']), 4) }}
                     </td>
                 </tr>
             @empty
@@ -644,14 +662,14 @@
             @endforelse
         </tbody>
         @if(!empty($reportData['summary']))
-            @php $s = $reportData['summary']; $vc = $s['total_variance_cost'] ?? 0; @endphp
+            @php $s = $reportData['summary']; $vc = (float) ($s['total_variance_cost'] ?? 0); @endphp
             <tfoot>
                 <tr style="background:#f1f5f9; font-weight:bold;">
                     <td colspan="10" class="text-right" style="border:1px solid #cbd5e1; padding:3px 5px; color:#334155;">Totals:</td>
-                    <td class="text-right" style="border:1px solid #cbd5e1; padding:3px 5px;">{{ number_format($s['total_planned_cost'], 2) }}</td>
-                    <td class="text-right" style="border:1px solid #cbd5e1; padding:3px 5px; color:#16a34a;">{{ number_format($s['total_consumed_cost'] ?? 0, 2) }}</td>
+                    <td class="text-right" style="border:1px solid #cbd5e1; padding:3px 5px;">{{ format_decimal(convert_from_base((float) $s['total_planned_cost']), 4) }}</td>
+                    <td class="text-right" style="border:1px solid #cbd5e1; padding:3px 5px; color:#16a34a;">{{ format_decimal(convert_from_base((float) ($s['total_consumed_cost'] ?? 0)), 4) }}</td>
                     <td class="text-right" style="border:1px solid #cbd5e1; padding:3px 5px; {{ $vc > 0 ? 'color:#dc2626' : ($vc < 0 ? 'color:#16a34a' : '') }}">
-                        {{ $vc > 0 ? '+' : '' }}{{ number_format($vc, 2) }}
+                        {{ $vc > 0 ? '+' : '' }}{{ format_decimal(convert_from_base($vc), 4) }}
                     </td>
                 </tr>
             </tfoot>
@@ -660,25 +678,26 @@
 
 @elseif($type === 'cost-variance')
     <table class="data-table">
-        <thead><tr><th>Order</th><th>Product / SKU</th><th>Status</th><th class="text-right">Planned ({{ active_currency_symbol() }})</th><th class="text-right">Mat</th><th class="text-right">Labor</th><th class="text-right">Machine</th><th class="text-right">OH</th><th class="text-right">Adj</th><th class="text-right">{{ __('production.actual_total') }} ({{ active_currency_symbol() }})</th><th class="text-right">Variance ({{ active_currency_symbol() }})</th><th class="text-right">Var%</th></tr></thead>
+        <thead><tr><th>Order</th><th>Product / SKU</th><th>Status</th><th class="text-right">Planned ({{ active_currency_symbol() }})</th><th class="text-right">Mat</th><th class="text-right">Labor</th><th class="text-right">Machine</th><th class="text-right">Subc</th><th class="text-right">OH</th><th class="text-right">Adj</th><th class="text-right">{{ __('production.actual_total') }} ({{ active_currency_symbol() }})</th><th class="text-right">Variance ({{ active_currency_symbol() }})</th><th class="text-right">Var%</th></tr></thead>
         <tbody>
             @forelse($reportData['data'] as $r)
                 <tr>
                     <td style="font-family:monospace; font-weight:bold;">{{ $r['order_number'] }}</td>
                     <td>{{ $r['product_name'] }}<br><span style="font-family:monospace; color:#64748b; font-size:7.5pt;">{{ $r['product_sku'] }}</span></td>
                     <td><span class="badge badge-dark">{{ ucfirst(str_replace('_',' ',$r['status'])) }}</span></td>
-                    <td class="text-right">{{ number_format($r['planned_cost'], 2) }}</td>
-                    <td class="text-right">{{ number_format($r['actual_material_cost'], 2) }}</td>
-                    <td class="text-right">{{ number_format($r['actual_labor_cost'], 2) }}</td>
-                    <td class="text-right">{{ number_format($r['actual_machine_cost'], 2) }}</td>
-                    <td class="text-right">{{ number_format($r['actual_overhead_cost'], 2) }}</td>
-                    <td class="text-right" style="{{ $r['adjustments'] > 0 ? 'color:#d97706;font-weight:bold' : 'color:#94a3b8' }}">{{ number_format($r['adjustments'], 2) }}</td>
-                    <td class="text-right" style="font-weight:bold;">{{ number_format($r['actual_total_cost'], 2) }}</td>
-                    <td class="text-right" style="{{ $r['variance_amount'] > 0 ? 'color:#dc2626;font-weight:bold' : ($r['variance_amount'] < 0 ? 'color:#16a34a;font-weight:bold' : 'color:#94a3b8') }}">{{ $r['variance_amount'] > 0 ? '+' : '' }}{{ number_format($r['variance_amount'], 2) }}</td>
+                    <td class="text-right">{{ format_decimal(convert_from_base((float) $r['planned_cost']), 4) }}</td>
+                    <td class="text-right">{{ format_decimal(convert_from_base((float) $r['actual_material_cost']), 4) }}</td>
+                    <td class="text-right">{{ format_decimal(convert_from_base((float) $r['actual_labor_cost']), 4) }}</td>
+                    <td class="text-right">{{ format_decimal(convert_from_base((float) $r['actual_machine_cost']), 4) }}</td>
+                    <td class="text-right">{{ format_decimal(convert_from_base((float) ($r['actual_subcontract_cost'] ?? 0)), 4) }}</td>
+                    <td class="text-right">{{ format_decimal(convert_from_base((float) $r['actual_overhead_cost']), 4) }}</td>
+                    <td class="text-right" style="{{ $r['adjustments'] > 0 ? 'color:#d97706;font-weight:bold' : 'color:#94a3b8' }}">{{ format_decimal(convert_from_base((float) $r['adjustments']), 4) }}</td>
+                    <td class="text-right" style="font-weight:bold;">{{ format_decimal(convert_from_base((float) $r['actual_total_cost']), 4) }}</td>
+                    <td class="text-right" style="{{ $r['variance_amount'] > 0 ? 'color:#dc2626;font-weight:bold' : ($r['variance_amount'] < 0 ? 'color:#16a34a;font-weight:bold' : 'color:#94a3b8') }}">{{ $r['variance_amount'] > 0 ? '+' : '' }}{{ format_decimal(convert_from_base((float) $r['variance_amount']), 4) }}</td>
                     <td class="text-right" style="{{ $r['variance_pct'] > 0 ? 'color:#dc2626;font-weight:bold' : ($r['variance_pct'] < 0 ? 'color:#16a34a;font-weight:bold' : 'color:#94a3b8') }}">{{ $r['variance_pct'] > 0 ? '+' : '' }}{{ $r['variance_pct'] }}%</td>
                 </tr>
             @empty
-                <tr><td colspan="12" class="text-center" style="color:#94a3b8; padding:8px;">{{ __('production.no_production_cost_records_found') }}</td></tr>
+                <tr><td colspan="13" class="text-center" style="color:#94a3b8; padding:8px;">{{ __('production.no_production_cost_records_found') }}</td></tr>
             @endforelse
         </tbody>
     </table>
@@ -1103,12 +1122,12 @@
                         </td>
                         <td style="text-transform:uppercase; font-size:7pt;">{{ $off['measurement_type'] }}</td>
                         <td style="font-weight:600;">{{ $off['dimensions'] }}</td>
-                        <td class="text-right" style="color:#16a34a; font-weight:bold;">{{ $off['available_display'] }}</td>
+                                <td class="text-right" style="color:#16a34a; font-weight:bold;">{{ $off['available_display'] }}</td>
                         <td>
                             {{ $off['warehouse'] }}
                             @if($off['location'] !== '—')<br><small style="color:#64748b;">{{ $off['location'] }}</small>@endif
                         </td>
-                        <td class="text-right">{{ number_format($off['valuation'], 2) }}</td>
+                        <td class="text-right">{{ format_currency($off['valuation'], 4) }}</td>
                         <td class="text-center" style="text-transform:uppercase; font-size:7pt;">{{ str_replace('_', ' ', $off['status']) }}</td>
                     </tr>
                 @endforeach

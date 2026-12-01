@@ -3,12 +3,10 @@
 namespace App\Domains\Production\Controllers\Api;
 
 use App\Domains\Production\Models\ProductionNcr;
-use App\Domains\Production\Models\ProductionScrapDisposal;
 use App\Domains\Production\Requests\NcrDispositionRequest;
 use App\Domains\Production\Requests\StoreNcrRequest;
 use App\Domains\Production\Resources\Api\NcrResource;
 use App\Domains\Production\Services\NcrService;
-use App\Domains\Production\Services\ScrapService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -22,7 +20,6 @@ class NcrApiController extends ApiBaseController
 {
     public function __construct(
         private readonly NcrService $ncrService,
-        private readonly ScrapService $scrapService,
     ) {
     }
 
@@ -118,23 +115,13 @@ class NcrApiController extends ApiBaseController
         $tenantId = $this->getTenantId();
         $ncr = ProductionNcr::where('tenant_id', $tenantId)->findOrFail($id);
 
-        $type = $request->input('disposition_type');
-        $data = $request->only([
-            'original_production_order_id',
-            'cost_estimate',
-            'work_center_id',
-            'category',
-            'reason_code',
-            'quantity',
-            'cost',
-        ]);
-
         try {
-            $this->ncrService->processDisposition($id, $type, $data, $tenantId);
+            // QU-05 / QU-06: same decision as the NCR page (rework / scrap / use as is with a valid waiver)
+            app(\App\Domains\Production\Services\NcrDecisionService::class)->decide($ncr, $request->validated(), (int) auth()->id());
 
             return $this->successResponse(
                 new NcrResource($ncr->fresh(['order:id,order_number'])),
-                'NCR disposition processed successfully.'
+                'NCR units decided successfully.'
             );
         } catch (\Throwable $e) {
             return $this->handleDomainException($e);
@@ -152,7 +139,8 @@ class NcrApiController extends ApiBaseController
         $tenantId = $this->getTenantId();
         $ncr = ProductionNcr::where('tenant_id', $tenantId)->findOrFail($id);
 
-        $signature = $request->input('esignature') ?: 'NCR-CLOSE-API';
+        \App\Domains\Production\Support\ESignature::verify($request->input('esignature')); // QU-02
+        $signature = 'login-password';
 
         try {
             $this->ncrService->closeNcr($id, auth()->id(), $signature, $tenantId);
@@ -166,23 +154,5 @@ class NcrApiController extends ApiBaseController
         }
     }
 
-    /**
-     * POST /api/v1/production/quality/scrap/{id}/approve
-     * Approve scrap disposal.
-     */
-    public function approveScrap(int $id): JsonResponse
-    {
-        Gate::authorize('approve', ProductionScrapDisposal::class);
-
-        $tenantId = $this->getTenantId();
-        $scrap = ProductionScrapDisposal::where('tenant_id', $tenantId)->findOrFail($id);
-
-        try {
-            $this->scrapService->approveDisposal($id, auth()->id(), $tenantId);
-
-            return $this->successResponse(null, 'Scrap disposal approved successfully.');
-        } catch (\Throwable $e) {
-            return $this->handleDomainException($e);
-        }
-    }
+    // QU-05 Q-3: no scrap approval step any more — scrap decided on an NCR is final (the approve endpoint is removed)
 }

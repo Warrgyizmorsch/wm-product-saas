@@ -16,6 +16,18 @@ use Barryvdh\DomPDF\Facade\Pdf;
 
 class ReportsController extends Controller
 {
+    private const REPORT_TITLES = [
+        'machine'              => 'Machine Performance & OEE Report',
+        'work-center'          => 'Work Center Performance & OEE Report',
+        'downtime'             => 'Downtime Breakdown & Events Report',
+        'production-orders'    => 'Production Order Summary & Output Report',
+        'material-consumption' => 'Material Consumption & Variance Report',
+        'cost-variance'        => 'Production Cost & Variance Report',
+        'order-detail'         => 'Production Order Detail Report',
+        'daily-production'     => 'Daily Production Report',
+        'sales-order-tracking' => 'Sales Order Tracking Report (Order-to-Delivery Pipeline)',
+    ];
+
     public function __construct(
         private readonly ReportingService $reportService
     ) {}
@@ -53,11 +65,10 @@ class ReportsController extends Controller
     public function show(Request $request, string $type)
     {
         abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.intelligence.view'), 403);
+        abort_unless(isset(self::REPORT_TITLES[$type]), 404);
+
         $tenantId = require_tenant_id();
-        $filters = $request->only([
-            'date_start', 'date_end', 'machine_id', 'work_center_id',
-            'product_id', 'order_id', 'order_number', 'status', 'material_id', 'customer_id'
-        ]);
+        $filters  = $this->extractFilters($request);
 
         // order-detail requires a specific order_id — redirect back if missing
         if ($type === 'order-detail' && empty($filters['order_id'])) {
@@ -65,33 +76,44 @@ class ReportsController extends Controller
                 ->with('error', 'Please select a Production Order to generate the Order Detail report.');
         }
 
-        $reportTitles = [
-            'machine'              => 'Machine Performance & OEE Report',
-            'work-center'          => 'Work Center Performance & OEE Report',
-            'downtime'             => 'Downtime Breakdown & Events Report',
-            'production-orders'    => 'Production Order Summary & Output Report',
-            'material-consumption' => 'Material Consumption & Variance Report',
-            'cost-variance'        => 'Production Cost & Variance Report',
-            'order-detail'         => 'Production Order Detail Report',
-            'daily-production'     => 'Daily Production Report',
-            'sales-order-tracking' => 'Sales Order Tracking Report (Order-to-Delivery Pipeline)',
-        ];
-        $displayTitle = $reportTitles[$type] ?? ucwords(str_replace('-', ' ', $type)) . ' Report';
+        $displayTitle = self::REPORT_TITLES[$type];
+        $reportData   = $this->resolveReportData($type, $tenantId, $filters);
+        $print        = $request->has('print');
 
-        $reportData = $this->resolveReportData($type, $tenantId, $filters);
-        $print = $request->has('print');
+        // Preload filter dropdowns and active filter labels cleanly in controller (no DB queries in Blade)
+        $filterOptions = [];
+        $activeScopeLabels = [];
+        if ($type === 'daily-production') {
+            $filterOptions = [
+                'workCenters' => WorkCenter::where('tenant_id', $tenantId)->orderBy('name')->get(['id', 'name']),
+                'machines'    => Machine::where('tenant_id', $tenantId)->orderBy('name')->get(['id', 'name']),
+                'orders'      => ProductionOrder::withoutGlobalScopes()->where('tenant_id', $tenantId)->orderBy('order_number', 'desc')->take(100)->get(['id', 'order_number']),
+            ];
+            if (!empty($filters['work_center_id'])) {
+                $activeScopeLabels['work_center'] = $filterOptions['workCenters']->firstWhere('id', (int) $filters['work_center_id'])?->name ?? ('ID #' . $filters['work_center_id']);
+            }
+            if (!empty($filters['machine_id'])) {
+                $activeScopeLabels['machine'] = $filterOptions['machines']->firstWhere('id', (int) $filters['machine_id'])?->name ?? ('ID #' . $filters['machine_id']);
+            }
+            if (!empty($filters['order_id'])) {
+                $activeScopeLabels['order'] = $filterOptions['orders']->firstWhere('id', (int) $filters['order_id'])?->order_number
+                    ?? ProductionOrder::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('id', (int) $filters['order_id'])->value('order_number')
+                    ?? ('ID #' . $filters['order_id']);
+            }
+        }
 
-        return view('modules.production.intelligence.reports-detail', compact('reportData', 'type', 'print', 'displayTitle'));
+        return view('modules.production.intelligence.reports-detail', compact(
+            'reportData', 'type', 'print', 'displayTitle', 'filterOptions', 'activeScopeLabels'
+        ));
     }
 
     public function export(Request $request, string $type)
     {
         abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.intelligence.view'), 403);
+        abort_unless(isset(self::REPORT_TITLES[$type]), 404);
+
         $tenantId = require_tenant_id();
-        $filters = $request->only([
-            'date_start', 'date_end', 'machine_id', 'work_center_id',
-            'product_id', 'order_id', 'order_number', 'status', 'material_id', 'customer_id'
-        ]);
+        $filters  = $this->extractFilters($request);
 
         // order-detail CSV export
         if ($type === 'order-detail') {
@@ -167,10 +189,10 @@ class ReportsController extends Controller
                         $row['product_name'],
                         $row['uom'],
                         ucfirst($row['status']),
-                        $row['planned_qty'],
-                        $row['produced_qty'],
-                        $row['scrapped_qty'],
-                        $row['rejected_qty'],
+                        $this->fmtNum((float) $row['planned_qty']),
+                        $this->fmtNum((float) $row['produced_qty']),
+                        $this->fmtNum((float) $row['scrapped_qty']),
+                        $this->fmtNum((float) $row['rejected_qty']),
                         $row['completion_pct'] . '%',
                         $row['yield_pct'] . '%',
                         $row['start_date'],
@@ -192,23 +214,23 @@ class ReportsController extends Controller
                         $row['material_sku'],
                         $row['material_name'],
                         $row['uom'],
-                        $row['planned_qty'],
-                        $row['issued_qty'],
-                        $row['consumed_qty'] ?? 0,
-                        $row['floor_balance'] ?? 0,
+                        $this->fmtNum((float) $row['planned_qty']),
+                        $this->fmtNum((float) $row['issued_qty']),
+                        $this->fmtNum((float) ($row['consumed_qty'] ?? 0)),
+                        $this->fmtNum((float) ($row['floor_balance'] ?? 0)),
                         ($row['consumption_pct'] ?? 0) . '%',
-                        number_format($row['unit_cost'], 2, '.', ''),
-                        number_format($row['planned_cost'], 2, '.', ''),
-                        number_format($row['consumed_cost'] ?? 0, 2, '.', ''),
-                        number_format($row['issued_cost'], 2, '.', ''),
-                        number_format($row['variance_cost'], 2, '.', ''),
+                        $this->fmtMoney((float) $row['unit_cost']),
+                        $this->fmtMoney((float) $row['planned_cost']),
+                        $this->fmtMoney((float) ($row['consumed_cost'] ?? 0)),
+                        $this->fmtMoney((float) $row['issued_cost']),
+                        $this->fmtMoney((float) $row['variance_cost']),
                     ]);
                 }
             } elseif ($type === 'cost-variance') {
                 fputcsv($file, [
                     'Order Number', 'Product SKU', 'Product Name', 'Status',
                     'Planned Cost (' . active_currency() . ')', 'Actual Material Cost (' . active_currency() . ')', 'Actual Labor Cost (' . active_currency() . ')', 'Actual Machine Cost (' . active_currency() . ')',
-                    'Actual Overhead Cost (' . active_currency() . ')', 'Adjustments (' . active_currency() . ')', 'Actual Total Cost (' . active_currency() . ')', 'Variance Amount (' . active_currency() . ')', 'Variance (%)'
+                    'Actual Subcontract Cost (' . active_currency() . ')', 'Actual Overhead Cost (' . active_currency() . ')', 'Adjustments (' . active_currency() . ')', 'Actual Total Cost (' . active_currency() . ')', 'Variance Amount (' . active_currency() . ')', 'Variance (%)'
                 ]);
                 foreach ($reportData['data'] as $row) {
                     fputcsv($file, [
@@ -216,14 +238,15 @@ class ReportsController extends Controller
                         $row['product_sku'],
                         $row['product_name'],
                         ucfirst($row['status']),
-                        number_format($row['planned_cost'], 2, '.', ''),
-                        number_format($row['actual_material_cost'], 2, '.', ''),
-                        number_format($row['actual_labor_cost'], 2, '.', ''),
-                        number_format($row['actual_machine_cost'], 2, '.', ''),
-                        number_format($row['actual_overhead_cost'], 2, '.', ''),
-                        number_format($row['adjustments'], 2, '.', ''),
-                        number_format($row['actual_total_cost'], 2, '.', ''),
-                        number_format($row['variance_amount'], 2, '.', ''),
+                        $this->fmtMoney((float) $row['planned_cost']),
+                        $this->fmtMoney((float) $row['actual_material_cost']),
+                        $this->fmtMoney((float) $row['actual_labor_cost']),
+                        $this->fmtMoney((float) $row['actual_machine_cost']),
+                        $this->fmtMoney((float) ($row['actual_subcontract_cost'] ?? 0)),
+                        $this->fmtMoney((float) $row['actual_overhead_cost']),
+                        $this->fmtMoney((float) $row['adjustments']),
+                        $this->fmtMoney((float) $row['actual_total_cost']),
+                        $this->fmtMoney((float) $row['variance_amount']),
                         $row['variance_pct'] . '%',
                     ]);
                 }
@@ -285,9 +308,9 @@ class ReportsController extends Controller
                         $row['work_center'],
                         $row['machine'],
                         $row['batch_number'],
-                        $row['good_qty'],
-                        $row['rejected_qty'],
-                        $row['scrapped_qty'],
+                        $this->fmtNum((float) $row['good_qty']),
+                        $this->fmtNum((float) $row['rejected_qty']),
+                        $this->fmtNum((float) $row['scrapped_qty']),
                         $row['yield_pct'] . '%',
                         $row['run_minutes'],
                         $row['run_hours'],
@@ -310,7 +333,7 @@ class ReportsController extends Controller
                             $s['product_sku'],
                             $s['operation'],
                             $s['work_center'],
-                            $s['quantity'],
+                            $this->fmtNum((float) $s['quantity']),
                             $s['uom'],
                             $s['measurement_type'],
                             $s['dimensions'],
@@ -328,7 +351,7 @@ class ReportsController extends Controller
                 if (!empty($reportData['offcuts'])) {
                     fputcsv($file, []);
                     fputcsv($file, ['=== REUSABLE OFFCUT REMNANTS ===']);
-                    fputcsv($file, ['Remnant Code', 'Source Order', 'Product', 'SKU', 'Type', 'Dimensions', 'Available for Reuse', 'Warehouse', 'Location', 'Valuation', 'Status', 'Recorded At']);
+                    fputcsv($file, ['Remnant Code', 'Source Order', 'Product', 'SKU', 'Type', 'Dimensions', 'Available for Reuse', 'Warehouse', 'Location', 'Valuation (' . active_currency() . ')', 'Status', 'Recorded At']);
                     foreach ($reportData['offcuts'] as $r) {
                         fputcsv($file, [
                             $r['remnant_code'],
@@ -340,7 +363,7 @@ class ReportsController extends Controller
                             $r['available_display'],
                             $r['warehouse'],
                             $r['location'],
-                            number_format($r['valuation'], 2, '.', ''),
+                            $this->fmtMoney((float) $r['valuation']),
                             $r['status'],
                             $r['created_at'],
                         ]);
@@ -374,7 +397,8 @@ class ReportsController extends Controller
             fputcsv($f, [
                 $order['order_number'], $order['product_name'], $order['product_sku'],
                 ucfirst(str_replace('_', ' ', $order['status'])),
-                $order['planned_qty'], $order['produced_qty'], $order['scrapped_qty'], $order['rejected_qty'],
+                $this->fmtNum((float) $order['planned_qty']), $this->fmtNum((float) $order['produced_qty']),
+                $this->fmtNum((float) $order['scrapped_qty']), $this->fmtNum((float) $order['rejected_qty']),
                 $order['completion_pct'] . '%', $order['yield_pct'] . '%',
                 $order['start_date'], $order['end_date'],
             ]);
@@ -385,11 +409,15 @@ class ReportsController extends Controller
                 fputcsv($f, []);
                 fputcsv($f, ['=== COST ESTIMATION VS ACTUAL BREAKDOWN ===']);
                 fputcsv($f, ['Cost Element', 'Estimated (Planned) (' . active_currency() . ')', 'Actual Incurred (' . active_currency() . ')', 'Variance (' . active_currency() . ')', 'Status']);
-                fputcsv($f, ['Direct Materials', number_format($ce['estimated']['material_cost'] ?? 0, 2, '.', ''), number_format($ce['actual']['material_cost'] ?? 0, 2, '.', ''), number_format($ce['variance']['material'] ?? 0, 2, '.', ''), ($ce['variance']['material'] ?? 0) > 0 ? 'Unfavorable' : 'Favorable']);
-                fputcsv($f, ['Direct Labor', number_format($ce['estimated']['labor_cost'] ?? 0, 2, '.', ''), number_format($ce['actual']['labor_cost'] ?? 0, 2, '.', ''), number_format($ce['variance']['labor'] ?? 0, 2, '.', ''), ($ce['variance']['labor'] ?? 0) > 0 ? 'Unfavorable' : 'Favorable']);
-                fputcsv($f, ['Machine / Equipment', number_format($ce['estimated']['machine_cost'] ?? 0, 2, '.', ''), number_format($ce['actual']['machine_cost'] ?? 0, 2, '.', ''), number_format($ce['variance']['machine'] ?? 0, 2, '.', ''), ($ce['variance']['machine'] ?? 0) > 0 ? 'Unfavorable' : 'Favorable']);
-                fputcsv($f, ['Factory Overhead', number_format($ce['estimated']['overhead_cost'] ?? 0, 2, '.', ''), number_format($ce['actual']['overhead_cost'] ?? 0, 2, '.', ''), number_format($ce['variance']['overhead'] ?? 0, 2, '.', ''), ($ce['variance']['overhead'] ?? 0) > 0 ? 'Unfavorable' : 'Favorable']);
-                fputcsv($f, ['Total Production Cost', number_format($ce['estimated']['total_cost'] ?? 0, 2, '.', ''), number_format($ce['actual']['total_cost'] ?? 0, 2, '.', ''), number_format($ce['net_variance'] ?? 0, 2, '.', ''), $ce['variance_status'] ?? '']);
+                fputcsv($f, ['Direct Materials', $this->fmtMoney((float) ($ce['estimated']['material_cost'] ?? 0)), $this->fmtMoney((float) ($ce['actual']['material_cost'] ?? 0)), $this->fmtMoney((float) ($ce['variance']['material'] ?? 0)), ($ce['variance']['material'] ?? 0) > 0 ? 'Unfavorable' : 'Favorable']);
+                fputcsv($f, ['Direct Labor', $this->fmtMoney((float) ($ce['estimated']['labor_cost'] ?? 0)), $this->fmtMoney((float) ($ce['actual']['labor_cost'] ?? 0)), $this->fmtMoney((float) ($ce['variance']['labor'] ?? 0)), ($ce['variance']['labor'] ?? 0) > 0 ? 'Unfavorable' : 'Favorable']);
+                fputcsv($f, ['Machine / Equipment', $this->fmtMoney((float) ($ce['estimated']['machine_cost'] ?? 0)), $this->fmtMoney((float) ($ce['actual']['machine_cost'] ?? 0)), $this->fmtMoney((float) ($ce['variance']['machine'] ?? 0)), ($ce['variance']['machine'] ?? 0) > 0 ? 'Unfavorable' : 'Favorable']);
+                fputcsv($f, ['Subcontracting / Job Work', $this->fmtMoney((float) ($ce['estimated']['subcontract_cost'] ?? 0)), $this->fmtMoney((float) ($ce['actual']['subcontract_cost'] ?? 0)), $this->fmtMoney((float) ($ce['variance']['subcontract'] ?? 0)), ($ce['variance']['subcontract'] ?? 0) > 0 ? 'Unfavorable' : 'Favorable']);
+                fputcsv($f, ['Factory Overhead', $this->fmtMoney((float) ($ce['estimated']['overhead_cost'] ?? 0)), $this->fmtMoney((float) ($ce['actual']['overhead_cost'] ?? 0)), $this->fmtMoney((float) ($ce['variance']['overhead'] ?? 0)), ($ce['variance']['overhead'] ?? 0) > 0 ? 'Unfavorable' : 'Favorable']);
+                if (abs((float) ($ce['actual']['other_cost'] ?? 0)) > 0) {
+                    fputcsv($f, ['Other Cost Adjustments', $this->fmtMoney(0), $this->fmtMoney((float) $ce['actual']['other_cost']), $this->fmtMoney((float) $ce['actual']['other_cost']), 'Unfavorable']);
+                }
+                fputcsv($f, ['Total Production Cost', $this->fmtMoney((float) ($ce['estimated']['total_cost'] ?? 0)), $this->fmtMoney((float) ($ce['actual']['total_cost'] ?? 0)), $this->fmtMoney((float) ($ce['net_variance'] ?? 0)), $ce['variance_status'] ?? '']);
             }
 
             // Section 2: Operations
@@ -399,7 +427,7 @@ class ReportsController extends Controller
             foreach ($data['operations'] as $op) {
                 fputcsv($f, [
                     $op['sequence'], $op['name'], $op['work_center'], $op['machine'],
-                    ucfirst($op['status']), $op['qty_produced'], $op['qty_rejected'], $op['qty_scrapped'],
+                    ucfirst($op['status']), $this->fmtNum((float) $op['qty_produced']), $this->fmtNum((float) $op['qty_rejected']), $this->fmtNum((float) $op['qty_scrapped']),
                     $op['setup_planned'], $op['setup_actual'], $op['process_planned'], $op['process_actual'],
                     $op['efficiency_pct'] !== null ? $op['efficiency_pct'] . '%' : '—',
                     $op['actual_start'] ?? '—', $op['actual_end'] ?? '—',
@@ -417,15 +445,15 @@ class ReportsController extends Controller
                     $mat['operation_name'] ?? 'Intake',
                     $mat['work_center'] ?? '',
                     $mat['uom'],
-                    $mat['planned_qty'],
-                    $mat['issued_qty'],
-                    $mat['consumed_qty'] ?? 0,
-                    $mat['floor_balance'] ?? 0,
+                    $this->fmtNum((float) $mat['planned_qty']),
+                    $this->fmtNum((float) $mat['issued_qty']),
+                    $this->fmtNum((float) ($mat['consumed_qty'] ?? 0)),
+                    $this->fmtNum((float) ($mat['floor_balance'] ?? 0)),
                     ($mat['consumption_pct'] ?? 0) . '%',
-                    number_format($mat['unit_cost'], 2, '.', ''),
-                    number_format($mat['planned_cost'], 2, '.', ''),
-                    number_format($mat['consumed_cost'] ?? 0, 2, '.', ''),
-                    number_format($mat['variance_cost'], 2, '.', ''),
+                    $this->fmtMoney((float) $mat['unit_cost']),
+                    $this->fmtMoney((float) $mat['planned_cost']),
+                    $this->fmtMoney((float) ($mat['consumed_cost'] ?? 0)),
+                    $this->fmtMoney((float) $mat['variance_cost']),
                 ]);
             }
 
@@ -442,7 +470,7 @@ class ReportsController extends Controller
                 };
                 fputcsv($f, [
                     $s['product'], $s['product_sku'], $s['operation'],
-                    $s['quantity'], $s['measurement_type'] ?? 'direct',
+                    $this->fmtNum((float) $s['quantity']), $s['measurement_type'] ?? 'direct',
                     $dim, $s['pieces'] ?? 1,
                     $s['reason'], $s['recorded_at'],
                     $s['stock_posted'] ? 'Yes' : 'No',
@@ -458,7 +486,7 @@ class ReportsController extends Controller
                     $rem['remnant_code'], $rem['product_name'], $rem['product_sku'],
                     $rem['measurement_type'], $rem['dimensions'], $rem['available_display'],
                     $rem['warehouse'], $rem['location'],
-                    number_format($rem['valuation'], 2, '.', ''),
+                    $this->fmtMoney((float) $rem['valuation']),
                     $rem['status'], $rem['created_at'],
                 ]);
             }
@@ -468,17 +496,17 @@ class ReportsController extends Controller
 
         return response()->stream($callback, 200, $headers);
     }
+
     /**
      * Export as Excel (.xlsx) — multi-sheet for order-detail, single-sheet for all others.
      */
     public function exportExcel(Request $request, string $type)
     {
         abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.intelligence.view'), 403);
+        abort_unless(isset(self::REPORT_TITLES[$type]), 404);
+
         $tenantId = require_tenant_id();
-        $filters  = $request->only([
-            'date_start', 'date_end', 'machine_id', 'work_center_id',
-            'product_id', 'order_id', 'order_number', 'status', 'material_id',
-        ]);
+        $filters  = $this->extractFilters($request);
 
         $reportData = $this->resolveReportData($type, $tenantId, $filters);
         $filename   = "report_{$type}_" . now()->format('Ymd_His') . '.xlsx';
@@ -492,26 +520,13 @@ class ReportsController extends Controller
     public function exportPdf(Request $request, string $type)
     {
         abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.intelligence.view'), 403);
+        abort_unless(isset(self::REPORT_TITLES[$type]), 404);
+
         $tenantId = require_tenant_id();
-        $filters  = $request->only([
-            'date_start', 'date_end', 'machine_id', 'work_center_id',
-            'product_id', 'order_id', 'order_number', 'status', 'material_id',
-        ]);
+        $filters  = $this->extractFilters($request);
 
-        $reportData = $this->resolveReportData($type, $tenantId, $filters);
-
-        $reportTitles = [
-            'machine'              => 'Machine Performance & OEE Report',
-            'work-center'         => 'Work Center Performance & OEE Report',
-            'downtime'            => 'Downtime Breakdown & Events Report',
-            'production-orders'   => 'Production Order Summary & Output Report',
-            'material-consumption'=> 'Material Consumption & Variance Report',
-            'cost-variance'       => 'Production Cost & Variance Report',
-            'order-detail'        => 'Production Order Detail Report',
-            'daily-production'    => 'Daily Production Report',
-            'sales-order-tracking'=> 'Sales Order Tracking Report (Order-to-Delivery Pipeline)',
-        ];
-        $displayTitle = $reportTitles[$type] ?? ucwords(str_replace('-', ' ', $type)) . ' Report';
+        $reportData   = $this->resolveReportData($type, $tenantId, $filters);
+        $displayTitle = self::REPORT_TITLES[$type];
         $filename     = "report_{$type}_" . now()->format('Ymd_His') . '.pdf';
 
         $pdf = Pdf::loadView('modules.production.intelligence.reports-pdf', compact('reportData', 'type', 'displayTitle'))
@@ -519,6 +534,26 @@ class ReportsController extends Controller
             ->setOption(['dpi' => 150, 'defaultFont' => 'sans-serif']);
 
         return $pdf->download($filename);
+    }
+
+    private function extractFilters(Request $request): array
+    {
+        return $request->only([
+            'date_start', 'date_end', 'machine_id', 'work_center_id',
+            'product_id', 'order_id', 'order_number', 'status', 'material_id', 'customer_id',
+        ]);
+    }
+
+    private function fmtMoney(float $baseAmount): string
+    {
+        return $this->fmtNum((float) convert_from_base($baseAmount));
+    }
+
+    private function fmtNum(float $val): string
+    {
+        $formatted = number_format($val, 4, '.', '');
+        $trimmed = rtrim(rtrim($formatted, '0'), '.');
+        return $trimmed === '-0' || $trimmed === '' ? '0' : $trimmed;
     }
 
     /**

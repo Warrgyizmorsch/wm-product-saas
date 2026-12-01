@@ -303,7 +303,8 @@
                         </div>
                         <div class="d-flex gap-2">
                             {{-- SF-4: no PR / PO — dispatch slip and receipt page (redirects, no popup) --}}
-                            @if($op->needsDispatchSlip())
+                            {{-- TT-01 / TT-03: only while something can be sent now --}}
+                            @if(app(\App\Domains\Production\Services\SubcontractMaterialBalanceService::class)->unitsSendableNow($op) > 0.0001)
                                 <a href="{{ route('production.subcontract.delivery-challans.create', ['production_order_id' => $order->id, 'operation_id' => $op->id]) }}" class="btn btn-sm btn-outline-primary fw-semibold">
                                     <i class="feather-send me-1"></i>Dispatch slip
                                 </a>
@@ -444,16 +445,32 @@
                                         </div>
                                     @endif
 
-                                    @if($touchRejectedQty > 0)
+                                    {{-- QU-05: rejected units are decided on their NCR page — buttons to the NCR / open rework order, no popup --}}
+                                    @php
+                                        $opNcrActions = $ncrActions[$op->id] ?? [];
+                                        $opNcrs = $opNcrActions['ncrs'] ?? [];
+                                        $opUndecided = array_sum(array_column($opNcrs, 'undecided'));
+                                    @endphp
+                                    @if(count($opNcrs) > 0)
                                         <div class="col">
                                             <x-ui.button variant="danger" icon="feather-alert-triangle"
-                                                class="btn-touch-large w-100 text-white btn-badge-container" data-bs-toggle="modal"
-                                                data-bs-target="#dispositionModal">
-                                                REWORK / SCRAP
-                                                <span class="btn-badge-count">{{ number_format($touchRejectedQty, 0) }}</span>
+                                                class="btn-touch-large w-100 text-white btn-badge-container"
+                                                href="{{ count($opNcrs) === 1 ? route('production.ncrs.show', $opNcrs[0]['id']) : route('production.ncrs.index', ['operation_id' => $op->id]) }}">
+                                                OPEN NCR
+                                                <span class="btn-badge-count">{{ qty_format($opUndecided) }}</span>
                                             </x-ui.button>
                                         </div>
                                     @endif
+                                    @foreach(($opNcrActions['reworks'] ?? []) as $rw)
+                                        <div class="col">
+                                            <x-ui.button variant="warning" icon="feather-refresh-cw"
+                                                class="btn-touch-large w-100 text-dark btn-badge-container"
+                                                href="{{ route('production.rework.show', $rw['id']) }}">
+                                                REWORK
+                                                <span class="btn-badge-count">{{ qty_format($rw['quantity']) }}</span>
+                                            </x-ui.button>
+                                        </div>
+                                    @endforeach
                                 @endif
 
                                 @if($op->status === 'completed')
@@ -464,14 +481,10 @@
                                         <i class="feather-check-circle text-success fs-48 mb-2 d-block"></i>
                                         <h5 class="fw-bold text-dark">Operation is Completed</h5>
                                         <p class="text-muted mb-0 fs-13">This operation's steps on the shop floor have finished successfully.</p>
-                                        @if($touchRejectedQty > 0)
-                                            <div class="mt-3">
-                                                <x-ui.button variant="danger" icon="feather-alert-triangle"
-                                                    class="btn-touch-large text-white px-4 btn-badge-container" data-bs-toggle="modal"
-                                                    data-bs-target="#dispositionModal">
-                                                    DISPOSITION REJECTED UNITS
-                                                    <span class="btn-badge-count">{{ number_format($touchRejectedQty, 0) }}</span>
-                                                </x-ui.button>
+                                        @if(!empty($ncrActions[$op->id] ?? []))
+                                            {{-- QU-05: rejected units are decided on their NCR page --}}
+                                            <div class="mt-3 d-flex justify-content-center gap-2">
+                                                @include('modules.production.mes.partials.ncr-actions', ['actions' => $ncrActions[$op->id], 'opId' => $op->id])
                                             </div>
                                         @endif
                                     </div>
@@ -700,121 +713,6 @@
     ])
 
 
-    {{-- Rejected Quantity Disposition Modal --}}
-    <x-ui.modal id="dispositionModal" title="REJECTED OUTPUT DISPOSITION — {{ html_entity_decode($op->name ?? 'Op #' . $op->sequence, ENT_QUOTES, 'UTF-8') }}" centered="true" size="lg"
-        formAction="{{ route('production.mes.disposition', $op->id) }}" submitText="Submit Disposition" closeText="Cancel">
-        <div class="bg-soft-danger p-3 rounded mb-3 border border-danger-subtle d-flex justify-content-between align-items-center">
-            <div>
-                <h6 class="fw-bold text-danger mb-1"><i class="feather-alert-triangle me-2"></i>Quality Rejection Disposition</h6>
-                <span class="fs-11 text-muted">Order: <strong>{{ $order->order_number }}</strong> | Item: <strong>{{ $op->sourceProduct->name ?? $order->product->name }}</strong></span>
-            </div>
-            <span class="badge bg-danger text-white fs-12 px-3 py-2 font-monospace">Rejected Qty: {{ number_format($touchRejectedQty, 0) }}</span>
-        </div>
-
-        @php
-            $isOutsourcedOp = (bool) ($op->is_external || $op->isOutsourced() || ($op->work_center_id === null && !config('production.temp_flow')));
-            $vendorName = $op->vendor->name ?? 'Subcontract Vendor';
-        @endphp
-
-        <div class="row g-3 text-start">
-            <div class="col-md-6">
-                <x-ui.odoo-form-ui type="select" label="Disposition Choice" name="disposition_type" :required="true">
-                    <option value="rework" selected>Rework (Create Repair Order & Reprocess Defect)</option>
-                    <option value="scrap">Scrap (Scrap Material & Evaluate Replacement)</option>
-                </x-ui.odoo-form-ui>
-            </div>
-            <div class="col-md-6">
-                <x-ui.odoo-form-ui type="input" label="Quantity to Dispose" name="quantity" inputType="number" step="any" value="{{ $touchRejectedQty }}" :required="true" />
-            </div>
-
-            @if($isOutsourcedOp)
-                <div class="col-md-12">
-                    <label class="form-label fw-bold text-dark fs-11">Rework Location / Pathway <span class="text-danger">*</span></label>
-                    <select class="form-select form-select-sm" name="rework_location" id="reworkLocationOp" onchange="toggleReworkFieldsOp(this.value)">
-                        <option value="vendor_rework" selected>Return to Subcontract Vendor (Generate Return Gate Pass / DC)</option>
-                        <option value="internal_repair">Perform In-House Repair (Internal Workstation)</option>
-                    </select>
-                </div>
-
-                <div id="vendorReworkBannerOp" class="col-md-12">
-                    <div class="alert alert-info border border-info-subtle p-2.5 rounded fs-11 mb-0">
-                        <i class="feather-truck me-1"></i>
-                        <strong>Subcontract Vendor Rework</strong>: A Rework Delivery Challan (Return Gate Pass) will be created to dispatch <strong>{{ number_format($touchRejectedQty, 0) }} unit(s)</strong> back to <strong>{{ $vendorName }}</strong> for rework/rectification.
-                    </div>
-                </div>
-            @endif
-
-            <div class="col-md-12 p-0 m-0">
-                <div id="internalReworkFieldsOp" class="row g-3 m-0" style="{{ $isOutsourcedOp ? 'display: none;' : '' }}">
-                    <div class="col-md-6">
-                        <x-ui.odoo-form-ui type="select" label="Target Workstation / Process (For Rework)" name="work_center_id">
-                            @foreach($workCenters ?? [] as $wc)
-                                <option value="{{ $wc->id }}" {{ ($op->work_center_id == $wc->id) ? 'selected' : '' }}>
-                                    {{ $wc->name }} ({{ $wc->code }})
-                                </option>
-                            @endforeach
-                        </x-ui.odoo-form-ui>
-                    </div>
-                    <div class="col-md-6">
-                        <x-ui.odoo-form-ui type="select" label="Target Machine / Equipment" name="machine_id">
-                            <option value="">-- Default Workstation Machine --</option>
-                            @foreach($machines ?? [] as $m)
-                                <option value="{{ $m->id }}" {{ ($op->machine_id == $m->id) ? 'selected' : '' }}>
-                                    {{ $m->name }} ({{ $m->code ?? 'MACH' }})
-                                </option>
-                            @endforeach
-                        </x-ui.odoo-form-ui>
-                    </div>
-
-                    <div class="col-md-6">
-                        <x-ui.odoo-form-ui type="select" label="Assigned Repair Technician" name="assigned_to">
-                            @foreach($operators as $tech)
-                                <option value="{{ $tech->id }}" {{ (auth()->id() == $tech->id) ? 'selected' : '' }}>
-                                    {{ $tech->name }} ({{ ucfirst($tech->role ?? 'Technician') }})
-                                </option>
-                            @endforeach
-                        </x-ui.odoo-form-ui>
-                    </div>
-                </div>
-            </div>
-
-            <div class="col-md-6">
-                <x-ui.odoo-form-ui type="select" label="Rework Strategy" name="rework_type">
-                    <option value="reprocess" selected>Reprocess / Re-run Machine</option>
-                    <option value="repair">Manual Touch-up / Spot Repair</option>
-                    <option value="re_machining">Re-machining / Trim Specification</option>
-                    <option value="re_coating">Strip & Re-surface / Re-paint</option>
-                </x-ui.odoo-form-ui>
-            </div>
-            <div class="col-md-6">
-                <x-ui.odoo-form-ui type="input" :label="'Estimated Repair Cost (' . active_currency_symbol() . ')'" name="cost_estimate" inputType="number" step="0.01" value="50.00" />
-            </div>
-
-            <div class="col-md-12">
-                <x-ui.odoo-form-ui type="textarea" label="Reason / Defect Description" name="reason"
-                    placeholder="Explain defect cause (e.g. Surface Scratch, Dimension Out of Spec)..." rows="2" />
-            </div>
-            <div class="col-md-12">
-                <x-ui.odoo-form-ui type="textarea" label="Detailed Rework Instructions for Vendor / Technician" name="instructions"
-                    placeholder="Provide step-by-step repair instructions..." rows="2" />
-            </div>
-        </div>
-        @if($isOutsourcedOp)
-            <script>
-                function toggleReworkFieldsOp(val) {
-                    const internalDiv = document.getElementById('internalReworkFieldsOp');
-                    const vendorBanner = document.getElementById('vendorReworkBannerOp');
-                    if (val === 'internal_repair') {
-                        if (internalDiv) internalDiv.style.display = 'flex';
-                        if (vendorBanner) vendorBanner.style.display = 'none';
-                    } else {
-                        if (internalDiv) internalDiv.style.display = 'none';
-                        if (vendorBanner) vendorBanner.style.display = 'block';
-                    }
-                }
-            </script>
-        @endif
-    </x-ui.modal>
 
     @push('scripts')
         <script>

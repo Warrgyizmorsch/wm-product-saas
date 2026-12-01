@@ -286,12 +286,7 @@
                         <i class="feather-download me-2 text-warning fs-12"></i>{{ __('production.receive_fg') }}
                     </a>
                 </li>
-                <li>
-                    <a href="javascript:void(0)" class="dropdown-item py-1.5 fs-12" data-bs-toggle="modal"
-                        data-bs-target="#scrapReworkModal">
-                        <i class="feather-alert-triangle me-2 text-warning fs-12"></i>{{ __('production.log_scrap_rework') }}
-                    </a>
-                </li>
+                {{-- QU-05: no "Log Scrap / Rework" here — faulty units are decided on their NCR (order page "NCRs: N") --}}
                 <li>
                     <hr class="dropdown-divider my-1">
                 </li>
@@ -999,6 +994,7 @@
                                                     <th>{{ __('production.operation') }}</th>
                                                     <th>{{ __('production.vendor_supply_type') }}</th>
                                                     <th>Dispatch · processing · receipt</th>
+                                                    <th>PR / PO</th>
                                                     <th>Dispatch slip / receipt</th>
                                                     <th>{{ __('production.timing_planned_actual') }}</th>
                                                     <th>{{ __('production.quantity_qc_status') }}</th>
@@ -1008,7 +1004,7 @@
                                             <tbody>
                                                 @forelse($order->operations->where('is_external', true) as $extOp)
                                                     @php
-                                                        // SF-5: job-work cost = vendor bills made from this operation's receipt GRNs (no rate, no PO)
+                                                        // SF-5 / SF-6: job-work cost = vendor bills made from this operation's receipt GRNs (written against its PO)
                                                         $opReceiptIds = \App\Domains\Production\Models\ProductionSubcontractReceipt::where('production_order_operation_id', $extOp->id)->pluck('id');
                                                         $billedCost = $opReceiptIds->isEmpty() ? 0.0 : (float) \Illuminate\Support\Facades\DB::table('vendor_bills')
                                                             ->join('goods_receipt_notes', 'goods_receipt_notes.id', '=', 'vendor_bills.goods_receipt_note_id')
@@ -1063,10 +1059,44 @@
                                                             <div class="text-muted fs-10">total {{ $fmtH($extOp->vendorTotalHours()) }} (calendar)</div>
                                                         </td>
                                                         <td class="align-top">
-                                                            {{-- SF-4: no PR / PO — dispatch slip (only when something of ours goes) and the receipt page --}}
+                                                            {{-- SF-6: the operation's subcontract PR / PO; a dispatch slip is made only against the approved PO --}}
+                                                            @php $scDoc = app(\App\Domains\Production\Services\SubcontractProcurementOrchestrator::class)->existingDocument($extOp, (int) $order->tenant_id); @endphp
+                                                            @if($scDoc instanceof \App\Domains\Purchase\Models\PurchaseOrder)
+                                                                @if($canPurchase && \Illuminate\Support\Facades\Route::has('purchase.orders.show'))
+                                                                    <a href="{{ route('purchase.orders.show', $scDoc->id) }}" class="fw-bold text-primary font-monospace">{{ $scDoc->purchase_order_number }}</a>
+                                                                @else
+                                                                    <span class="fw-bold text-dark font-monospace">{{ $scDoc->purchase_order_number }}</span>
+                                                                @endif
+                                                                <div class="fs-10"><span class="badge {{ in_array(strtolower((string) $scDoc->status), ['draft', 'pending approval', 'pending_approval'], true) ? 'bg-soft-warning text-dark' : 'bg-soft-success text-success' }}">{{ $scDoc->status }}</span></div>
+                                                                @if(in_array(strtolower((string) $scDoc->status), ['draft', 'pending approval', 'pending_approval'], true))
+                                                                    <div class="fs-10 text-muted mt-1">type the price and approve it in Purchase</div>
+                                                                @endif
+                                                            @elseif($scDoc instanceof \App\Domains\Purchase\Models\PurchaseRequisition)
+                                                                @if($canPurchase && \Illuminate\Support\Facades\Route::has('purchase.requisitions.show'))
+                                                                    <a href="{{ route('purchase.requisitions.show', $scDoc->id) }}" class="fw-bold text-primary font-monospace">{{ $scDoc->requisition_number }}</a>
+                                                                @else
+                                                                    <span class="fw-bold text-dark font-monospace">{{ $scDoc->requisition_number }}</span>
+                                                                @endif
+                                                                <div class="fs-10"><span class="badge bg-soft-info text-info">PR · {{ $scDoc->status }}</span></div>
+                                                                <div class="fs-10 text-muted mt-1">convert to a PO in Purchase</div>
+                                                            @elseif(!in_array($extOp->status, ['completed', 'cancelled', 'skipped'], true) && !in_array($order->status, ['cancelled', 'completed', 'closed'], true))
+                                                                <form action="{{ route('production.orders.generate-subcontract-pr', ['order' => $order->id, 'operation' => $extOp->id]) }}" method="POST" class="d-inline">
+                                                                    @csrf
+                                                                    <button type="submit" class="btn btn-xs btn-outline-primary py-0.5 px-1.5 shadow-sm"
+                                                                        title="Raise the subcontract PR / PO for this operation (follows Production → Subcontract Settings)">
+                                                                        <i class="feather-plus-circle me-1"></i>Raise PR / PO
+                                                                    </button>
+                                                                </form>
+                                                            @else
+                                                                <span class="text-muted fs-11">—</span>
+                                                            @endif
+                                                        </td>
+                                                        <td class="align-top">
+                                                            {{-- dispatch slip (only when something of ours goes, against the approved PO — SF-6) and the receipt page --}}
                                                             @if(!in_array($extOp->status, ['completed', 'cancelled', 'skipped'], true) && in_array($order->status, ['released', 'in_progress'], true))
                                                                 <div class="d-flex flex-column gap-1">
-                                                                    @if($extOp->needsDispatchSlip())
+                                                                    {{-- TT-01 / TT-03: only while something can be sent now --}}
+                                                                    @if(app(\App\Domains\Production\Services\SubcontractMaterialBalanceService::class)->unitsSendableNow($extOp) > 0.0001)
                                                                         <a href="{{ route('production.subcontract.delivery-challans.create', ['production_order_id' => $order->id, 'operation_id' => $extOp->id]) }}" class="btn btn-xs btn-outline-primary py-0.5 px-1.5"><i class="feather-send me-1"></i>Dispatch slip</a>
                                                                     @endif
                                                                     <a href="{{ route('production.subcontract.receipts.create', ['operation_id' => $extOp->id]) }}" class="btn btn-xs btn-outline-success py-0.5 px-1.5"><i class="feather-download-cloud me-1"></i>Receive</a>
@@ -1129,7 +1159,7 @@
                                                     </tr>
                                                 @empty
                                                     <tr>
-                                                        <td colspan="8" class="text-center text-muted py-3">{{ __('production.no_outsourced_ops_defined') }}</td>
+                                                        <td colspan="9" class="text-center text-muted py-3">{{ __('production.no_outsourced_ops_defined') }}</td>
                                                     </tr>
                                                 @endforelse
                                             </tbody>
@@ -2207,6 +2237,13 @@
                                 </div>
                             </div>
 
+                            {{-- QU-03: this order's NCRs (operation QC, final QC, manual) --}}
+                            @php $orderNcrCount = \App\Domains\Production\Models\ProductionNcr::where('tenant_id', $order->tenant_id)->where('production_order_id', $order->id)->count(); @endphp
+                            <div class="mb-4 fs-13">
+                                <span class="text-muted fw-semibold">NCRs:</span>
+                                <a href="{{ route('production.ncrs.index', ['production_order_id' => $order->id]) }}" class="fw-bold {{ $orderNcrCount > 0 ? 'text-danger' : 'text-primary' }}">{{ $orderNcrCount }}</a>
+                            </div>
+
                             <h5 class="fw-bold text-dark mb-3">{{ __('production.fg_receipts_log') }}</h5>
                             <div class="table-responsive">
                                 <table class="erp-thin-table">
@@ -2638,30 +2675,28 @@
                                     <div class="bg-light rounded p-3 text-center border">
                                         <span class="text-muted fs-11 text-uppercase d-block mb-1">{{ __('production.planned_quantity') }}</span>
                                         <span
-                                            class="fw-bold text-dark fs-16">{{ number_format($varianceAnalysis['planned_quantity'] ?? $order->quantity_ordered, 2) }}</span>
+                                            class="fw-bold text-dark fs-16">{{ format_decimal($varianceAnalysis['planned_quantity'] ?? $order->quantity_ordered, 4) }}</span>
                                     </div>
                                 </div>
                                 <div class="col-md-3">
                                     <div class="bg-light rounded p-3 text-center border">
                                         <span class="text-muted fs-11 text-uppercase d-block mb-1">{{ __('production.actual_produced') }}</span>
                                         <span
-                                            class="fw-bold text-success fs-16">{{ number_format($varianceAnalysis['actual_quantity'] ?? $order->quantity_produced, 2) }}</span>
+                                            class="fw-bold text-success fs-16">{{ format_decimal($varianceAnalysis['actual_quantity'] ?? $order->quantity_produced, 4) }}</span>
                                     </div>
                                 </div>
                                 <div class="col-md-3">
                                     <div class="bg-light rounded p-3 text-center border">
                                         <span class="text-muted fs-11 text-uppercase d-block mb-1">{{ __('production.total_planned_runtime') }}</span>
                                         <span
-                                            class="fw-bold text-dark fs-16">{{ number_format($varianceAnalysis['total_planned_runtime_minutes'] ?? 0, 1) }}
-                                            min</span>
+                                            class="fw-bold text-dark fs-16">{{ format_duration((float) ($varianceAnalysis['total_planned_runtime_minutes'] ?? 0)) }}</span>
                                     </div>
                                 </div>
                                 <div class="col-md-3">
                                     <div class="bg-light rounded p-3 text-center border">
                                         <span class="text-muted fs-11 text-uppercase d-block mb-1">{{ __('production.total_actual_runtime') }}</span>
                                         <span
-                                            class="fw-bold text-primary fs-16">{{ number_format($varianceAnalysis['total_actual_runtime_minutes'] ?? 0, 1) }}
-                                            min</span>
+                                            class="fw-bold text-primary fs-16">{{ format_duration((float) ($varianceAnalysis['total_actual_runtime_minutes'] ?? 0)) }}</span>
                                     </div>
                                 </div>
                             </div>
@@ -2677,7 +2712,7 @@
                                                     <strong>{{ $rec['type'] ?? 'Recommendation' }}:</strong>
                                                     {{ $rec['message'] ?? $rec['reason'] ?? '' }}
                                                     @if(!empty($rec['action']) && $rec['action'] === 'CREATE_DRAFT_ECO')
-                                                        <a href="{{ route('production.ecos.create', ['routing_id' => $order->routing_id]) }}"
+                                                        <a href="{{ route('production.ecos.create', ['routing_id' => $varianceAnalysis['routing_id'] ?? $order->routing_id, 'bom_id' => $order->bom_id, 'change_type' => \App\Domains\Production\Models\ProductionEco::CHANGE_TYPE_ROUTING]) }}"
                                                             class="btn btn-xs btn-outline-primary ms-2 py-0 fs-11">{{ __('production.create_draft_eco') }}</a>
                                                     @endif
                                                 </li>
@@ -2704,26 +2739,30 @@
                                     </thead>
                                     <tbody>
                                         @forelse(($varianceAnalysis['operation_variances'] ?? $varianceAnalysis['operations'] ?? []) as $opVar)
+                                            @php
+                                                $opTVar = (float) ($opVar['time_variance_minutes'] ?? $opVar['total_time_variance'] ?? 0);
+                                                $opTSign = $opTVar > 0 ? '+' : ($opTVar < 0 ? '-' : '');
+                                            @endphp
                                             <tr>
                                                 <td class="fw-bold">{{ $opVar['sequence'] ?? '—' }}</td>
                                                 <td class="fw-semibold text-dark">
                                                     {{ $opVar['operation_name'] ?? $opVar['name'] ?? 'Operation' }}
                                                 </td>
                                                 <td class="text-end">
-                                                    {{ number_format($opVar['planned_time_minutes'] ?? $opVar['planned_total_time'] ?? 0, 1) }}m
+                                                    {{ format_duration((float) ($opVar['planned_time_minutes'] ?? $opVar['planned_total_time'] ?? 0)) }}
                                                 </td>
                                                 <td class="text-end">
-                                                    {{ number_format($opVar['actual_time_minutes'] ?? $opVar['actual_total_time'] ?? 0, 1) }}m
+                                                    {{ format_duration((float) ($opVar['actual_time_minutes'] ?? $opVar['actual_total_time'] ?? 0)) }}
                                                 </td>
                                                 <td
-                                                    class="text-end fw-bold {{ ($opVar['time_variance_minutes'] ?? $opVar['total_time_variance'] ?? 0) > 0 ? 'text-danger' : 'text-success' }}">
-                                                    {{ number_format($opVar['time_variance_minutes'] ?? $opVar['total_time_variance'] ?? 0, 1) }}m
+                                                    class="text-end fw-bold {{ $opTVar > 0 ? 'text-danger' : 'text-success' }}">
+                                                    {{ $opTSign }}{{ format_duration(abs($opTVar)) }}
                                                 </td>
                                                 <td class="text-end text-danger">
-                                                    {{ number_format($opVar['scrap_qty'] ?? $opVar['scrap_quantity'] ?? 0, 2) }}
+                                                    {{ format_decimal($opVar['scrap_qty'] ?? $opVar['scrap_quantity'] ?? 0, 4) }}
                                                 </td>
                                                 <td class="text-end text-warning">
-                                                    {{ number_format($opVar['rework_qty'] ?? $opVar['rework_quantity'] ?? 0, 2) }}
+                                                    {{ format_decimal($opVar['rework_qty'] ?? $opVar['rework_quantity'] ?? 0, 4) }}
                                                 </td>
                                                 <td class="text-center">
                                                     <span
@@ -2822,7 +2861,7 @@
                                         <span
                                             class="text-muted fs-11 text-uppercase fw-bold">{{ __('production.total_planned_cost') }}</span>
                                         <h2 class="text-dark fw-bold mt-2 mb-0">
-                                            {{ format_currency($costs['totals']['planned']) }}
+                                            {{ format_currency($costs['totals']['planned'], 4) }}
                                         </h2>
                                     </div>
                                 </div>
@@ -2831,8 +2870,13 @@
                                         <span
                                             class="text-muted fs-11 text-uppercase fw-bold">{{ __('production.total_actual_cost') }}</span>
                                         <h2 class="text-dark fw-bold mt-2 mb-0">
-                                            {{ format_currency($costs['totals']['actual']) }}
+                                            {{ format_currency($costs['totals']['actual'], 4) }}
                                         </h2>
+                                        @if(abs((float) ($finalCostingSummary['totals']['manual'] ?? 0)) > 0)
+                                            <div class="fs-11 text-primary fw-semibold mt-1">
+                                                {{ __('production.final_cost') }}: {{ format_currency($finalCostingSummary['totals']['final'], 4) }}
+                                            </div>
+                                        @endif
                                     </div>
                                 </div>
                                 <div class="col-md-4">
@@ -2843,7 +2887,7 @@
                                             class="text-muted fs-11 text-uppercase fw-bold">{{ __('production.variance') }}</span>
                                         <h2
                                             class="fw-bold mt-2 mb-0 {{ $vVal > 0 ? 'text-danger' : ($vVal < 0 ? 'text-success' : 'text-muted') }}">
-                                            {{ format_currency($vVal) }}
+                                            {{ format_currency($vVal, 4) }}
                                             <span
                                                 class="fs-12 fw-normal">({{ $costs['totals']['variance_percentage'] }}%)</span>
                                         </h2>
@@ -2869,15 +2913,17 @@
                                                 ['label' => __('production.material_costs'), 'key' => 'material'],
                                                 ['label' => __('production.labor_cost'), 'key' => 'labor'],
                                                 ['label' => __('production.machine_utilization_cost'), 'key' => 'machine'],
+                                                ['label' => __('production.subcontract_cost'), 'key' => 'subcontract'],
                                                 ['label' => __('production.work_center_overhead'), 'key' => 'overhead'],
                                             ] as $row)
+                                                @php $rowCost = $costs[$row['key']] ?? ['planned' => 0.0, 'actual' => 0.0, 'variance' => 0.0]; @endphp
                                                 <tr>
                                                     <td class="fw-bold text-dark">{{ $row['label'] }}</td>
-                                                    <td class="text-end">{{ format_currency($costs[$row['key']]['planned']) }}</td>
-                                                    <td class="text-end">{{ format_currency($costs[$row['key']]['actual']) }}</td>
+                                                    <td class="text-end">{{ format_currency($rowCost['planned'], 4) }}</td>
+                                                    <td class="text-end">{{ format_currency($rowCost['actual'], 4) }}</td>
                                                     <td
-                                                        class="text-end fw-bold {{ $costs[$row['key']]['variance'] > 0 ? 'text-danger' : 'text-success' }}">
-                                                        {{ format_currency($costs[$row['key']]['variance']) }}
+                                                        class="text-end fw-bold {{ $rowCost['variance'] > 0 ? 'text-danger' : 'text-success' }}">
+                                                        {{ format_currency($rowCost['variance'], 4) }}
                                                     </td>
                                                 </tr>
                                         @endforeach
@@ -2885,14 +2931,14 @@
                                             <td class="fw-bold text-dark text-uppercase fs-12">{{ __('production.total_cost') }}
                                             </td>
                                             <td class="text-end fw-bold text-dark">
-                                                {{ format_currency($costs['totals']['planned']) }}
+                                                {{ format_currency($costs['totals']['planned'], 4) }}
                                             </td>
                                             <td class="text-end fw-bold text-dark">
-                                                {{ format_currency($costs['totals']['actual']) }}
+                                                {{ format_currency($costs['totals']['actual'], 4) }}
                                             </td>
                                             <td
                                                 class="text-end fw-bold {{ $costs['totals']['variance'] > 0 ? 'text-danger' : 'text-success' }}">
-                                                {{ format_currency($costs['totals']['variance']) }}
+                                                {{ format_currency($costs['totals']['variance'], 4) }}
                                                 ({{ $costs['totals']['variance_percentage'] }}%)
                                             </td>
 
@@ -2919,57 +2965,68 @@
                                     <tbody>
                                         <tr>
                                             <td class="fw-bold text-dark">{{ __('production.material_costs') }}</td>
-                                            <td class="text-end">{{ format_currency($finalCostingSummary['material']['auto']) }}
+                                            <td class="text-end">{{ format_currency($finalCostingSummary['material']['auto'], 4) }}
                                             </td>
                                             <td class="text-end text-warning fw-semibold">
-                                                {{ format_currency($finalCostingSummary['material']['manual']) }}
+                                                {{ format_currency($finalCostingSummary['material']['manual'], 4) }}
                                             </td>
                                             <td class="text-end fw-bold text-dark">
-                                                {{ format_currency($finalCostingSummary['material']['final']) }}
+                                                {{ format_currency($finalCostingSummary['material']['final'], 4) }}
                                             </td>
                                         </tr>
                                         <tr>
                                             <td class="fw-bold text-dark">{{ __('production.labor_cost') }}</td>
-                                            <td class="text-end">{{ format_currency($finalCostingSummary['labor']['auto']) }}
+                                            <td class="text-end">{{ format_currency($finalCostingSummary['labor']['auto'], 4) }}
                                             </td>
                                             <td class="text-end text-warning fw-semibold">
-                                                {{ format_currency($finalCostingSummary['labor']['manual']) }}
+                                                {{ format_currency($finalCostingSummary['labor']['manual'], 4) }}
                                             </td>
                                             <td class="text-end fw-bold text-dark">
-                                                {{ format_currency($finalCostingSummary['labor']['final']) }}
+                                                {{ format_currency($finalCostingSummary['labor']['final'], 4) }}
                                             </td>
                                         </tr>
                                         <tr>
                                             <td class="fw-bold text-dark">{{ __('production.machine_utilization_cost') }}</td>
-                                            <td class="text-end">{{ format_currency($finalCostingSummary['machine']['auto']) }}
+                                            <td class="text-end">{{ format_currency($finalCostingSummary['machine']['auto'], 4) }}
                                             </td>
                                             <td class="text-end text-warning fw-semibold">
-                                                {{ format_currency($finalCostingSummary['machine']['manual']) }}
+                                                {{ format_currency($finalCostingSummary['machine']['manual'], 4) }}
                                             </td>
                                             <td class="text-end fw-bold text-dark">
-                                                {{ format_currency($finalCostingSummary['machine']['final']) }}
+                                                {{ format_currency($finalCostingSummary['machine']['final'], 4) }}
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td class="fw-bold text-dark">{{ __('production.subcontract_cost') }}</td>
+                                            <td class="text-end">{{ format_currency($finalCostingSummary['subcontract']['auto'] ?? 0, 4) }}
+                                            </td>
+                                            <td class="text-end text-warning fw-semibold">
+                                                {{ format_currency($finalCostingSummary['subcontract']['manual'] ?? 0, 4) }}
+                                            </td>
+                                            <td class="text-end fw-bold text-dark">
+                                                {{ format_currency($finalCostingSummary['subcontract']['final'] ?? 0, 4) }}
                                             </td>
                                         </tr>
                                         <tr>
                                             <td class="fw-bold text-dark">{{ __('production.work_center_overhead') }}</td>
-                                            <td class="text-end">{{ format_currency($finalCostingSummary['overhead']['auto']) }}
+                                            <td class="text-end">{{ format_currency($finalCostingSummary['overhead']['auto'], 4) }}
                                             </td>
                                             <td class="text-end text-warning fw-semibold">
-                                                {{ format_currency($finalCostingSummary['overhead']['manual']) }}
+                                                {{ format_currency($finalCostingSummary['overhead']['manual'], 4) }}
                                             </td>
                                             <td class="text-end fw-bold text-dark">
-                                                {{ format_currency($finalCostingSummary['overhead']['final']) }}
+                                                {{ format_currency($finalCostingSummary['overhead']['final'], 4) }}
                                             </td>
                                         </tr>
                                         <tr>
                                             <td class="fw-bold text-dark">{{ __('production.other_uncategorized_expenses') }}
                                             </td>
-                                            <td class="text-end text-muted">{{ format_currency(0) }}</td>
+                                            <td class="text-end text-muted">{{ format_currency(0, 4) }}</td>
                                             <td class="text-end text-warning fw-semibold">
-                                                {{ format_currency($finalCostingSummary['other']['manual']) }}
+                                                {{ format_currency($finalCostingSummary['other']['manual'], 4) }}
                                             </td>
                                             <td class="text-end fw-bold text-dark">
-                                                {{ format_currency($finalCostingSummary['other']['final']) }}
+                                                {{ format_currency($finalCostingSummary['other']['final'], 4) }}
                                             </td>
                                         </tr>
                                         <tr class="table-light">
@@ -2977,13 +3034,13 @@
                                                 {{ __('production.total_manufacturing_cost') }}
                                             </td>
                                             <td class="text-end fw-bold text-dark">
-                                                {{ format_currency($finalCostingSummary['totals']['auto']) }}
+                                                {{ format_currency($finalCostingSummary['totals']['auto'], 4) }}
                                             </td>
                                             <td class="text-end fw-bold text-warning">
-                                                {{ format_currency($finalCostingSummary['totals']['manual']) }}
+                                                {{ format_currency($finalCostingSummary['totals']['manual'], 4) }}
                                             </td>
                                             <td class="text-end fw-bold text-primary fs-14">
-                                                {{ format_currency($finalCostingSummary['totals']['final']) }}
+                                                {{ format_currency($finalCostingSummary['totals']['final'], 4) }}
                                             </td>
                                         </tr>
                                     </tbody>
@@ -3018,13 +3075,13 @@
                                                 <td>{{ $day['operations_worked'] ?: '—' }}</td>
                                                 <td class="text-center">
                                                     <span
-                                                        class="text-success fw-bold">{{ number_format($day['quantity_produced'], 2) }}</span>
+                                                        class="text-success fw-bold">{{ format_decimal($day['quantity_produced'], 4) }}</span>
                                                     /
                                                     <span
-                                                        class="text-danger">{{ number_format($day['quantity_scrapped'] + $day['quantity_rejected'], 2) }}</span>
+                                                        class="text-danger">{{ format_decimal($day['quantity_scrapped'] + $day['quantity_rejected'], 4) }}</span>
                                                 </td>
                                                 <td class="text-center fw-semibold">
-                                                    {{ number_format($day['total_minutes'] / 60, 2) }}h
+                                                    {{ format_duration((float) $day['total_minutes']) }}
                                                 </td>
                                                 <td>
                                                     <small class="d-block text-dark">{{ $day['operators'] ?: '—' }}</small>
@@ -3032,22 +3089,22 @@
                                                         class="text-muted font-monospace fs-10">{{ $day['machines'] ?: '—' }}</small>
                                                 </td>
                                                 <td class="text-end fw-semibold text-dark">
-                                                    {{ format_currency($day['automatic_daily_cost']) }}
+                                                    {{ format_currency($day['automatic_daily_cost'], 4) }}
                                                 </td>
                                                 <td class="text-end text-warning fw-semibold">
-                                                    {{ format_currency($day['manual_daily_adjustment']) }}
+                                                    {{ format_currency($day['manual_daily_adjustment'], 4) }}
                                                 </td>
                                                 <td class="text-end fw-bold text-primary">
-                                                    {{ format_currency($day['final_daily_cost']) }}
+                                                    {{ format_currency($day['final_daily_cost'], 4) }}
                                                 </td>
                                                 <td class="text-end text-muted">
-                                                    {{ format_currency($day['cumulative_automatic_cost']) }}
+                                                    {{ format_currency($day['cumulative_automatic_cost'], 4) }}
                                                 </td>
                                                 <td class="text-end text-warning">
-                                                    {{ format_currency($day['cumulative_manual_adjustment']) }}
+                                                    {{ format_currency($day['cumulative_manual_adjustment'], 4) }}
                                                 </td>
                                                 <td class="text-end fw-bold text-dark">
-                                                    {{ format_currency($day['cumulative_final_cost']) }}
+                                                    {{ format_currency($day['cumulative_final_cost'], 4) }}
                                                 </td>
                                             </tr>
                                         @empty
@@ -3928,87 +3985,7 @@
                 </x-slot>
             </x-ui.modal>
 
-            {{-- Log Scrap / Rework Modal --}}
-            <x-ui.modal id="scrapReworkModal" title="{{ __('production.log_scrap_rework_title') }}" size="lg"
-                class="text-start">
-                {{-- Inner tab nav --}}
-                <ul class="nav nav-tabs mb-3" id="scrapReworkTabNav" role="tablist">
-                    <li class="nav-item">
-                        <button class="nav-link active" id="sr-scrap-tab" data-bs-toggle="tab" data-bs-target="#sr-scrap"
-                            type="button" role="tab">{{ __('production.log_scrap_tab') }}</button>
-                    </li>
-                    <li class="nav-item">
-                        <button class="nav-link" id="sr-rework-tab" data-bs-toggle="tab" data-bs-target="#sr-rework"
-                            type="button" role="tab">{{ __('production.log_rework_tab') }}</button>
-                    </li>
-                </ul>
-
-                <div class="tab-content" id="scrapReworkTabContent">
-                    {{-- Scrap Tab --}}
-                    <div class="tab-pane fade show active" id="sr-scrap" role="tabpanel">
-                        <form method="POST" action="{{ route('production.orders.log-scrap', $order->id) }}" id="scrapForm">
-                            @csrf
-
-                            <x-ui.odoo-form-ui type="select" label="{{ __('production.operation') }}">
-                                <option value="">{{ __('production.order_header_whole_assembly') }}</option>
-                                @foreach($order->operations as $op)
-                                    <option value="{{ $op->id }}">{{ $op->contextLabel() }}</option>
-                                @endforeach
-                            </x-ui.odoo-form-ui>
-
-                            <x-ui.odoo-form-ui type="select" label="{{ __('production.scrap_target') }}">
-                                <option value="">{{ __('production.finished_good') }} ({{ $order->product->sku }})</option>
-                                @foreach($order->reservations as $res)
-                                    <option value="{{ $res->product_id }}">{{ $res->product->name }} ({{ $res->product->sku }})
-                                    </option>
-                                @endforeach
-                            </x-ui.odoo-form-ui>
-
-                            <x-ui.odoo-form-ui type="input" label="{{ __('production.scrapped_qty') }}" name="quantity"
-                                inputType="number" step="0.0001" :required="true" />
-
-                            <x-ui.odoo-form-ui type="input" label="{{ __('production.reason') }}" name="reason"
-                                placeholder="E.g. material defect, processing error" :required="true" />
-
-                            <div class="text-end mt-3 border-top pt-2">
-                                <button type="button" class="btn btn-light-brand me-2"
-                                    data-bs-dismiss="modal">{{ __('production.cancel') }}</button>
-                                <button type="submit" class="btn btn-danger">{{ __('production.log_scrap_tab') }}</button>
-                            </div>
-                        </form>
-                    </div>
-
-                    {{-- Rework Tab --}}
-                    <div class="tab-pane fade" id="sr-rework" role="tabpanel">
-                        <form method="POST" action="{{ route('production.orders.log-rework', $order->id) }}" id="reworkForm">
-                            @csrf
-
-                            <x-ui.odoo-form-ui type="select" label="{{ __('production.rework_target') }}" name="operation_id"
-                                :required="true">
-                                @foreach($order->operations as $op)
-                                    <option value="{{ $op->id }}">{{ $op->contextLabel() }}</option>
-                                @endforeach
-                            </x-ui.odoo-form-ui>
-
-                            <x-ui.odoo-form-ui type="input" label="{{ __('production.rework_qty') }}" name="quantity"
-                                inputType="number" step="0.0001" :required="true" />
-
-                            <x-ui.odoo-form-ui type="input" label="{{ __('production.rework_notes') }}" name="reason"
-                                placeholder="Describe issue and corrective actions" :required="true" />
-
-                            <div class="text-end mt-3 border-top pt-2">
-                                <button type="button" class="btn btn-light-brand me-2"
-                                    data-bs-dismiss="modal">{{ __('production.cancel') }}</button>
-                                <button type="submit"
-                                    class="btn btn-warning text-dark">{{ __('production.log_rework_tab') }}</button>
-                            </div>
-                        </form>
-                    </div>
-                </div>
-
-                {{-- Empty footer slot --}}
-                <x-slot name="footer"></x-slot>
-            </x-ui.modal>
+            {{-- QU-05: the Log Scrap / Rework popup is gone — faulty units are decided on their NCR --}}
 
             {{-- Request Additional Material Modal --}}
             <x-ui.modal id="requestAdditionalMaterialModal" title="{{ __('production.request_additional_material') }}" size="xl"

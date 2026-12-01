@@ -793,77 +793,6 @@ class ProductionOrderController extends Controller
         }
     }
 
-    public function logScrap(Request $request, int $id)
-    {
-        $order = ProductionOrder::findOrFail($id);
-        Gate::authorize('logProgress', $order);
-
-        $request->validate([
-            'operation_id' => 'nullable|exists:production_order_operations,id',
-            'product_id' => 'nullable|exists:products,id',
-            'quantity' => 'required|numeric|min:0.0001',
-            'reason' => 'nullable|string|max:255',
-            'create_ncr' => 'nullable|boolean',
-            'ncr_category' => 'nullable|string|max:100',
-        ]);
-
-        if ($request->filled('operation_id')) {
-            ProductionOrderOperation::where('tenant_id', $order->tenant_id)
-                ->where('production_order_id', $order->id)
-                ->findOrFail($request->input('operation_id'));
-        }
-
-        try {
-            $this->executionService->logScrap(
-                $id,
-                $request->input('operation_id'),
-                $request->input('product_id'),
-                (float) $request->input('quantity'),
-                $request->input('reason'),
-                Auth::id(),
-                null,
-                (bool) $request->boolean('create_ncr'),
-                $request->filled('ncr_category') ? ['category' => $request->input('ncr_category')] : []
-            );
-
-            return redirect()->back()->with('success', 'Production scrap logged successfully.');
-        } catch (\Exception $e) {
-            return redirect()->back()->with('error', $e->getMessage());
-        }
-    }
-
-    public function logRework(Request $request, int $id)
-    {
-        $order = ProductionOrder::findOrFail($id);
-        Gate::authorize('logProgress', $order);
-
-        $request->validate([
-            'operation_id' => 'nullable|exists:production_order_operations,id',
-            'quantity' => 'required|numeric|min:0.0001',
-            'reason' => 'nullable|string|max:255',
-        ]);
-
-        if ($request->filled('operation_id')) {
-            ProductionOrderOperation::where('tenant_id', $order->tenant_id)
-                ->where('production_order_id', $order->id)
-                ->findOrFail($request->input('operation_id'));
-        }
-
-        try {
-            $this->executionService->logRework(
-                $id,
-                $request->input('operation_id'),
-                (float) $request->input('quantity'),
-                $request->input('reason'),
-                Auth::id()
-            );
-
-            return redirect()->back()->with('success', 'Rework loop registered.');
-        } catch (\Exception $e) {
-            return redirect()->back()->with('error', $e->getMessage());
-        }
-    }
-
     public function receiveFg(Request $request, int $id)
     {
         $order = ProductionOrder::findOrFail($id);
@@ -986,5 +915,47 @@ class ProductionOrderController extends Controller
         }
 
         return redirect()->back()->with($successCount > 0 ? 'success' : 'error', $message);
+    }
+
+    /** SF-6 (docs/production_ui_rules_review_2026-11-27.md): "Raise PR / PO" on the order's Subcontract tab. */
+    public function generateSubcontractPr(ProductionOrder $order, ProductionOrderOperation $operation)
+    {
+        Gate::authorize('update', $order);
+        $tenantId = require_tenant_id();
+
+        // the operation must belong to this order (and tenant)
+        if ((int) $operation->production_order_id !== (int) $order->id || (int) $operation->tenant_id !== (int) $tenantId) {
+            abort(404);
+        }
+
+        return $this->raiseSubcontractPurchasing($operation, $tenantId);
+    }
+
+    /**
+     * SF-6 "Raise PR / PO" (order screen and MES floor): what it creates follows Production → Subcontract Settings
+     * (PR / Draft PO / auto-approved PO). An open PR / PO for the operation is reported, never duplicated. A dispatch
+     * slip can be made only once the PO is approved.
+     */
+    public function raiseSubcontractPurchasing(ProductionOrderOperation $operation, int $tenantId)
+    {
+        $orchestrator = app(\App\Domains\Production\Services\SubcontractProcurementOrchestrator::class);
+        $existing = $orchestrator->existingDocument($operation, $tenantId);
+
+        try {
+            $doc = $existing ?? $orchestrator->orchestrateSubcontractProcurement($operation, $tenantId, Auth::id());
+        } catch (\InvalidArgumentException $e) {
+            return redirect()->back()->with('error', $e->getMessage());
+        }
+
+        $label = $doc instanceof \App\Domains\Purchase\Models\PurchaseOrder
+            ? "Subcontract PO {$doc->purchase_order_number} ({$doc->status})"
+            : "Subcontract PR {$doc->requisition_number} ({$doc->status})";
+
+        return redirect()->back()->with(
+            $existing ? 'info' : 'success',
+            $existing
+                ? "{$label} already exists for {$operation->operation_number} — no second document was raised."
+                : "{$label} raised for {$operation->operation_number}. A dispatch slip can be made once the PO is approved."
+        );
     }
 }

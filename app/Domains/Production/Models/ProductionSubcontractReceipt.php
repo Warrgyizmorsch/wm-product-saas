@@ -30,7 +30,7 @@ class ProductionSubcontractReceipt extends BaseModel
         'production_order_id',
         'production_order_operation_id',
         'delivery_challan_id',
-
+        'purchase_order_item_id', // SF-6: the PO line the receipt's GRN was written against
         'goods_receipt_note_id',
         'source',
         'status',

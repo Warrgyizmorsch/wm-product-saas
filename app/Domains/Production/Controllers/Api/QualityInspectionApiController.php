@@ -120,7 +120,8 @@ class QualityInspectionApiController extends ApiBaseController
         $tenantId = $this->getTenantId();
         ProductionQualityInspection::where('tenant_id', $tenantId)->findOrFail($id);
 
-        $signature = $request->input('esignature') ?: 'API_SIGNED';
+        \App\Domains\Production\Support\ESignature::verify($request->input('esignature')); // QU-02
+        $signature = 'login-password';
 
         try {
             $this->inspectionService->approveInspection($id, auth()->id(), $signature, $tenantId);

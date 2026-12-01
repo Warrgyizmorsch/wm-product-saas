@@ -54,15 +54,21 @@ class FinalQualityGateService
         $received = (float) ProductionOrderReceipt::where('production_order_id', $order->id)->sum('quantity_received');
         $wipReady = $this->wipReadyQty($order);
 
+        // QU-05 / QU-06: final QC rejects decided on their NCR — scrapped ones left the WIP, used-as-is ones (with a
+        // waiver) can be received, reworked ones that came back wait for final QC again
+        $adj = app(NcrDecisionService::class)->finalQcAdjustments($order);
+        $inspectedNet = max(0.0, $inspected - $adj['scrapped'] - $adj['rework_returned']);
+
         return [
             'required' => $required,
             'accepted' => $accepted,
             'rejected' => $rejected,
+            'waived' => $adj['waived'],
             'inspected' => $inspected,
             'received' => $received,
             'wip_ready' => $wipReady,
-            'allowed' => $required ? max(0.0, $accepted - $received) : null,
-            'pending' => $required ? max(0.0, $wipReady - max(0.0, $inspected - $received)) : 0.0,
+            'allowed' => $required ? max(0.0, $accepted + $adj['waived'] - $received) : null,
+            'pending' => $required ? max(0.0, $wipReady - max(0.0, $inspectedNet - $received)) : 0.0,
         ];
     }
 

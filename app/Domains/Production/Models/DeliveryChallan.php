@@ -39,6 +39,8 @@ class DeliveryChallan extends Model
         'type',
         'production_order_id',
         'production_order_operation_id',
+        'purchase_order_id',      // SF-6: the approved subcontract PO the slip was made against
+        'purchase_order_item_id',
         'vendor_id',
         'warehouse_id',
         'challan_date',
@@ -95,6 +97,12 @@ class DeliveryChallan extends Model
     public function operation(): BelongsTo
     {
         return $this->belongsTo(ProductionOrderOperation::class, 'production_order_operation_id');
+    }
+
+    /** SF-6: the subcontract PO the slip was made against */
+    public function purchaseOrder(): BelongsTo
+    {
+        return $this->belongsTo(\App\Domains\Purchase\Models\PurchaseOrder::class, 'purchase_order_id');
     }
 
     public function vendor(): BelongsTo

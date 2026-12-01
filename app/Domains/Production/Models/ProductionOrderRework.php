@@ -21,6 +21,7 @@ class ProductionOrderRework extends BaseModel
         'production_order_id',
         'production_order_operation_id',
         'production_batch_id',
+        'rework_order_id', // QU-05: the rework order this shop-floor row belongs to (no more loose matching, QA-03)
         'quantity',
         'reason',
         'status',

@@ -13,6 +13,14 @@
         <x-ui.toast :auto="true" type="warning" title="{{ session('warning') }}" />
     @endif
 
+    <x-ui.filter
+        :action="route('production.variances.index')"
+        :resetUrl="route('production.variances.index')"
+        :search="$search ?? request('search')"
+        searchPlaceholder="Filter by product or operation..."
+        class="mb-4"
+    />
+
     <!-- Recommendations Section -->
     <div class="d-flex align-items-center mb-3">
         <h5 class="fw-bold text-dark mb-0"><i class="feather-activity text-primary me-2"></i>Evidence-Based Routing Recommendations</h5>
@@ -31,7 +39,11 @@
             </tr>
         </thead>
         <tbody>
-            @forelse($recommendations as $rec)
+            @forelse($recommendations as $idx => $rec)
+                @php
+                    $recVar = (float) ($rec['average_variance_percentage'] ?? 0);
+                    $recSign = $recVar > 0 ? '+' : '';
+                @endphp
                 <tr>
                     <td>
                         <span class="fw-bold d-block text-dark">{{ $rec['title'] }}</span>
@@ -46,12 +58,18 @@
                     </td>
                     <td>{{ $rec['sample_size'] }} orders</td>
                     <td>
-                        <span class="badge bg-soft-danger text-danger">+{{ $rec['average_variance_percentage'] }}%</span>
+                        <span class="badge {{ $recVar >= 0 ? 'bg-soft-danger text-danger' : 'bg-soft-success text-success' }}">{{ $recSign }}{{ format_decimal($recVar, 2) }}%</span>
                     </td>
                     <td class="text-end">
-                        <a href="{{ route('production.ecos.create') }}?product_id={{ $rec['product_id'] ?? '' }}" class="btn btn-sm btn-outline-primary">
-                            <i class="feather-file-text me-1"></i> Create Draft ECO
-                        </a>
+                        @can('create', \App\Domains\Production\Models\ProductionEco::class)
+                            <button type="button"
+                                class="btn btn-sm btn-outline-primary btn-create-variance-eco"
+                                data-rec='@json($rec)'>
+                                <i class="feather-file-text me-1"></i> {{ __('production.create_draft_eco') }}
+                            </button>
+                        @else
+                            <span class="text-muted small">{{ __('production.view_only') }}</span>
+                        @endcan
                     </td>
                 </tr>
             @empty
@@ -79,19 +97,25 @@
                 <th>Actual Avg</th>
                 <th>{{ __('production.variance') }}</th>
                 <th>Scrap Count</th>
-                <th>Alt Machine Count</th>
+                <th>Machine Switch Count</th>
             </tr>
         </thead>
         <tbody>
             @forelse($recurringVariances as $var)
+                @php
+                    $varMin = (float) ($var['average_time_variance'] ?? 0);
+                    $varSign = $varMin > 0 ? '+' : ($varMin < 0 ? '-' : '');
+                    $varPct = (float) ($var['average_variance_percentage'] ?? 0);
+                    $varPctSign = $varPct > 0 ? '+' : '';
+                @endphp
                 <tr>
                     <td class="fw-bold text-dark">{{ $var['product_name'] }}</td>
                     <td>{{ $var['operation_name'] }}</td>
-                    <td>{{ $var['average_planned_time'] }} min</td>
-                    <td>{{ $var['average_actual_time'] }} min</td>
+                    <td>{{ format_duration((float) $var['average_planned_time']) }}</td>
+                    <td>{{ format_duration((float) $var['average_actual_time']) }}</td>
                     <td>
-                        <span class="fw-bold {{ $var['average_time_variance'] > 0 ? 'text-danger' : 'text-success' }}">
-                            {{ $var['average_time_variance'] > 0 ? '+' : '' }}{{ $var['average_time_variance'] }} min ({{ $var['average_variance_percentage'] }}%)
+                        <span class="fw-bold {{ $varMin > 0 ? 'text-danger' : 'text-success' }}">
+                            {{ $varSign }}{{ format_duration(abs($varMin)) }} ({{ $varPctSign }}{{ format_decimal($varPct, 2) }}%)
                         </span>
                     </td>
                     <td>{{ $var['scrap_occurrences'] }}</td>
@@ -108,3 +132,44 @@
     </x-ui.odoo-form-ui>
 </div>
 @endsection
+
+@push('scripts')
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    document.querySelectorAll('.btn-create-variance-eco').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            const payload = JSON.parse(this.dataset.rec || '{}');
+            const originalHtml = this.innerHTML;
+            this.disabled = true;
+            this.innerHTML = '<i class="feather-loader me-1"></i> Creating...';
+
+            fetch(@json(route('production.variances.create-eco')), {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || ''
+                },
+                body: JSON.stringify(payload)
+            })
+            .then(async (res) => {
+                const data = await res.json();
+                if (!res.ok || !data.success) {
+                    throw new Error(data.message || 'Failed to create draft ECO.');
+                }
+                if (data.eco && data.eco.id) {
+                    window.location.href = @json(url('production/ecos')) + '/' + data.eco.id;
+                } else {
+                    window.location.reload();
+                }
+            })
+            .catch((err) => {
+                this.disabled = false;
+                this.innerHTML = originalHtml;
+                alert(err.message || 'Unable to create draft ECO.');
+            });
+        });
+    });
+});
+</script>
+@endpush

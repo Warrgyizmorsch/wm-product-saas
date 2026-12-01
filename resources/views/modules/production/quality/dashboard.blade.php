@@ -161,10 +161,14 @@
                                             <td><span class="badge bg-soft-warning text-warning text-capitalize">{{ $ncr->category }}</span></td>
                                             <td>{{ $ncr->order?->order_number ?? 'N/A' }}</td>
                                             <td>
-                                                @if($ncr->status === 'open')
-                                                    <x-ui.status-badge status="danger" text="OPEN" />
+                                                @if($ncr->status === 'closed')
+                                                    <x-ui.status-badge status="active" label="CLOSED" />
+                                                @elseif($ncr->status === 'disposition')
+                                                    <x-ui.status-badge status="pending" label="DECIDED" />
+                                                @elseif($ncr->status === 'under_review')
+                                                    <x-ui.status-badge status="pending" label="UNDER REVIEW" />
                                                 @else
-                                                    <x-ui.status-badge status="active" text="CLOSED" />
+                                                    <x-ui.status-badge status="danger" label="OPEN" />
                                                 @endif
                                             </td>
                                         </tr>

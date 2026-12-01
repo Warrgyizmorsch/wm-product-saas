@@ -16,6 +16,7 @@ use App\Domains\Production\Models\ProductionOrderReservation;
 use App\Domains\Production\Models\Routing;
 use App\Domains\Production\Models\RoutingOperation;
 use App\Domains\Production\Models\WorkCenter;
+use App\Domains\Production\Models\WorkCenterSection;
 use App\Domains\Production\Services\ReportingService;
 use App\Models\Tenant;
 use App\Models\User;
@@ -97,20 +98,26 @@ class ProductionMisReportsTest extends TestCase
         ]);
 
         $this->workCenter = WorkCenter::create([
-            'tenant_id'     => $this->tenantId,
-            'name'          => 'Assembly Cell A',
-            'code'          => 'WC-ASM-01',
-            'overhead_rate' => 60.00,
-            'cost_per_hour' => 120.00,
-            'status'        => 'active',
+            'tenant_id' => $this->tenantId,
+            'name'      => 'Assembly Cell A',
+            'code'      => 'WC-ASM-01',
+            'status'    => 'active',
+        ]);
+
+        $section = WorkCenterSection::create([
+            'tenant_id'      => $this->tenantId,
+            'work_center_id' => $this->workCenter->id,
+            'name'           => 'Assembly Section A',
+            'code'           => 'SEC-ASM-01',
+            'status'         => 'active',
         ]);
 
         $this->machine = Machine::create([
-            'tenant_id'      => $this->tenantId,
-            'work_center_id' => $this->workCenter->id,
-            'name'           => 'Assembly Press 01',
-            'code'           => 'MC-ASM-01',
-            'status'         => 'active',
+            'tenant_id'  => $this->tenantId,
+            'section_id' => $section->id,
+            'name'       => 'Assembly Press 01',
+            'code'       => 'MC-ASM-01',
+            'status'     => 'active',
         ]);
 
         $bom = ProductionBom::create([
@@ -128,7 +135,6 @@ class ProductionMisReportsTest extends TestCase
 
         $routing = Routing::create([
             'tenant_id'      => $this->tenantId,
-            'product_id'     => $this->finishedGood->id,
             'routing_number' => 'RT-DESK-01',
             'name'           => 'Desk Routing',
             'version'        => '1.0.0',

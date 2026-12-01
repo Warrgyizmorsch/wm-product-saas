@@ -23,7 +23,17 @@ class NcrController extends Controller
         $tenantId = require_tenant_id();
 
         $query = ProductionNcr::where('tenant_id', $tenantId)
-            ->with(['order.product', 'inspection']);
+            ->with(['order.product', 'inspection', 'operation']);
+
+        // QU-03: the order page links here filtered to its NCRs
+        if ($request->filled('production_order_id')) {
+            $query->where('production_order_id', (int) $request->input('production_order_id'));
+        }
+        // QU-05: the MES board links here filtered to one operation's NCRs (when it has several open)
+        if ($request->filled('operation_id')) {
+            $query->where('production_order_operation_id', (int) $request->input('operation_id'));
+        }
+        $query->with('capa:id,ncr_id,capa_number');
 
         if ($request->filled('search')) {
             $search = '%'.$request->input('search').'%';
@@ -60,9 +70,33 @@ class NcrController extends Controller
     {
         $this->authorize('manage', ProductionNcr::class);
         $tenantId = require_tenant_id();
-        $orders = ProductionOrder::where('tenant_id', $tenantId)->get();
+        // QU-03: a manual NCR is raised only against a completed order; its performed QC records can be linked
+        $orders = ProductionOrder::where('tenant_id', $tenantId)
+            ->whereIn('status', [ProductionOrder::STATUS_COMPLETED, ProductionOrder::STATUS_CLOSED])
+            ->with('product:id,name,sku')
+            ->orderByDesc('id')
+            ->get(['id', 'order_number', 'product_id', 'status']);
 
-        return view('modules.production.quality.ncrs.create', compact('orders'));
+        $fmt = static fn ($v) => rtrim(rtrim(number_format((float) $v, 4, '.', ''), '0'), '.');
+        $qcRecords = \App\Domains\Production\Models\ProductionQualityInspection::where('tenant_id', $tenantId)
+            ->whereIn('production_order_id', $orders->pluck('id'))
+            ->where('status', 'approved')
+            ->with('operation:id,operation_number,name')
+            ->orderByRaw("CASE WHEN stage = 'final' THEN 0 ELSE 1 END")
+            ->orderByDesc('id')
+            ->get()
+            ->groupBy('production_order_id')
+            ->map(fn ($rows) => $rows->map(fn ($insp) => [
+                'id' => $insp->id,
+                'label' => trim(($insp->inspection_number ?: ('#' . $insp->id)) . ' · '
+                    . ($insp->production_order_operation_id
+                        ? trim(($insp->operation?->operation_number ?? 'Operation') . ' ' . ($insp->operation?->name ?? ''))
+                        : ($insp->stage === 'final' ? 'Final QC' : 'QC'))
+                    . ' · ' . $fmt($insp->passed_qty) . ' passed / ' . $fmt($insp->failed_qty) . ' failed'
+                    . ' · ' . optional($insp->inspected_at ?? $insp->created_at)->format('d M Y')),
+            ])->values());
+
+        return view('modules.production.quality.ncrs.create', compact('orders', 'qcRecords'));
     }
 
     public function store(StoreNcrRequest $request)
@@ -71,7 +105,11 @@ class NcrController extends Controller
         $tenantId = require_tenant_id();
         $data = $request->validated();
 
-        $ncr = $this->ncrService->createNcr($tenantId, $data);
+        try {
+            $ncr = $this->ncrService->createNcr($tenantId, $data);
+        } catch (\InvalidArgumentException $e) {
+            return redirect()->back()->withInput()->with('error', $e->getMessage());
+        }
 
         return redirect()->route('production.ncrs.show', $ncr->id)
             ->with('success', 'NCR logged successfully.');
@@ -82,42 +120,50 @@ class NcrController extends Controller
         $this->authorize('view', ProductionNcr::class);
         $tenantId = require_tenant_id();
         $ncr = ProductionNcr::where('tenant_id', $tenantId)
-            ->with(['order.product', 'inspection', 'reworkOrder', 'scrapDisposal'])
+            ->with([
+                'order.product', 'inspection', 'operation.vendor', 'capa',
+                'decisions' => fn ($q) => $q->orderBy('id'),
+                'decisions.reworkOrder', 'decisions.orderScrap', 'decisions.deviation.plan', 'decisions.decider',
+            ])
             ->findOrFail($id);
 
-        $workCenters = WorkCenter::where('tenant_id', $tenantId)->get();
+        // QU-05: the NCR page is where faulty units are decided
+        $decisionService = app(\App\Domains\Production\Services\NcrDecisionService::class);
+        $total = $decisionService->totalQuantity($ncr);
+        $undecided = $decisionService->undecidedQuantity($ncr);
+        $canDecide = $decisionService->canDecide($ncr);
+        $isOutsourced = $decisionService->isOutsourced($ncr->operation);
+        $hasOpenRework = $decisionService->hasOpenRework($ncr);
+        $waivers = $canDecide ? $decisionService->validWaivers($ncr) : collect();
 
-        return view('modules.production.quality.ncrs.show', compact('ncr', 'workCenters'));
+        $workCenters = WorkCenter::where('tenant_id', $tenantId)->orderBy('name')->get();
+        $machines = \App\Domains\Production\Models\Machine::where('tenant_id', $tenantId)->orderBy('name')->get();
+
+        return view('modules.production.quality.ncrs.show', compact(
+            'ncr', 'workCenters', 'machines', 'total', 'undecided', 'canDecide', 'isOutsourced', 'hasOpenRework', 'waivers'
+        ));
     }
 
+    /** QU-05 / QU-06: decide part (or all) of the NCR's units — rework, scrap, or use as is with a valid waiver */
     public function disposition(NcrDispositionRequest $request, int $id)
     {
         $this->authorize('manage', ProductionNcr::class);
         $tenantId = require_tenant_id();
+        $ncr = ProductionNcr::where('tenant_id', $tenantId)->findOrFail($id);
 
-        $type = $request->input('disposition_type'); // rework | scrap | use_as_is
-
-        $data = $request->only([
-            'original_production_order_id',
-            'cost_estimate',
-            'work_center_id',
-            'category',
-            'reason_code',
-            'quantity',
-            'cost',
-        ]);
-
-        if (isset($data['cost_estimate'])) {
-            $data['cost_estimate'] = convert_to_base($data['cost_estimate']);
-        }
-        if (isset($data['cost'])) {
-            $data['cost'] = convert_to_base($data['cost']);
+        try {
+            $decision = app(\App\Domains\Production\Services\NcrDecisionService::class)->decide($ncr, $request->validated(), (int) auth()->id());
+        } catch (\InvalidArgumentException $e) {
+            return redirect()->back()->withInput()->with('error', $e->getMessage());
         }
 
-        $this->ncrService->processDisposition($id, $type, $data, $tenantId);
+        $fmt = rtrim(rtrim(number_format((float) $decision->quantity, 4, '.', ''), '0'), '.');
+        $msg = "{$fmt} unit(s) of {$ncr->ncr_number} → {$decision->label()}.";
+        if ($decision->rework_order_id && ($rw = $decision->reworkOrder)) {
+            $msg .= " Rework order {$rw->rework_number} created" . ($rw->rework_location === 'vendor' ? ' with a rework slip back to the vendor.' : '.');
+        }
 
-
-        return redirect()->back()->with('success', 'Disposition type registered.');
+        return redirect()->route('production.ncrs.show', $ncr->id)->with('success', $msg);
     }
 
     public function close(Request $request, int $id)
@@ -125,9 +171,14 @@ class NcrController extends Controller
         $this->authorize('approve', ProductionNcr::class);
         $tenantId = require_tenant_id();
         $userId = auth()->id();
-        $signature = $request->input('esignature') ?: 'NCR-CLOSE-SIGN';
+        \App\Domains\Production\Support\ESignature::verify($request->input('esignature')); // QU-02
+        $signature = 'login-password';
 
-        $this->ncrService->closeNcr($id, $userId, $signature, $tenantId);
+        try {
+            $this->ncrService->closeNcr($id, $userId, $signature, $tenantId);
+        } catch (\InvalidArgumentException $e) {
+            return redirect()->back()->with('error', $e->getMessage());
+        }
 
         return redirect()->back()->with('success', 'NCR closed successfully.');
     }

@@ -4,6 +4,7 @@ namespace Tests\Feature\Production;
 
 use App\Models\User;
 use App\Domains\Production\Models\WorkCenter;
+use App\Domains\Production\Models\WorkCenterSection;
 use App\Domains\Production\Models\Machine;
 use App\Domains\Production\Models\ProductionMachineDowntime;
 use App\Domains\Production\Models\ProductionMachineStateHistory;
@@ -47,19 +48,27 @@ class ManufacturingIntelligenceTest extends TestCase
         $this->actingAs($this->user);
 
         $this->workCenter = WorkCenter::create([
-            'tenant_id'     => $this->tenantId,
-            'name'          => 'CNC Work Center',
-            'code'          => 'WC-CNC',
-            'overhead_rate' => 50.00
+            'tenant_id' => $this->tenantId,
+            'name'      => 'CNC Work Center',
+            'code'      => 'WC-CNC',
+            'status'    => 'active',
+        ]);
+
+        $section = WorkCenterSection::create([
+            'tenant_id'      => $this->tenantId,
+            'work_center_id' => $this->workCenter->id,
+            'name'           => 'CNC Section 1',
+            'code'           => 'SEC-CNC-01',
+            'status'         => 'active',
         ]);
 
         $this->machine = Machine::create([
-            'tenant_id'      => $this->tenantId,
-            'work_center_id' => $this->workCenter->id,
-            'name'           => 'CNC Machine 01',
-            'code'           => 'MC-CNC-01',
-            'status'         => 'active',
-            'current_state'  => 'Idle'
+            'tenant_id'     => $this->tenantId,
+            'section_id'    => $section->id,
+            'name'          => 'CNC Machine 01',
+            'code'          => 'MC-CNC-01',
+            'status'        => 'active',
+            'current_state' => 'Idle'
         ]);
     }
 
@@ -129,7 +138,6 @@ class ManufacturingIntelligenceTest extends TestCase
 
         $routing = \App\Domains\Production\Models\Routing::create([
             'tenant_id'      => $this->tenantId,
-            'product_id'     => $product->id,
             'routing_number' => 'RT-BOLT-01',
             'name'           => 'Bolt Routing',
             'version'        => '1.0.0',
@@ -181,12 +189,12 @@ class ManufacturingIntelligenceTest extends TestCase
         $this->assertIsArray($metrics);
         $this->assertEquals(30.00, $metrics['downtime_minutes']);
         $this->assertEquals(10.00, $metrics['total_produced']);
-        $this->assertEquals(97.92, $metrics['availability']);
+        $this->assertEquals(93.75, $metrics['availability']);
 
         // Verify Six Big Losses
         $this->assertEquals(30.00, $losses['setup_adjustment_minutes']);
         $this->assertEquals(3.00, $losses['minor_stops_minutes']);
-        $this->assertEquals(1.00, $losses['startup_rejects_count']);
+        $this->assertEquals(2.00, $losses['startup_rejects_count']);
     }
 
     /**

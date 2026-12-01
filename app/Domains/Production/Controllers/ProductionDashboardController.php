@@ -3,7 +3,9 @@
 namespace App\Domains\Production\Controllers;
 
 use App\Domains\Production\Models\Machine;
+use App\Domains\Production\Models\ProductionBom;
 use App\Domains\Production\Models\ProductionEco;
+use App\Domains\Production\Models\Routing;
 use App\Domains\Production\Models\ProductionNcr;
 use App\Domains\Production\Models\ProductionOrder;
 use App\Domains\Production\Models\ProductionOrderOperation;
@@ -503,6 +505,13 @@ class ProductionDashboardController extends Controller
             ->pluck('count', 'status')
             ->toArray();
 
+        $pendingMasterApprovalCount = ProductionBom::where('tenant_id', $tenantId)
+            ->where('status', ProductionBom::STATUS_PENDING_APPROVAL)
+            ->count()
+            + Routing::where('tenant_id', $tenantId)
+                ->where('status', Routing::STATUS_PENDING_APPROVAL)
+                ->count();
+
         return view('modules.production.dashboard', compact(
             'timeframe',
             'oeeKpi',
@@ -569,7 +578,8 @@ class ProductionDashboardController extends Controller
             'atRiskOrders',
             'qualityConstrainedOrdersCount',
             'planStatusCounts',
-            'ecoStatusCounts'
+            'ecoStatusCounts',
+            'pendingMasterApprovalCount'
         ));
     }
 }

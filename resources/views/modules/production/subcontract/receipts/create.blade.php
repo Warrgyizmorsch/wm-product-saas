@@ -4,15 +4,19 @@
 @section('page-title', 'Receive from vendor — Op #' . $operation->operation_number)
 @section('breadcrumb', 'Subcontract receipt')
 
-{{-- SF-4 / SF-5 (docs/production_ui_rules_review_2026-11-27.md): the one receipt page; each booked receipt writes a GRN (no PO)
-     and the vendor bill is made from that GRN with the Service Bill form (head "Job Work"). --}}
+{{-- SF-4 / SF-5 / SF-6 (docs/production_ui_rules_review_2026-11-27.md): the one receipt page; each booked receipt writes a
+     GRN against the operation's subcontract PO line and the normal vendor bill is made from that GRN. --}}
 @section('content')
 @php
     $fmt = fn ($v) => rtrim(rtrim(number_format((float) $v, 4, '.', ''), '0'), '.') ?: '0';
     $order = $operation->order;
     $qcRequired = (bool) ($operation->quality_required || ($operation->routingOperation?->quality_required ?? false));
-    $canReceive = $challan || !$needsSlip;
+    $poMissing = $poRequired && !$poLine;
+    $canReceive = ($challan || !$needsSlip) && !$poMissing;
     $maxQty = $challan ? $challan->unitsAtVendor() : $openWithoutSlip;
+    if ($poRequired && $poLine) {
+        $maxQty = min($maxQty, $poOpen);
+    }
 @endphp
 <div class="erp-single-panel bg-white">
 
@@ -43,6 +47,17 @@
                 @endif
                 <div class="fs-12 mt-1">Op #{{ $operation->operation_number }} — {{ $operation->name }}</div>
                 <div class="fs-12 text-muted mt-1">Good units booked so far <strong>{{ $fmt($operation->quantity_produced) }}</strong> of {{ $fmt($operation->target_produced_qty ?: ($order?->quantity_ordered ?? 0)) }}</div>
+                @if($poLine)
+                    <div class="fs-12 mt-1">
+                        <i class="feather-shopping-cart me-1 text-primary"></i>Subcontract PO
+                        @if(\Illuminate\Support\Facades\Route::has('purchase.orders.show'))
+                            <a href="{{ route('purchase.orders.show', $poLine->purchase_order_id) }}" class="fw-bold font-monospace">{{ $poLine->order?->purchase_order_number }}</a>
+                        @else
+                            <strong class="font-monospace">{{ $poLine->order?->purchase_order_number }}</strong>
+                        @endif
+                        ({{ $poLine->order?->status }}) · {{ $fmt($poOpen) }} of {{ $fmt($poLine->quantity) }} unit(s) left to receive
+                    </div>
+                @endif
             </div>
             <div class="col-md-6">
                 <h6 class="fs-11 text-uppercase text-muted fw-bold mb-2">With the vendor</h6>
@@ -65,6 +80,15 @@
             </div>
         </div>
 
+        @if($poMissing)
+            {{-- SF-6: the receipt's GRN is written against the operation's approved subcontract PO --}}
+            <div class="alert alert-soft-warning border border-warning fs-12 mb-4">
+                <i class="feather-alert-triangle me-1"></i>Op #{{ $operation->operation_number }} has no approved subcontract PO. The receipt's GRN is written against it:
+                raise the PR / PO from the order's Subcontract tab or the MES board, and approve the PO in Purchase first.
+                <a href="{{ route('production.orders.show', ['order' => $operation->production_order_id, 'tab' => 'vtab-subcontract']) }}" class="fw-bold ms-1">Open the order's Subcontract tab</a>
+            </div>
+        @endif
+
         @if($canReceive)
             <form action="{{ route('production.subcontract.receipts.store') }}" method="POST" class="border rounded-3 p-3 mb-4">
                 @csrf
@@ -80,8 +104,9 @@
                 </div>
                 <div class="row">
                     <div class="col-md-4"><x-ui.input label="Received" name="received_qty" type="number" step="any" min="0" value="{{ old('received_qty', $fmt($maxQty)) }}" :required="true" /></div>
-                    <div class="col-md-4"><x-ui.input label="Rejected (back to vendor)" name="rejected_qty" type="number" step="any" min="0" value="{{ old('rejected_qty', 0) }}" /></div>
-                    <div class="col-md-4"><x-ui.input label="Scrapped" name="scrapped_qty" type="number" step="any" min="0" value="{{ old('scrapped_qty', 0) }}" /></div>
+                    <div class="col-md-4"><x-ui.input label="Rejected" name="rejected_qty" type="number" step="any" min="0" value="{{ old('rejected_qty', 0) }}" /></div>
+                    {{-- QU-05 Q-2: no scrap at the receipt — rejected units raise an NCR, where rework (in-house / back to the vendor) or scrap is decided --}}
+                    <div class="col-md-4 d-flex align-items-end"><span class="text-muted fs-11 mb-2"><i class="feather-info me-1"></i>Rejected units raise an NCR — rework or scrap is decided there.</span></div>
                 </div>
 
                 @php $materialLines = $challan ? $challan->items->where('item_type', 'material') : collect(); @endphp
@@ -129,9 +154,14 @@
                         <td class="fs-12">
                             @if($bill)
                                 <a href="{{ route('purchase.bills.show', $bill->id) }}" class="font-monospace fw-bold">{{ $bill->bill_number }}</a>
-                            @elseif($r->grn)
-                                <a href="{{ route('purchase.bills.create-service', ['mode' => 'inbound', 'grn_id' => $r->grn->id, 'vendor_id' => $r->grn->vendor_id, 'service_head' => 'Job Work']) }}"
+                            @elseif($r->grn && $r->grn->purchase_order_id)
+                                {{-- SF-6: the normal purchase bill, made from the GRN written against the subcontract PO --}}
+                                <a href="{{ route('purchase.bills.create', ['grn_id' => $r->grn->id]) }}"
                                    class="btn btn-sm btn-outline-primary py-0 px-2 fs-11"><i class="feather-file-plus me-1"></i>Create vendor bill</a>
+                            @elseif($r->grn)
+                                {{-- a GRN with no PO (rework slip, or a receipt from before SF-6): the old Service Bill path --}}
+                                <a href="{{ route('purchase.bills.create-service', ['mode' => 'inbound', 'grn_id' => $r->grn->id, 'vendor_id' => $r->grn->vendor_id, 'service_head' => 'Job Work']) }}"
+                                   class="btn btn-sm btn-outline-secondary py-0 px-2 fs-11" title="This GRN has no PO (rework slip or an older receipt)"><i class="feather-file-plus me-1"></i>Service bill</a>
                             @else
                                 <span class="text-muted">after QC</span>
                             @endif

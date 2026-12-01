@@ -133,7 +133,8 @@
                                                                             (#{{ $existingChallan->challan_number }})
                                                                         </a>
                                                                     @endif
-                                                                @else
+                                                                @elseif(app(\App\Domains\Production\Services\SubcontractMaterialBalanceService::class)->unitsSendableNow($op) > 0.0001)
+                                                                    {{-- TT-03: WIP job work waits for the previous operation's output --}}
                                                                     <a href="{{ route('production.subcontract.delivery-challans.create', ['production_order_id' => $order->id, 'operation_id' => $op->id]) }}"
                                                                         class="badge bg-soft-primary text-primary border border-primary-subtle fs-10 text-decoration-none"
                                                                         title="Generate Subcontract Material Delivery Challan / Gate Pass to Vendor">

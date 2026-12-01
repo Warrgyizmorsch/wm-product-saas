@@ -120,26 +120,32 @@ class SchedulingService
     }
 
     /**
-     * Minutes a resource can work on a day: its own shifts (a manual batch → its shift, a machine → its section's shifts),
-     * zero on non-working days. Used for capacity so a batch on the evening shift is not credited with the day shift.
+     * Minutes a resource can work inside one calendar day (00:00–24:00): its own shifts (a manual batch → its shift,
+     * a machine → its section's shifts). Used for capacity so a batch on the evening shift is not credited with the
+     * day shift.
+     *
+     * SW-08: counted per calendar day, the same way as the operations' minutes — a Mon 22:00–06:00 night shift gives
+     * Monday 2 h and Tuesday 6 h (Tuesday gets it even when Tuesday itself is a holiday, because the shift belongs to
+     * Monday). Overlapping shifts of one machine count once, a 24 h shift counts in full (SW-05/06); a manual batch
+     * has only its own shift, so two batches with the same timing each get their full shift.
      *
      * @param array{section_id?: int|null, manual_production_id?: int|null} $resource
      */
     public function resourceDailyMinutes(WorkCenter $wc, array $resource, Carbon $date): float
     {
+        $workingDays = [];
+
+        return $this->resourceMinutesInDay($wc, $resource, $date, $workingDays);
+    }
+
+    /** resourceDailyMinutes() with the caller's working-day lookups shared (one walk / one work center). */
+    private function resourceMinutesInDay(WorkCenter $wc, array $resource, Carbon $date, array &$workingDays): float
+    {
         $calendar = $this->getCachedCalendar($wc, $wc->tenant_id);
-        if (!$this->isWorkingDay($calendar, $date, $wc->tenant_id)) {
-            return 0.0;
-        }
 
         $minutes = 0.0;
-        foreach ($this->resolveResourceShifts($wc, $resource) as $shift) {
-            $start = Carbon::parse($date->toDateString() . ' ' . $shift->start_time);
-            $end = Carbon::parse($date->toDateString() . ' ' . $shift->end_time);
-            if ($end->lt($start)) {
-                $end->addDay();
-            }
-            $minutes += max(0.0, $start->diffInMinutes($end) - (int) ($shift->break_minutes ?? 0));
+        foreach ($this->resourceWindowsInDay($this->resolveResourceShifts($wc, $resource), $calendar, $date, $wc->tenant_id, $workingDays) as $window) {
+            $minutes += $window['start']->diffInMinutes($window['finish']);
         }
 
         return $minutes;
@@ -794,7 +800,13 @@ class SchedulingService
 
         return DB::transaction(function () use ($scheduleId, $newStartDate) {
             $schedule = ProductionSchedule::findOrFail($scheduleId);
-            $ops = $schedule->operations()->orderBy('sequence')->get();
+
+            // SW-09: plan along the order's real links, not the sequence number (it repeats on every BOM level): the operations
+            // that make a sub-assembly come before the operation that needs it, and that operation waits for ALL of them
+            if ($schedule->order) {
+                app(SubAssemblyDependencyService::class)->ensure($schedule->order);
+            }
+            $ops = $this->sortScheduleOperationsTopologically($schedule->operations()->orderBy('sequence')->get());
             $scheduledData = [];
 
             foreach ($ops as $op) {
@@ -812,18 +824,22 @@ class SchedulingService
                         'is_parallel' => $isParallel,
                         'planned_start' => $op->planned_start->copy(),
                         'planned_finish' => $op->planned_finish->copy(),
+                        'work_center_id' => $op->work_center_id,
+                        'machine_id' => $op->machine_id,
+                        'order_op' => $orderOp, // SW-09: so the links to a frozen operation are found
                     ];
                     continue;
                 }
 
-                // Calculate earliest start based on predecessors in scheduledData
+                // Calculate earliest start based on predecessors in scheduledData (SW-09: the operation's own links)
                 $earliestStart = $this->calculateEarliestStartFromPredecessors(
                     $scheduledData,
                     $op->sequence,
                     $parallelGroup,
                     (bool) $isParallel,
                     $newStartDate,
-                    (float) ($schedule->order?->quantity_ordered ?? 1)
+                    (float) ($schedule->order?->quantity_ordered ?? 1),
+                    $orderOp
                 );
 
                 if ($orderOp && $orderOp->is_external) {
@@ -1047,21 +1063,29 @@ class SchedulingService
             $bookings = $bookings->whereNotIn('id', $excludeScheduleOpIds)->values();
         }
 
-        $searchDate = $from->copy();
-        $limitDays = 365;
+        // SW-01: a shift belongs to the day it starts on. Forward, start one day early so an overnight
+        // shift that began the evening before $from (e.g. 19:00–04:00 when $from is 01:00) still offers
+        // its remaining hours; that day's other shifts end before $from and drop out below.
+        // Backward needs no look-back: windows are capped at $from, so the day before is reached anyway.
+        $searchDate = $forward ? $from->copy()->subDay()->startOfDay() : $from->copy();
+        $limitDays = $forward ? 366 : 365;
 
         $remainingMinutes = $durationMinutes;
         $plannedStart = null;
         $plannedFinish = null;
+        $workingDays = [];
 
         for ($day = 0; $day < $limitDays; $day++) {
             // Check calendar working days & holidays
-            if (!$this->isWorkingDay($calendar, $searchDate, $tenantId)) {
-                $warnings[] = [
-                    'code' => 'HOLIDAY_SKIPPED',
-                    'message' => "Scheduled date {$searchDate->toDateString()} skipped due to holiday/weekend configuration.",
-                    'severity' => 'info',
-                ];
+            if (!$this->isWorkingDayCached($calendar, $searchDate, $tenantId, $workingDays)) {
+                // the forward look-back day is not a date the operation is scheduled on — no warning for it
+                if (!($forward && $day === 0)) {
+                    $warnings[] = [
+                        'code' => 'HOLIDAY_SKIPPED',
+                        'message' => "Scheduled date {$searchDate->toDateString()} skipped due to holiday/weekend configuration.",
+                        'severity' => 'info',
+                    ];
+                }
                 if ($forward) {
                     $searchDate->addDay()->startOfDay();
                 } else {
@@ -1070,33 +1094,12 @@ class SchedulingService
                 continue;
             }
 
-            // Build work windows from shifts
-            $windows = [];
-            foreach ($shifts as $shift) {
-                $startStr = $searchDate->toDateString() . ' ' . $shift->start_time;
-                $endStr = $searchDate->toDateString() . ' ' . $shift->end_time;
-
-                $start = Carbon::parse($startStr);
-                $end = Carbon::parse($endStr);
-
-                if ($end->lt($start)) {
-                    // Overlapping midnight shift
-                    $end->addDay();
-                }
-
-                // Deduct breaks
-                if ($shift->break_minutes > 0) {
-                    $end->subMinutes($shift->break_minutes);
-                }
-
-                $windows[] = ['start' => $start, 'finish' => $end];
-            }
-
-            // Sort windows: if forward, earliest first; if backward, latest first
-            if ($forward) {
-                usort($windows, fn($a, $b) => $a['start'] <=> $b['start']);
-            } else {
-                usort($windows, fn($a, $b) => $b['start'] <=> $a['start']);
+            // This resource's windows for the day (overnight → next day, 24 h shifts, break off the end,
+            // overlapping shifts merged, night-shift time of the day before left to that day — SW-05/06),
+            // earliest first; backward walks them latest first
+            $windows = $this->resourceWindowsOn($shifts, $calendar, $searchDate, $tenantId, $workingDays);
+            if (!$forward) {
+                $windows = array_reverse($windows);
             }
 
             // Allocate duration into windows
@@ -1389,27 +1392,25 @@ class SchedulingService
         }
 
         $calendar = $this->getCachedCalendar($wc, $wc->tenant_id);
-        if (!$this->isWorkingDay($calendar, $date, $wc->tenant_id)) {
-            return 0.0;
-        }
 
         $shifts = $this->getCachedShifts($wc);
         if ($shifts->isEmpty()) {
             return 0.0;
         }
 
+        // SW-08: capacity per calendar day (00:00–24:00), the same split as the operations' minutes — no early
+        // "non-working day = 0": the after-midnight part of the day before's night shift still runs on this date.
+        // Each shift is worked only when the day it STARTS on is a working day (resourceWindowsOn()).
+        $workingDays = [];
+
         // Capacity = sum over the work center's resources (active machines + active manual batches) of the minutes
         // THAT resource works: a machine works its section's shifts, a manual batch works its own shift.
         $resources = $this->workCenterResources($wc);
         if ($resources === []) {
+            // no machine / batch: the work center's shift windows, overlaps once, 24 h shifts in full (SW-05/06)
             $totalMinutes = 0.0;
-            foreach ($shifts as $shift) {
-                $start = Carbon::parse($shift->start_time);
-                $end = Carbon::parse($shift->end_time);
-                if ($end->lt($start)) {
-                    $end->addDay();
-                }
-                $totalMinutes += max(0.0, $start->diffInMinutes($end) - (int) ($shift->break_minutes ?? 0));
+            foreach ($this->resourceWindowsInDay($shifts, $calendar, $date, $wc->tenant_id, $workingDays) as $window) {
+                $totalMinutes += $window['start']->diffInMinutes($window['finish']);
             }
 
             return $totalMinutes * (($wc->efficiency_percentage ?? 100.0) / 100.0);
@@ -1417,7 +1418,7 @@ class SchedulingService
 
         $totalMinutes = 0.0;
         foreach ($resources as $resource) {
-            $totalMinutes += $this->resourceDailyMinutes($wc, $resource, $date);
+            $totalMinutes += $this->resourceMinutesInDay($wc, $resource, $date, $workingDays);
         }
 
         return $totalMinutes * (($wc->efficiency_percentage ?? 100.0) / 100.0);
@@ -1778,42 +1779,29 @@ class SchedulingService
             return $from->copy()->addMinutes((int) ceil($minutes));
         }
 
-        $searchDate = $from->copy();
+        // SW-02/03/05: walk the resource's own windows day by day (sorted, overlaps merged, never database
+        // order). Start one day early: a night shift of the day before may still be running at $from.
+        // The cursor only moves forward and never changes which day is read.
+        $cursor = $from->copy();
+        $date = $from->copy()->subDay()->startOfDay();
         $remaining = $minutes;
+        $workingDays = [];
 
-        for ($day = 0; $day < 365; $day++) {
-            if (!$this->isWorkingDay($calendar, $searchDate, $tenantId)) {
-                $searchDate->addDay()->startOfDay();
-                continue;
-            }
-
-            foreach ($shifts as $shift) {
-                $startStr = $searchDate->toDateString() . ' ' . $shift->start_time;
-                $endStr = $searchDate->toDateString() . ' ' . $shift->end_time;
-                $start = Carbon::parse($startStr);
-                $end = Carbon::parse($endStr);
-                if ($end->lt($start)) {
-                    $end->addDay();
-                }
-                if ($shift->break_minutes > 0) {
-                    $end->subMinutes($shift->break_minutes);
-                }
-
-                $searchStart = $start->max($searchDate);
-                if ($searchStart->gte($end)) {
+        for ($day = 0; $day < 366; $day++, $date->addDay()) {
+            foreach ($this->resourceWindowsOn($shifts, $calendar, $date, $tenantId, $workingDays) as $window) {
+                $start = $window['start']->max($cursor)->copy();
+                if ($start->gte($window['finish'])) {
                     continue;
                 }
 
-                $avail = $searchStart->diffInMinutes($end);
+                $avail = $start->diffInMinutes($window['finish']);
                 if ($remaining <= $avail) {
-                    return $searchStart->copy()->addMinutes((int) ceil($remaining));
+                    return $start->addMinutes((int) ceil($remaining));
                 }
 
                 $remaining -= $avail;
-                $searchDate = $end->copy();
+                $cursor = $window['finish']->copy();
             }
-
-            $searchDate->addDay()->startOfDay();
         }
 
         return $from->copy()->addMinutes((int) ceil($minutes));
@@ -1844,47 +1832,168 @@ class SchedulingService
             return $from->copy()->subMinutes((int) ceil($minutes));
         }
 
-        $searchDate = $from->copy();
+        // SW-04/05: same walk as addWorkingMinutes, backwards (latest window first). A night shift is one
+        // window (22:00 → 06:00 next day), so its after-midnight part is no longer lost. Windows of days after
+        // $from's date start after $from and are never needed. The cursor only moves back.
+        $cursor = $from->copy();
+        $date = $from->copy()->startOfDay();
         $remaining = $minutes;
+        $workingDays = [];
 
-        for ($day = 0; $day < 365; $day++) {
-            if (!$this->isWorkingDay($calendar, $searchDate, $tenantId)) {
-                $searchDate->subDay()->endOfDay();
-                continue;
-            }
-
-            $reversedShifts = $shifts->reverse();
-
-            foreach ($reversedShifts as $shift) {
-                $startStr = $searchDate->toDateString() . ' ' . $shift->start_time;
-                $endStr = $searchDate->toDateString() . ' ' . $shift->end_time;
-                $start = Carbon::parse($startStr);
-                $end = Carbon::parse($endStr);
-                if ($end->lt($start)) {
-                    $end->addDay();
-                }
-                if ($shift->break_minutes > 0) {
-                    $end->subMinutes($shift->break_minutes);
-                }
-
-                $searchFinish = $end->min($searchDate);
-                if ($searchFinish->lte($start)) {
+        for ($day = 0; $day < 365; $day++, $date->subDay()) {
+            foreach (array_reverse($this->resourceWindowsOn($shifts, $calendar, $date, $tenantId, $workingDays)) as $window) {
+                $finish = $window['finish']->min($cursor)->copy();
+                if ($finish->lte($window['start'])) {
                     continue;
                 }
 
-                $avail = $start->diffInMinutes($searchFinish);
+                $avail = $window['start']->diffInMinutes($finish);
                 if ($remaining <= $avail) {
-                    return $searchFinish->copy()->subMinutes((int) ceil($remaining));
+                    return $finish->subMinutes((int) ceil($remaining));
                 }
 
                 $remaining -= $avail;
-                $searchDate = $start->copy();
+                $cursor = $window['start']->copy();
             }
-
-            $searchDate->subDay()->endOfDay();
         }
 
         return $from->copy()->subMinutes((int) ceil($minutes));
+    }
+
+    // ─── Shift windows (one overnight-safe rule for the slot finder and the working-minute walks) ───
+
+    /**
+     * Working windows of the shifts that START on $day. A shift belongs to the day it starts on: an
+     * overnight shift (end earlier than start, e.g. 22:00–06:00 or 14:00–00:00) runs into the next day,
+     * and start = end is a 24-hour shift (SW-06, WC-03). The break comes off the end; a window left empty
+     * is dropped. Sorted earliest start first — never database order. The caller decides whether $day is
+     * a working day. Raw shift windows: they may overlap — resourceWindowsOn() is what time is counted on.
+     *
+     * @return array<int, array{start: Carbon, finish: Carbon}>
+     */
+    private function shiftWindowsOn(\Illuminate\Support\Collection $shifts, Carbon $day): array
+    {
+        $date = $day->toDateString();
+        $windows = [];
+
+        foreach ($shifts as $shift) {
+            $start = Carbon::parse($date . ' ' . $shift->start_time);
+            $finish = Carbon::parse($date . ' ' . $shift->end_time);
+            if ($finish->lte($start)) {
+                $finish->addDay();
+            }
+            if ($shift->break_minutes > 0) {
+                $finish->subMinutes($shift->break_minutes);
+            }
+            if ($finish->gt($start)) {
+                $windows[] = ['start' => $start, 'finish' => $finish];
+            }
+        }
+
+        usort($windows, fn($a, $b) => $a['start'] <=> $b['start']);
+
+        return $windows;
+    }
+
+    /**
+     * The windows ONE resource works that belong to $day — the time every scheduler path counts on (slot
+     * finder, working-minute walks, daily capacity, overload minutes):
+     *  1. the resource's shifts that start on $day (a machine: its section's shifts; a manual batch: its own
+     *     shift), only when $day is a working day;
+     *  2. overlapping windows merged into one (SW-05, WC-03: overlap counts once). Back-to-back shifts
+     *     (06–14 + 14–22) stay two windows, so the slot finder's "don't split around a booking" check is unchanged;
+     *  3. time already covered by a night shift of the day before is left to that day — the earlier shift owns
+     *     the minute (e.g. a 22:00–06:30 shift and a 06:00 morning shift: 06:00–06:30 belongs to the night).
+     * So every minute belongs to exactly one day and the windows never overlap, within a day or across midnight.
+     * Sorted earliest first.
+     *
+     * Two manual batches are two resources (two crews): each is called with its own shift only, so batches with
+     * the same or overlapping timing never merge, and each gets its own time and capacity.
+     *
+     * @param array<string, bool> $workingDays isWorkingDay() per date, kept by the caller for one walk
+     * @return array<int, array{start: Carbon, finish: Carbon}>
+     */
+    private function resourceWindowsOn(\Illuminate\Support\Collection $shifts, ProductionCalendar $calendar, Carbon $day, int $tenantId, array &$workingDays): array
+    {
+        if (!$this->isWorkingDayCached($calendar, $day, $tenantId, $workingDays)) {
+            return [];
+        }
+
+        // merge overlapping windows (they are sorted by start)
+        $windows = [];
+        foreach ($this->shiftWindowsOn($shifts, $day) as $window) {
+            $last = count($windows) - 1;
+            if ($last >= 0 && $window['start']->lt($windows[$last]['finish'])) {
+                if ($window['finish']->gt($windows[$last]['finish'])) {
+                    $windows[$last]['finish'] = $window['finish'];
+                }
+                continue;
+            }
+            $windows[] = $window;
+        }
+
+        // leave to the day before what its night shifts still cover after midnight
+        $previousDay = $day->copy()->subDay();
+        if ($windows !== [] && $this->isWorkingDayCached($calendar, $previousDay, $tenantId, $workingDays)) {
+            $dayStart = $day->copy()->startOfDay();
+            foreach ($this->shiftWindowsOn($shifts, $previousDay) as $earlier) {
+                if (!$earlier['finish']->gt($dayStart)) {
+                    continue;
+                }
+
+                $kept = [];
+                foreach ($windows as $window) {
+                    if (!$window['start']->lt($earlier['finish']) || !$window['finish']->gt($earlier['start'])) {
+                        $kept[] = $window; // no overlap
+                        continue;
+                    }
+                    if ($window['start']->lt($earlier['start'])) {
+                        $kept[] = ['start' => $window['start'], 'finish' => $earlier['start']->copy()];
+                    }
+                    if ($window['finish']->gt($earlier['finish'])) {
+                        $kept[] = ['start' => $earlier['finish']->copy(), 'finish' => $window['finish']];
+                    }
+                }
+                $windows = $kept;
+            }
+        }
+
+        return $windows;
+    }
+
+    /**
+     * The part of a resource's windows that runs INSIDE one calendar day [00:00, next 00:00) — what is counted per
+     * day for capacity and for an operation's minutes (SW-08): the after-midnight part of the day before's night
+     * shift, then this day's shifts up to midnight. A Mon 22:00–06:00 shift gives Mon 22:00–24:00 on Monday and
+     * Tue 00:00–06:00 on Tuesday — counted on both days, each only with its own part. The windows of
+     * resourceWindowsOn() never overlap, so no minute is counted on two days. Sorted earliest first.
+     *
+     * @param array<string, bool> $workingDays isWorkingDay() per date, kept by the caller
+     * @return array<int, array{start: Carbon, finish: Carbon}>
+     */
+    private function resourceWindowsInDay(\Illuminate\Support\Collection $shifts, ProductionCalendar $calendar, Carbon $date, int $tenantId, array &$workingDays): array
+    {
+        $dayStart = $date->copy()->startOfDay();
+        $dayEnd = $dayStart->copy()->addDay();
+
+        $inDay = [];
+        foreach ([$dayStart->copy()->subDay(), $dayStart->copy()] as $shiftDay) {
+            foreach ($this->resourceWindowsOn($shifts, $calendar, $shiftDay, $tenantId, $workingDays) as $window) {
+                $start = $window['start']->max($dayStart)->copy();
+                $finish = $window['finish']->min($dayEnd)->copy();
+                if ($finish->gt($start)) {
+                    $inDay[] = ['start' => $start, 'finish' => $finish];
+                }
+            }
+        }
+
+        return $inDay;
+    }
+
+    /** isWorkingDay() looked up once per date for one walk. */
+    private function isWorkingDayCached(ProductionCalendar $calendar, Carbon $day, int $tenantId, array &$workingDays): bool
+    {
+        return $workingDays[$day->toDateString()] ??= $this->isWorkingDay($calendar, $day, $tenantId);
     }
 
     /**
@@ -2001,7 +2110,10 @@ class SchedulingService
                 $setupMinutes = (float) ($currentOp->setup_time_planned ?? 0);
                 $batchQty = (float) ($currentOp->transfer_batch_quantity ?? 0);
                 $lagMinutes = (float) ($currentOp->transfer_lag_minutes ?? 0);
-                $effectiveTransferQty = min($batchQty, $orderQuantity);
+                // SW-10: the operation's OWN quantity (a sub-assembly maker runs the semi quantity, not the order quantity), and the
+                // same first-batch rule as forward: min(batch, own quantity), the whole quantity when no batch size is set
+                $opTarget = (float) ($currentOp->target_produced_qty > 0 ? $currentOp->target_produced_qty : $orderQuantity);
+                $effectiveTransferQty = ($batchQty > 0) ? min($batchQty, $opTarget) : $opTarget;
 
                 $firstBatchTimes = $this->calculateOperationTimes($currentOp, $effectiveTransferQty);
                 $firstBatchRunDuration = (float) ($firstBatchTimes['processing_minutes'] ?? 0);
@@ -2015,8 +2127,8 @@ class SchedulingService
                         $totalOffsetMinutes
                     );
 
-                    // Latest allowable finish time for currentOp
-                    $totalTimes = $this->calculateOperationTimes($currentOp, $orderQuantity);
+                    // Latest allowable finish time for currentOp (SW-10: its own quantity)
+                    $totalTimes = $this->calculateOperationTimes($currentOp, $opTarget);
                     return $this->addWorkingMinutes(
                         $currentOp->work_center_id,
                         $maxStart,
@@ -2133,7 +2245,10 @@ class SchedulingService
             return $prev['planned_finish']->copy();
         });
 
-        return $earliestStartTimestamps->max()->copy();
+        // SW-11: never earlier than the start date asked for — in a reschedule, finished predecessors keep their old (possibly past)
+        // planned finish, and the operation must still start from the new date. (Generation, planner moves and scenarios already
+        // have every predecessor on or after this date, so for them nothing changes.)
+        return $earliestStartTimestamps->max()->copy()->max($defaultStart)->copy();
     }
 
     /**
@@ -2584,35 +2699,27 @@ class SchedulingService
         $tenantId = $wc->tenant_id;
         $calendar = $this->getCachedCalendar($wc, $tenantId);
 
-        // If it's a holiday or weekend, no active work can be done
-        if (!$this->isWorkingDay($calendar, $date, $tenantId)) {
-            return 0.0;
-        }
+        // SW-08: no early "holiday = 0" — the after-midnight part of the day before's night shift runs on this date
+        // even when this date is a holiday. Each shift is worked only when the day it STARTS on is a working day.
 
-        // Retrieve shift windows
-        $shifts = $this->getCachedShifts($wc);
+        // SW-05: measure the operation against ITS OWN resource's shifts (a machine: its section's shifts,
+        // a manual batch: its own shift) — never every shift of the work center. Two batches with the same or
+        // overlapping timing are two resources, so a job on one batch is not counted again inside the other
+        // batch's shift. Overlaps once, 24 h shifts in full (SW-06).
+        $resource = [
+            'section_id' => ($op->section_id ?? null) ?: null,
+            'manual_production_id' => !empty($op->machine_id) ? null : (($op->section_manual_production_id ?? null) ?: null),
+        ];
+        $shifts = $this->resolveResourceShifts($wc, $resource);
         if ($shifts->isEmpty()) {
             return 0.0;
         }
 
-        $windows = [];
-        foreach ($shifts as $shift) {
-            $startStr = $date->toDateString() . ' ' . $shift->start_time;
-            $endStr = $date->toDateString() . ' ' . $shift->end_time;
-
-            $start = Carbon::parse($startStr);
-            $end = Carbon::parse($endStr);
-
-            if ($end->lt($start)) {
-                $end->addDay();
-            }
-
-            if ($shift->break_minutes > 0) {
-                $end->subMinutes($shift->break_minutes);
-            }
-
-            $windows[] = ['start' => $start, 'finish' => $end];
-        }
+        // SW-08: only the part of the operation that runs inside THIS calendar day's working time is counted here.
+        // A job Mon 23:00 → Tue 03:00 on a Mon 22:00–06:00 night shift counts 1 h on Monday and 3 h on Tuesday —
+        // on both days, each only with its own part (before: 4 h on Monday + 3 h again on Tuesday).
+        $workingDays = [];
+        $windows = $this->resourceWindowsInDay($shifts, $calendar, $date, $tenantId, $workingDays);
 
         $totalOverlap = 0.0;
         $opStart = $op->planned_start;
@@ -2630,8 +2737,13 @@ class SchedulingService
             }
         }
 
-        // Fallback for standard unlimited capacity scheduling (outside shifts)
+        // Fallback for standard unlimited capacity scheduling (outside shifts) — only on a working day, as before
+        // (a job outside every shift on a holiday / weekend counts 0)
         if ($totalOverlap === 0.0) {
+            if (!$this->isWorkingDayCached($calendar, $date, $tenantId, $workingDays)) {
+                return 0.0;
+            }
+
             $dayStart = $date->copy()->startOfDay();
             $dayEnd = $date->copy()->endOfDay();
 

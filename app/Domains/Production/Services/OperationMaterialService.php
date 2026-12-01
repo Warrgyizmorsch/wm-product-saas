@@ -41,6 +41,41 @@ class OperationMaterialService
     }
 
     /**
+     * QU-01 (user 2026-12-01): the scrap the BOM allows for each material of an operation — the BOM line's scrap % on the
+     * operation's target. required (gross) = net × (1 + scrap % / 100), so allowed scrap = required × scrap % / (100 + scrap %).
+     * Only materials whose BOM line has a scrap % appear; keyed by product id.
+     *
+     * @return array<int, array{scrap_pct: float, allowed: float}>
+     */
+    public function scrapAllowance(ProductionOrderOperation $op): array
+    {
+        $out = [];
+        foreach ($op->getExpectedComponents() as $row) {
+            $pct = (float) ($row->material_scrap_percentage ?? 0);
+            if ($pct <= 0) {
+                continue;
+            }
+            $pid = (int) $row->material_id;
+            $allowed = round($this->requiredQty($op, $row) * $pct / (100 + $pct), 4);
+            $out[$pid] = [
+                'scrap_pct' => max((float) ($out[$pid]['scrap_pct'] ?? 0), $pct),
+                'allowed' => round((float) ($out[$pid]['allowed'] ?? 0) + $allowed, 4),
+            ];
+        }
+
+        return $out;
+    }
+
+    /** QU-01: scrap already logged for a material on an operation (MES material box / order "Log scrap"). */
+    public function scrapLogged(ProductionOrderOperation $op, int $productId): float
+    {
+        return round((float) \App\Domains\Production\Models\ProductionOrderScrap::where('tenant_id', $op->tenant_id)
+            ->where('production_order_operation_id', $op->id)
+            ->where('product_id', $productId)
+            ->sum('quantity'), 4);
+    }
+
+    /**
      * Operations of an order in execution order (child BOM levels first, then sequence) — same order as ProductionOrder::operations().
      */
     public function orderedOperations(ProductionOrder $order): Collection

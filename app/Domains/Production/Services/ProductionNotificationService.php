@@ -4,6 +4,7 @@ namespace App\Domains\Production\Services;
 
 use App\Domains\Production\Models\DeliveryChallan;
 use App\Domains\Production\Models\Machine;
+use App\Domains\Production\Models\ProductionEco;
 use App\Domains\Production\Models\ProductionMaintenanceWorkOrder;
 use App\Domains\Production\Models\ProductionNcr;
 use App\Domains\Production\Models\ProductionOrder;
@@ -33,6 +34,7 @@ class ProductionNotificationService
     public const TYPE_SCHEDULE_RELEASED = 'production_schedule_released';
     public const TYPE_MATERIAL_REQUESTED = 'production_material_requested';
     public const TYPE_SUBCONTRACT_DISPATCHED = 'production_subcontract_challan_dispatched';
+    public const TYPE_ECO_REWORK_ORDER = 'production_eco_rework_order';
 
     /**
      * 1. MES Andon Alert Notification.
@@ -502,6 +504,89 @@ class ProductionNotificationService
         } catch (Throwable $e) {
             Log::warning('Failed to dispatch Subcontract Challan Dispatched notification', [
                 'challan_id' => $challan->id,
+                'error' => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /**
+     * 10. ECO Rework / New Version Order Notification.
+     */
+    public function notifyEcoReworkOrder(ProductionEco $eco, bool $force = false): void
+    {
+        try {
+            $tenantId = (int) $eco->tenant_id;
+
+            if (!$force) {
+                $alreadyNotified = Notification::query()
+                    ->where('tenant_id', $tenantId)
+                    ->where('type', self::TYPE_ECO_REWORK_ORDER)
+                    ->where('data->eco_id', $eco->id)
+                    ->whereNull('read_at')
+                    ->exists();
+
+                if ($alreadyNotified) {
+                    return;
+                }
+            }
+
+            $recipientIds = $this->resolveTenantRoleRecipients($tenantId, [
+                'production_engineer',
+                'manufacturing_engineer',
+                'production_supervisor',
+                'production_manager',
+                'plant_head',
+            ]);
+
+            if (empty($recipientIds)) {
+                return;
+            }
+
+            $eco->loadMissing(['currentBom.product', 'currentRouting']);
+            $targets = [];
+            if ($eco->currentBom) {
+                $bomLabel = $eco->currentBom->bom_number . ' (v' . ($eco->currentBom->version ?? '1.0.0') . ')';
+                if ($eco->currentBom->product?->name) {
+                    $bomLabel .= ' - ' . $eco->currentBom->product->name;
+                }
+                $targets[] = 'BOM ' . $bomLabel;
+            }
+            if ($eco->currentRouting) {
+                $targets[] = 'Routing ' . ($eco->currentRouting->routing_number ?: ('#' . $eco->currentRouting->id))
+                    . ' (' . $eco->currentRouting->name . ', v' . ($eco->currentRouting->version ?? '1.0.0') . ')';
+            }
+
+            $targetText = !empty($targets) ? implode(' & ', $targets) : 'BOM / Routing master data';
+            $dueDateStr = $eco->effective_date ? $eco->effective_date->format('Y-m-d') : now()->toDateString();
+
+            $title = "New Version Order: {$eco->eco_number}";
+            $message = "Action required by {$dueDateStr}: Create a new version for {$targetText}. ({$eco->title})";
+            $actionUrl = \Illuminate\Support\Facades\Route::has('production.ecos.show')
+                ? route('production.ecos.show', $eco->id)
+                : url("/production/ecos/{$eco->id}");
+
+            $data = [
+                'eco_id' => $eco->id,
+                'eco_number' => $eco->eco_number,
+                'change_type' => $eco->change_type,
+                'current_bom_id' => $eco->current_bom_id,
+                'current_routing_id' => $eco->current_routing_id,
+                'due_date' => $dueDateStr,
+            ];
+
+            $this->dispatchToUsers(
+                $tenantId,
+                $recipientIds,
+                self::TYPE_ECO_REWORK_ORDER,
+                $title,
+                $message,
+                $actionUrl,
+                'feather-git-pull-request',
+                $data
+            );
+        } catch (Throwable $e) {
+            Log::warning('Failed to dispatch ECO Rework Order notification', [
+                'eco_id' => $eco->id,
                 'error' => $e->getMessage(),
             ]);
         }

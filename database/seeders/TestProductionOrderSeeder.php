@@ -42,7 +42,7 @@ use RuntimeException;
  * Part D, user 2026-11-28: "a few mid stages ready production order … and few complete production orders … and all the
  * data related to those"). Every step goes through the service the screen calls — create, material request to the
  * store, store reserve + issue, release + schedule, MES start / log, the operation inspection page (one record = one
- * quantity with one result, QD), dispatch slip, subcontract receipt (GRN), Service Bill "Job Work", WIP final QC,
+ * quantity with one result, QD), subcontract PO (SF-6), dispatch slip, receipt (GRN on the PO), vendor bill, WIP final QC,
  * finished-goods receipt — so every related row (reservations, slips, stock ledger, WIP, events, journals) is real.
  *
  * Runs after TestProductionStockSeeder (stock must exist). Each order is one transaction: if a step fails, that order
@@ -60,6 +60,9 @@ class TestProductionOrderSeeder extends Seeder
     /** @var array<int, string> one line per order for the console */
     private array $summary = [];
 
+    /** @var array<int, string>|null run only these scenario labels (null = all) — to add one new order to an existing seed */
+    public ?array $only = null;
+
     public function run(?int $tenantId = null): void
     {
         $this->tenantId = $this->resolveTenantId($tenantId);
@@ -75,6 +78,9 @@ class TestProductionOrderSeeder extends Seeder
             Auth::setUser(User::findOrFail($this->userId));
 
             foreach ($this->scenarios() as $label => $scenario) {
+                if ($this->only !== null && !in_array($label, $this->only, true)) {
+                    continue;
+                }
                 try {
                     $order = DB::transaction(fn () => $scenario());
                 } catch (\Throwable $e) {
@@ -92,7 +98,8 @@ class TestProductionOrderSeeder extends Seeder
     }
 
     /**
-     * The orders, oldest stage last. Quantities stay inside the opening stock, so no semi is made inside these orders.
+     * The orders, oldest stage last. Quantities stay inside the opening stock, so no semi is made inside these orders —
+     * except Stage 10, which orders more than the store holds so the sub-assemblies are made inside the order (TT-05).
      *
      * @return array<string, \Closure(): ProductionOrder>
      */
@@ -119,18 +126,20 @@ class TestProductionOrderSeeder extends Seeder
                 $this->requestAndIssueAll($order);
                 $this->schedule($order, -19);
                 $laser = $this->op($order, 10);
+                $this->subcontractPo($laser, 18.0); // SF-6: approved PO first, the slip goes against it
                 $slip = $this->dispatchSlip($laser, 40, -18);
                 $this->receive($laser, 40, $slip, true);
                 $this->inspect($laser, 40, true);
-                $this->vendorBill($laser, 18.0 * 40, 'LASER-INV-1041');
+                $this->vendorBill($laser, 'LASER-INV-1041');
                 $this->runInHouse($order, 20, [[40]]);
                 $zinc = $this->op($order, 30);
+                $this->subcontractPo($zinc, 12.0);
                 $slip = $this->dispatchSlip($zinc, 40, -10);
                 $this->receive($zinc, 25, $slip, false);
                 $this->receive($zinc, 15, $slip, true);
                 $this->inspect($zinc, 25, true);
                 $this->inspect($zinc, 15, true);
-                $this->vendorBill($zinc, 12.0 * 40, 'ZINC-INV-2208');
+                $this->vendorBill($zinc, 'ZINC-INV-2208');
                 $this->finish($order);
 
                 return $order;
@@ -140,9 +149,10 @@ class TestProductionOrderSeeder extends Seeder
                 $order = $this->createOrder('test-semi-10', 20, -15, 'Seeded: completed vendor-made order (no dispatch slip), GRN + vendor bill.');
                 $this->schedule($order, -14);
                 $rail = $this->op($order, 10);
+                $this->subcontractPo($rail, 240.0); // SF-6: no slip, but the receipt's GRN goes against the approved PO
                 $this->receive($rail, 20, null, true);
                 $this->inspect($rail, 20, true);
-                $this->vendorBill($rail, 240.0 * 20, 'COAT-INV-0907');
+                $this->vendorBill($rail, 'COAT-INV-0907');
                 $this->finish($order);
 
                 return $order;
@@ -196,6 +206,7 @@ class TestProductionOrderSeeder extends Seeder
                 $order = $this->createOrder('test-semi-09', 40, -4, 'Seeded: CRCA sheet dispatched to the laser cutter — at the vendor.');
                 $this->requestAndIssueAll($order);
                 $this->schedule($order, -4);
+                $this->subcontractPo($this->op($order, 10), 18.0);
                 $this->dispatchSlip($this->op($order, 10), 40, -3);
 
                 return $order;
@@ -205,14 +216,29 @@ class TestProductionOrderSeeder extends Seeder
                 $this->requestAndIssueAll($order);
                 $this->schedule($order, -6);
                 $laser = $this->op($order, 10);
+                $this->subcontractPo($laser, 18.0);
                 $slip = $this->dispatchSlip($laser, 24, -5);
                 $this->receive($laser, 24, $slip, true);
 
                 return $order;
             },
             'Stage 9 · vendor-made, waiting for the receipt' => function () {
-                $order = $this->createOrder('test-semi-10', 10, -1, 'Seeded: vendor-made rail scheduled — nothing received yet (no dispatch slip needed).');
+                $order = $this->createOrder('test-semi-10', 10, -1, 'Seeded: vendor-made rail scheduled — PO approved, nothing received yet (no dispatch slip needed).');
                 $this->schedule($order, -1);
+                $this->subcontractPo($this->op($order, 10), 240.0); // SF-6: ready to receive against the approved PO
+
+                return $order;
+            },
+            'Stage 10 · child BOM short, sub-assemblies made in the order' => function () {
+                // TT-05 (user 2026-11-29): the order needs more semi-05 / semi-06 than the store holds, so the plan adds their maker
+                // operations: semi-05 480 needed, 400 in stock → 80 made; semi-06 240 needed, 200 in stock → 40 made. The semi-05
+                // makers are done (QC passed); the semi-06 makers wait to start (their saw is busy with Stage 6's cut);
+                // semifinal-01's own operations wait for the semi-06 makers (UR-07)
+                $order = $this->createOrder('test-semifinal-01', 120, -2, 'Seeded: child BOM short — semi-05 (80) and semi-06 (40) are made inside this order.');
+                $this->requestAndIssueAll($order);
+                $this->schedule($order, -2);
+                $this->runInHouse($order, 10, [[80]], null, 'test-semi-05');
+                $this->runInHouse($order, 20, [[80]], null, 'test-semi-05');
 
                 return $order;
             },
@@ -308,16 +334,20 @@ class TestProductionOrderSeeder extends Seeder
         return $schedule->fresh();
     }
 
-    /** The order's operation of that routing sequence (the primary, not an alternative). */
-    private function op(ProductionOrder $order, int $sequence): ProductionOrderOperation
+    /**
+     * The order's operation of that routing sequence (the primary, not an alternative). $sku picks the product the operation
+     * makes — needed when sub-assemblies are made inside the order, since their maker operations reuse the same sequences.
+     */
+    private function op(ProductionOrder $order, int $sequence, ?string $sku = null): ProductionOrderOperation
     {
         // an alternative has its own routing sequence (OP-020 alt of OP-010), so the sequence picks the primary
         $op = ProductionOrderOperation::where('production_order_id', $order->id)
             ->whereHas('routingOperation', fn ($q) => $q->where('sequence', $sequence))
+            ->when($sku, fn ($q) => $q->where('source_product_id', $this->links->productId($sku)))
             ->orderBy('id')
             ->first();
         if (!$op) {
-            throw new RuntimeException("order {$order->order_number} has no operation {$sequence}.");
+            throw new RuntimeException("order {$order->order_number} has no operation {$sequence}" . ($sku ? " for {$sku}" : '') . '.');
         }
 
         return $op;
@@ -329,9 +359,9 @@ class TestProductionOrderSeeder extends Seeder
      *
      * @param array<int, array{0: float|int, 1?: bool}> $records
      */
-    private function runInHouse(ProductionOrder $order, int $sequence, array $records, ?float $logQty = null): void
+    private function runInHouse(ProductionOrder $order, int $sequence, array $records, ?float $logQty = null, ?string $sku = null): void
     {
-        $op = $this->op($order, $sequence);
+        $op = $this->op($order, $sequence, $sku);
         $schedOp = ProductionScheduleOperation::where('production_order_operation_id', $op->id)->latest('id')->first()
             ?? throw new RuntimeException("operation {$op->operation_number} is not scheduled.");
         $mes = app(MesExecutionService::class);
@@ -445,9 +475,12 @@ class TestProductionOrderSeeder extends Seeder
         }
 
         $date = now()->addDays($dateDays);
+        $poLine = $balance->approvedPoLine($op); // SF-6: the slip goes against the approved subcontract PO
         $challan = app(DeliveryChallanRepositoryInterface::class)->create($this->tenantId, [
             'production_order_id' => $op->production_order_id,
             'production_order_operation_id' => $op->id,
+            'purchase_order_id' => $poLine?->purchase_order_id,
+            'purchase_order_item_id' => $poLine?->id,
             'vendor_id' => $op->vendor_id,
             'challan_date' => $date->toDateString(),
             'expected_return_date' => $date->copy()->addHours((int) ceil($op->vendorTotalHours()))->toDateString(),
@@ -474,35 +507,79 @@ class TestProductionOrderSeeder extends Seeder
         );
     }
 
-    /** "Create vendor bill" on the receipt → Service Bill, head Job Work, linked to the receipt's GRN (one bill per GRN). */
-    private function vendorBill(ProductionOrderOperation $op, float $amount, string $invoicePrefix): void
+    /**
+     * SF-6: "Raise PR / PO" on the order's Subcontract tab, then purchase types the price and approves the PO — a
+     * dispatch slip / receipt is made only against the approved PO. Raised as a draft PO (whatever the tenant's mode),
+     * priced at $rate per unit (base currency) and approved.
+     */
+    private function subcontractPo(ProductionOrderOperation $op, float $rate): \App\Domains\Purchase\Models\PurchaseOrderItem
+    {
+        $doc = app(\App\Domains\Production\Services\SubcontractProcurementOrchestrator::class)
+            ->orchestrateSubcontractProcurement($op->fresh(), $this->tenantId, $this->userId, 'auto_draft_po');
+        if (!$doc instanceof \App\Domains\Purchase\Models\PurchaseOrder) {
+            throw new RuntimeException("no subcontract PO raised for {$op->operation_number}.");
+        }
+
+        $line = \App\Domains\Purchase\Models\PurchaseOrderItem::where('purchase_order_id', $doc->id)
+            ->where('production_order_operation_id', $op->id)
+            ->firstOrFail();
+        $amount = round($rate * (float) $line->quantity, 2);
+        $line->update(['rate' => $rate, 'amount' => $amount, 'total_amount' => $amount]);
+        $doc->update(['subtotal' => $amount, 'grand_total' => $amount]);
+        app(\App\Domains\Purchase\Services\PurchaseOrderService::class)->approveOrder($doc->fresh());
+
+        return $line->fresh();
+    }
+
+    /**
+     * SF-6: "Create vendor bill" on the receipt → the normal purchase bill made from the receipt's GRN (written against
+     * the subcontract PO line, PO rate, GST 18 %) — one bill per GRN.
+     */
+    private function vendorBill(ProductionOrderOperation $op, string $invoicePrefix): void
     {
         $receipts = ProductionSubcontractReceipt::where('production_order_operation_id', $op->id)
             ->whereNotNull('goods_receipt_note_id')
+            ->with('grn.items')
             ->orderBy('id')
             ->get();
         if ($receipts->isEmpty()) {
             throw new RuntimeException("no GRN to bill on {$op->operation_number}.");
         }
-        $totalQty = max(0.0001, (float) $receipts->sum('accepted_qty'));
 
         foreach ($receipts as $i => $receipt) {
-            $share = round($amount * (float) $receipt->accepted_qty / $totalQty, 2);
-            $request = Request::create('/purchase/bills/service', 'POST', [
+            $grn = $receipt->grn;
+            $items = $grn->items
+                ->filter(fn ($line) => (float) $line->accepted_qty > 0)
+                ->map(fn ($line) => [
+                    'product_id' => $line->product_id,
+                    'purchase_order_item_id' => $line->purchase_order_item_id,
+                    'goods_receipt_note_item_id' => $line->id,
+                    'quantity' => (float) $line->accepted_qty,
+                    'unit_price' => (float) $line->unit_rate,
+                    'tax_rate' => 18,
+                ])
+                ->values()
+                ->all();
+            if ($items === []) {
+                continue;
+            }
+
+            $request = Request::create('/purchase/bills', 'POST', [
                 'vendor_id' => $op->vendor_id,
-                'goods_receipt_note_id' => $receipt->goods_receipt_note_id,
-                'service_head' => 'Job Work',
-                'amount' => max(0.01, $share),
-                'tax_rate' => 18,
+                'purchase_order_id' => $grn->purchase_order_id,
+                'goods_receipt_note_id' => $grn->id,
+                'tax_type' => 'item_wise_tax',
                 'gst_type' => 'cgst_sgst',
+                'freight_amount' => 0,
                 'bill_date' => now()->toDateString(),
                 'due_date' => now()->addDays(30)->toDateString(),
                 'vendor_invoice_number' => $invoicePrefix . '-' . ($i + 1),
-                'notes' => "Order {$op->order?->order_number} · Op {$op->operation_number} · receipt {$receipt->receipt_number}",
+                'notes' => "Order {$op->order?->order_number} · {$op->operation_number} · receipt {$receipt->receipt_number}",
+                'items' => $items,
             ]);
             $request->setUserResolver(fn () => Auth::user());
             app()->instance('request', $request);
-            app(VendorBillController::class)->storeService($request);
+            app(VendorBillController::class)->store($request);
         }
     }
 

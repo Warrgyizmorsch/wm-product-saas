@@ -16,9 +16,10 @@ use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
 /**
- * The ONE receipt of outsourced work (docs/production_ui_rules_review_2026-11-27.md SF-4 / SF-5). Called by the
+ * The ONE receipt of outsourced work (docs/production_ui_rules_review_2026-11-27.md SF-4 / SF-5 / SF-6). Called by the
  * receipt page, which the Subcontracting menu (dispatch slip → Receive) and the shop floor (MES button) both open.
- * There is no PR / PO in subcontracting: the receipt is the GRN.
+ * SF-6: the receipt needs the operation's approved subcontract PO; its GRN is written against the PO line (rework-slip
+ * receipts excepted) and the normal vendor bill is made from that GRN.
  *
  * One receipt:
  *  1. checks the operation, the order and the dispatch slip; the quantity is typed by the user and may not be more than
@@ -27,8 +28,8 @@ use InvalidArgumentException;
  *  2. records the receipt and a progress log (good / rejected / scrapped units), the slip's received units and what
  *     the vendor used, returned or lost of the sent material (no backflush, no stock movement, no finished goods);
  *  3. without QC: books the good units on the operation, the WIP and the next operation, and writes the stock-free GRN
- *     (no PO) the vendor bill is made from; with QC: the units wait for the operation's normal QC on the shop floor and
- *     the QC result books them and writes the GRN then (bookAfterQc).
+ *     (against the PO line) the vendor bill is made from; with QC: the units wait for the operation's normal QC on the
+ *     shop floor and the QC result books them and writes the GRN then (bookAfterQc).
  */
 class SubcontractReceiptService
 {
@@ -52,6 +53,10 @@ class SubcontractReceiptService
             $received = round((float) ($data['received_qty'] ?? 0), 4);
             $rejected = round(max(0.0, (float) ($data['rejected_qty'] ?? 0)), 4);
             $scrapped = round(max(0.0, (float) ($data['scrapped_qty'] ?? 0)), 4);
+            // QU-05 Q-2: no scrap at the receipt — rejected units get an NCR and are scrapped (or reworked) there
+            if ($scrapped > 0.0001) {
+                throw new InvalidArgumentException('Scrap is decided on the NCR: enter the bad units as rejected — the receipt raises an NCR for them.');
+            }
             if ($received <= 0) {
                 throw new InvalidArgumentException('Enter the quantity received from the vendor.');
             }
@@ -70,6 +75,21 @@ class SubcontractReceiptService
                 }
             }
 
+            // SF-6: a regular receipt's GRN is written against the operation's approved subcontract PO line (a receipt on
+            // a rework slip is not bought again: its GRN has no PO)
+            $poLine = null;
+            if (!$challan || $challan->type !== 'vendor_rework') {
+                $poLine = ($challan?->purchase_order_item_id ? \App\Domains\Purchase\Models\PurchaseOrderItem::with('order')->find($challan->purchase_order_item_id) : null)
+                    ?? $this->balance->approvedPoLine($op);
+                if (!$poLine) {
+                    throw new InvalidArgumentException("Op #{$op->operation_number} has no approved subcontract PO: the receipt's GRN is written against it. Raise the PR / PO and approve the PO first.");
+                }
+                $poOpen = $this->poUnitsOpen($poLine);
+                if ($received > $poOpen + 0.0001) {
+                    throw new InvalidArgumentException('Subcontract PO ' . ($poLine->order?->purchase_order_number ?? '') . ' has ' . $this->fmt($poOpen) . ' unit(s) left to receive; ' . $this->fmt($received) . ' cannot be received against it.');
+                }
+            }
+
             $qcRequired = (bool) ($op->quality_required || ($op->routingOperation?->quality_required ?? false));
 
             $receipt = ProductionSubcontractReceipt::create([
@@ -80,6 +100,7 @@ class SubcontractReceiptService
                 'production_order_id' => $op->production_order_id,
                 'production_order_operation_id' => $op->id,
                 'delivery_challan_id' => $challan?->id,
+                'purchase_order_item_id' => $poLine?->id,
                 'source' => $source,
                 'status' => $qcRequired ? ProductionSubcontractReceipt::STATUS_QC_PENDING : ProductionSubcontractReceipt::STATUS_BOOKED,
                 'received_qty' => $received,
@@ -111,8 +132,8 @@ class SubcontractReceiptService
                 $this->updateChallan($challan, $received, $qcRequired ? 0.0 : $good, $rejected, $scrapped, (array) ($data['returns'] ?? []), !empty($data['final']));
             }
 
-            // (rework: MesController::recordDisposition already took the reworked units out of quantity_rejected when the
-            // rework slip was made — they simply come back as received units here)
+            // (rework: deciding "rework, back to the vendor" on the NCR already took the reworked units out of
+            // quantity_rejected when the rework slip was made — they simply come back as received units here)
 
             if ($qcRequired) {
                 $op->quantity_rejected = round((float) $op->quantity_rejected + $rejected, 4);
@@ -124,6 +145,11 @@ class SubcontractReceiptService
             } else {
                 $this->bookGoodUnits($op, $good, $rejected, $scrapped, $batchId, $userId, $receipt);
                 $this->createReceiptGrn($receipt, $op, $challan, $received, $rejected + $scrapped);
+            }
+
+            // QU-05 Q-2: the receipt's rejected units get an NCR (4th NCR source), decided on the NCR page
+            if ($rejected > 0.0001) {
+                app(NcrService::class)->createReceiptNcr($op, $rejected, $batchId, $userId, (string) $receipt->receipt_number);
             }
 
             app(ProductionEventService::class)->writeEvent((int) $op->tenant_id, [
@@ -347,14 +373,58 @@ class SubcontractReceiptService
     }
 
     /**
-     * SF-4 / SF-5: the receipt's GRN — no PO, no stock, value 0 (the price comes on the vendor bill). It is what the
-     * vendor bill is made from ("Create vendor bill" on the receipt). The line names the order's product (the goods
-     * that came back) for reference only.
+     * SF-6: units of a subcontract PO line still open for receipts — PO quantity − received on its GRNs − received on
+     * receipts against it that wait for QC (their GRN is written after QC).
+     */
+    public function poUnitsOpen(\App\Domains\Purchase\Models\PurchaseOrderItem $poLine): float
+    {
+        $waitingForGrn = (float) ProductionSubcontractReceipt::where('purchase_order_item_id', $poLine->id)
+            ->whereNull('goods_receipt_note_id')
+            ->where('status', ProductionSubcontractReceipt::STATUS_QC_PENDING)
+            ->sum('received_qty');
+
+        return max(0.0, round((float) $poLine->quantity - (float) ($poLine->received_qty ?? 0) - $waitingForGrn, 4));
+    }
+
+    /**
+     * The receipt's GRN — no stock (the goods came back onto the shop floor). SF-6: a regular receipt's GRN is written
+     * against the operation's subcontract PO line (Job Work item, PO rate), so the PO fills up and the normal vendor bill
+     * is made from it. A receipt with no PO line (rework slip, or older receipts) gets a GRN with no PO and value 0, the
+     * line naming the order's product for reference only.
      */
     private function createReceiptGrn(ProductionSubcontractReceipt $receipt, ProductionOrderOperation $op, ?DeliveryChallan $challan, float $received, float $rejected): void
     {
+        if (!$op->vendor_id || $received <= 0) {
+            return;
+        }
+
+        $poLine = $receipt->purchase_order_item_id ? \App\Domains\Purchase\Models\PurchaseOrderItem::find($receipt->purchase_order_item_id) : null;
+        if ($poLine) {
+            $grn = $this->grnService->storeGrn([
+                'purchase_order_id' => $poLine->purchase_order_id,
+                'vendor_id' => $op->vendor_id,
+                'received_date' => now()->toDateString(),
+                'challan_number' => $challan?->challan_number,
+                'notes' => "Subcontract receipt {$receipt->receipt_number}: Op #{$op->operation_number} {$op->name}, order " . ($op->order?->order_number ?? $op->production_order_id) . '.',
+                'source_type' => GoodsReceiptNoteService::SOURCE_SUBCONTRACT_RECEIPT,
+                'source_id' => $receipt->id,
+                'items' => [[
+                    'purchase_order_item_id' => $poLine->id,
+                    'product_id' => $poLine->product_id,
+                    'received_qty' => $received,
+                    'rejected_qty' => min($received, $rejected),
+                    'remarks' => mb_substr("Subcontract receipt {$receipt->receipt_number}", 0, 250),
+                ]],
+            ], (int) $op->tenant_id);
+
+            $receipt->goods_receipt_note_id = $grn->id;
+            $receipt->save();
+
+            return;
+        }
+
         $productId = $op->order?->product_id;
-        if (!$op->vendor_id || !$productId || $received <= 0) {
+        if (!$productId) {
             return;
         }
 

@@ -1,13 +1,13 @@
 @extends('layouts.duralux')
 
 @section('title', 'ECO ' . $eco->eco_number . ' | SaaS ERP')
-@section('page-title', 'ECO Details: ' . $eco->eco_number)
+@section('page-title', 'ECO Order: ' . $eco->eco_number)
 @section('breadcrumb', 'ECO Management')
 
 @section('page-actions')
     <div class="d-flex align-items-center gap-2">
         <a href="{{ route('production.ecos.index') }}" class="btn btn-outline-secondary btn-sm">
-            <i class="feather-arrow-left me-1"></i> Back to ECO List
+            <i class="feather-arrow-left me-1"></i> Back to ECO Hub
         </a>
     </div>
 @endsection
@@ -20,93 +20,90 @@
         @if (session('warning'))
             <x-ui.toast :auto="true" type="warning" title="{{ session('warning') }}" />
         @endif
+        @if (session('error'))
+            <x-ui.toast :auto="true" type="error" title="{{ session('error') }}" />
+        @endif
 
         <x-ui.odoo-form-ui type="sheet">
-            <!-- Header with Action Bar -->
-            <div class="d-flex justify-content-between align-items-center mb-4 pb-3 border-bottom">
+            <!-- Header & Order Actions -->
+            <div class="d-flex justify-content-between align-items-start flex-wrap gap-3 mb-4 pb-3 border-bottom">
                 <div>
                     <div class="d-flex align-items-center gap-2 mb-1">
                         <h3 class="fw-bold text-dark mb-0">{{ $eco->eco_number }}</h3>
-                        @if($eco->status === 'draft')
-                            <span class="badge bg-soft-secondary text-secondary">{{ __('production.draft_schedules') }}</span>
-                        @elseif($eco->status === 'under_review')
-                            <span class="badge bg-soft-warning text-warning">Under Review</span>
-                        @elseif($eco->status === 'approved')
-                            <span class="badge bg-soft-primary text-primary">{{ __('production.approved') }}</span>
-                        @elseif($eco->status === 'released')
-                            <span class="badge bg-soft-success text-success">{{ __('production.released_schedules') }}</span>
-                        @elseif($eco->status === 'rejected')
-                            <span class="badge bg-soft-danger text-danger">{{ __('production.rejected') }}</span>
-                        @elseif($eco->status === 'closed')
-                            <span class="badge bg-soft-dark text-dark">{{ __('production.closed') }}</span>
+                        @if($eco->status === \App\Domains\Production\Models\ProductionEco::STATUS_OPEN)
+                            <span class="badge bg-soft-warning text-warning">{{ __('production.open') }}</span>
+                        @elseif($eco->isCompleted())
+                            <span class="badge bg-soft-success text-success">{{ __('production.completed') }}</span>
+                        @elseif($eco->isCancelled())
+                            <span class="badge bg-soft-danger text-danger">{{ __('production.cancelled') }}</span>
+                        @elseif($eco->status === \App\Domains\Production\Models\ProductionEco::STATUS_DRAFT)
+                            <span class="badge bg-soft-secondary text-secondary">{{ __('production.draft') }}</span>
                         @else
-                            <span class="badge bg-soft-light text-dark">{{ $eco->status }}</span>
+                            <span class="badge bg-soft-light text-dark">{{ ucfirst(str_replace('_', ' ', $eco->status)) }}</span>
                         @endif
                     </div>
-                    <p class="text-muted fs-13 mb-0">{{ $eco->title }} &bull; Target Product: <strong class="text-dark">{{ $eco->product ? $eco->product->name : 'N/A' }}</strong></p>
+                    <p class="text-muted fs-14 mb-0">{{ $eco->title }}</p>
                 </div>
 
-                <div class="d-flex gap-2">
-                    @if($eco->isDraft())
-                        <form method="POST" action="{{ route('production.ecos.submit', $eco->id) }}">
+                <div class="d-flex flex-wrap gap-2">
+                    @can('update', $eco)
+                        <a href="{{ route('production.ecos.edit', $eco->id) }}" class="btn btn-outline-primary btn-sm">
+                            <i class="feather-edit-2 me-1"></i>{{ __('production.edit') }}
+                        </a>
+                        <form method="POST" action="{{ route('production.ecos.notify', $eco->id) }}" class="d-inline">
                             @csrf
-                            <button type="submit" class="btn btn-warning">
-                                <i class="feather-send me-1"></i> Submit for Review
+                            <button type="submit" class="btn btn-outline-info btn-sm">
+                                <i class="feather-bell me-1"></i>{{ __('production.eco_resend_notification') }}
                             </button>
                         </form>
-                    @endif
+                    @endcan
 
-                    @if($eco->isUnderReview())
-                        <form method="POST" action="{{ route('production.ecos.approve', $eco->id) }}">
+                    @can('complete', $eco)
+                        <form method="POST" action="{{ route('production.ecos.complete', $eco->id) }}" class="d-inline">
                             @csrf
-                            <button type="submit" class="btn btn-success">
-                                <i class="feather-check me-1"></i> Approve
+                            <button type="submit" class="btn btn-success btn-sm">
+                                <i class="feather-check-circle me-1"></i>{{ __('production.eco_mark_completed') }}
                             </button>
                         </form>
-                        <form method="POST" action="{{ route('production.ecos.reject', $eco->id) }}">
-                            @csrf
-                            <button type="submit" class="btn btn-outline-danger">
-                                <i class="feather-x me-1"></i>{{ __('production.reject') }}</button>
-                        </form>
-                    @endif
+                    @endcan
 
-                    @if($eco->isApproved())
-                        <form method="POST" action="{{ route('production.ecos.release', $eco->id) }}">
-                            @csrf
-                            <button type="submit" class="btn btn-primary">
-                                <i class="feather-play me-1"></i> Release Engineering Change
-                            </button>
-                        </form>
-                    @endif
+                    @can('cancel', $eco)
+                        <button type="button" class="btn btn-outline-warning btn-sm" data-bs-toggle="modal" data-bs-target="#ecoCancelModal">
+                            <i class="feather-slash me-1"></i>{{ __('production.cancel') }}
+                        </button>
+                    @endcan
 
-                    @if($eco->isReleased())
-                        <form method="POST" action="{{ route('production.ecos.close', $eco->id) }}">
+                    @can('delete', $eco)
+                        <form method="POST" action="{{ route('production.ecos.destroy', $eco->id) }}" class="d-inline" onsubmit="return confirm('Delete this ECO order?');">
                             @csrf
-                            <button type="submit" class="btn btn-dark">
-                                <i class="feather-slash me-1"></i> Close ECO
+                            @method('DELETE')
+                            <button type="submit" class="btn btn-outline-danger btn-sm">
+                                <i class="feather-trash-2 me-1"></i>{{ __('production.delete') }}
                             </button>
                         </form>
-                    @endif
+                    @endcan
                 </div>
             </div>
 
-            <!-- Details Card -->
+            <!-- Metadata Grid -->
             <div class="row g-4 mb-4 fs-13 text-dark">
                 <div class="col-md-3">
-                    <span class="text-uppercase fs-11 fw-bold text-muted d-block">Change Type</span>
-                    <span class="fw-bold text-dark">{{ $eco->change_type }}</span>
+                    <span class="text-uppercase fs-11 fw-bold text-muted d-block">Change Scope</span>
+                    <span class="fw-bold text-dark">{{ str_replace('_', ' ', $eco->change_type) }}</span>
                 </div>
                 <div class="col-md-3">
-                    <span class="text-uppercase fs-11 fw-bold text-muted d-block">Effective Date</span>
-                    <span class="fw-bold text-dark">{{ $eco->effective_date ? $eco->effective_date->format('Y-m-d') : 'Immediate' }}</span>
+                    <span class="text-uppercase fs-11 fw-bold text-muted d-block">{{ __('production.eco_due_date') }}</span>
+                    <span class="fw-bold text-dark font-monospace">
+                        {{ $eco->effective_date ? $eco->effective_date->format('Y-m-d') : '-' }}
+                    </span>
                 </div>
                 <div class="col-md-3">
                     <span class="text-uppercase fs-11 fw-bold text-muted d-block">{{ __('production.created_by') }}</span>
                     <span class="fw-bold text-dark">{{ $eco->creator ? $eco->creator->name : 'System' }}</span>
                 </div>
                 <div class="col-md-3">
-                    <span class="text-uppercase fs-11 fw-bold text-muted d-block">{{ __('production.approved_by') }}</span>
-                    <span class="fw-bold text-dark">{{ $eco->approver ? $eco->approver->name : 'N/A' }}</span>
+                    <span class="text-uppercase fs-11 fw-bold text-muted d-block">Issued At</span>
+                    <span class="fw-bold text-dark font-monospace">{{ $eco->created_at ? $eco->created_at->format('Y-m-d H:i') : '-' }}</span>
                 </div>
                 @if($eco->reason)
                     <div class="col-md-12">
@@ -116,105 +113,215 @@
                 @endif
                 @if($eco->description)
                     <div class="col-md-12">
-                        <span class="text-uppercase fs-11 fw-bold text-muted d-block">{{ __('production.col_description') }}</span>
-                        <p class="mb-0 text-dark">{{ $eco->description }}</p>
+                        <span class="text-uppercase fs-11 fw-bold text-muted d-block">Rework Instructions</span>
+                        <p class="mb-0 text-dark whitespace-pre-line">{{ $eco->description }}</p>
                     </div>
                 @endif
             </div>
 
-            <!-- Impact Analysis Component Table -->
-            @if(isset($impact))
-                <h5 class="fw-bold text-dark mt-4 mb-3"><i class="feather-activity text-primary me-2"></i>Impact Analysis</h5>
+            <!-- Target BOM / Routing & Direct Revision Creation Shortcuts -->
+            <h6 class="fw-bold text-dark mt-4 mb-3">
+                <i class="feather-git-branch text-primary me-2"></i>Target Master Data &amp; Version Creation
+            </h6>
+            <div class="row g-3 mb-4">
+                @if($eco->currentBom)
+                    <div class="col-md-6">
+                        <div class="card border shadow-none h-100">
+                            <div class="card-body">
+                                <div class="d-flex justify-content-between align-items-start mb-2">
+                                    <div>
+                                        <span class="badge bg-soft-primary text-primary mb-1">{{ __('production.bom') }}</span>
+                                        <h6 class="fw-bold mb-0">{{ $eco->currentBom->bom_number }}</h6>
+                                        <div class="small text-muted">{{ $eco->currentBom->bom_name ?: '-' }}</div>
+                                    </div>
+                                    <span class="badge bg-soft-secondary text-dark font-monospace">v{{ $eco->currentBom->version }}</span>
+                                </div>
+                                @if($eco->currentBom->product)
+                                    <div class="small text-dark mb-3">
+                                        <strong>Product:</strong> {{ $eco->currentBom->product->name }} ({{ $eco->currentBom->product->sku }})
+                                    </div>
+                                @endif
+                                <div class="d-flex flex-wrap gap-2">
+                                    <a href="{{ route('production.boms.show', $eco->currentBom->id) }}" class="btn btn-sm btn-outline-secondary">
+                                        <i class="feather-eye me-1"></i>View BOM
+                                    </a>
+                                    @can('create', \App\Domains\Production\Models\ProductionBom::class)
+                                        <form method="POST" action="{{ route('production.boms.create-revision', $eco->currentBom->id) }}" class="d-inline">
+                                            @csrf
+                                            <button type="submit" class="btn btn-sm btn-primary">
+                                                <i class="feather-copy me-1"></i>Create New BOM Version
+                                            </button>
+                                        </form>
+                                    @endcan
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                @endif
+
+                @if($eco->currentRouting)
+                    <div class="col-md-6">
+                        <div class="card border shadow-none h-100">
+                            <div class="card-body">
+                                <div class="d-flex justify-content-between align-items-start mb-2">
+                                    <div>
+                                        <span class="badge bg-soft-info text-info mb-1">{{ __('production.routing') }}</span>
+                                        <h6 class="fw-bold mb-0">{{ $eco->currentRouting->routing_number ?: ('#' . $eco->currentRouting->id) }}</h6>
+                                        <div class="small text-muted">{{ $eco->currentRouting->name }}</div>
+                                    </div>
+                                    <span class="badge bg-soft-secondary text-dark font-monospace">v{{ $eco->currentRouting->version }}</span>
+                                </div>
+                                <div class="small text-dark mb-3">
+                                    <strong>Status:</strong> {{ ucfirst($eco->currentRouting->status) }}
+                                </div>
+                                <div class="d-flex flex-wrap gap-2">
+                                    <a href="{{ route('production.routing.show', $eco->currentRouting->id) }}" class="btn btn-sm btn-outline-secondary">
+                                        <i class="feather-eye me-1"></i>View Routing
+                                    </a>
+                                    @can('duplicate', $eco->currentRouting)
+                                        <button type="button" class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#ecoNewRoutingVersionModal">
+                                            <i class="feather-copy me-1"></i>Create New Routing Version
+                                        </button>
+                                    @endcan
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                @endif
+            </div>
+
+            <!-- Related Newer BOM / Routing Versions -->
+            @if($relatedBoms->isNotEmpty() || $relatedRoutings->isNotEmpty())
+                <h6 class="fw-bold text-dark mt-4 mb-3">
+                    <i class="feather-layers text-primary me-2"></i>Related BOM / Routing Versions
+                </h6>
                 <x-ui.odoo-form-ui type="table">
                     <thead>
                         <tr>
-                            <th>Impact Domain</th>
-                            <th>Active Standard / Existing State</th>
-                            <th>Proposed Revision / New State</th>
-                            <th>Impact Level & Assessment</th>
+                            <th>Type</th>
+                            <th>Number &amp; Name</th>
+                            <th>Version</th>
+                            <th>{{ __('production.status') }}</th>
+                            <th class="text-end">{{ __('production.actions') }}</th>
                         </tr>
                     </thead>
                     <tbody>
-                        <tr>
-                            <td class="fw-bold">BOM Revision</td>
-                            <td>v{{ $impact['bom']['current_version'] ?? 'N/A' }} (Rev {{ $impact['bom']['current_revision'] ?? 0 }})</td>
-                            <td>v{{ $impact['bom']['proposed_version'] ?? 'N/A' }} (Rev {{ $impact['bom']['proposed_revision'] ?? 0 }})</td>
-                            <td>
-                                @if(!empty($impact['bom']['has_change']))
-                                    <span class="badge bg-soft-warning text-warning">Revision Changed</span>
-                                @else
-                                    <span class="badge bg-soft-secondary text-secondary">No Change</span>
-                                @endif
-                            </td>
-                        </tr>
-                        <tr>
-                            <td class="fw-bold">Routing Revision</td>
-                            <td>v{{ $impact['routing']['current_version'] ?? 'N/A' }} (Rev {{ $impact['routing']['current_revision'] ?? 0 }})</td>
-                            <td>v{{ $impact['routing']['proposed_version'] ?? 'N/A' }} (Rev {{ $impact['routing']['proposed_revision'] ?? 0 }})</td>
-                            <td>
-                                @if(!empty($impact['routing']['has_change']))
-                                    <span class="badge bg-soft-warning text-warning">Revision Changed</span>
-                                @else
-                                    <span class="badge bg-soft-secondary text-secondary">No Change</span>
-                                @endif
-                            </td>
-                        </tr>
-                        <tr>
-                            <td class="fw-bold">WIP Impact</td>
-                            <td colspan="2">Active Production Orders in WIP</td>
-                            <td>
-                                <span class="badge bg-soft-info text-info">{{ $impact['wip_orders_count'] ?? 0 }} Orders Affected</span>
-                            </td>
-                        </tr>
+                        @foreach($relatedBoms as $rb)
+                            <tr>
+                                <td><span class="badge bg-soft-primary text-primary">{{ __('production.bom') }}</span></td>
+                                <td>
+                                    <a href="{{ route('production.boms.show', $rb->id) }}" class="fw-semibold text-decoration-none">
+                                        {{ $rb->bom_number }}
+                                    </a>
+                                    @if($rb->bom_name)
+                                        <span class="text-muted small">&middot; {{ $rb->bom_name }}</span>
+                                    @endif
+                                </td>
+                                <td class="font-monospace">v{{ $rb->version }}</td>
+                                <td><span class="badge bg-soft-secondary text-dark">{{ ucfirst(str_replace('_', ' ', $rb->status)) }}</span></td>
+                                <td class="text-end">
+                                    <a href="{{ route('production.boms.show', $rb->id) }}" class="btn btn-xs btn-light border">View</a>
+                                    @if($rb->isPendingApproval())
+                                        @can('approve', $rb)
+                                            <form method="POST" action="{{ route('production.ecos.boms.approve', $rb->id) }}" class="d-inline">
+                                                @csrf
+                                                <button type="submit" class="btn btn-xs btn-success">{{ __('production.eco_accept') }}</button>
+                                            </form>
+                                        @endcan
+                                    @endif
+                                </td>
+                            </tr>
+                        @endforeach
+                        @foreach($relatedRoutings as $rr)
+                            <tr>
+                                <td><span class="badge bg-soft-info text-info">{{ __('production.routing') }}</span></td>
+                                <td>
+                                    <a href="{{ route('production.routing.show', $rr->id) }}" class="fw-semibold text-decoration-none">
+                                        {{ $rr->routing_number ?: ('#' . $rr->id) }}
+                                    </a>
+                                    <span class="text-muted small">&middot; {{ $rr->name }}</span>
+                                </td>
+                                <td class="font-monospace">v{{ $rr->version }}</td>
+                                <td><span class="badge bg-soft-secondary text-dark">{{ ucfirst(str_replace('_', ' ', $rr->status)) }}</span></td>
+                                <td class="text-end">
+                                    <a href="{{ route('production.routing.show', $rr->id) }}" class="btn btn-xs btn-light border">View</a>
+                                    @if($rr->isPendingApproval())
+                                        @can('approve', $rr)
+                                            <form method="POST" action="{{ route('production.ecos.routings.approve', $rr->id) }}" class="d-inline">
+                                                @csrf
+                                                <button type="submit" class="btn btn-xs btn-success">{{ __('production.eco_accept') }}</button>
+                                            </form>
+                                        @endcan
+                                    @endif
+                                </td>
+                            </tr>
+                        @endforeach
                     </tbody>
                 </x-ui.odoo-form-ui>
-
-                @if(!empty($impact['material_impact']['quantity_changed']) || !empty($impact['material_impact']['added']) || !empty($impact['material_impact']['removed']))
-                    <h6 class="fw-bold text-dark mt-4 mb-2"><i class="feather-layers text-primary me-2"></i>BOM Component Changes Breakdown</h6>
-                    <x-ui.odoo-form-ui type="table">
-                        <thead>
-                            <tr>
-                                <th>{{ __('production.component_product') }}</th>
-                                <th>Change Type</th>
-                                <th class="text-end">Previous Qty</th>
-                                <th class="text-end">Proposed Qty</th>
-                                <th class="text-end">Difference (Delta)</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            @foreach($impact['material_impact']['quantity_changed'] as $qc)
-                                <tr>
-                                    <td class="fw-semibold">{{ $qc['material_name'] }}</td>
-                                    <td><span class="badge bg-soft-warning text-warning">Quantity Modified</span></td>
-                                    <td class="text-end">{{ number_format($qc['old_quantity'], 4) }}</td>
-                                    <td class="text-end fw-bold">{{ number_format($qc['new_quantity'], 4) }}</td>
-                                    <td class="text-end {{ $qc['delta_quantity'] > 0 ? 'text-success' : 'text-danger' }} fw-bold">
-                                        {{ $qc['delta_quantity'] > 0 ? '+' : '' }}{{ number_format($qc['delta_quantity'], 4) }}
-                                    </td>
-                                </tr>
-                            @endforeach
-                            @foreach($impact['material_impact']['added'] as $add)
-                                <tr>
-                                    <td class="fw-semibold">{{ $add['material_name'] }}</td>
-                                    <td><span class="badge bg-soft-success text-success">Added Component</span></td>
-                                    <td class="text-end text-muted">-</td>
-                                    <td class="text-end fw-bold">{{ number_format($add['quantity'], 4) }}</td>
-                                    <td class="text-end text-success fw-bold">+{{ number_format($add['quantity'], 4) }}</td>
-                                </tr>
-                            @endforeach
-                            @foreach($impact['material_impact']['removed'] as $rem)
-                                <tr>
-                                    <td class="fw-semibold">{{ $rem['material_name'] }}</td>
-                                    <td><span class="badge bg-soft-danger text-danger">Removed Component</span></td>
-                                    <td class="text-end">{{ number_format($rem['quantity'], 4) }}</td>
-                                    <td class="text-end text-muted">-</td>
-                                    <td class="text-end text-danger fw-bold">-{{ number_format($rem['quantity'], 4) }}</td>
-                                </tr>
-                            @endforeach
-                        </tbody>
-                    </x-ui.odoo-form-ui>
-                @endif
             @endif
+
+            <!-- Order Activity & Notification History -->
+            <h6 class="fw-bold text-dark mt-4 mb-3">
+                <i class="feather-clock text-primary me-2"></i>Activity &amp; Notification History
+            </h6>
+            <x-ui.odoo-form-ui type="table">
+                <thead>
+                    <tr>
+                        <th style="width: 18%">Action</th>
+                        <th style="width: 22%">User</th>
+                        <th style="width: 40%">Notes</th>
+                        <th style="width: 20%">Date</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @forelse($eco->approvals as $log)
+                        <tr>
+                            <td><span class="badge bg-soft-secondary text-dark">{{ $log->action }}</span></td>
+                            <td>{{ $log->user?->name ?? 'System' }}</td>
+                            <td>{{ $log->comments ?: '-' }}</td>
+                            <td class="font-monospace small">{{ $log->created_at?->format('Y-m-d H:i') }}</td>
+                        </tr>
+                    @empty
+                        <tr>
+                            <td colspan="4" class="text-center text-muted py-3">No activity recorded yet.</td>
+                        </tr>
+                    @endforelse
+                </tbody>
+            </x-ui.odoo-form-ui>
         </x-ui.odoo-form-ui>
     </div>
+
+    @can('cancel', $eco)
+        <x-ui.modal
+            id="ecoCancelModal"
+            title="Cancel ECO Order"
+            formAction="{{ route('production.ecos.cancel', $eco->id) }}"
+            formMethod="POST"
+            submitText="Confirm Cancel"
+            :closeText="__('production.close')"
+            :static="true"
+        >
+            <x-ui.odoo-form-ui type="textarea" label="Cancellation Reason" name="reason" placeholder="Optional reason for cancelling this rework order..." rows="3" />
+        </x-ui.modal>
+    @endcan
+
+    @if($eco->currentRouting)
+        @can('duplicate', $eco->currentRouting)
+            <x-ui.modal
+                id="ecoNewRoutingVersionModal"
+                title="Create New Routing Version"
+                formAction="{{ route('production.routing.duplicate', $eco->currentRouting->id) }}"
+                formMethod="POST"
+                submitText="Open New Version Form"
+                :closeText="__('production.cancel')"
+                :static="true"
+            >
+                <div class="mb-3">
+                    <span class="text-muted small">Current Routing Version:</span>
+                    <strong class="ms-1 font-monospace">{{ $eco->currentRouting->version }} (Rev {{ $eco->currentRouting->revision }})</strong>
+                </div>
+                <x-ui.odoo-form-ui type="input" :label="__('production.new_version_name')" name="new_version" placeholder="e.g. 1.0.1 or 2.0.0" :required="true" />
+            </x-ui.modal>
+        @endcan
+    @endif
 @endsection

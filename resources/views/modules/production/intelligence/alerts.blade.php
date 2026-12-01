@@ -5,16 +5,29 @@
 @section('breadcrumb', __('production.alert_configuration'))
 
 @section('page-actions')
-    <a href="{{ route('production.intelligence.alerts.index') }}?audit=1" class="btn btn-warning me-2">
-        <i class="feather-zap me-2"></i>{{ __('production.run_alerts_audit_evaluation') }}
-    </a>
+    @can('manage', \App\Domains\Production\Models\ProductionAlertConfiguration::class)
+        <form method="POST" action="{{ route('production.intelligence.alerts.evaluate') }}" class="d-inline">
+            @csrf
+            <button type="submit" class="btn btn-warning me-2">
+                <i class="feather-zap me-2"></i>{{ __('production.run_alerts_audit_evaluation') }}
+            </button>
+        </form>
+    @endcan
 @endsection
 
 @section('content')
     <div class="erp-single-panel bg-white p-4 rounded shadow-sm">
+        @if ($errors->any())
+            <x-ui.toast :auto="true" type="error" title="{{ $errors->first() }}" />
+        @endif
+        @if (session('success'))
+            <x-ui.toast :auto="true" type="success" title="{{ session('success') }}" />
+        @endif
+
         <h5 class="fw-bold text-dark mb-4"><i class="feather-alert-triangle me-2 text-danger"></i>{{ __('production.production_limits_alert_config') }}</h5>
 
         {{-- Alert Configurations Grid --}}
+        @php $canManageAlerts = auth()->user()?->can('manage', \App\Domains\Production\Models\ProductionAlertConfiguration::class); @endphp
         <div class="row g-4 mb-5">
             @foreach($alerts as $alert)
                 @php
@@ -25,6 +38,7 @@
                         'machine_idle_limit' => 'mins',
                         default => '',
                     };
+                    $maxAttr = $unit === '%' ? '100' : '';
                 @endphp
                 <div class="col-md-4">
                     <x-ui.card class="border border-light shadow-sm h-100 touch-card">
@@ -37,8 +51,9 @@
                             </div>
                         </x-slot>
 
-                        <form method="POST" action="{{ route('production.intelligence.alerts.update', $alert->id) }}">
+                        <form method="POST" action="{{ route('production.intelligence.alerts.update', $alert->id ?? 0) }}">
                             @csrf
+                            <input type="hidden" name="alert_type" value="{{ $alert->alert_type }}">
                             <x-ui.odoo-form-ui type="sheet">
                                 <div class="mb-3">
                                     <x-ui.odoo-form-ui 
@@ -46,6 +61,8 @@
                                         :label="__('production.threshold_limit') . ($unit ? ' (' . $unit . ')' : '')" 
                                         name="threshold" 
                                         inputType="number" 
+                                        min="0"
+                                        :max="$maxAttr ?: null"
                                         step="0.01" 
                                         value="{{ $alert->threshold }}" 
                                         :required="true" 
@@ -54,7 +71,7 @@
                                 
                                 {{-- Severity Level Dropdown --}}
                                 <div class="mb-3">
-                                    <x-ui.odoo-form-ui type="select" :label="__('production.severity_level')" name="severity" id="severity{{ $alert->id }}">
+                                    <x-ui.odoo-form-ui type="select" :label="__('production.severity_level')" name="severity" id="severity_{{ $alert->alert_type }}">
                                         <option value="info" @selected($alert->severity === 'info')>{{ __('production.info') }}</option>
                                         <option value="warning" @selected($alert->severity === 'warning')>{{ __('production.warning') }}</option>
                                         <option value="critical" @selected($alert->severity === 'critical')>{{ __('production.critical') }}</option>
@@ -65,14 +82,16 @@
                                 <div class="mb-4">
                                     <label class="form-label fw-bold fs-11 text-uppercase text-muted mb-2 d-block">{{ __('production.status_rule') }}</label>
                                     <div class="d-flex gap-3">
-                                        <x-ui.radio name="active" value="1" :label="__('production.status_active')" :checked="$alert->active" id="active_1_{{ $alert->id }}" />
-                                        <x-ui.radio name="active" value="0" :label="__('production.status_disabled')" :checked="!$alert->active" id="active_0_{{ $alert->id }}" />
+                                        <x-ui.radio name="active" value="1" :label="__('production.status_active')" :checked="(bool) $alert->active" id="active_1_{{ $alert->alert_type }}" />
+                                        <x-ui.radio name="active" value="0" :label="__('production.status_disabled')" :checked="!(bool) $alert->active" id="active_0_{{ $alert->alert_type }}" />
                                     </div>
                                 </div>
                                 
-                                <div>
-                                    <button type="submit" class="btn btn-primary w-100 py-2"><i class="feather-save me-1"></i> {{ __('production.save_config') }}</button>
-                                </div>
+                                @if($canManageAlerts)
+                                    <div>
+                                        <button type="submit" class="btn btn-primary w-100 py-2"><i class="feather-save me-1"></i> {{ __('production.save_config') }}</button>
+                                    </div>
+                                @endif
                             </x-ui.odoo-form-ui>
                         </form>
                     </x-ui.card>

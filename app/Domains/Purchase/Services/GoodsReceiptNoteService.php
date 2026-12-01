@@ -68,6 +68,11 @@ class GoodsReceiptNoteService
                 $poItemId = $item['purchase_order_item_id'] ?? null;
                 $poItem = $poItemId ? PurchaseOrderItem::find($poItemId) : null;
 
+                // SF-6: outsourced production work is received on Production's subcontract receipt page; only the GRN that
+                // page writes may receive a subcontract PO line (it keeps the operation, the PO and the bill in step).
+                if ($poItem && $poItem->production_order_operation_id && ($validated['source_type'] ?? null) !== self::SOURCE_SUBCONTRACT_RECEIPT) {
+                    throw new \InvalidArgumentException('Subcontract work is received on the subcontract receipt page (dispatch slip or shop floor), not with a Purchase GRN.');
+                }
 
                 $productId = $item['product_id'] ?? $poItem?->product_id;
                 $isAssetOrExpense = $poItem && in_array($poItem->line_type, ['asset', 'expense'], true);

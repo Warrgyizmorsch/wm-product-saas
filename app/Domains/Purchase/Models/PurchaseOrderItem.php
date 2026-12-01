@@ -18,6 +18,7 @@ class PurchaseOrderItem extends Model
     protected $table = 'purchase_order_items';
 
     protected $fillable = [
+        'tenant_id',
         'purchase_order_id',
         'company_id',
         'branch_id',

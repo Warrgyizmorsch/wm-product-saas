@@ -4,6 +4,7 @@ namespace App\Domains\Production\Services;
 
 use App\Domains\Production\Models\ProductionOrder;
 use App\Domains\Production\Models\ProductionOrderOperation;
+use App\Domains\Production\Models\ProductionScheduleOperation;
 use App\Models\Tenant;
 use Illuminate\Support\Collection;
 use InvalidArgumentException;
@@ -38,10 +39,10 @@ class ProductionVarianceAnalysisService
     {
         if (is_int($order)) {
             $order = ProductionOrder::withoutGlobalScopes()
-                ->with(['operations.workCenter', 'operations.routingOperation', 'operations.reworks', 'product', 'bom'])
+                ->with(['operations.workCenter', 'operations.routingOperation', 'operations.reworks', 'operations.scheduleOperation', 'product', 'bom'])
                 ->findOrFail($order);
         } else {
-            $order->loadMissing(['operations.workCenter', 'operations.routingOperation', 'operations.reworks', 'product', 'bom']);
+            $order->loadMissing(['operations.workCenter', 'operations.routingOperation', 'operations.reworks', 'operations.scheduleOperation', 'product', 'bom']);
         }
 
         $operations = $order->operations->sortBy('sequence');
@@ -79,7 +80,7 @@ class ProductionVarianceAnalysisService
         $yieldPct = $plannedQty > 0 ? round(($actualQty / $plannedQty) * 100, 2) : 0.0;
 
         $isCompleted = in_array($order->status, [ProductionOrder::STATUS_COMPLETED, ProductionOrder::STATUS_CLOSED]);
-        
+
         $qtyClassification = self::STATUS_IN_PROGRESS;
         if ($isCompleted) {
             $qtyVariancePct = $plannedQty > 0 ? ($qtyVariance / $plannedQty) * 100 : 0.0;
@@ -92,12 +93,18 @@ class ProductionVarianceAnalysisService
             }
         }
 
+        // Prevent double-counting: operation totals already mirror header aggregates, so take authoritative max
+        $resolvedScrap = max($totalScrap, (float) $order->quantity_scrapped);
+        $resolvedRejected = max($totalRejected, (float) $order->quantity_rejected);
+
         $execClassification = match (true) {
-            $totalRejected > 0 => self::EXEC_REJECTION,
-            $totalScrap > 0 => self::EXEC_SCRAP,
+            $resolvedRejected > 0 => self::EXEC_REJECTION,
+            $resolvedScrap > 0 => self::EXEC_SCRAP,
             $totalRework > 0 => self::EXEC_REWORK,
             default => self::EXEC_NORMAL,
         };
+
+        $recommendations = $this->buildOrderRecommendations($order, $opAnalyses);
 
         return [
             'order_id' => $order->id,
@@ -108,7 +115,7 @@ class ProductionVarianceAnalysisService
             'product_id' => $order->product_id,
             'product_name' => $order->product?->name ?? 'Product #' . $order->product_id,
             'bom_id' => $order->bom_id,
-            'routing_id' => $order->routing_id,
+            'routing_id' => $order->routing_id ?? $order->bom?->routing_id,
 
             // Quantity metrics
             'planned_quantity' => $plannedQty,
@@ -116,9 +123,9 @@ class ProductionVarianceAnalysisService
             'actual_quantity' => $actualQty,
             'quantity_variance' => $qtyVariance,
             'yield_percentage' => $yieldPct,
-            'scrap_quantity' => round($totalScrap + (float) $order->quantity_scrapped, 4),
+            'scrap_quantity' => round($resolvedScrap, 4),
             'rework_quantity' => round($totalRework, 4),
-            'rejected_quantity' => round($totalRejected + (float) $order->quantity_rejected, 4),
+            'rejected_quantity' => round($resolvedRejected, 4),
 
             // Time metrics
             'planned_total_time' => round($plannedTotalTime, 2),
@@ -133,7 +140,8 @@ class ProductionVarianceAnalysisService
             'quantity_classification' => $qtyClassification,
             'execution_classification' => $execClassification,
 
-            // Operations breakdown
+            // Order-level recommendations & operations breakdown
+            'recommendations' => $recommendations,
             'operations' => $opAnalyses,
             'operation_variances' => $opAnalyses,
         ];
@@ -154,10 +162,19 @@ class ProductionVarianceAnalysisService
 
         $plannedTotal = (float) ($op->total_time_planned > 0 ? $op->total_time_planned : ($plannedSetup + $plannedRun));
 
-        // If actual setup/run explicitly recorded, use sum; else diff actual start/end timestamps
+        // If actual setup/run explicitly recorded, use sum; else diff actual start/end timestamps minus paused seconds
         $actualTotal = $actualSetup + $actualRun;
         if ($actualTotal <= 0 && $op->actual_start_time && $op->actual_end_time) {
-            $actualTotal = (float) $op->actual_start_time->diffInMinutes($op->actual_end_time);
+            $rawMinutes = max(0.0, (float) $op->actual_start_time->diffInMinutes($op->actual_end_time, false));
+            $pausedSeconds = 0;
+            $schedOp = $op->scheduleOperation;
+            if ($schedOp) {
+                $pausedSeconds = (int) ($schedOp->accumulated_paused_seconds ?? 0);
+                if ($schedOp->status === ProductionScheduleOperation::STATUS_PAUSED && $schedOp->last_paused_at) {
+                    $pausedSeconds += max(0, (int) $schedOp->last_paused_at->diffInSeconds($op->actual_end_time, false));
+                }
+            }
+            $actualTotal = max(0.0, $rawMinutes - ($pausedSeconds / 60.0));
         }
 
         $totalTimeVariance = round($actualTotal - $plannedTotal, 2);
@@ -176,13 +193,10 @@ class ProductionVarianceAnalysisService
         $scrapQty = (float) $op->quantity_scrapped;
         $rejectedQty = (float) $op->quantity_rejected;
 
-        $explicitRework = ($op->relationLoaded('reworks') && $op->reworks->count() > 0)
+        // Derive rework strictly from explicit ProductionOrderRework records (never from unapproved claimed qty)
+        $reworkQty = $op->relationLoaded('reworks')
             ? (float) $op->reworks->sum('quantity')
-            : null;
-
-        $reworkQty = $explicitRework !== null
-            ? $explicitRework
-            : max(0.0, (float) $op->quantity_claimed - $actualQty);
+            : (float) $op->reworks()->sum('quantity');
 
         $execClassification = match (true) {
             $rejectedQty > 0 => self::EXEC_REJECTION,
@@ -198,6 +212,8 @@ class ProductionVarianceAnalysisService
 
         return [
             'operation_id' => $op->id,
+            'routing_operation_id' => $op->routing_operation_id,
+            'source_product_id' => $op->source_product_id,
             'operation_number' => $op->operation_number,
             'name' => $op->name,
             'operation_name' => $op->name,
@@ -269,7 +285,7 @@ class ProductionVarianceAnalysisService
         $orders = ProductionOrder::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->whereIn('status', [ProductionOrder::STATUS_COMPLETED, ProductionOrder::STATUS_CLOSED, ProductionOrder::STATUS_IN_PROGRESS])
-            ->with(['operations.workCenter', 'operations.reworks', 'product', 'reworks'])
+            ->with(['operations.workCenter', 'operations.routingOperation', 'operations.reworks', 'operations.scheduleOperation', 'product', 'bom', 'reworks'])
             ->orderBy('id', 'desc')
             ->limit(50)
             ->get();
@@ -279,18 +295,27 @@ class ProductionVarianceAnalysisService
         foreach ($orders as $order) {
             $analysis = $this->analyzeProductionOrder($order);
             foreach ($analysis['operations'] as $op) {
-                $key = "p{$analysis['product_id']}_op{$op['name']}";
+                $sourceProductId = $op['source_product_id'] ?? $analysis['product_id'];
+                $routingOpId = $op['routing_operation_id'] ?? null;
+                // Isolate child BOM operations and distinct routing operations by source product and routing op ID
+                $key = "p{$sourceProductId}_ro" . ($routingOpId ?? $op['name']);
                 if (!isset($operationGroups[$key])) {
                     $operationGroups[$key] = [
-                        'product_id' => $analysis['product_id'],
-                        'product_name' => $analysis['product_name'],
+                        'product_id' => $sourceProductId,
+                        'product_name' => $sourceProductId === $analysis['product_id']
+                            ? $analysis['product_name']
+                            : ($op['operation_name'] . ' (Sub-Assembly #' . $sourceProductId . ')'),
                         'routing_id' => $analysis['routing_id'],
                         'operation_name' => $op['name'],
-                        'routing_operation_id' => $op['operation_id'],
+                        'routing_operation_id' => $routingOpId,
                         'sample_count' => 0,
                         'total_time_variance' => 0.0,
                         'total_planned_time' => 0.0,
                         'total_actual_time' => 0.0,
+                        'total_planned_setup_time' => 0.0,
+                        'total_actual_setup_time' => 0.0,
+                        'total_setup_variance' => 0.0,
+                        'setup_significant_count' => 0,
                         'scrap_occurrences' => 0,
                         'alternate_machine_occurrences' => 0,
                         'significant_variance_count' => 0,
@@ -302,6 +327,13 @@ class ProductionVarianceAnalysisService
                 $operationGroups[$key]['total_time_variance'] += $op['total_time_variance'];
                 $operationGroups[$key]['total_planned_time'] += $op['planned_total_time'];
                 $operationGroups[$key]['total_actual_time'] += $op['actual_total_time'];
+                $operationGroups[$key]['total_planned_setup_time'] += $op['planned_setup_time'];
+                $operationGroups[$key]['total_actual_setup_time'] += $op['actual_setup_time'];
+                $operationGroups[$key]['total_setup_variance'] += $op['setup_time_variance'];
+
+                if ($op['planned_setup_time'] > 0 && (($op['setup_time_variance'] / $op['planned_setup_time']) * 100) > self::TIME_SIGNIFICANT_THRESHOLD_PCT) {
+                    $operationGroups[$key]['setup_significant_count']++;
+                }
                 if ($op['scrap_quantity'] > 0) $operationGroups[$key]['scrap_occurrences']++;
                 if (!$op['machine_match']) $operationGroups[$key]['alternate_machine_occurrences']++;
                 if ($op['time_classification'] === self::TIME_SIGNIFICANT_VARIANCE) $operationGroups[$key]['significant_variance_count']++;
@@ -318,11 +350,20 @@ class ProductionVarianceAnalysisService
             $avgVariance = $group['total_time_variance'] / $group['sample_count'];
             $avgVariancePct = $avgPlanned > 0 ? round(($avgVariance / $avgPlanned) * 100, 2) : 0.0;
 
+            $avgSetupPlanned = $group['total_planned_setup_time'] / $group['sample_count'];
+            $avgSetupActual = $group['total_actual_setup_time'] / $group['sample_count'];
+            $avgSetupVariance = $group['total_setup_variance'] / $group['sample_count'];
+            $avgSetupVarPct = $avgSetupPlanned > 0 ? round(($avgSetupVariance / $avgSetupPlanned) * 100, 2) : 0.0;
+
             $results[] = array_merge($group, [
                 'average_planned_time' => round($avgPlanned, 2),
                 'average_actual_time' => round($avgActual, 2),
                 'average_time_variance' => round($avgVariance, 2),
                 'average_variance_percentage' => $avgVariancePct,
+                'average_setup_planned_time' => round($avgSetupPlanned, 2),
+                'average_setup_actual_time' => round($avgSetupActual, 2),
+                'average_setup_variance' => round($avgSetupVariance, 2),
+                'average_setup_variance_percentage' => $avgSetupVarPct,
             ]);
         }
 
@@ -330,5 +371,45 @@ class ProductionVarianceAnalysisService
         usort($results, fn($a, $b) => abs($b['average_variance_percentage']) <=> abs($a['average_variance_percentage']));
 
         return array_slice($results, 0, $limit);
+    }
+
+    /**
+     * Build actionable engineering recommendations for a single order's Variance tab.
+     */
+    private function buildOrderRecommendations(ProductionOrder $order, array $opAnalyses): array
+    {
+        $recommendations = [];
+        $hasEcoTarget = (bool) ($order->routing_id || $order->bom?->routing_id || $order->bom_id);
+
+        foreach ($opAnalyses as $op) {
+            if ($op['time_classification'] === self::TIME_SIGNIFICANT_VARIANCE && $op['planned_total_time'] > 0) {
+                $sign = $op['time_variance_percentage'] > 0 ? '+' : '';
+                $recommendations[] = [
+                    'type' => 'Time Variance (' . $op['operation_name'] . ')',
+                    'message' => "Runtime variance of {$sign}{$op['time_variance_percentage']}% vs planned standard (" . format_duration($op['actual_total_time']) . " vs " . format_duration($op['planned_total_time']) . ").",
+                    'action' => $hasEcoTarget ? 'CREATE_DRAFT_ECO' : null,
+                ];
+            }
+
+            if ($op['planned_setup_time'] > 0 && (($op['setup_time_variance'] / $op['planned_setup_time']) * 100) > self::TIME_SIGNIFICANT_THRESHOLD_PCT) {
+                $recommendations[] = [
+                    'type' => 'Setup Overrun (' . $op['operation_name'] . ')',
+                    'message' => "Setup took " . format_duration($op['actual_setup_time']) . " vs " . format_duration($op['planned_setup_time']) . " planned.",
+                    'action' => $hasEcoTarget ? 'CREATE_DRAFT_ECO' : null,
+                ];
+            }
+
+            $totalOutput = $op['actual_quantity'] + $op['scrap_quantity'];
+            if ($op['scrap_quantity'] > 0 && $totalOutput > 0 && ($op['scrap_quantity'] / $totalOutput) >= 0.05) {
+                $scrapPct = round(($op['scrap_quantity'] / $totalOutput) * 100, 2);
+                $recommendations[] = [
+                    'type' => 'High Scrap (' . $op['operation_name'] . ')',
+                    'message' => "Scrap reached {$scrapPct}% (" . format_decimal($op['scrap_quantity'], 4) . " units) — review BOM scrap allowance or process controls.",
+                    'action' => $hasEcoTarget ? 'CREATE_DRAFT_ECO' : null,
+                ];
+            }
+        }
+
+        return $recommendations;
     }
 }

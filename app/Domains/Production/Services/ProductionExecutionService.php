@@ -78,6 +78,12 @@ class ProductionExecutionService
                 throw new InvalidArgumentException('Cannot log progress on an already completed operation.');
             }
 
+            // QU-05: a log carries good output only — rejected units come from a failed QC and are decided on their NCR
+            // (rework / scrap / use as is); the old auto rework / scrap of logged rejects and scrap is gone
+            if ($rejected > 0 || $scrapped > 0) {
+                throw new InvalidArgumentException('Log good output only: rejected units come from a failed QC and are reworked or scrapped on their NCR.');
+            }
+
             // UR-07: an operation that needs a sub-assembly made inside this order cannot be logged on until ALL the operations that make it are completed
             app(ProductionReadinessService::class)->assertSubAssembliesComplete($op);
 
@@ -285,77 +291,7 @@ class ProductionExecutionService
                 }
             }
 
-            // Handle Scrap automatically if logged
-            if ($scrapped > 0) {
-                $this->logScrap(
-                    $order->id,
-                    $op->id,
-                    null,
-                    $scrapped,
-                    $remarks ?? 'Automatic log scrap from operation execution progress.',
-                    $userId,
-                    null,
-                    false,
-                    [],
-                    $batch->id
-                );
-
-                $ncr = ProductionNcr::create([
-                    'tenant_id' => $op->tenant_id,
-                    'ncr_number' => 'NCR-AUTO-' . strtoupper(uniqid()),
-                    'category' => 'process',
-                    'status' => 'open',
-                    'disposition_type' => 'scrap',
-                    'production_order_id' => $order->id,
-                    'production_order_operation_id' => $op->id,
-                    'batch_id' => $batch->id,
-                    'machine_id' => $machineId ?? $op->machine_id,
-                    'operator_id' => $userId,
-                    'description' => "Automatic NCR generated due to scrapped quantity logged during operation #{$op->operation_number}.",
-                ]);
-
-                app(ScrapService::class)->createScrapDisposal($op->tenant_id, [
-                    'ncr_id' => $ncr->id,
-                    'category' => 'finished_good',
-                    'reason_code' => 'defect',
-                    'quantity' => $scrapped,
-                    'cost' => $scrapped * ($order->product->unit_cost ?? 1.00),
-                ]);
-            }
-
-            // Handle Rework automatically if logged
-            if ($rejected > 0) {
-                $this->logRework(
-                    $order->id,
-                    $op->id,
-                    $rejected,
-                    $remarks ?? 'Automatic log rework from operation execution progress.',
-                    $userId,
-                    $batch->id
-                );
-
-                $ncr = ProductionNcr::create([
-                    'tenant_id' => $op->tenant_id,
-                    'ncr_number' => 'NCR-AUTO-' . strtoupper(uniqid()),
-                    'category' => 'process',
-                    'status' => 'open',
-                    'disposition_type' => 'rework',
-                    'production_order_id' => $order->id,
-                    'production_order_operation_id' => $op->id,
-                    'batch_id' => $batch->id,
-                    'machine_id' => $machineId ?? $op->machine_id,
-                    'operator_id' => $userId,
-                    'description' => "Automatic NCR generated due to rejected quantity logged during operation #{$op->operation_number}.",
-                ]);
-
-                app(ReworkService::class)->createReworkOrder($op->tenant_id, $ncr->id, [
-                    'original_production_order_id' => $order->id,
-                    'work_center_id' => $op->work_center_id,
-                ]);
-
-                $order->quantity_rejected += $rejected;
-                $order->save();
-            }
+            // QU-05: no auto scrap / rework from a log any more (guard above) — faulty units are decided on their NCR
 
             if ($completeOperation) {
                 $this->ensureQualityGatePassed($op);
@@ -618,28 +554,14 @@ class ProductionExecutionService
                 $reasonCode = 'excess';
             }
 
-            $ncr = ProductionNcr::create([
-                'tenant_id' => $order->tenant_id,
-                'ncr_number' => 'NCR-SCRAP-' . strtoupper(uniqid()),
-                'category' => $category,
-                'status' => 'open',
-                'disposition_type' => 'scrap',
-                'production_order_id' => $order->id,
-                'production_order_operation_id' => $operationId,
-                'batch_id' => $batchId,
-                'operator_id' => $userId,
-                'description' => "Operational scrap: {$quantity} of " . ($productModel?->name ?? 'Material') . ". Reason: {$reason}",
-            ]);
-
+            // QU-03 (U-1): scrap logging raises no NCR (NCRs come only from failed QC or by hand); the disposal record stays
             app(ScrapService::class)->createScrapDisposal($order->tenant_id, [
-                'ncr_id' => $ncr->id,
+                'ncr_id' => null,
                 'category' => $category,
                 'reason_code' => $reasonCode,
                 'quantity' => $quantity,
                 'cost' => $scrapCost,
             ]);
-
-            $scrap->update(['ncr_id' => $ncr->id]);
 
             // ── Idempotent stock outflow posting ──────────────────────────────
             // If stock_transaction_id is already set, the posting has occurred.

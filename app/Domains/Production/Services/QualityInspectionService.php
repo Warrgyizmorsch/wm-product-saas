@@ -479,6 +479,8 @@ class QualityInspectionService
                     'tenant_id' => $tenantId,
                     'ncr_number' => 'NCR-SF-' . strtoupper(uniqid()),
                     'category' => 'process',
+                    'source' => \App\Domains\Production\Models\ProductionNcr::SOURCE_OPERATION_QC, // QU-03
+                    'quantity' => $qty,
                     'status' => 'open',
                     'disposition_type' => 'pending',
                     'production_order_id' => $orderId,
@@ -510,6 +512,46 @@ class QualityInspectionService
 
             return $inspection;
         });
+    }
+
+    /**
+     * QU-06 W-4: units of an NCR used as is (with a valid deviation waiver) are accepted as a passed QC would accept them:
+     * added to the operation's output and WIP, then on to the next operation; the operation completes at its target.
+     * (The QC record itself keeps its failed result.)
+     */
+    public function acceptUnits(\App\Domains\Production\Models\ProductionOrderOperation $orderOp, float $qty, ?int $batchId, int $userId): void
+    {
+        if ($qty <= 0) {
+            return;
+        }
+        $orderId = $orderOp->production_order_id;
+
+        $orderOp->quantity_produced = round((float) $orderOp->quantity_produced + $qty, 4);
+        $targetQty = (float) ($orderOp->target_produced_qty > 0 ? $orderOp->target_produced_qty : ($orderOp->order->quantity_ordered ?? 0));
+        if ($targetQty > 0 && (float) $orderOp->quantity_produced >= ($targetQty - 0.0001)) {
+            $orderOp->status = \App\Domains\Production\Models\ProductionOrderOperation::STATUS_COMPLETED;
+            $orderOp->actual_end_time = now();
+
+            \App\Domains\Production\Models\ProductionScheduleOperation::where('production_order_operation_id', $orderOp->id)
+                ->update([
+                    'status' => \App\Domains\Production\Models\ProductionScheduleOperation::STATUS_COMPLETED,
+                    'actual_finish' => now(),
+                ]);
+        }
+        $orderOp->save();
+
+        $wip = ($batchId && $orderOp->routing_operation_id)
+            ? app(ProductionWipService::class)->getOrCreateWipForBatchOperation($orderId, $batchId, $orderOp->routing_operation_id, $userId)
+            : \App\Domains\Production\Models\ProductionWip::where('production_order_id', $orderId)->first();
+        if ($wip) {
+            $wip->available_quantity += $qty;
+            $wip->completed_quantity += $qty;
+            $wip->save();
+        }
+
+        app(ProductionWipService::class)->evaluateAndExecuteWipTransfers($orderOp->id, $userId, $batchId);
+        app(\App\Domains\Production\Services\ProductionOrderService::class)->reconcileOperationReadiness($orderId);
+        app(\App\Domains\Production\Services\ProductionOrderService::class)->evaluateAndAutoCompleteOrder($orderId, $userId);
     }
 
     private function qtyLabel(float $qty): string
@@ -688,6 +730,10 @@ class QualityInspectionService
                     'tenant_id' => $order->tenant_id,
                     'ncr_number' => 'NCR-FQ-' . strtoupper(uniqid()),
                     'category' => 'process',
+                    // QU-03: final QC rejects raise an NCR against the whole order, linked to this final QC record
+                    'source' => \App\Domains\Production\Models\ProductionNcr::SOURCE_FINAL_QC,
+                    'quantity' => $rejectedQty,
+                    'quality_inspection_id' => $inspection->id,
                     'status' => 'open',
                     'disposition_type' => 'pending',
                     'production_order_id' => $order->id,

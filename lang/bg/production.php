@@ -2544,4 +2544,22 @@ return [
   'po_qty_for_shortage' => 'К-во за недостига',
   'po_base_preview_qty' => 'К-во за преглед (база)',
   'po_also_in_parent' => 'И в основната спецификация',
+
+  // ECO Simplified Rework Order & Approval Queue
+  'open' => 'Отворена',
+  'eco_bom_required' => 'Моля, изберете спецификацията (BOM), която се нуждае от нова версия.',
+  'eco_routing_required' => 'Моля, изберете маршрута (Routing), който се нуждае от нова версия.',
+  'eco_new_rework_order' => 'Нова ECO поръчка',
+  'eco_pending_approvals_title' => 'Чакащи одобрение BOM и маршрути',
+  'eco_pending_approvals_desc' => 'Спецификации и маршрути, изпратени за одобрение, се появяват тук синхронно.',
+  'eco_no_pending_approvals' => 'Няма спецификации или маршрути, чакащи одобрение.',
+  'eco_rework_orders_title' => 'ECO поръчки за нова версия',
+  'eco_rework_orders_desc' => 'Поръчки за уведомяване коя спецификация или маршрут изисква нова версия и до кога.',
+  'eco_create_title' => 'Създаване на ECO поръчка',
+  'eco_edit_title' => 'Редакция на ECO поръчка',
+  'eco_create_notice' => 'ECO изпраща известие за създаване на нова версия на избрания BOM и/или маршрут до посочената дата. Новите версии се създават в модулите BOM и Routing.',
+  'eco_due_date' => 'Нова версия до дата',
+  'eco_accept' => 'Приеми',
+  'eco_mark_completed' => 'Маркирай завършена',
+  'eco_resend_notification' => 'Изпрати известие отново',
 ];

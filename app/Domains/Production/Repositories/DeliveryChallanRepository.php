@@ -79,6 +79,9 @@ class DeliveryChallanRepository implements DeliveryChallanRepositoryInterface
                 'type' => $attributes['type'] ?? 'subcontract_dispatch',
                 'production_order_id' => $orderId,
                 'production_order_operation_id' => $attributes['production_order_operation_id'] ?? null,
+                // SF-6: the approved subcontract PO line the slip is made against (none for a rework slip)
+                'purchase_order_id' => $attributes['purchase_order_id'] ?? null,
+                'purchase_order_item_id' => $attributes['purchase_order_item_id'] ?? null,
                 'vendor_id' => $attributes['vendor_id'],
                 'warehouse_id' => $firstWarehouseId,
                 'challan_date' => $attributes['challan_date'],

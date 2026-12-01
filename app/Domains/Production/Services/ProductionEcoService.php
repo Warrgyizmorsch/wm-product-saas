@@ -5,308 +5,411 @@ namespace App\Domains\Production\Services;
 use App\Domains\Production\Models\ProductionBom;
 use App\Domains\Production\Models\ProductionEco;
 use App\Domains\Production\Models\ProductionEcoApproval;
-use App\Domains\Production\Models\ProductionEcoItem;
 use App\Domains\Production\Models\Routing;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
+/**
+ * Simplified Engineering Change Order (ECO) workflow:
+ * 1. Issue lightweight Rework / New Version Orders targeting an existing BOM and/or Routing with a target date,
+ *    and send an in-app notification so engineers create the new version inside the BOM/Routing modules.
+ * 2. Surface BOMs and Routings submitted for approval (`pending_approval`) on the ECO hub and delegate
+ *    Approve / Reject actions directly to ProductionBomService and RoutingService.
+ */
 class ProductionEcoService
 {
     public function __construct(
         private readonly ProductionEcoNumberService $numberService,
-        private readonly ProductionEcoImpactAnalysisService $impactAnalysisService,
-        private readonly BomLifecycleService $bomLifecycleService,
-        private readonly RoutingLifecycleService $routingLifecycleService
+        private readonly ProductionNotificationService $notificationService,
+        private readonly ProductionBomService $bomService,
+        private readonly RoutingService $routingService
     ) {
     }
 
     /**
-     * Create a new draft ECO.
+     * Create and issue an ECO Rework / New Version Order (sends notification immediately when issued as Open).
      */
     public function createEco(array $data, ?int $userId = null): ProductionEco
     {
-        $tenantId = tenant_id() ?? app(\App\Core\Tenant\TenantContext::class)->id() ?? 1;
+        $tenantId = $this->resolveTenantId($data);
+        $actorId = $userId ?? auth()->id();
+        $changeType = (string) ($data['change_type'] ?? ProductionEco::CHANGE_TYPE_BOM);
+        $status = (string) ($data['status'] ?? ProductionEco::STATUS_OPEN);
+
+        $targets = $this->resolveTargets($tenantId, $changeType, $data);
         $ecoNumber = $this->numberService->generateNextNumber($tenantId);
 
-        $currentBom = ProductionBom::where('tenant_id', $tenantId)
-            ->where('product_id', $data['product_id'])
-            ->where('status', 'approved')
-            ->orderBy('revision', 'desc')
-            ->first();
+        $eco = DB::transaction(function () use ($data, $ecoNumber, $tenantId, $changeType, $status, $targets, $actorId): ProductionEco {
+            /** @var ProductionBom|null $currentBom */
+            $currentBom = $targets['bom'];
+            /** @var Routing|null $currentRouting */
+            $currentRouting = $targets['routing'];
 
-        $currentRouting = Routing::where('tenant_id', $tenantId)
-            ->where('product_id', $data['product_id'])
-            ->where('status', Routing::STATUS_ACTIVE)
-            ->orderBy('revision', 'desc')
-            ->first();
+            $bomRev = $currentBom ? (int) $currentBom->revision : 0;
+            $routingRev = $currentRouting ? (int) $currentRouting->revision : 0;
 
-        $isBomChange = in_array($data['change_type'], [ProductionEco::CHANGE_TYPE_BOM, ProductionEco::CHANGE_TYPE_BOM_AND_ROUTING], true);
-        $isRoutingChange = in_array($data['change_type'], [ProductionEco::CHANGE_TYPE_ROUTING, ProductionEco::CHANGE_TYPE_BOM_AND_ROUTING], true);
-
-        $proposedBom = !empty($data['proposed_bom_id']) ? ProductionBom::find($data['proposed_bom_id']) : null;
-        $proposedRouting = !empty($data['proposed_routing_id']) ? Routing::find($data['proposed_routing_id']) : null;
-
-        return DB::transaction(function () use ($data, $ecoNumber, $tenantId, $currentBom, $currentRouting, $proposedBom, $proposedRouting, $isBomChange, $isRoutingChange, $userId) {
             $eco = ProductionEco::create([
                 'tenant_id' => $tenantId,
                 'eco_number' => $ecoNumber,
                 'title' => $data['title'],
                 'description' => $data['description'] ?? null,
                 'reason' => $data['reason'] ?? null,
-                'change_type' => $data['change_type'],
-                'product_id' => $data['product_id'],
-                'current_bom_id' => $currentBom ? $currentBom->id : ($data['current_bom_id'] ?? null),
-                'proposed_bom_id' => $isBomChange ? ($proposedBom ? $proposedBom->id : ($data['proposed_bom_id'] ?? null)) : null,
-                'current_bom_revision' => $currentBom ? $currentBom->revision : 0,
-                'proposed_bom_revision' => $isBomChange ? ($proposedBom ? $proposedBom->revision : ($currentBom ? $currentBom->revision + 1 : 1)) : ($currentBom ? $currentBom->revision : 0),
-                'current_routing_id' => $currentRouting ? $currentRouting->id : ($data['current_routing_id'] ?? null),
-                'proposed_routing_id' => $isRoutingChange ? ($proposedRouting ? $proposedRouting->id : ($data['proposed_routing_id'] ?? null)) : null,
-                'current_routing_revision' => $currentRouting ? $currentRouting->revision : 0,
-                'proposed_routing_revision' => $isRoutingChange ? ($proposedRouting ? $proposedRouting->revision : ($currentRouting ? $currentRouting->revision + 1 : 1)) : ($currentRouting ? $currentRouting->revision : 0),
+                'change_type' => $changeType,
+                'product_id' => $targets['product_id'],
+                'current_bom_id' => $currentBom?->id,
+                'proposed_bom_id' => null,
+                'current_bom_revision' => $bomRev,
+                'proposed_bom_revision' => $targets['includes_bom'] ? $bomRev + 1 : $bomRev,
+                'current_routing_id' => $currentRouting?->id,
+                'proposed_routing_id' => null,
+                'current_routing_revision' => $routingRev,
+                'proposed_routing_revision' => $targets['includes_routing'] ? $routingRev + 1 : $routingRev,
                 'effective_date' => $data['effective_date'] ?? Carbon::today()->toDateString(),
-                'status' => ProductionEco::STATUS_DRAFT,
-                'created_by' => $userId ?: (auth()->id() ?: 1),
+                'status' => $status,
+                'created_by' => $actorId,
             ]);
 
-            // Save initial change line-items if provided
-            if (!empty($data['items']) && is_array($data['items'])) {
-                foreach ($data['items'] as $itemData) {
-                    ProductionEcoItem::create([
-                        'tenant_id' => $tenantId,
-                        'eco_id' => $eco->id,
-                        'entity_type' => $itemData['entity_type'],
-                        'action_type' => $itemData['action_type'],
-                        'target_id' => $itemData['target_id'] ?? null,
-                        'old_value' => $itemData['old_value'] ?? null,
-                        'new_value' => $itemData['new_value'] ?? null,
-                        'notes' => $itemData['notes'] ?? null,
-                    ]);
-                }
-            }
-
-            // Create initial log history
-            ProductionEcoApproval::create([
-                'tenant_id' => $tenantId,
-                'eco_id' => $eco->id,
-                'user_id' => $eco->created_by,
-                'action' => 'Created',
-                'comments' => 'Initial ECO draft created.',
-            ]);
+            $this->recordHistory(
+                $eco,
+                $actorId,
+                $status === ProductionEco::STATUS_OPEN ? 'Issued' : 'Created',
+                $status === ProductionEco::STATUS_OPEN
+                    ? 'ECO rework order issued and notification sent to engineering.'
+                    : 'Initial ECO draft created.'
+            );
 
             return $eco;
         });
-    }
 
-    /**
-     * Submit ECO for engineering review.
-     */
-    public function submitForReview(ProductionEco|int $ecoOrId, ?int $userId = null): ProductionEco
-    {
-        $eco = is_numeric($ecoOrId) ? ProductionEco::findOrFail($ecoOrId) : $ecoOrId;
-
-        if (!$eco->isDraft()) {
-            throw new InvalidArgumentException("Only DRAFT ECOs can be submitted for review.");
+        if ($eco->status === ProductionEco::STATUS_OPEN) {
+            $this->notificationService->notifyEcoReworkOrder($eco, force: true);
         }
-
-        $userId = $userId ?: (auth()->id() ?: 1);
-
-        $eco->update(['status' => ProductionEco::STATUS_UNDER_REVIEW]);
-
-        ProductionEcoApproval::create([
-            'tenant_id' => $eco->tenant_id,
-            'eco_id' => $eco->id,
-            'user_id' => $userId,
-            'action' => 'Submitted',
-            'comments' => 'Submitted for engineering change review.',
-        ]);
 
         return $eco;
     }
 
     /**
-     * Approve ECO.
+     * Update an editable ECO Rework Order and optionally re-notify engineering.
      */
-    public function approve(ProductionEco|int $ecoOrId, ?string $comments = null, ?int $userId = null): ProductionEco
+    public function updateEco(ProductionEco|int $ecoOrId, array $data, ?int $userId = null): ProductionEco
     {
-        $eco = is_numeric($ecoOrId) ? ProductionEco::findOrFail($ecoOrId) : $ecoOrId;
+        $eco = $this->findEco($ecoOrId);
 
-        if (!$eco->isUnderReview()) {
-            throw new InvalidArgumentException("Only ECOs under review can be approved.");
+        if (!$eco->isEditable()) {
+            throw new InvalidArgumentException('Only open or draft ECO orders can be edited.');
         }
 
-        $userId = $userId ?: (auth()->id() ?: 1);
+        $actorId = $userId ?? auth()->id();
+        $changeType = (string) ($data['change_type'] ?? $eco->change_type);
+        $targets = $this->resolveTargets((int) $eco->tenant_id, $changeType, $data);
 
-        $eco->update([
-            'status' => ProductionEco::STATUS_APPROVED,
-            'approved_by' => $userId,
-            'approved_at' => now(),
-        ]);
+        $updated = DB::transaction(function () use ($eco, $data, $changeType, $targets, $actorId): ProductionEco {
+            /** @var ProductionBom|null $currentBom */
+            $currentBom = $targets['bom'];
+            /** @var Routing|null $currentRouting */
+            $currentRouting = $targets['routing'];
 
-        ProductionEcoApproval::create([
-            'tenant_id' => $eco->tenant_id,
-            'eco_id' => $eco->id,
-            'user_id' => $userId,
-            'action' => 'Approved',
-            'comments' => $comments ?: 'ECO approved by engineering authority.',
-        ]);
+            $bomRev = $currentBom ? (int) $currentBom->revision : 0;
+            $routingRev = $currentRouting ? (int) $currentRouting->revision : 0;
 
-        return $eco;
-    }
-
-    /**
-     * Reject ECO.
-     */
-    public function reject(ProductionEco|int $ecoOrId, ?string $comments = null, ?int $userId = null): ProductionEco
-    {
-        $eco = is_numeric($ecoOrId) ? ProductionEco::findOrFail($ecoOrId) : $ecoOrId;
-
-        if (!$eco->isUnderReview()) {
-            throw new InvalidArgumentException("Only ECOs under review can be rejected.");
-        }
-
-        $userId = $userId ?: (auth()->id() ?: 1);
-
-        $eco->update(['status' => ProductionEco::STATUS_REJECTED]);
-
-        ProductionEcoApproval::create([
-            'tenant_id' => $eco->tenant_id,
-            'eco_id' => $eco->id,
-            'user_id' => $userId,
-            'action' => 'Rejected',
-            'comments' => $comments ?: 'ECO rejected during engineering review.',
-        ]);
-
-        return $eco;
-    }
-
-    /**
-     * Release ECO: activates proposed BOM/Routing revisions with effective date.
-     */
-    public function release(ProductionEco|int $ecoOrId, ?int $userId = null): ProductionEco
-    {
-        $eco = is_numeric($ecoOrId) ? ProductionEco::findOrFail($ecoOrId) : $ecoOrId;
-
-        if (!$eco->isApproved()) {
-            throw new InvalidArgumentException("Only APPROVED ECOs can be released.");
-        }
-
-        $userId = $userId ?: (auth()->id() ?: 1);
-        $effectiveDate = $eco->effective_date ? $eco->effective_date->toDateString() : Carbon::today()->toDateString();
-
-        return DB::transaction(function () use ($eco, $userId, $effectiveDate) {
-            // 1. Release BOM revision if applicable
-            if (in_array($eco->change_type, [ProductionEco::CHANGE_TYPE_BOM, ProductionEco::CHANGE_TYPE_BOM_AND_ROUTING], true)) {
-                $currentBom = $eco->current_bom_id ? ProductionBom::find($eco->current_bom_id) : null;
-                $proposedBom = $eco->proposed_bom_id ? ProductionBom::find($eco->proposed_bom_id) : null;
-
-                if ($proposedBom) {
-                    $this->bomLifecycleService->transitionOnEcoRelease(
-                        $proposedBom,
-                        $currentBom,
-                        $effectiveDate,
-                        $userId,
-                        $eco->proposed_bom_revision
-                    );
-                }
-            }
-
-            // 2. Release Routing revision if applicable
-            if (in_array($eco->change_type, [ProductionEco::CHANGE_TYPE_ROUTING, ProductionEco::CHANGE_TYPE_BOM_AND_ROUTING], true)) {
-                $currentRouting = $eco->current_routing_id ? Routing::find($eco->current_routing_id) : null;
-                $proposedRouting = $eco->proposed_routing_id ? Routing::find($eco->proposed_routing_id) : null;
-
-                if ($proposedRouting) {
-                    $this->routingLifecycleService->transitionOnEcoRelease(
-                        $proposedRouting,
-                        $currentRouting,
-                        $effectiveDate,
-                        $userId,
-                        $eco->proposed_routing_revision
-                    );
-                }
-            }
-
-            // 3. Mark ECO as RELEASED
             $eco->update([
-                'status' => ProductionEco::STATUS_RELEASED,
-                'released_by' => $userId,
-                'released_at' => now(),
+                'title' => $data['title'],
+                'description' => $data['description'] ?? null,
+                'reason' => $data['reason'] ?? null,
+                'change_type' => $changeType,
+                'product_id' => $targets['product_id'],
+                'current_bom_id' => $currentBom?->id,
+                'proposed_bom_id' => null,
+                'current_bom_revision' => $bomRev,
+                'proposed_bom_revision' => $targets['includes_bom'] ? $bomRev + 1 : $bomRev,
+                'current_routing_id' => $currentRouting?->id,
+                'proposed_routing_id' => null,
+                'current_routing_revision' => $routingRev,
+                'proposed_routing_revision' => $targets['includes_routing'] ? $routingRev + 1 : $routingRev,
+                'effective_date' => $data['effective_date'] ?? $eco->effective_date?->toDateString(),
             ]);
 
-            ProductionEcoApproval::create([
-                'tenant_id' => $eco->tenant_id,
-                'eco_id' => $eco->id,
-                'user_id' => $userId,
-                'action' => 'Released',
-                'comments' => "ECO released into production with effective date {$effectiveDate}.",
-            ]);
+            $this->recordHistory($eco, $actorId, 'Updated', 'ECO rework order updated.');
 
-            return $eco;
+            return $eco->fresh();
         });
+
+        if ($updated->status === ProductionEco::STATUS_OPEN) {
+            $this->notificationService->notifyEcoReworkOrder($updated, force: true);
+        }
+
+        return $updated;
     }
 
     /**
-     * Close ECO.
+     * Mark an ECO Rework Order as completed (legacy close routes also delegate here).
      */
+    public function complete(ProductionEco|int $ecoOrId, ?string $comments = null, ?int $userId = null): ProductionEco
+    {
+        $eco = $this->findEco($ecoOrId);
+
+        if (!$eco->canBeCompleted()) {
+            throw new InvalidArgumentException('Only open ECO orders can be marked as completed.');
+        }
+
+        $actorId = $userId ?? auth()->id();
+
+        DB::transaction(function () use ($eco, $actorId, $comments): void {
+            $eco->update([
+                'status' => ProductionEco::STATUS_COMPLETED,
+                'closed_at' => now(),
+            ]);
+
+            $this->recordHistory(
+                $eco,
+                $actorId,
+                'Completed',
+                $comments ?: 'ECO rework order marked as completed.'
+            );
+        });
+
+        return $eco->fresh();
+    }
+
     public function close(ProductionEco|int $ecoOrId, ?int $userId = null): ProductionEco
     {
-        $eco = is_numeric($ecoOrId) ? ProductionEco::findOrFail($ecoOrId) : $ecoOrId;
-
-        if (!$eco->isReleased()) {
-            throw new InvalidArgumentException("Only RELEASED ECOs can be closed.");
-        }
-
-        $userId = $userId ?: (auth()->id() ?: 1);
-
-        $eco->update([
-            'status' => ProductionEco::STATUS_CLOSED,
-            'closed_at' => now(),
-        ]);
-
-        ProductionEcoApproval::create([
-            'tenant_id' => $eco->tenant_id,
-            'eco_id' => $eco->id,
-            'user_id' => $userId,
-            'action' => 'Closed',
-            'comments' => 'ECO officially closed.',
-        ]);
-
-        return $eco;
+        return $this->complete($ecoOrId, 'ECO order closed.', $userId);
     }
 
     /**
-     * Cancel ECO.
+     * Cancel an active ECO Rework Order.
      */
     public function cancel(ProductionEco|int $ecoOrId, ?string $reason = null, ?int $userId = null): ProductionEco
     {
-        $eco = is_numeric($ecoOrId) ? ProductionEco::findOrFail($ecoOrId) : $ecoOrId;
+        $eco = $this->findEco($ecoOrId);
 
-        if ($eco->isReleased() || $eco->isClosed()) {
-            throw new InvalidArgumentException("Released or Closed ECOs cannot be cancelled.");
+        if (!$eco->canBeCancelled()) {
+            throw new InvalidArgumentException('Completed or already cancelled ECO orders cannot be cancelled.');
         }
 
-        $userId = $userId ?: (auth()->id() ?: 1);
+        $actorId = $userId ?? auth()->id();
 
-        $eco->update(['status' => ProductionEco::STATUS_CANCELLED]);
+        DB::transaction(function () use ($eco, $actorId, $reason): void {
+            $eco->update(['status' => ProductionEco::STATUS_CANCELLED]);
+            $this->recordHistory($eco, $actorId, 'Cancelled', $reason ?: 'ECO rework order cancelled.');
+        });
 
-        ProductionEcoApproval::create([
-            'tenant_id' => $eco->tenant_id,
-            'eco_id' => $eco->id,
-            'user_id' => $userId,
-            'action' => 'Cancelled',
-            'comments' => $reason ?: 'ECO cancelled.',
-        ]);
+        return $eco->fresh();
+    }
+
+    /**
+     * Re-send an in-app notification reminder for an open ECO Rework Order.
+     */
+    public function resendNotification(ProductionEco|int $ecoOrId, ?int $userId = null): ProductionEco
+    {
+        $eco = $this->findEco($ecoOrId);
+
+        if (!$eco->canBeCancelled()) {
+            throw new InvalidArgumentException('Cannot send reminders for completed or cancelled ECO orders.');
+        }
+
+        $this->notificationService->notifyEcoReworkOrder($eco, force: true);
+        $this->recordHistory($eco, $userId ?? auth()->id(), 'Notified', 'Rework notification reminder sent.');
 
         return $eco;
     }
 
     /**
-     * Run impact analysis on an ECO.
+     * Fetch live BOMs and Routings currently awaiting approval for this tenant.
+     *
+     * @return array{boms: \Illuminate\Database\Eloquent\Collection, routings: \Illuminate\Database\Eloquent\Collection}
      */
-    public function analyzeImpact(ProductionEco|int $ecoOrId): array
+    public function getPendingApprovals(int $tenantId): array
     {
-        $eco = is_numeric($ecoOrId) ? ProductionEco::findOrFail($ecoOrId) : $ecoOrId;
-        return $this->impactAnalysisService->analyzeImpact($eco);
+        $boms = ProductionBom::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('status', ProductionBom::STATUS_PENDING_APPROVAL)
+            ->with([
+                'product',
+                'routing',
+                'creator',
+                'approvals' => fn ($q) => $q->latest('id')->with('user'),
+            ])
+            ->orderByDesc('updated_at')
+            ->get();
+
+        $routings = Routing::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('status', Routing::STATUS_PENDING_APPROVAL)
+            ->with([
+                'creator',
+                'operations',
+                'boms.product',
+                'approvals' => fn ($q) => $q->latest('id')->with('user'),
+            ])
+            ->orderByDesc('updated_at')
+            ->get();
+
+        return compact('boms', 'routings');
+    }
+
+    /**
+     * Fetch newer BOM/Routing versions related to a rework order's targets so reviewers can see progress.
+     *
+     * @return array{boms: \Illuminate\Support\Collection, routings: \Illuminate\Support\Collection}
+     */
+    public function getRelatedVersions(ProductionEco $eco): array
+    {
+        $relatedBoms = collect();
+        if ($eco->currentBom) {
+            $relatedBoms = ProductionBom::withoutGlobalScopes()
+                ->where('tenant_id', $eco->tenant_id)
+                ->where('product_id', $eco->currentBom->product_id)
+                ->where('id', '!=', $eco->current_bom_id)
+                ->where('revision', '>=', $eco->current_bom_revision)
+                ->with('product')
+                ->orderByDesc('id')
+                ->limit(10)
+                ->get();
+        }
+
+        $relatedRoutings = collect();
+        if ($eco->currentRouting) {
+            $relatedRoutings = Routing::withoutGlobalScopes()
+                ->where('tenant_id', $eco->tenant_id)
+                ->where('name', $eco->currentRouting->name)
+                ->where('id', '!=', $eco->current_routing_id)
+                ->orderByDesc('id')
+                ->limit(10)
+                ->get();
+        }
+
+        return [
+            'boms' => $relatedBoms,
+            'routings' => $relatedRoutings,
+        ];
+    }
+
+    public function approveBom(int $bomId, int $userId): ProductionBom
+    {
+        return $this->bomService->approve($bomId, $userId);
+    }
+
+    public function rejectBom(int $bomId, int $userId, ?string $comments = null): ProductionBom
+    {
+        return $this->bomService->reject($bomId, $userId, $comments);
+    }
+
+    public function approveRouting(int $routingId, int $userId): Routing
+    {
+        return $this->routingService->approve($routingId, $userId);
+    }
+
+    public function rejectRouting(int $routingId, int $userId, ?string $comments = null): Routing
+    {
+        return $this->routingService->reject($routingId, $userId, $comments);
+    }
+
+    private function findEco(ProductionEco|int $ecoOrId): ProductionEco
+    {
+        if ($ecoOrId instanceof ProductionEco) {
+            return $ecoOrId;
+        }
+
+        $tenantId = current_tenant_id();
+        $query = ProductionEco::query();
+        if ($tenantId !== null) {
+            $query->where('tenant_id', $tenantId);
+        }
+
+        return $query->findOrFail($ecoOrId);
+    }
+
+    private function resolveTenantId(array $data): int
+    {
+        $tenantId = $data['tenant_id'] ?? current_tenant_id();
+        if ($tenantId === null) {
+            throw new InvalidArgumentException('Tenant context is required to create an ECO.');
+        }
+
+        return (int) $tenantId;
+    }
+
+    /**
+     * Resolve tenant-scoped BOM and Routing targets cleanly without querying dropped routings.product_id.
+     *
+     * @return array{
+     *     bom: ProductionBom|null,
+     *     routing: Routing|null,
+     *     product_id: int|null,
+     *     includes_bom: bool,
+     *     includes_routing: bool
+     * }
+     */
+    private function resolveTargets(int $tenantId, string $changeType, array $data): array
+    {
+        $includesBom = in_array($changeType, [
+            ProductionEco::CHANGE_TYPE_BOM,
+            ProductionEco::CHANGE_TYPE_BOM_AND_ROUTING,
+        ], true);
+
+        $includesRouting = in_array($changeType, [
+            ProductionEco::CHANGE_TYPE_ROUTING,
+            ProductionEco::CHANGE_TYPE_BOM_AND_ROUTING,
+        ], true);
+
+        $currentBom = null;
+        if ($includesBom) {
+            if (!empty($data['current_bom_id'])) {
+                $currentBom = ProductionBom::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->find($data['current_bom_id']);
+                if (!$currentBom) {
+                    throw new InvalidArgumentException('Selected BOM was not found for this tenant.');
+                }
+            } elseif (!empty($data['product_id'])) {
+                $currentBom = ProductionBom::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('product_id', $data['product_id'])
+                    ->whereIn('status', [ProductionBom::STATUS_APPROVED, ProductionBom::STATUS_SCHEDULED, ProductionBom::STATUS_DRAFT])
+                    ->orderByRaw("CASE WHEN status = 'approved' THEN 1 WHEN status = 'scheduled' THEN 2 ELSE 3 END")
+                    ->orderByDesc('revision')
+                    ->first();
+            }
+        }
+
+        $currentRouting = null;
+        if ($includesRouting) {
+            if (!empty($data['current_routing_id'])) {
+                $currentRouting = Routing::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->find($data['current_routing_id']);
+                if (!$currentRouting) {
+                    throw new InvalidArgumentException('Selected Routing was not found for this tenant.');
+                }
+            } elseif ($currentBom && $currentBom->routing_id) {
+                $currentRouting = Routing::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->find($currentBom->routing_id);
+            }
+        }
+
+        // Derive product_id automatically from selected BOM when present; null is valid for routing-only orders.
+        $derivedProductId = $currentBom?->product_id ?? (!empty($data['product_id']) ? (int) $data['product_id'] : null);
+
+        return [
+            'bom' => $currentBom,
+            'routing' => $currentRouting,
+            'product_id' => $derivedProductId,
+            'includes_bom' => $includesBom,
+            'includes_routing' => $includesRouting,
+        ];
+    }
+
+    private function recordHistory(ProductionEco $eco, ?int $userId, string $action, string $comments): void
+    {
+        ProductionEcoApproval::create([
+            'tenant_id' => $eco->tenant_id,
+            'eco_id' => $eco->id,
+            'user_id' => $userId,
+            'action' => $action,
+            'comments' => $comments,
+        ]);
     }
 }

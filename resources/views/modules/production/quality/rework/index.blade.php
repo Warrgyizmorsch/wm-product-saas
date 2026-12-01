@@ -51,7 +51,7 @@
                                 'scheduled' => 'Scheduled',
                                 'running' => 'Running / In Progress',
                                 'completed' => 'Completed',
-                                'failed' => 'Failed / Scrapped'
+                                'failed' => 'Failed'
                             ]" selected="{{ request('status') }}" data-select2-selector="default" />
                         </div>
 
@@ -68,14 +68,15 @@
         <x-ui.odoo-form-ui type="table">
             <thead>
                 <tr>
-                    <th style="width: 15%">Rework Number</th>
-                    <th style="width: 15%">Linked NCR</th>
-                    <th style="width: 25%">Production Order &amp; Product</th>
-                    <th style="width: 10%">{{ __('production.status') }}</th>
-                    <th style="width: 12%" class="text-end">Estimated Cost</th>
-                    <th style="width: 12%" class="text-end">{{ __('production.actual_cost') }}</th>
-                    <th style="width: 11%">Labor Hours</th>
-                    <th class="text-end" style="width: 10%">{{ __('production.actions') }}</th>
+                    <th>Rework Number</th>
+                    <th>Linked NCR</th>
+                    <th>Production Order &amp; Product</th>
+                    <th>Operation</th>
+                    <th>Type</th>
+                    <th class="text-end">Qty</th>
+                    <th>{{ __('production.status') }}</th>
+                    <th class="text-end">Est. / Actual Cost</th>
+                    <th class="text-end">{{ __('production.actions') }}</th>
                 </tr>
             </thead>
             <tbody>
@@ -88,7 +89,7 @@
                         </td>
                         <td>
                             @if($rwk->ncr)
-                                <a href="{{ route('production.ncrs.show', $rwk->ncr->id) }}" class="fw-semibold text-danger">
+                                <a href="{{ route('production.ncrs.show', $rwk->ncr->id) }}" class="font-monospace fw-semibold text-danger">
                                     {{ $rwk->ncr->ncr_number }}
                                 </a>
                             @else
@@ -111,6 +112,20 @@
                                 <span class="text-muted">—</span>
                             @endif
                         </td>
+                        <td class="fs-12 text-dark">
+                            {{ $rwk->operation ? trim($rwk->operation->operation_number . ' ' . $rwk->operation->name) : ($rwk->ncr?->source === 'final_qc' ? 'Whole order' : '—') }}
+                        </td>
+                        <td class="fs-12 text-dark">
+                            {{ $rwk->typeLabel() }}
+                            @if($rwk->rework_location === \App\Domains\Production\Models\ProductionReworkOrder::LOCATION_VENDOR)
+                                <div class="text-muted fs-11">Vendor</div>
+                            @elseif($rwk->rework_location === \App\Domains\Production\Models\ProductionReworkOrder::LOCATION_IN_HOUSE)
+                                <div class="text-muted fs-11">In-house</div>
+                            @endif
+                        </td>
+                        <td class="text-end font-monospace fw-semibold">
+                            {{ $rwk->quantity !== null ? qty_format($rwk->quantity) : '—' }}
+                        </td>
                         <td>
                             @if($rwk->status === 'completed')
                                 <span class="erp-badge-active">{{ __('production.completed_schedules') }}</span>
@@ -122,16 +137,17 @@
                                 <span class="erp-badge-draft text-uppercase">{{ $rwk->status }}</span>
                             @endif
                         </td>
-                        <td class="text-end text-muted">{{ format_currency($rwk->cost_estimate) }}</td>
-                        <td class="text-end fw-bold text-dark">{{ format_currency($rwk->actual_cost) }}</td>
-                        <td class="text-dark">{{ $rwk->formatted_labor_hours }}</td>
+                        <td class="text-end">
+                            <div class="text-muted fs-11">{{ format_currency($rwk->cost_estimate) }}</div>
+                            <div class="fw-bold text-dark fs-12">{{ format_currency($rwk->actual_cost) }}</div>
+                        </td>
                         <td class="text-end">
                             <x-ui.action-dropdown :viewUrl="route('production.rework.show', $rwk->id)" />
                         </td>
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="7" class="text-center py-4 text-muted">
+                        <td colspan="9" class="text-center py-4 text-muted">
                             <i class="feather-alert-circle me-2 fs-16"></i>No Rework Orders found.
                         </td>
                     </tr>

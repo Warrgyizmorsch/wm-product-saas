@@ -57,6 +57,12 @@ class SubcontractDeliveryChallanController extends Controller
                 ->with('success', "Op #{$operation->operation_number} sends nothing of ours to the vendor, so it needs no dispatch slip. Record the receipt when the work comes back.");
         }
 
+        // SF-6: a dispatch slip is made only against the operation's approved subcontract PO
+        if ($operation && ($poBlocker = $this->materialBalanceService->poBlocker($operation))) {
+            return redirect()->route('production.orders.show', ['order' => $operation->production_order_id, 'tab' => 'vtab-subcontract'])
+                ->with('error', $poBlocker);
+        }
+
         if ($operation) {
             $existingDraft = DeliveryChallan::where('tenant_id', $tenantId)
                 ->where('production_order_operation_id', $operation->id)
@@ -68,7 +74,8 @@ class SubcontractDeliveryChallanController extends Controller
             }
         }
 
-        $unitsNotYetSent = $operation ? $this->materialBalanceService->unitsNotYetSent($operation) : 0.0;
+        $poLine = $operation ? $this->materialBalanceService->approvedPoLine($operation) : null;
+        $unitsNotYetSent = $operation ? min($this->materialBalanceService->unitsNotYetSent($operation), $this->materialBalanceService->unitsPoAllows($operation)) : 0.0;
         $defaultUnits = $operation && $operation->isWipJobWork()
             ? min($unitsNotYetSent, $this->materialBalanceService->availableWip($operation)['available_wip'])
             : $unitsNotYetSent;
@@ -82,7 +89,7 @@ class SubcontractDeliveryChallanController extends Controller
             ->orderBy('name')->get();
 
         return view('modules.production.subcontract.challans.create', compact(
-            'order', 'operation', 'vendor', 'vendors', 'prefilledItems', 'unitsNotYetSent', 'defaultUnits', 'prevOp', 'expectedReturn'
+            'order', 'operation', 'vendor', 'vendors', 'prefilledItems', 'unitsNotYetSent', 'defaultUnits', 'prevOp', 'expectedReturn', 'poLine'
         ));
     }
 
@@ -149,6 +156,12 @@ class SubcontractDeliveryChallanController extends Controller
             return back()->withInput()->withErrors(['items' => 'Enter a quantity to send on at least one line.']);
         }
 
+        // SF-6: only against the operation's approved subcontract PO (a draft too)
+        if ($poBlocker = $this->materialBalanceService->poBlocker($op)) {
+            return back()->withInput()->withErrors(['items' => $poBlocker]);
+        }
+        $poLine = $this->materialBalanceService->approvedPoLine($op);
+
         if ($validated['status'] === DeliveryChallan::STATUS_DISPATCHED) {
             $problems = $this->materialBalanceService->dispatchProblems($op, (int) $validated['vendor_id'], $items, (float) $validated['units_sent']);
             if ($problems) {
@@ -156,7 +169,11 @@ class SubcontractDeliveryChallanController extends Controller
             }
         }
 
-        $challan = $this->repository->create($tenantId, array_merge($validated, ['status' => DeliveryChallan::STATUS_DRAFT]), $items);
+        $challan = $this->repository->create($tenantId, array_merge($validated, [
+            'status' => DeliveryChallan::STATUS_DRAFT,
+            'purchase_order_id' => $poLine?->purchase_order_id,
+            'purchase_order_item_id' => $poLine?->id,
+        ]), $items);
 
         if ($validated['status'] === DeliveryChallan::STATUS_DISPATCHED) {
             $this->materialBalanceService->processDispatchActions($challan->fresh('items'), $tenantId);
@@ -212,6 +229,11 @@ class SubcontractDeliveryChallanController extends Controller
         $problems = $this->materialBalanceService->dispatchProblems($op, (int) $challan->vendor_id, $items, (float) $challan->dispatched_wip_qty, $challan->id);
         if ($problems) {
             return redirect()->back()->with('error', implode(' ', $problems));
+        }
+
+        // SF-6: the slip goes out against the operation's approved PO
+        if (!$challan->purchase_order_item_id && ($poLine = $this->materialBalanceService->approvedPoLine($op))) {
+            $challan->update(['purchase_order_id' => $poLine->purchase_order_id, 'purchase_order_item_id' => $poLine->id]);
         }
 
         $this->materialBalanceService->processDispatchActions($challan, $tenantId);

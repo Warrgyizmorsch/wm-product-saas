@@ -53,6 +53,16 @@
                 @if($challan->productionOrder)
                     <div>Order <a href="{{ route('production.orders.show', $challan->production_order_id) }}" class="fw-bold text-primary font-monospace">{{ $challan->productionOrder->order_number }}</a> · {{ $challan->productionOrder->product?->name }}</div>
                 @endif
+                @if($challan->purchaseOrder)
+                    {{-- SF-6: the slip was made against this subcontract PO --}}
+                    <div class="fs-12 mt-1"><i class="feather-shopping-cart me-1 text-primary"></i>Against PO
+                        @if(\Illuminate\Support\Facades\Route::has('purchase.orders.show'))
+                            <a href="{{ route('purchase.orders.show', $challan->purchase_order_id) }}" class="fw-bold font-monospace">{{ $challan->purchaseOrder->purchase_order_number }}</a>
+                        @else
+                            <strong class="font-monospace">{{ $challan->purchaseOrder->purchase_order_number }}</strong>
+                        @endif
+                        ({{ $challan->purchaseOrder->status }})</div>
+                @endif
                 @if($challan->operation)
                     <div class="fs-12 mt-1">Op #{{ $challan->operation->operation_number }} — {{ $challan->operation->name }}
                         @if($qcRequired)<span class="badge bg-soft-warning text-dark ms-1">QC</span>@endif</div>
@@ -132,8 +142,12 @@
                             <td class="fs-12">
                                 @if($bill)
                                     <a href="{{ route('purchase.bills.show', $bill->id) }}" class="font-monospace fw-bold">{{ $bill->bill_number }}</a>
+                                @elseif($r->grn && $r->grn->purchase_order_id)
+                                    {{-- SF-6: the normal purchase bill, made from the GRN written against the subcontract PO --}}
+                                    <a href="{{ route('purchase.bills.create', ['grn_id' => $r->grn->id]) }}" class="btn btn-sm btn-outline-primary py-0 px-2 fs-11"><i class="feather-file-plus me-1"></i>Create vendor bill</a>
                                 @elseif($r->grn)
-                                    <a href="{{ route('purchase.bills.create-service', ['mode' => 'inbound', 'grn_id' => $r->grn->id, 'vendor_id' => $r->grn->vendor_id, 'service_head' => 'Job Work']) }}" class="btn btn-sm btn-outline-primary py-0 px-2 fs-11"><i class="feather-file-plus me-1"></i>Create vendor bill</a>
+                                    {{-- a GRN with no PO (rework slip, or a receipt from before SF-6): the old Service Bill path --}}
+                                    <a href="{{ route('purchase.bills.create-service', ['mode' => 'inbound', 'grn_id' => $r->grn->id, 'vendor_id' => $r->grn->vendor_id, 'service_head' => 'Job Work']) }}" class="btn btn-sm btn-outline-secondary py-0 px-2 fs-11" title="This GRN has no PO (rework slip or an older receipt)"><i class="feather-file-plus me-1"></i>Service bill</a>
                                 @else
                                     <span class="text-muted">—</span>
                                 @endif

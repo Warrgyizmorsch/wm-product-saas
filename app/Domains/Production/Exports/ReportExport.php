@@ -29,11 +29,12 @@ class ReportExport implements WithMultipleSheets
         if (!empty($data['cost_estimation'])) {
             $ce = $data['cost_estimation'];
             $costEstRows = [
-                ['Direct Materials', number_format($ce['estimated']['material_cost'] ?? 0, 2, '.', ''), number_format($ce['actual']['material_cost'] ?? 0, 2, '.', ''), number_format($ce['variance']['material'] ?? 0, 2, '.', ''), ($ce['variance']['material'] ?? 0) > 0 ? 'Unfavorable' : 'Favorable'],
-                ['Direct Labor', number_format($ce['estimated']['labor_cost'] ?? 0, 2, '.', ''), number_format($ce['actual']['labor_cost'] ?? 0, 2, '.', ''), number_format($ce['variance']['labor'] ?? 0, 2, '.', ''), ($ce['variance']['labor'] ?? 0) > 0 ? 'Unfavorable' : 'Favorable'],
-                ['Machine / Equipment', number_format($ce['estimated']['machine_cost'] ?? 0, 2, '.', ''), number_format($ce['actual']['machine_cost'] ?? 0, 2, '.', ''), number_format($ce['variance']['machine'] ?? 0, 2, '.', ''), ($ce['variance']['machine'] ?? 0) > 0 ? 'Unfavorable' : 'Favorable'],
-                ['Factory Overhead', number_format($ce['estimated']['overhead_cost'] ?? 0, 2, '.', ''), number_format($ce['actual']['overhead_cost'] ?? 0, 2, '.', ''), number_format($ce['variance']['overhead'] ?? 0, 2, '.', ''), ($ce['variance']['overhead'] ?? 0) > 0 ? 'Unfavorable' : 'Favorable'],
-                ['Total Production Cost', number_format($ce['estimated']['total_cost'] ?? 0, 2, '.', ''), number_format($ce['actual']['total_cost'] ?? 0, 2, '.', ''), number_format($ce['net_variance'] ?? 0, 2, '.', ''), $ce['variance_status'] ?? ''],
+                ['Direct Materials', $this->money($ce['estimated']['material_cost'] ?? 0), $this->money($ce['actual']['material_cost'] ?? 0), $this->money($ce['variance']['material'] ?? 0), ($ce['variance']['material'] ?? 0) > 0 ? 'Unfavorable' : 'Favorable'],
+                ['Direct Labor', $this->money($ce['estimated']['labor_cost'] ?? 0), $this->money($ce['actual']['labor_cost'] ?? 0), $this->money($ce['variance']['labor'] ?? 0), ($ce['variance']['labor'] ?? 0) > 0 ? 'Unfavorable' : 'Favorable'],
+                ['Machine / Equipment', $this->money($ce['estimated']['machine_cost'] ?? 0), $this->money($ce['actual']['machine_cost'] ?? 0), $this->money($ce['variance']['machine'] ?? 0), ($ce['variance']['machine'] ?? 0) > 0 ? 'Unfavorable' : 'Favorable'],
+                ['Subcontracting / Job Work', $this->money($ce['estimated']['subcontract_cost'] ?? 0), $this->money($ce['actual']['subcontract_cost'] ?? 0), $this->money($ce['variance']['subcontract'] ?? 0), ($ce['variance']['subcontract'] ?? 0) > 0 ? 'Unfavorable' : 'Favorable'],
+                ['Factory Overhead', $this->money($ce['estimated']['overhead_cost'] ?? 0), $this->money($ce['actual']['overhead_cost'] ?? 0), $this->money($ce['variance']['overhead'] ?? 0), ($ce['variance']['overhead'] ?? 0) > 0 ? 'Unfavorable' : 'Favorable'],
+                ['Total Production Cost', $this->money($ce['estimated']['total_cost'] ?? 0), $this->money($ce['actual']['total_cost'] ?? 0), $this->money($ce['net_variance'] ?? 0), $ce['variance_status'] ?? ''],
             ];
         }
 
@@ -96,15 +97,15 @@ class ReportExport implements WithMultipleSheets
                     $m['operation_name'] ?? 'Intake',
                     $m['work_center'] ?? '',
                     $m['uom'],
-                    $m['planned_qty'],
-                    $m['issued_qty'],
-                    $m['consumed_qty'] ?? 0,
-                    $m['floor_balance'] ?? 0,
+                    $this->num($m['planned_qty']),
+                    $this->num($m['issued_qty']),
+                    $this->num($m['consumed_qty'] ?? 0),
+                    $this->num($m['floor_balance'] ?? 0),
                     ($m['consumption_pct'] ?? 0) . '%',
-                    number_format($m['unit_cost'], 2, '.', ''),
-                    number_format($m['planned_cost'], 2, '.', ''),
-                    number_format($m['consumed_cost'] ?? 0, 2, '.', ''),
-                    number_format($m['variance_cost'], 2, '.', ''),
+                    $this->money($m['unit_cost']),
+                    $this->money($m['planned_cost']),
+                    $this->money($m['consumed_cost'] ?? 0),
+                    $this->money($m['variance_cost']),
                 ])->toArray()
             ),
             new ReportSheetExport(
@@ -121,7 +122,7 @@ class ReportExport implements WithMultipleSheets
                         $s['product'],
                         $s['product_sku'],
                         $s['operation'],
-                        $s['quantity'],
+                        $this->num($s['quantity']),
                         $s['measurement_type'] ?? 'direct',
                         $dim,
                         $s['pieces'] ?? 1,
@@ -143,7 +144,7 @@ class ReportExport implements WithMultipleSheets
                     $r['available_display'],
                     $r['warehouse'],
                     $r['location'],
-                    number_format($r['valuation'], 2, '.', ''),
+                    $this->money($r['valuation']),
                     $r['status'],
                     $r['created_at'],
                 ])->toArray()
@@ -172,9 +173,9 @@ class ReportExport implements WithMultipleSheets
                     $r['work_center'],
                     $r['machine'],
                     $r['batch_number'],
-                    $r['good_qty'],
-                    $r['rejected_qty'],
-                    $r['scrapped_qty'],
+                    $this->num($r['good_qty']),
+                    $this->num($r['rejected_qty']),
+                    $this->num($r['scrapped_qty']),
                     $r['yield_pct'] . '%',
                     $r['run_minutes'],
                     $r['run_hours'],
@@ -189,12 +190,12 @@ class ReportExport implements WithMultipleSheets
                 collect($data['daily_breakdown'] ?? [])->map(fn($d) => [
                     $d['date'],
                     $d['active_orders_count'],
-                    $d['fg_output'],
-                    $d['sfg_output'],
-                    $d['component_output'],
+                    $this->num($d['fg_output']),
+                    $this->num($d['sfg_output']),
+                    $this->num($d['component_output']),
                     $d['operation_events_count'],
-                    $d['rejected_qty'],
-                    $d['scrapped_qty'],
+                    $this->num($d['rejected_qty']),
+                    $this->num($d['scrapped_qty']),
                     $d['fg_yield_pct'] . '%',
                     $d['run_hours'],
                     $d['setup_hours'],
@@ -210,7 +211,7 @@ class ReportExport implements WithMultipleSheets
                     $s['product_sku'],
                     $s['operation'],
                     $s['work_center'],
-                    $s['quantity'],
+                    $this->num($s['quantity']),
                     $s['uom'],
                     $s['measurement_type'],
                     $s['dimensions'],
@@ -224,7 +225,7 @@ class ReportExport implements WithMultipleSheets
             ),
             new ReportSheetExport(
                 'Reusable Offcuts',
-                ['Remnant Code', 'Source Order', 'Product', 'SKU', 'Type', 'Dimensions', 'Available for Reuse', 'Warehouse', 'Location', 'Valuation', 'Status', 'Recorded At'],
+                ['Remnant Code', 'Source Order', 'Product', 'SKU', 'Type', 'Dimensions', 'Available for Reuse', 'Warehouse', 'Location', 'Valuation (' . active_currency() . ')', 'Status', 'Recorded At'],
                 collect($data['offcuts'] ?? [])->map(fn($r) => [
                     $r['remnant_code'],
                     $r['order_number'],
@@ -235,7 +236,7 @@ class ReportExport implements WithMultipleSheets
                     $r['available_display'],
                     $r['warehouse'],
                     $r['location'],
-                    number_format($r['valuation'], 2, '.', ''),
+                    $this->money($r['valuation']),
                     $r['status'],
                     $r['created_at'],
                 ])->toArray()
@@ -243,5 +244,17 @@ class ReportExport implements WithMultipleSheets
         ];
 
         return $sheets;
+    }
+
+    private function money(mixed $baseAmount): string
+    {
+        return $this->num((float) convert_from_base((float) $baseAmount));
+    }
+
+    private function num(mixed $val): string
+    {
+        $formatted = number_format((float) $val, 4, '.', '');
+        $trimmed = rtrim(rtrim($formatted, '0'), '.');
+        return $trimmed === '-0' || $trimmed === '' ? '0' : $trimmed;
     }
 }

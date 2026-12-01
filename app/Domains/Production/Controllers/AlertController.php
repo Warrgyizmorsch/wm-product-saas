@@ -7,62 +7,103 @@ use App\Domains\Production\Models\ProductionAlertConfiguration;
 use App\Domains\Production\Models\ProductionEventTimeline;
 use App\Domains\Production\Services\AlertService;
 use App\Domains\Production\Requests\UpdateAlertConfigurationRequest;
+use Illuminate\Support\Facades\Gate;
 
 class AlertController extends Controller
 {
+    private const DEFAULT_ALERT_RULES = [
+        ['alert_type' => 'oee_below_threshold', 'threshold' => 80.00, 'severity' => 'warning'],
+        ['alert_type' => 'scrap_rate_high', 'threshold' => 5.00, 'severity' => 'critical'],
+        ['alert_type' => 'machine_idle_limit', 'threshold' => 60.00, 'severity' => 'info'],
+    ];
+
     public function __construct(
         private readonly AlertService $alertService
     ) {}
 
     public function index()
     {
-        abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.intelligence.view'), 403);
+        Gate::authorize('view', ProductionAlertConfiguration::class);
         $tenantId = require_tenant_id();
 
-        // 1. Ensure sensible default configurations exist
-        $defaults = [
-            ['alert_type' => 'oee_below_threshold', 'threshold' => 80.00, 'severity' => 'warning'],
-            ['alert_type' => 'scrap_rate_high', 'threshold' => 5.00, 'severity' => 'critical'],
-            ['alert_type' => 'machine_idle_limit', 'threshold' => 60.00, 'severity' => 'info'],
-        ];
+        $existingByType = ProductionAlertConfiguration::where('tenant_id', $tenantId)
+            ->get()
+            ->keyBy('alert_type');
 
-        foreach ($defaults as $d) {
-            ProductionAlertConfiguration::firstOrCreate(
-                ['tenant_id' => $tenantId, 'alert_type' => $d['alert_type']],
-                ['threshold' => $d['threshold'], 'severity' => $d['severity'], 'active' => true]
-            );
+        // Read-only display of defaults when rows are not yet persisted (never mutate DB on GET)
+        $alerts = collect(self::DEFAULT_ALERT_RULES)->map(function (array $rule) use ($existingByType, $tenantId) {
+            if ($existingByType->has($rule['alert_type'])) {
+                return $existingByType->get($rule['alert_type']);
+            }
+            $virtual = new ProductionAlertConfiguration([
+                'tenant_id'  => $tenantId,
+                'alert_type' => $rule['alert_type'],
+                'threshold'  => $rule['threshold'],
+                'severity'   => $rule['severity'],
+                'active'     => true,
+            ]);
+            $virtual->id = 0;
+            return $virtual;
+        });
+
+        // Include any additional persisted custom rules if present
+        foreach ($existingByType as $type => $row) {
+            if (!$alerts->contains('alert_type', $type)) {
+                $alerts->push($row);
+            }
         }
-
-        // Trigger manual audit test if run request is in url
-        if (request()->has('audit')) {
-            $this->alertService->checkAlerts($tenantId);
-            return redirect()->back()->with('success', __('production.alert_check_executed'));
-        }
-
-        $alerts = ProductionAlertConfiguration::where('tenant_id', $tenantId)->get();
 
         // Fetch recent alert events for real-time log from production_event_timelines
         $recentEvents = ProductionEventTimeline::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->where('event_type', 'Alert Fired')
             ->orderBy('created_at', 'desc')
-            ->limit(10)
+            ->limit(15)
             ->get();
 
         return view('modules.production.intelligence.alerts', compact('alerts', 'recentEvents'));
     }
 
+    public function evaluate()
+    {
+        Gate::authorize('manage', ProductionAlertConfiguration::class);
+        $tenantId = require_tenant_id();
+
+        $this->alertService->checkAlerts($tenantId);
+
+        return redirect()
+            ->route('production.intelligence.alerts.index')
+            ->with('success', __('production.alert_check_executed'));
+    }
+
     public function update(UpdateAlertConfigurationRequest $request, int $id)
     {
-        abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.intelligence.view'), 403);
+        Gate::authorize('manage', ProductionAlertConfiguration::class);
         $tenantId = require_tenant_id();
-        $alert = ProductionAlertConfiguration::where('tenant_id', $tenantId)->findOrFail($id);
 
-        $alert->update([
-            'threshold' => $request->input('threshold'),
+        $threshold = (float) $request->input('threshold');
+        $alertType = $request->input('alert_type');
+
+        if ($id > 0) {
+            $alert = ProductionAlertConfiguration::where('tenant_id', $tenantId)->findOrFail($id);
+            $alertType = $alert->alert_type;
+        } else {
+            abort_unless(is_string($alertType) && $alertType !== '', 422, 'Alert type is required.');
+            $alert = ProductionAlertConfiguration::firstOrNew([
+                'tenant_id'  => $tenantId,
+                'alert_type' => $alertType,
+            ]);
+        }
+
+        if (in_array($alertType, ['oee_below_threshold', 'scrap_rate_high'], true) && $threshold > 100.0) {
+            return redirect()->back()->withErrors(['threshold' => 'Percentage alert threshold cannot exceed 100%.'])->withInput();
+        }
+
+        $alert->fill([
+            'threshold' => $threshold,
             'severity'  => $request->input('severity'),
-            'active'    => $request->has('active') ? (bool)$request->input('active') : false,
-        ]);
+            'active'    => $request->has('active') ? (bool) $request->input('active') : false,
+        ])->save();
 
         return redirect()->back()->with('success', __('production.alert_rule_updated'));
     }

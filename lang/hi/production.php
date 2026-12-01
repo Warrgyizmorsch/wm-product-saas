@@ -2543,4 +2543,22 @@ return [
   'po_qty_for_shortage' => 'कमी हेतु मात्रा',
   'po_base_preview_qty' => 'आधार पूर्वावलोकन मात्रा',
   'po_also_in_parent' => 'मुख्य BOM में भी',
+
+  // ECO Simplified Rework Order & Approval Queue
+  'open' => 'खुला',
+  'eco_bom_required' => 'कृपया वह BOM चुनें जिसका नया संस्करण बनाया जाना है।',
+  'eco_routing_required' => 'कृपया वह रूटिंग चुनें जिसका नया संस्करण बनाया जाना है।',
+  'eco_new_rework_order' => 'नया ECO ऑर्डर',
+  'eco_pending_approvals_title' => 'अनुमोदन हेतु लंबित BOM और रूटिंग',
+  'eco_pending_approvals_desc' => 'अनुमोदन के लिए सबमिट किए गए सभी BOM और रूटिंग यहाँ सिंक में दिखते हैं।',
+  'eco_no_pending_approvals' => 'वर्तमान में कोई BOM या रूटिंग अनुमोदन के लिए लंबित नहीं है।',
+  'eco_rework_orders_title' => 'ECO पुनर्रचना ऑर्डर (नए संस्करण की सूचना)',
+  'eco_rework_orders_desc' => 'इंजीनियरिंग को सूचित करने के लिए ऑर्डर कि किस BOM या रूटिंग का नया संस्करण किस तिथि तक बनाना है।',
+  'eco_create_title' => 'ECO ऑर्डर जारी करें',
+  'eco_edit_title' => 'ECO ऑर्डर संपादित करें',
+  'eco_create_notice' => 'ECO किसी मौजूदा BOM और/या रूटिंग का नया संस्करण बनाने हेतु लक्ष्य तिथि के साथ सूचना ऑर्डर जारी करता है। नया संस्करण सीधे BOM या रूटिंग पेज से बनाया जाता है।',
+  'eco_due_date' => 'नया संस्करण बनाने की अंतिम तिथि',
+  'eco_accept' => 'स्वीकृत करें',
+  'eco_mark_completed' => 'पूर्ण चिह्नित करें',
+  'eco_resend_notification' => 'सूचना पुनः भेजें',
 ];

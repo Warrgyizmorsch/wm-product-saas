@@ -80,6 +80,9 @@
                                             <div class="text-muted fs-12 mt-1">
                                                 The button creates an Approved PO for the operation, ready for dispatch, provided total value does not exceed the financial threshold.
                                             </div>
+                                            <div class="text-warning-emphasis fs-11 mt-1">
+                                                <i class="feather-info me-1"></i>The routing carries no job-work rate, so a raised PO has no price yet: this mode falls back to a <strong>Draft PO</strong> (the reason is written in its notes) for purchase to price and approve.
+                                            </div>
                                         </label>
                                     </div>
                                 </div>

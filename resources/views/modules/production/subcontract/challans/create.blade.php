@@ -44,6 +44,19 @@
                         · still to send <strong>{{ rtrim(rtrim(number_format($unitsNotYetSent, 4, '.', ''), '0'), '.') ?: '0' }}</strong> unit(s)
                         · {{ $isWipJobWork ? 'WIP job work (previous operation output' . ($prevOp ? ': OP-' . $prevOp->operation_number : '') . ')' : 'company material' }}
                     </div>
+                    @if($poLine)
+                        {{-- SF-6: the slip is made against the operation's approved subcontract PO --}}
+                        <div class="fs-12 mt-1">
+                            <i class="feather-shopping-cart me-1 text-primary"></i>Against subcontract PO
+                            @if(\Illuminate\Support\Facades\Route::has('purchase.orders.show'))
+                                <a href="{{ route('purchase.orders.show', $poLine->purchase_order_id) }}" class="fw-bold font-monospace">{{ $poLine->order?->purchase_order_number }}</a>
+                            @else
+                                <strong class="font-monospace">{{ $poLine->order?->purchase_order_number }}</strong>
+                            @endif
+                            ({{ $poLine->order?->status }}) · PO quantity {{ rtrim(rtrim(number_format((float) $poLine->quantity, 4, '.', ''), '0'), '.') }}
+                            <span class="text-muted">— "still to send" is capped by what the PO allows.</span>
+                        </div>
+                    @endif
                 </div>
 
                 <div class="row g-4 mb-4 fs-13 text-dark">
@@ -58,7 +71,7 @@
                             helper-text="What the vendor has to return (receipts are counted against this)." :error-text="$errors->first('units_sent')" />
                         <x-ui.odoo-form-ui type="input" label="Slip date" name="challan_date" inputType="date" :value="old('challan_date', date('Y-m-d'))" :required="true" />
                         <x-ui.odoo-form-ui type="input" label="Expected back" name="expected_return_date" inputType="date" :value="old('expected_return_date', $expectedReturn)"
-                            helper-text="Scheduled start + dispatch buffer + vendor lead time + return buffer." />
+                            helper-text="Today + dispatch time + processing time + receipt time (from the routing)." />
                     </div>
                     <div class="col-md-6">
                         <x-ui.odoo-form-ui type="input" label="Vehicle number" name="vehicle_number" :value="old('vehicle_number')" />

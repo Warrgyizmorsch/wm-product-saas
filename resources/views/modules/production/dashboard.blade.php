@@ -1872,7 +1872,31 @@
                                     <span class="fs-11 text-muted">{{ __('production.outside_subcontracting_pipeline') }}</span>
                                 </div>
                                 <div class="row g-2 text-center">
-                                    {{-- SF-4: no PR / PO in subcontracting — the "awaiting PR" and "PO awaiting" tiles were removed --}}
+                                    {{-- SF-6: subcontract PR / PO is back — outsourced ops with no PR / PO yet, and subcontract POs not approved --}}
+                                    <div class="col">
+                                        <a href="{{ route('production.orders.index', ['filter' => 'subcontract_awaiting_pr']) }}"
+                                            class="text-decoration-none">
+                                            <div
+                                                class="dash-tile dash-tile-default subcontract-pipeline-box border hover-shadow">
+                                                <span class="fs-10 text-muted text-uppercase fw-bold d-block mb-0.5">{{ __('production.awaiting_pr') }}</span>
+                                                <h5 class="text-dark fw-bold mb-0 my-1 font-monospace fs-15">
+                                                    {{ number_format($subcontractMetrics['awaiting_subcontract_pr'] ?? 0) }}
+                                                </h5>
+                                            </div>
+                                        </a>
+                                    </div>
+                                    <div class="col">
+                                        <a href="{{ \Illuminate\Support\Facades\Route::has('purchase.orders.index') ? route('purchase.orders.index', ['type' => 'subcontract', 'status' => 'draft']) : '#' }}"
+                                            class="text-decoration-none">
+                                            <div
+                                                class="dash-tile dash-tile-default subcontract-pipeline-box border hover-shadow">
+                                                <span class="fs-10 text-muted text-uppercase fw-bold d-block mb-0.5">{{ __('production.po_awaiting') }}</span>
+                                                <h5 class="text-dark fw-bold mb-0 my-1 font-monospace fs-15">
+                                                    {{ number_format($subcontractMetrics['po_awaiting_approval'] ?? 0) }}
+                                                </h5>
+                                            </div>
+                                        </a>
+                                    </div>
                                     <div class="col">
                                         <a href="{{ route('production.orders.index', ['filter' => 'subcontract_ready_dispatch']) }}"
                                             class="text-decoration-none">
@@ -2340,24 +2364,24 @@
                                             </div>
                                             <div class="d-flex flex-wrap gap-1 text-center">
                                                 <div class="flex-fill p-1 rounded dash-mini-tile border">
-                                                    <small class="text-muted fs-10 d-block">{{ __('production.draft') }}</small>
+                                                    <small class="text-muted fs-10 d-block">{{ __('production.open') }}</small>
                                                     <strong
-                                                        class="font-monospace text-dark fs-12">{{ $ecoStatusCounts['draft'] ?? 0 }}</strong>
+                                                        class="font-monospace text-dark fs-12">{{ ($ecoStatusCounts['open'] ?? 0) + ($ecoStatusCounts['draft'] ?? 0) }}</strong>
                                                 </div>
                                                 <div class="flex-fill p-1 rounded dash-mini-tile border">
-                                                    <small class="text-muted fs-10 d-block">{{ __('production.review') }}</small>
+                                                    <small class="text-muted fs-10 d-block">{{ __('production.pending_approval') }}</small>
                                                     <strong
-                                                        class="font-monospace text-dark fs-12">{{ $ecoStatusCounts['under_review'] ?? 0 }}</strong>
+                                                        class="font-monospace text-warning fs-12">{{ ($pendingMasterApprovalCount ?? 0) + ($ecoStatusCounts['under_review'] ?? 0) }}</strong>
                                                 </div>
                                                 <div class="flex-fill p-1 rounded dash-mini-tile border">
-                                                    <small class="text-muted fs-10 d-block">{{ __('production.approved') }}</small>
+                                                    <small class="text-muted fs-10 d-block">{{ __('production.completed') }}</small>
                                                     <strong
-                                                        class="font-monospace text-dark fs-12">{{ $ecoStatusCounts['approved'] ?? 0 }}</strong>
+                                                        class="font-monospace text-success fs-12">{{ ($ecoStatusCounts['completed'] ?? 0) + ($ecoStatusCounts['closed'] ?? 0) + ($ecoStatusCounts['released'] ?? 0) }}</strong>
                                                 </div>
                                                 <div class="flex-fill p-1 rounded dash-mini-tile border">
-                                                    <small class="text-muted fs-10 d-block">{{ __('production.released') }}</small>
+                                                    <small class="text-muted fs-10 d-block">{{ __('production.cancelled') }}</small>
                                                     <strong
-                                                        class="font-monospace text-primary fs-12">{{ $ecoStatusCounts['released'] ?? 0 }}</strong>
+                                                        class="font-monospace text-muted fs-12">{{ $ecoStatusCounts['cancelled'] ?? 0 }}</strong>
                                                 </div>
                                             </div>
                                         </div>

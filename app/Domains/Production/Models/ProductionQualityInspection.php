@@ -109,4 +109,10 @@ class ProductionQualityInspection extends BaseModel
     {
         return $this->hasMany(ProductionQualityInspectionResult::class, 'quality_inspection_id');
     }
+
+    /** QU-03: NCRs that point at this inspection record */
+    public function ncrs(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(ProductionNcr::class, 'quality_inspection_id');
+    }
 }
