@@ -1,78 +1,46 @@
 @extends('layouts.duralux')
 
-@section('title', 'Initiate CAPA | SaaS ERP')
-@section('page-title', 'Create CAPA Record')
-@section('breadcrumb', 'New CAPA')
-
-@push('styles')
-    <link rel="stylesheet" href="{{ asset('assets/vendors/css/select2.min.css') }}">
-    <link rel="stylesheet" href="{{ asset('assets/vendors/css/select2-theme.min.css') }}">
-@endpush
-
-@push('scripts')
-    <script src="{{ asset('assets/vendors/js/select2.min.js') }}"></script>
-    <script src="{{ asset('assets/vendors/js/select2-active.min.js') }}"></script>
-@endpush
+@section('title', 'Raise CAPA | SaaS ERP')
+@section('page-title', 'Raise CAPA')
+@section('breadcrumb', 'Raise CAPA')
 
 @section('content')
+    {{-- QU-04: a CAPA is raised from an NCR — the 5 Whys and a corrective and/or preventive action. A record only. --}}
     <div class="erp-single-panel bg-white">
         @if ($errors->any())
-            <x-ui.toast :auto="true" type="error" title="Validation Failed: {{ $errors->first() }}" />
+            <div class="alert alert-danger fs-13">{{ $errors->first() }}</div>
         @endif
-
         <form method="POST" action="{{ route('production.capas.store') }}">
             @csrf
+            <input type="hidden" name="ncr_id" value="{{ $ncr->id }}">
+            <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
+                <h4 class="fw-bold text-dark mb-0">CAPA for NCR <a href="{{ route('production.ncrs.show', $ncr->id) }}" class="font-monospace text-danger">{{ $ncr->ncr_number }}</a></h4>
+                <a href="{{ route('production.ncrs.show', $ncr->id) }}" class="btn btn-secondary btn-sm">{{ __('production.cancel') }}</a>
+            </div>
+            <p class="text-muted fs-12">{{ $ncr->order?->order_number }} · {{ $ncr->operation ? trim($ncr->operation->operation_number . ' ' . $ncr->operation->name) : 'Whole order' }} · {{ $ncr->description }}</p>
 
-            <x-ui.odoo-form-ui type="sheet">
-                {{-- Header with Close Button --}}
-                <div class="d-flex justify-content-between align-items-center mb-4 pb-3 border-bottom">
-                    <h4 class="fw-bold text-dark mb-0">Initiate Corrective & Preventive Action (CAPA)</h4>
-                    <a href="{{ route('production.capas.index') }}" class="text-muted hover-danger fs-18">
-                        <i class="feather-x"></i>
-                    </a>
+            <h6 class="fw-bold mt-3">5 Whys</h6>
+            @for($i = 0; $i < 5; $i++)
+                <div class="mb-2">
+                    <label class="form-label fs-12 text-muted mb-1">Why {{ $i + 1 }}?</label>
+                    <input type="text" name="five_whys[]" class="form-control form-control-sm" value="{{ old('five_whys.' . $i) }}" maxlength="500" required>
                 </div>
+            @endfor
 
-                {{-- Form Fields --}}
-                <div class="row g-4 mb-4 fs-13 text-dark">
-                    {{-- Left Column --}}
-                    <div class="col-md-6 border-end">
-                        <x-ui.odoo-form-ui type="select" label="Linked NCR (Optional)" name="ncr_id" :error-text="$errors->first('ncr_id')">
-                            <option value="">None / General CAPA Investigation</option>
-                            @foreach($ncrs as $ncr)
-                                <option value="{{ $ncr->id }}" @selected(old('ncr_id') == $ncr->id)>
-                                    {{ $ncr->ncr_number }} — {{ Str::limit($ncr->description, 50) }}
-                                </option>
-                            @endforeach
-                        </x-ui.odoo-form-ui>
-
-                        <x-ui.odoo-form-ui type="select" label="Action Owner" name="action_owner_id" :required="true" :error-text="$errors->first('action_owner_id')">
-                            <option value="">Select Assignee</option>
-                            @foreach($users as $user)
-                                <option value="{{ $user->id }}" @selected(old('action_owner_id') == $user->id)>
-                                    {{ $user->name }} ({{ $user->email }})
-                                </option>
-                            @endforeach
-                        </x-ui.odoo-form-ui>
-
-                        <x-ui.odoo-form-ui type="input" label="Target Closure Date" name="target_date" inputType="date" :value="old('target_date')" :required="true" :error-text="$errors->first('target_date')" />
-                    </div>
-
-                    {{-- Right Column --}}
-                    <div class="col-md-6">
-                        <x-ui.odoo-form-ui type="textarea" label="Corrective Action Plan" name="corrective_action" placeholder="Describe the corrective measures to fix the root cause..." rows="4" :required="true" :error-text="$errors->first('corrective_action')">{{ old('corrective_action') }}</x-ui.odoo-form-ui>
-
-                        <x-ui.odoo-form-ui type="textarea" label="Preventive Action Plan" name="preventive_action" placeholder="Describe measures to prevent recurrence..." rows="4" :error-text="$errors->first('preventive_action')">{{ old('preventive_action') }}</x-ui.odoo-form-ui>
-                    </div>
+            <h6 class="fw-bold mt-4">Actions <span class="text-muted fw-normal fs-12">(at least one)</span></h6>
+            <div class="row g-3">
+                <div class="col-md-6">
+                    <label class="form-label fs-12 text-muted">Corrective action</label>
+                    <textarea name="corrective_action" class="form-control" rows="4" placeholder="Remove the cause of this problem…">{{ old('corrective_action') }}</textarea>
                 </div>
-
-                {{-- Footer Action Buttons --}}
-                <div class="d-flex gap-2 pt-3 border-top mt-4">
-                    <button type="submit" class="btn btn-primary px-4">
-                        <i class="feather-check-circle me-2"></i>Initiate CAPA Action
-                    </button>
-                    <a href="{{ route('production.capas.index') }}" class="btn btn-secondary px-4">{{ __('production.cancel') }}</a>
+                <div class="col-md-6">
+                    <label class="form-label fs-12 text-muted">Preventive action</label>
+                    <textarea name="preventive_action" class="form-control" rows="4" placeholder="Stop it happening again or elsewhere…">{{ old('preventive_action') }}</textarea>
                 </div>
-            </x-ui.odoo-form-ui>
+            </div>
+            <div class="text-end mt-4">
+                <button type="submit" class="btn btn-primary px-4">Raise CAPA</button>
+            </div>
         </form>
     </div>
 @endsection

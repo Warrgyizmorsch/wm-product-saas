@@ -27,6 +27,9 @@ use Illuminate\Support\Facades\Schema;
  *   5. warehouses        every warehouse of the tenant except those InventoryMasterDemoSeeder creates
  *   6. uoms              every unit of the tenant (AddTestMastersSeeder and the tenant provisioner add them back)
  *   7. stock journals    the accounting journals that stock seeding posted (opening stock, production consumption)
+ *   8. subcontract docs  the Purchase side of subcontract receipts (TestProductionOrderSeeder): GRNs with source
+ *                        subcontract_receipt, their lines, the vendor bills made from them (lines, bill references) and
+ *                        those bills' journals. Other GRNs, bills and journals are never touched.
  *
  * Ids: a table is TRUNCATEd (ids restart at 1) unless it holds rows of another tenant or system rows without a tenant; then only
  * the tenant's rows are deleted and the auto-increment is moved back to max(id)+1, so the next ids are the same on every run.
@@ -132,12 +135,14 @@ class CleanBeforeHrmsSeeder extends Seeder
             foreach ($this->productionTables() as $table) {
                 $this->wipe($table, $tenantId);
             }
+            $this->wipeProductionSequences($tenantId);
             foreach (self::INVENTORY_TABLES as $table) {
                 $this->wipe($table, $tenantId);
             }
             $this->wipeWarehouses($tenantId);
             $this->wipe('uoms', $tenantId);
             $this->wipeStockJournals($tenantId);
+            $this->wipeSubcontractPurchaseDocuments($tenantId);
         } finally {
             Schema::enableForeignKeyConstraints();
         }
@@ -151,12 +156,18 @@ class CleanBeforeHrmsSeeder extends Seeder
             . ($this->backupDir ? ". Backup: {$this->backupDir}" : '.'));
     }
 
-    /** Every `production_*` table plus `routings`, found at run time so a new production table is cleaned too. */
+    /**
+     * Production tables without the `production_` prefix. The dispatch slips (subcontract delivery challans) belong to
+     * production orders: left behind, they would attach to the new orders once the order ids restart at 1.
+     */
+    public const PRODUCTION_UNPREFIXED_TABLES = ['routings', 'delivery_challans', 'delivery_challan_items'];
+
+    /** Every `production_*` table plus the unprefixed ones above, found at run time so a new production table is cleaned too. */
     private function productionTables(): array
     {
         return collect(Schema::getTables())
             ->pluck('name')
-            ->filter(fn ($name) => str_starts_with($name, 'production_') || $name === 'routings')
+            ->filter(fn ($name) => str_starts_with($name, 'production_') || in_array($name, self::PRODUCTION_UNPREFIXED_TABLES, true))
             ->sort()
             ->values()
             ->all();
@@ -205,6 +216,122 @@ class CleanBeforeHrmsSeeder extends Seeder
         return DB::table($table)
             ->where(fn ($q) => $q->where('tenant_id', '!=', $tenantId)->orWhereNull('tenant_id'))
             ->exists();
+    }
+
+    /** Number counters (tenant_sequences keys) of production rows wiped above, so the reseeded numbers restart at 1. */
+    public const PRODUCTION_SEQUENCE_KEYS = ['quality_plan'];
+
+    /** SR-08: QP-0001… is issued from tenant_sequences key "quality_plan"; with the plans gone, the counter goes too. */
+    private function wipeProductionSequences(int $tenantId): void
+    {
+        if (! Schema::hasTable('tenant_sequences')) {
+            return;
+        }
+
+        $this->deleteTenantRows('tenant_sequences', $tenantId, fn ($q) => $q->whereIn('key', self::PRODUCTION_SEQUENCE_KEYS));
+    }
+
+    /**
+     * The Purchase / Accounting rows of subcontracting (SF-4 / SF-5 / SF-6):
+     *  - subcontract POs (is_subcontract / source_type = ProductionOrder) and subcontract PRs (source_type = mo);
+     *  - each booked receipt's stock-free GRN (source_type subcontract_receipt) and its vendor bill + journals.
+     * The production orders and receipts are wiped above; left behind, these POs/GRNs/bills would match the new
+     * production_order_operation_ids once ids restart at 1 (causing "0 unit(s) left to receive") and double 5034.
+     * Non-production POs/GRNs/bills are never touched.
+     */
+    private function wipeSubcontractPurchaseDocuments(int $tenantId): void
+    {
+        $grnIds = (Schema::hasTable('goods_receipt_notes') && Schema::hasColumn('goods_receipt_notes', 'source_type'))
+            ? DB::table('goods_receipt_notes')->where('tenant_id', $tenantId)->where('source_type', 'subcontract_receipt')->pluck('id')->all()
+            : [];
+
+        $billIds = ($grnIds !== [] && Schema::hasTable('vendor_bills'))
+            ? DB::table('vendor_bills')->where('tenant_id', $tenantId)->whereIn('goods_receipt_note_id', $grnIds)->pluck('id')->all()
+            : [];
+
+        $poIds = Schema::hasTable('purchase_orders')
+            ? DB::table('purchase_orders')
+                ->where('tenant_id', $tenantId)
+                ->where(function ($q) {
+                    $q->where('is_subcontract', true)
+                        ->orWhere('source_type', 'ProductionOrder')
+                        ->orWhereNotNull('production_order_id');
+                })
+                ->pluck('id')
+                ->all()
+            : [];
+
+        $prIds = Schema::hasTable('purchase_requisitions')
+            ? DB::table('purchase_requisitions')
+                ->where('tenant_id', $tenantId)
+                ->where('source_type', 'mo')
+                ->pluck('id')
+                ->all()
+            : [];
+
+        $steps = [];
+        if ($billIds !== []) {
+            $journalIds = Schema::hasTable('journals')
+                ? DB::table('journals')->where('tenant_id', $tenantId)->where('reference_type', 'vendor_bill')->whereIn('reference_id', $billIds)->pluck('id')->all()
+                : [];
+            if ($journalIds !== []) {
+                $steps['journal_entries'] = fn ($q) => $q->whereIn('journal_id', $journalIds);
+                $steps['journals'] = fn ($q) => $q->whereIn('id', $journalIds);
+            }
+            $steps['bill_references'] = fn ($q) => $q->where('tenant_id', $tenantId)->whereIn('source_id', $billIds)
+                ->whereIn('source_type', ['vendor_bill', \App\Domains\Purchase\Models\VendorBill::class]);
+            $steps['vendor_bill_items'] = fn ($q) => $q->whereIn('vendor_bill_id', $billIds);
+            $steps['vendor_bills'] = fn ($q) => $q->whereIn('id', $billIds);
+        }
+        if ($grnIds !== []) {
+            $steps['goods_receipt_note_items'] = fn ($q) => $q->whereIn('goods_receipt_note_id', $grnIds);
+            $steps['goods_receipt_notes'] = fn ($q) => $q->whereIn('id', $grnIds);
+        }
+        if ($poIds !== [] || Schema::hasTable('purchase_order_items')) {
+            $steps['purchase_order_items'] = fn ($q) => $q->where(function ($w) use ($poIds, $tenantId) {
+                if ($poIds !== []) {
+                    $w->whereIn('purchase_order_id', $poIds);
+                }
+                if (Schema::hasColumn('purchase_order_items', 'production_order_id')) {
+                    $w->orWhere(fn ($s) => $s->where('tenant_id', $tenantId)->whereNotNull('production_order_id'));
+                }
+                if (Schema::hasColumn('purchase_order_items', 'production_order_operation_id')) {
+                    $w->orWhere(fn ($s) => $s->where('tenant_id', $tenantId)->whereNotNull('production_order_operation_id'));
+                }
+            });
+        }
+        if ($poIds !== []) {
+            $steps['purchase_orders'] = fn ($q) => $q->whereIn('id', $poIds);
+        }
+        if ($prIds !== [] || (Schema::hasTable('purchase_requisition_items') && Schema::hasColumn('purchase_requisition_items', 'production_order_operation_id'))) {
+            $steps['purchase_requisition_items'] = fn ($q) => $q->where(function ($w) use ($prIds, $tenantId) {
+                if ($prIds !== []) {
+                    $w->whereIn('purchase_requisition_id', $prIds);
+                }
+                if (Schema::hasColumn('purchase_requisition_items', 'production_order_operation_id')) {
+                    $w->orWhere(fn ($s) => $s->where('tenant_id', $tenantId)->whereNotNull('production_order_operation_id'));
+                }
+            });
+        }
+        if ($prIds !== []) {
+            $steps['purchase_requisitions'] = fn ($q) => $q->whereIn('id', $prIds);
+        }
+
+        if ($steps === []) {
+            return;
+        }
+
+        $rows = 0;
+        foreach ($steps as $table => $scope) {
+            if (! Schema::hasTable($table)) {
+                continue;
+            }
+            $this->backup($table, $scope);
+            $rows += $scope(DB::table($table))->delete();
+            $this->resetAutoIncrement($table);
+        }
+
+        $this->report['subcontract POs / GRNs / bills / journals'] = ['mode' => 'tenant rows', 'rows' => $rows];
     }
 
     /** Warehouses of the tenant except the ones InventoryMasterDemoSeeder creates. */

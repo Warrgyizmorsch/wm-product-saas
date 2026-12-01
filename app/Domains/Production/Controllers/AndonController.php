@@ -18,15 +18,10 @@ class AndonController extends Controller
         abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.intelligence.view'), 403);
         $tenantId = require_tenant_id();
 
-        // 1. Get Live Andon state from refresh service
+        // Get Live Andon state (machines + active ops + manual production batches) from refresh service
         $andonData = $this->refreshService->refreshAndonBoard($tenantId);
 
-        // 2. Fetch machines with current executions for display
-        $machines = Machine::with('workCenter')
-            ->where('tenant_id', $tenantId)
-            ->get();
-
-        return view('modules.production.intelligence.andon', compact('andonData', 'machines'));
+        return view('modules.production.intelligence.andon', compact('andonData'));
     }
 
     public function data(Request $request)

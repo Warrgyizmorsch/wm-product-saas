@@ -24,7 +24,7 @@ class CalendarController extends Controller
             $query->where('name', 'like', $search);
         }
 
-        $calendars = $query->orderBy('id', 'desc')->paginate(15)->withQueryString();
+        $calendars = $query->orderBy('id', 'desc')->paginate(10)->withQueryString();
 
         return view('modules.production.calendars.index', compact('calendars'));
     }

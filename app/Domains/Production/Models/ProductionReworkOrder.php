@@ -19,6 +19,13 @@ class ProductionReworkOrder extends BaseModel
         'rework_number',
         'ncr_id',
         'original_production_order_id',
+        // QU-05: the rework order's own quantity, operation, batch, type, place and instructions (QA-03 / QA-37)
+        'production_order_operation_id',
+        'batch_id',
+        'quantity',
+        'rework_type',
+        'rework_location',
+        'instructions',
         'status',
         'cost_estimate',
         'actual_cost',
@@ -33,9 +40,34 @@ class ProductionReworkOrder extends BaseModel
         'machine_hours_actual' => 'float',
     ];
 
+    public const TYPES = [
+        'reprocess' => 'Reprocess / re-run machine',
+        'repair' => 'Manual touch-up / spot repair',
+        're_machining' => 'Re-machining / trim',
+        're_coating' => 'Strip & re-surface / re-paint',
+    ];
+
+    public const LOCATION_IN_HOUSE = 'in_house';
+    public const LOCATION_VENDOR = 'vendor';
+
+    public function typeLabel(): string
+    {
+        return self::TYPES[$this->rework_type] ?? ($this->rework_type ? ucfirst(str_replace('_', ' ', $this->rework_type)) : '—');
+    }
+
+    public function isOpen(): bool
+    {
+        return !in_array($this->status, ['completed', 'failed', 'cancelled'], true);
+    }
+
     public function ncr(): BelongsTo
     {
         return $this->belongsTo(ProductionNcr::class, 'ncr_id');
+    }
+
+    public function operation(): BelongsTo
+    {
+        return $this->belongsTo(ProductionOrderOperation::class, 'production_order_operation_id');
     }
 
     public function originalOrder(): BelongsTo

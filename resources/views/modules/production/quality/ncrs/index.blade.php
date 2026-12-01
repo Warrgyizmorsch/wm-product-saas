@@ -56,7 +56,8 @@
                                 'material' => 'Material Defect',
                                 'process' => 'Process Defect',
                                 'machine' => 'Machine Defect',
-                                'human_error' => 'Human Error'
+                                'human_error' => 'Human Error',
+                                'subcontract' => 'Subcontract Receipt'
                             ]" selected="{{ request('category') }}" data-select2-selector="default" />
                         </div>
 
@@ -66,7 +67,7 @@
                                 '' => 'All Statuses',
                                 'open' => 'Open',
                                 'under_review' => 'Under Review',
-                                'disposition' => 'Disposition Pending',
+                                'disposition' => 'Decided (Ready to Close)',
                                 'closed' => 'Closed'
                             ]" selected="{{ request('status') }}" data-select2-selector="default" />
                         </div>
@@ -84,14 +85,17 @@
         <x-ui.odoo-form-ui type="table">
             <thead>
                 <tr>
-                    <th style="width: 15%">NCR Number</th>
-                    <th style="width: 12%">{{ __('production.category') }}</th>
-                    <th style="width: 12%">Disposition</th>
-                    <th style="width: 10%">{{ __('production.status') }}</th>
-                    <th style="width: 18%">Linked Inspection</th>
-                    <th style="width: 25%">Production Order &amp; Product</th>
-                    <th style="width: 15%">{{ __('production.created_at') }}</th>
-                    <th class="text-end" style="width: 5%">{{ __('production.actions') }}</th>
+                    <th>NCR Number</th>
+                    <th>Source</th>
+                    <th>{{ __('production.category') }}</th>
+                    <th>Disposition</th>
+                    <th>{{ __('production.status') }}</th>
+                    <th>Production Order &amp; Product</th>
+                    <th>Operation</th>
+                    <th>QC record</th>
+                    <th class="text-end">Qty</th>
+                    <th>{{ __('production.created_at') }}</th>
+                    <th class="text-end">{{ __('production.actions') }}</th>
                 </tr>
             </thead>
             <tbody>
@@ -102,6 +106,7 @@
                                 {{ $ncr->ncr_number }}
                             </a>
                         </td>
+                        <td><span class="badge bg-soft-secondary text-dark">{{ $ncr->sourceLabel() }}</span></td>
                         <td class="text-capitalize text-dark fw-medium">{{ str_replace('_', ' ', $ncr->category) }}</td>
                         <td>
                             @if($ncr->disposition_type === 'rework')
@@ -110,6 +115,8 @@
                                 <span class="badge bg-light text-danger border border-danger px-2.5 py-1 text-uppercase">Scrap</span>
                             @elseif($ncr->disposition_type === 'use_as_is')
                                 <span class="badge bg-light text-success border border-success px-2.5 py-1 text-uppercase">Use As-Is</span>
+                            @elseif($ncr->disposition_type === 'mixed')
+                                <span class="badge bg-light text-info border border-info px-2.5 py-1 text-uppercase">Mixed</span>
                             @else
                                 <span class="badge bg-light text-secondary border border-secondary px-2.5 py-1 text-uppercase">{{ __('production.pending') }}</span>
                             @endif
@@ -123,15 +130,6 @@
                                 <span class="erp-badge-pending">Under Review</span>
                             @else
                                 <span class="erp-badge-draft text-uppercase">{{ $ncr->status }}</span>
-                            @endif
-                        </td>
-                        <td>
-                            @if($ncr->quality_inspection_id)
-                                <a href="{{ route('production.inspections.show', $ncr->quality_inspection_id) }}" class="fw-semibold text-primary">
-                                    Inspection #{{ $ncr->quality_inspection_id }}
-                                </a>
-                            @else
-                                <span class="text-muted">—</span>
                             @endif
                         </td>
                         <td>
@@ -150,14 +148,33 @@
                                 <span class="text-muted">—</span>
                             @endif
                         </td>
+                        <td class="text-dark">
+                            {{ $ncr->operation ? trim($ncr->operation->operation_number . ' ' . $ncr->operation->name) : ($ncr->source === 'final_qc' ? 'Whole order' : '—') }}
+                        </td>
+                        <td>
+                            @if($ncr->inspection)
+                                <a href="{{ route('production.inspections.show', $ncr->inspection->id) }}" class="fw-semibold text-primary font-monospace">
+                                    {{ $ncr->inspection->inspection_number ?: '#' . $ncr->inspection->id }}
+                                </a>
+                            @else
+                                <span class="text-muted">—</span>
+                            @endif
+                        </td>
+                        <td class="text-end font-monospace">{{ $ncr->quantity !== null ? qty_format($ncr->quantity) : '—' }}</td>
                         <td class="text-muted">{{ $ncr->created_at->format('d/m/Y H:i') }}</td>
                         <td class="text-end">
+                            {{-- QU-04: a CAPA is raised only from an NCR, one per NCR --}}
+                            @if($ncr->capa)
+                                <a href="{{ route('production.capas.show', $ncr->capa->id) }}" class="btn btn-xs btn-light border fs-11 me-1" title="View CAPA {{ $ncr->capa->capa_number }}">View CAPA</a>
+                            @else
+                                <a href="{{ route('production.capas.create', ['ncr_id' => $ncr->id]) }}" class="btn btn-xs btn-light border fs-11 me-1" title="Raise a CAPA against this NCR">Raise CAPA</a>
+                            @endif
                             <x-ui.action-dropdown :viewUrl="route('production.ncrs.show', $ncr->id)" />
                         </td>
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="7" class="text-center py-4 text-muted">
+                        <td colspan="11" class="text-center py-4 text-muted">
                             <i class="feather-alert-circle me-2 fs-16"></i>No Non-Conformance Reports (NCR) found.
                         </td>
                     </tr>
@@ -165,8 +182,6 @@
             </tbody>
         </x-ui.odoo-form-ui>
 
-        <div class="mt-4">
-            {{ $ncrs->links() }}
-        </div>
+        <x-ui.pagination :paginator="$ncrs" />
     </div>
 @endsection

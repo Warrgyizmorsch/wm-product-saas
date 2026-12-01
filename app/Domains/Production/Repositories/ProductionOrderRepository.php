@@ -62,56 +62,78 @@ class ProductionOrderRepository implements ProductionOrderRepositoryInterface
 
     public function getSubcontractDashboardMetrics(int $tenantId): array
     {
-        $awaitingProcurement = \App\Domains\Production\Models\ProductionOrderOperation::where('tenant_id', $tenantId)
+        // H-08: counts use the statuses the flow really writes (2026-11-27 rework)
+        $Op = \App\Domains\Production\Models\ProductionOrderOperation::class;
+        $Challan = \App\Domains\Production\Models\DeliveryChallan::class;
+        $liveOrder = fn ($q) => $q->whereIn('status', [
+            \App\Domains\Production\Models\ProductionOrder::STATUS_RELEASED,
+            \App\Domains\Production\Models\ProductionOrder::STATUS_IN_PROGRESS,
+        ]);
+        $openOp = fn ($q) => $q->where('tenant_id', $tenantId)
             ->where('is_external', true)
-            ->where('status', 'ready')
+            ->whereNotIn('status', ['completed', 'cancelled', 'skipped'])
+            ->whereHas('order', $liveOrder);
+
+        // SF-6: outsourced ops of live orders with no subcontract PR / PO yet (raised only by the "Raise PR / PO" button)
+        $prOpIds = \App\Domains\Purchase\Models\PurchaseRequisitionItem::whereNotNull('production_order_operation_id')
+            ->whereHas('requisition', fn ($q) => $q->where('tenant_id', $tenantId)->where('status', '!=', 'Cancelled'))
+            ->pluck('production_order_operation_id');
+        $poOpIds = \App\Domains\Purchase\Models\PurchaseOrderItem::whereNotNull('production_order_operation_id')
+            ->whereHas('order', fn ($q) => $q->where('tenant_id', $tenantId)->where('status', '!=', 'Cancelled'))
+            ->pluck('production_order_operation_id');
+        $awaitingProcurement = $openOp($Op::query())
+            ->whereNotIn('id', $prOpIds->merge($poOpIds)->unique()->values()->all())
             ->count();
 
         $poAwaitingApproval = \App\Domains\Purchase\Models\PurchaseOrder::where('tenant_id', $tenantId)
             ->where('is_subcontract', true)
-            ->whereIn('status', ['Draft', 'Pending Approval', 'draft', 'pending_approval'])
+            ->whereIn(\Illuminate\Support\Facades\DB::raw('LOWER(status)'), ['draft', 'pending approval', 'pending_approval'])
             ->count();
 
-        $readyForDispatch = \App\Domains\Production\Models\ProductionOrderOperation::where('tenant_id', $tenantId)
+        // SF-2 / SF-6: ops of live orders that send something of ours (previous output or BOM rows), have nothing at a
+        // vendor and can send now (approved PO with units left)
+        $balance = app(\App\Domains\Production\Services\SubcontractMaterialBalanceService::class);
+        $readyForDispatch = $openOp($Op::query())
+            ->whereNotIn('status', [$Op::STATUS_VENDOR_DISPATCHED, $Op::STATUS_SUBCONTRACT_QC_PENDING])
+            ->whereDoesntHave('deliveryChallans', fn ($q) => $q->whereIn('status', $Challan::AT_VENDOR_STATUSES))
+            ->get()
+            ->filter(fn ($op) => $op->needsDispatchSlip() && $balance->unitsSendableNow($op) > 0.0001)
+            ->count();
+
+        // Dispatch slips still at a vendor (dispatched / partly received)
+        $atVendor = $Challan::where('tenant_id', $tenantId)
+            ->whereIn('status', $Challan::AT_VENDOR_STATUSES)
+            ->count();
+
+        // Slips past their expected-back date
+        $vendorDelayed = $Challan::where('tenant_id', $tenantId)
+            ->whereIn('status', $Challan::AT_VENDOR_STATUSES)
+            ->whereNotNull('expected_return_date')
+            ->whereDate('expected_return_date', '<', now()->toDateString())
+            ->count();
+
+        $partialReceipt = $Challan::where('tenant_id', $tenantId)
+            ->where('status', $Challan::STATUS_PARTIALLY_RECEIVED)
+            ->count();
+
+        $qcPending = $Op::where('tenant_id', $tenantId)
             ->where('is_external', true)
-            ->where('material_supply_type', 'company_supplied')
-            ->whereIn('status', ['ready', 'running'])
+            ->where('status', $Op::STATUS_SUBCONTRACT_QC_PENDING)
             ->count();
 
-        $atVendor = \App\Domains\Production\Models\ProductionOrderOperation::where('tenant_id', $tenantId)
-            ->where('is_external', true)
-            ->whereIn('status', ['in_process', 'sent_to_vendor', 'dispatched'])
-            ->count();
-
-        $vendorDelayed = \App\Domains\Production\Models\ProductionOrderOperation::where('tenant_id', $tenantId)
-            ->where('is_external', true)
-            ->whereNotIn('status', ['completed', 'cancelled'])
-            ->whereNotNull('actual_start_time')
-            ->whereDate('actual_start_time', '<', now()->subDays(3))
-            ->count();
-
-        $partialReceipt = \App\Domains\Production\Models\ProductionOrderOperation::where('tenant_id', $tenantId)
-            ->where('is_external', true)
-            ->where('quantity_produced', '>', 0)
-            ->whereRaw('quantity_produced < COALESCE(target_produced_qty, 1)')
-            ->count();
-
-        $qcPending = \App\Domains\Production\Models\ProductionOrderOperation::where('tenant_id', $tenantId)
-            ->where('is_external', true)
-            ->where('status', 'subcontract_qc_pending')
-            ->count();
-
+        // logRework still writes 'pending'; in_progress is the next state
         $vendorRework = \App\Domains\Production\Models\ProductionOrderRework::where('tenant_id', $tenantId)
-            ->where('status', 'pending')
+            ->whereIn('status', ['pending', 'in_progress'])
             ->whereHas('operation', function ($q) {
                 $q->where('is_external', true);
             })
             ->count();
 
-        $materialExceptions = \App\Domains\Production\Models\ProductionOrderOperation::where('tenant_id', $tenantId)
-            ->where('is_external', true)
-            ->where('status', 'vendor_dispatched')
-            ->where('quantity_produced', '<', 1)
+        // Closed slips whose material lines were never fully accounted for (sent − used − returned − scrapped > 0)
+        $materialExceptions = $Challan::where('tenant_id', $tenantId)
+            ->where('status', $Challan::STATUS_COMPLETED)
+            ->whereHas('items', fn ($q) => $q->where(fn ($w) => $w->whereNull('item_type')->orWhere('item_type', 'material'))
+                ->whereRaw('(COALESCE(quantity,0) - COALESCE(consumed_qty,0) - COALESCE(returned_qty,0) - COALESCE(scrapped_qty,0)) > 0.0001'))
             ->count();
 
         return [
@@ -148,7 +170,10 @@ class ProductionOrderRepository implements ProductionOrderRepositoryInterface
             'operations.workCenter',
             'operations.machine',
             'operations.vendor',
-            'operations.subcontractServiceProduct',
+            'operations.sourceProduct',
+            'operations.manualProduction',
+            'operations.routingOperation',
+
             'operations.purchaseOrder',
             'operations.purchaseOrderItem',
             'operations.scheduleOperation',

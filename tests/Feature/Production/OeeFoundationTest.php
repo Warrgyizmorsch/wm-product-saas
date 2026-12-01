@@ -11,6 +11,7 @@ use App\Domains\Production\Models\ProductionOrderOperation;
 use App\Domains\Production\Models\ProductionSchedule;
 use App\Domains\Production\Models\ProductionScheduleOperation;
 use App\Domains\Production\Models\WorkCenter;
+use App\Domains\Production\Models\WorkCenterSection;
 use App\Domains\Production\Services\DowntimeService;
 use App\Domains\Production\Services\MachineStateService;
 use App\Domains\Production\Services\ProductionEventService;
@@ -50,13 +51,21 @@ class OeeFoundationTest extends TestCase
             'status'    => 'active',
         ]);
 
-        $this->machine = Machine::create([
+        $section = WorkCenterSection::create([
             'tenant_id'      => $this->tenantId,
             'work_center_id' => $this->workCenter->id,
-            'name'           => 'M-01',
-            'code'           => 'M01',
-            'status'         => Machine::STATUS_ACTIVE,
-            'current_state'  => 'Idle',
+            'name'           => 'Section 01',
+            'code'           => 'SEC01',
+            'status'         => 'active',
+        ]);
+
+        $this->machine = Machine::create([
+            'tenant_id'     => $this->tenantId,
+            'section_id'    => $section->id,
+            'name'          => 'M-01',
+            'code'          => 'M01',
+            'status'        => Machine::STATUS_ACTIVE,
+            'current_state' => 'Idle',
         ]);
     }
 
@@ -231,7 +240,6 @@ class OeeFoundationTest extends TestCase
 
         $routing = \App\Domains\Production\Models\Routing::create([
             'tenant_id'      => $this->tenantId,
-            'product_id'     => $product->id,
             'routing_number' => 'RT-BIKE-001',
             'name'           => 'E-Bike Routing',
             'version'        => '1.0.0',

@@ -29,7 +29,7 @@ class MaintenanceWorkOrderController extends Controller
         $tenantId   = require_tenant_id();
         \Illuminate\Support\Facades\Gate::authorize('viewAny', \App\Domains\Production\Models\Machine::class);
         $filters    = $request->only(['machine_id', 'status', 'type', 'search']);
-        $workOrders = $this->repository->paginateWorkOrders($tenantId, $filters, 15)->withQueryString();
+        $workOrders = $this->repository->paginateWorkOrders($tenantId, $filters, 10)->withQueryString();
         $machines   = $this->machineRepository->getAll();
 
         return view('modules.production.maintenance.work-orders.index', compact('workOrders', 'machines', 'filters'));

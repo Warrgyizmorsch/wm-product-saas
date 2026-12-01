@@ -21,7 +21,7 @@ class UpdateKpiTargetsRequest extends FormRequest
             'throughput'   => 'required|numeric|min:0',
             'utilization'  => 'required|numeric|min:0|max:100',
             'scrap_rate'   => 'required|numeric|min:0|max:100',
-            'downtime'     => 'required|numeric|min:0',
+            'downtime'     => 'required|numeric|min:0|max:100',
         ];
     }
 }

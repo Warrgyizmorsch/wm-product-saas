@@ -510,9 +510,7 @@
             </x-ui.odoo-form-ui>
         </div>
 
-        <div class="mt-4">
-            {{ $routings->links() }}
-        </div>
+        <x-ui.pagination :paginator="$routings" />
     </div>
 
     {{-- Import Routings Modal --}}

@@ -341,6 +341,14 @@ class ProductionMasterImportService
                         $itemErrors[] = "Row {$itemRowNum}: 'Alternative Of' primary Component Code is required for alternative items.";
                     }
 
+                    // BM-08: a sub-BOM number must name a version of THIS component that can be selected today
+                    // (approved or scheduled, not expired, not deleted). Never silently dropped, never an old version.
+                    if ($childBomNum !== '' && $compProductId) {
+                        if ($this->resolveSelectableChildBomId($childBomNum, (int) $compProductId, $tenantId) === null) {
+                            $itemErrors[] = "Row {$itemRowNum}: Sub-BOM '{$childBomNum}' has no approved or scheduled, non-expired version for component '{$compSku}'.";
+                        }
+                    }
+
                     if (!empty($itemErrors)) {
                         $rowErrors = array_merge($rowErrors, $itemErrors);
                     } else {
@@ -515,7 +523,10 @@ class ProductionMasterImportService
                     $yield = trim($opData['yield_percentage'] ?? '100');
                     $isExt = strtolower(trim($opData['is_external'] ?? 'no'));
                     $vendorCode = trim((string) ($opData['vendor_code'] ?? ''));               // RT-IMPL-16: external operations
-                    $subcontractCost = trim((string) ($opData['subcontract_cost_per_unit'] ?? ''));
+                    // SF-1: the outsourced times in hours, so an exported routing re-imports whole
+                    $dispatchHours = trim((string) ($opData['dispatch_time_hours'] ?? ''));
+                    $processingHours = trim((string) ($opData['processing_time_hours'] ?? ''));
+                    $receiptHours = trim((string) ($opData['receipt_time_hours'] ?? ''));
 
                     $matCode = trim($opData['material_code'] ?? '');
                     $matQty = trim($opData['material_quantity'] ?? '');
@@ -543,7 +554,9 @@ class ProductionMasterImportService
                             'expected_yield_percentage' => $yield,
                             'is_external' => in_array($isExt, ['yes', '1', 'true', 'external']),
                             'vendor_code' => $vendorCode,
-                            'subcontract_cost_per_unit' => $subcontractCost === '' ? 0 : $subcontractCost,
+                            'vendor_dispatch_hours' => $dispatchHours,
+                            'vendor_processing_hours' => $processingHours,
+                            'vendor_receipt_hours' => $receiptHours,
                             'materials' => []
                         ];
                     }
@@ -658,6 +671,13 @@ class ProductionMasterImportService
                             $vendorId = \App\Domains\Inventory\Models\Vendor::where('tenant_id', $tenantId)->where('code', $op['vendor_code'])->value('id');
                             if (!$vendorId) {
                                 $opErrors[] = "Vendor '{$op['vendor_code']}' does not exist.";
+                            }
+                        }
+
+                        // SF-1: the three times are hours, 0 or more (blank = 0)
+                        foreach (['vendor_dispatch_hours' => 'Dispatch Time Hours', 'vendor_processing_hours' => 'Processing Time Hours', 'vendor_receipt_hours' => 'Receipt Time Hours'] as $k => $label) {
+                            if ($op[$k] !== '' && (!is_numeric($op[$k]) || (float) $op[$k] < 0)) {
+                                $opErrors[] = "{$label} for '{$opNumber}' must be a number of hours, 0 or more.";
                             }
                         }
                     }
@@ -945,9 +965,13 @@ class ProductionMasterImportService
                 'expected_yield_percentage'    => (float) $op['expected_yield_percentage'],
                 'is_external'                  => (bool) $op['is_external'],
                 'vendor_id'                    => $op['vendor_id'] ?? null,
-                // Short Full Review Point 2: the sheet is in the active currency → DB base once, before the base calculator runs
-                'subcontract_cost_per_unit'    => round(convert_to_base((float) ($op['subcontract_cost_per_unit'] ?? 0)), 4),
             ];
+            if ($row['is_external']) {
+                // SF-1: hours (the DTO reads {key}_hours alone)
+                $row['vendor_dispatch_hours'] = (float) ($op['vendor_dispatch_hours'] ?: 0);
+                $row['vendor_processing_hours'] = (float) ($op['vendor_processing_hours'] ?: 0);
+                $row['vendor_receipt_hours'] = (float) ($op['vendor_receipt_hours'] ?: 0);
+            }
 
             $resources = null;
             if (!$row['is_external'] && $row['section_id']) {
@@ -986,6 +1010,36 @@ class ProductionMasterImportService
     }
 
     /**
+     * The id of the sub-BOM version a BOM number stands for. Versions of one BOM share its number, so the number alone is
+     * ambiguous: take the version that can be selected today (BM-08 rule 4 — approved or scheduled, not expired, not
+     * deleted, same tenant, made for this component). Prefer the one already in effect (newest first), else the soonest
+     * scheduled one. Null when no version qualifies.
+     */
+    private function resolveSelectableChildBomId(string $bomNumber, int $componentProductId, int $tenantId): ?int
+    {
+        $today = Carbon::today()->toDateString();
+
+        $candidates = ProductionBom::query()
+            ->where('tenant_id', $tenantId)
+            ->where('bom_number', trim($bomNumber))
+            ->where('product_id', $componentProductId)
+            ->whereIn('status', [ProductionBom::STATUS_APPROVED, ProductionBom::STATUS_SCHEDULED])
+            ->where(fn ($q) => $q->whereNull('expiry_date')->orWhere('expiry_date', '>=', $today))
+            ->get(['id', 'status', 'effective_date']);
+
+        if ($candidates->isEmpty()) {
+            return null;
+        }
+
+        $inEffect = $candidates
+            ->filter(fn ($b) => ! $b->effective_date || Carbon::parse($b->effective_date)->toDateString() <= $today)
+            ->sortByDesc('id')
+            ->first();
+
+        return (int) ($inEffect ?? $candidates->sortBy('effective_date')->first())->id;
+    }
+
+    /**
      * BM-IMPL-18: import item rows → the allocation payload the BOM form / API send (operation by sequence or
      * operation number of the BOM's routing, alternative link by row, sub-BOM by number). Priority is not defaulted
      * (BM-IMPL-07 — the shared rules require it on alternatives).
@@ -1000,7 +1054,7 @@ class ProductionMasterImportService
         foreach ($items as $idx => $item) {
             $childBomId = null;
             if (!empty($item['child_bom_number'])) {
-                $childBomId = ProductionBom::where('tenant_id', $tenantId)->where('bom_number', $item['child_bom_number'])->value('id');
+                $childBomId = $this->resolveSelectableChildBomId((string) $item['child_bom_number'], (int) ($item['material_id'] ?? 0), $tenantId);
             }
 
             $routingOpId = $item['routing_operation_id'] ?? null;

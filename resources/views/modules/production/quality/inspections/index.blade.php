@@ -140,8 +140,6 @@
             </tbody>
         </x-ui.odoo-form-ui>
 
-        <div class="mt-4">
-            {{ $inspections->links() }}
-        </div>
+        <x-ui.pagination :paginator="$inspections" />
     </div>
 @endsection

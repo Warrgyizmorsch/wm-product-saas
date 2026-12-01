@@ -34,7 +34,7 @@ class KpiTargetController extends Controller
             'throughput'   => ['label' => __('production.kpi_label_throughput'), 'default' => 100.00, 'unit' => 'units/hr'],
             'utilization'  => ['label' => __('production.kpi_label_utilization'), 'default' => 80.00, 'unit' => '%'],
             'scrap_rate'   => ['label' => __('production.kpi_label_scrap_rate'), 'default' => 2.00, 'unit' => '%'],
-            'downtime'     => ['label' => __('production.kpi_label_downtime'), 'default' => 10.00, 'unit' => 'mins/shift'],
+            'downtime'     => ['label' => __('production.kpi_label_downtime'), 'default' => 10.00, 'unit' => '%'],
         ];
 
         $targets = [];

@@ -25,7 +25,7 @@ class QualityInspectionController extends Controller
         $this->authorize('view', ProductionQualityInspection::class);
 
         $filters = $request->only(['search', 'status', 'result']);
-        $inspections = $this->qualityRepository->paginateInspections($filters, 15)->withQueryString();
+        $inspections = $this->qualityRepository->paginateInspections($filters, 10)->withQueryString();
 
         return view('modules.production.quality.inspections.index', compact('inspections'));
     }
@@ -34,7 +34,8 @@ class QualityInspectionController extends Controller
     {
         $this->authorize('manage', ProductionQualityInspection::class);
         $tenantId = require_tenant_id();
-        $plans = ProductionQualityPlan::where('tenant_id', $tenantId)->get();
+        // QR-14: only Approved plans can be used for a new inspection
+        $plans = ProductionQualityPlan::where('tenant_id', $tenantId)->approved()->orderBy('name')->get();
         $orders = ProductionOrder::where('tenant_id', $tenantId)
             ->whereIn('status', [ProductionOrder::STATUS_IN_PROGRESS, ProductionOrder::STATUS_COMPLETED])
             ->with(['operations'])
@@ -50,6 +51,18 @@ class QualityInspectionController extends Controller
         $tenantId = require_tenant_id();
         $data = $request->validated();
 
+        // QD / QF-03: an order operation's inspections are records on its QC page (one quantity, one result)
+        if (!empty($data['production_order_operation_id'])) {
+            $orderOp = \App\Domains\Production\Models\ProductionOrderOperation::where('tenant_id', $tenantId)->findOrFail($data['production_order_operation_id']);
+            if (!$this->inspectionService->operationNeedsQc($orderOp)) {
+                return redirect()->back()->withInput()->with('error', "Operation {$orderOp->operation_number} does not need QC.");
+            }
+            $open = $this->inspectionService->openOperationInspection($orderOp, auth()->id(), true);
+
+            return redirect()->route('production.quality.operation-inspection.show', ['op' => $orderOp->id, 'inspection' => $open?->id])
+                ->with('success', 'Inspection added for the operation — perform it here.');
+        }
+
         $inspection = $this->inspectionService->createInspection($tenantId, $data);
 
         return redirect()->route('production.inspections.show', $inspection->id)
@@ -62,6 +75,11 @@ class QualityInspectionController extends Controller
 
         $inspection = $this->qualityRepository->findInspection($id);
         abort_if(!$inspection, 404, 'Quality inspection record not found.');
+
+        // QD: an open operation record is performed on the operation's QC page
+        if ($inspection->status === 'draft' && $inspection->production_order_operation_id) {
+            return redirect()->route('production.quality.operation-inspection.show', ['op' => $inspection->production_order_operation_id, 'inspection' => $inspection->id]);
+        }
 
         return view('modules.production.quality.inspections.show', compact('inspection'));
     }
@@ -81,7 +99,8 @@ class QualityInspectionController extends Controller
         $this->authorize('approve', ProductionQualityInspection::class);
         $tenantId = require_tenant_id();
         $userId = auth()->id();
-        $signature = $request->input('esignature') ?: 'SIGNED';
+        \App\Domains\Production\Support\ESignature::verify($request->input('esignature')); // QU-02
+        $signature = 'login-password';
 
         $this->inspectionService->approveInspection($id, $userId, $signature, $tenantId);
 

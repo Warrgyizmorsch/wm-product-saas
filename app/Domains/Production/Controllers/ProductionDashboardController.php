@@ -3,7 +3,9 @@
 namespace App\Domains\Production\Controllers;
 
 use App\Domains\Production\Models\Machine;
+use App\Domains\Production\Models\ProductionBom;
 use App\Domains\Production\Models\ProductionEco;
+use App\Domains\Production\Models\Routing;
 use App\Domains\Production\Models\ProductionNcr;
 use App\Domains\Production\Models\ProductionOrder;
 use App\Domains\Production\Models\ProductionOrderOperation;
@@ -125,6 +127,7 @@ class ProductionDashboardController extends Controller
 
         $orderStatusCounts = [
             'draft'       => $rawOrderCounts[ProductionOrder::STATUS_DRAFT] ?? 0,
+            'locked'      => $rawOrderCounts[ProductionOrder::STATUS_LOCKED] ?? 0,
             'released'    => $rawOrderCounts[ProductionOrder::STATUS_RELEASED] ?? 0,
             'in_progress' => $rawOrderCounts[ProductionOrder::STATUS_IN_PROGRESS] ?? 0,
             'completed'   => $rawOrderCounts[ProductionOrder::STATUS_COMPLETED] ?? 0,
@@ -132,7 +135,7 @@ class ProductionDashboardController extends Controller
             'cancelled'   => $rawOrderCounts[ProductionOrder::STATUS_CANCELLED] ?? 0,
             'total'       => array_sum($rawOrderCounts),
         ];
-        $totalActiveOrders = $orderStatusCounts['draft'] + $orderStatusCounts['released'] + $orderStatusCounts['in_progress'];
+        $totalActiveOrders = $orderStatusCounts['draft'] + $orderStatusCounts['locked'] + $orderStatusCounts['released'] + $orderStatusCounts['in_progress'];
 
         // 7. Requisition Slips Metrics (Store Material Issue Track)
         $rawReqCounts = ProductionRequisitionSlip::where('tenant_id', $tenantId)
@@ -502,6 +505,13 @@ class ProductionDashboardController extends Controller
             ->pluck('count', 'status')
             ->toArray();
 
+        $pendingMasterApprovalCount = ProductionBom::where('tenant_id', $tenantId)
+            ->where('status', ProductionBom::STATUS_PENDING_APPROVAL)
+            ->count()
+            + Routing::where('tenant_id', $tenantId)
+                ->where('status', Routing::STATUS_PENDING_APPROVAL)
+                ->count();
+
         return view('modules.production.dashboard', compact(
             'timeframe',
             'oeeKpi',
@@ -568,7 +578,8 @@ class ProductionDashboardController extends Controller
             'atRiskOrders',
             'qualityConstrainedOrdersCount',
             'planStatusCounts',
-            'ecoStatusCounts'
+            'ecoStatusCounts',
+            'pendingMasterApprovalCount'
         ));
     }
 }

@@ -49,6 +49,7 @@ class MesController extends Controller
             'operations.machine',
             'operations.orderOperation.vendor',
             'operations.orderOperation.routingOperation',
+            'operations.orderOperation.predecessorDependencies',
             'operations.orderOperation.latestDeliveryChallan',
             'operations.orderOperation.deliveryChallans',
             'operations.orderOperation.operatorAssignments.user',
@@ -107,9 +108,41 @@ class MesController extends Controller
             }
         }
 
+        // TT-04: material issued / used / left per in-house operation (the readiness Material column, as the floor needs it)
+        $readinessService = app(\App\Domains\Production\Services\ProductionReadinessService::class);
+        $materialBalances = [];
+        foreach ($activeSchedules as $sched) {
+            $order = $sched->order;
+            if (!$order) {
+                continue;
+            }
+            $readinessService->beginOrderContext($order);
+            try {
+                foreach ($sched->operations as $schedOp) {
+                    $orderOp = $schedOp->orderOperation;
+                    if (!$orderOp || in_array($orderOp->status, ['completed', 'cancelled', 'skipped'], true)) {
+                        continue;
+                    }
+                    $balance = $readinessService->operationMaterialBalance($orderOp->setRelation('order', $order));
+                    if ($balance !== null) {
+                        $materialBalances[$orderOp->id] = $balance;
+                    }
+                }
+            } finally {
+                $readinessService->endOrderContext($order);
+            }
+        }
+
+        // QU-05: per operation, its NCRs with units still to decide and its open rework orders — the row links to those
+        // pages (the old Rework / Scrap popup is gone)
+        $ncrActions = app(\App\Domains\Production\Services\NcrDecisionService::class)->forOperations(
+            $tenantId,
+            $activeSchedules->flatMap(fn ($s) => $s->operations->pluck('production_order_operation_id'))->all()
+        );
+
         // Running operations (for stopwatch timer block countdowns)
         $running = ProductionScheduleOperation::where('tenant_id', $tenantId)
-            ->with(['schedule.order.product', 'workCenter', 'machine'])
+            ->with(['schedule.order.product', 'workCenter', 'machine', 'manualProduction'])
             ->whereHas('schedule', fn($q) => $q->whereIn('status', [ProductionSchedule::STATUS_RELEASED, ProductionSchedule::STATUS_IN_PROGRESS]))
             ->where('status', ProductionScheduleOperation::STATUS_RUNNING)
             ->orderBy('planned_start')
@@ -117,7 +150,7 @@ class MesController extends Controller
 
         // Paused operations (for completion modals)
         $paused = ProductionScheduleOperation::where('tenant_id', $tenantId)
-            ->with(['schedule.order.product', 'workCenter', 'machine'])
+            ->with(['schedule.order.product', 'workCenter', 'machine', 'manualProduction'])
             ->whereHas('schedule', fn($q) => $q->whereIn('status', [ProductionSchedule::STATUS_RELEASED, ProductionSchedule::STATUS_IN_PROGRESS]))
             ->where('status', ProductionScheduleOperation::STATUS_PAUSED)
             ->orderBy('planned_start')
@@ -141,6 +174,7 @@ class MesController extends Controller
             'operations.workCenter',
             'operations.machine',
             'operations.orderOperation.vendor',
+            'operations.orderOperation.predecessorDependencies',
             'operations.orderOperation.latestDeliveryChallan',
             'operations.orderOperation.deliveryChallans',
             'operations.orderOperation.operatorAssignments.user',
@@ -172,12 +206,8 @@ class MesController extends Controller
         // Shifts assigned/active
         $shifts = ProductionShift::where('tenant_id', $tenantId)->where('active', true)->get();
 
-        // Operators list for shopfloor operator assignment, Quality Plans, Work Centers, & Machines
+        // Operators list for shopfloor operator assignment, Work Centers, & Machines (QF-05: no plan picker any more)
         $operators = \App\Models\User::where('tenant_id', $tenantId)->get();
-        $qualityPlans = \App\Domains\Production\Models\ProductionQualityPlan::where('tenant_id', $tenantId)
-            ->whereIn('status', ['approved', 'draft', 'active'])
-            ->with('parameters')
-            ->get();
         $workCenters = \App\Domains\Production\Models\WorkCenter::where('tenant_id', $tenantId)->where(function($q) { $q->where('status', 'active')->orWhereNull('status'); })->get();
         $machines = \App\Domains\Production\Models\Machine::where('tenant_id', $tenantId)->get();
         $warehouses = \App\Domains\Inventory\Models\Warehouse::where('tenant_id', $tenantId)->where('status', 'active')->orderBy('name')->get();
@@ -191,12 +221,13 @@ class MesController extends Controller
             'readyCount',
             'shifts',
             'operators',
-            'qualityPlans',
             'workCenters',
             'machines',
             'warehouses',
             'orders',
-            'products'
+            'products',
+            'materialBalances',
+            'ncrActions'
         ));
     }
 
@@ -252,10 +283,26 @@ class MesController extends Controller
 
         try {
             $this->mesService->completeOperation($op, $data, auth()->id());
-            return redirect()->back()->with('success', 'Operation completed and progress logged.');
+            $redirect = redirect()->back()->with('success', 'Operation completed and progress logged.');
+            // QR-05: a semi made inside the order must pass its QC before the next operation can use it
+            if ($semiQc = $this->mesService->pendingSemiQcMessage($op)) {
+                $redirect->with('warning', $semiQc);
+            }
+            return $redirect;
         } catch (InvalidArgumentException $e) {
             return redirect()->back()->with('error', $e->getMessage());
         }
+    }
+
+    /** SF-6: "Raise PR / PO" for an outsourced operation from the MES floor (same action as the order screen). */
+    public function raiseSubcontractPurchasing(int $orderOp)
+    {
+        abort_unless(auth()->user()->hasProductionPermission('production.mes.execute'), 403);
+        $tenantId = require_tenant_id();
+        $op = ProductionOrderOperation::where('tenant_id', $tenantId)->findOrFail($orderOp);
+        \Illuminate\Support\Facades\Gate::authorize('update', $op->order);
+
+        return app(ProductionOrderController::class)->raiseSubcontractPurchasing($op, $tenantId);
     }
 
     public function logProgress(MesCompleteOperationRequest $request, int $op)
@@ -266,7 +313,11 @@ class MesController extends Controller
 
         try {
             $this->mesService->logPartialProgress($op, $data, auth()->id());
-            return redirect()->back()->with('success', 'Daily progress logged successfully.');
+            $redirect = redirect()->back()->with('success', 'Daily progress logged successfully.');
+            if ($semiQc = $this->mesService->pendingSemiQcMessage($op)) {
+                $redirect->with('warning', $semiQc);
+            }
+            return $redirect;
         } catch (InvalidArgumentException $e) {
             return redirect()->back()->with('error', $e->getMessage());
         }
@@ -323,70 +374,13 @@ class MesController extends Controller
         }
     }
 
-    public function recordQualityInspection(Request $request, int $op)
-    {
-        abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.execute'), 403);
-
-        $request->validate([
-            'accepted_qty' => 'required|numeric|min:0',
-            'rejected_qty' => 'required|numeric|min:0',
-            'quality_plan_id' => 'nullable|integer',
-            'audited_by' => 'nullable|integer',
-            'defect_reason' => 'nullable|string|max:255',
-            'remarks' => 'nullable|string|max:500',
-        ]);
-
-        try {
-            $tenantId = require_tenant_id();
-            $orderOp = ProductionOrderOperation::where('tenant_id', $tenantId)->findOrFail($op);
-            $batchId = $request->input('batch_id');
-
-            $acceptedQty = (float) $request->input('accepted_qty');
-            $rejectedQty = (float) $request->input('rejected_qty');
-            $totalInspected = $acceptedQty + $rejectedQty;
-
-            if ($totalInspected <= 0) {
-                return redirect()->back()->with('error', 'Total inspected quantity (Accepted + Rejected) must be greater than zero.');
-            }
-
-            $isQcRequired = (bool) ($orderOp->quality_required || ($orderOp->routingOperation?->quality_required ?? false));
-            if (!$isQcRequired) {
-                return redirect()->back()->with('error', "Quality inspection cannot be recorded for operation #{$orderOp->operation_number} because Quality Control is not required.");
-            }
-
-            $pendingQcQty = app(\App\Domains\Production\Services\MesExecutionService::class)->getPendingQcQuantity($op, $batchId);
-            if ($pendingQcQty <= 0) {
-                return redirect()->back()->with('error', "Cannot record quality inspection: There are no pending QC units for operation #{$orderOp->operation_number}. Output must be logged first.");
-            }
-
-            if ($totalInspected > ($pendingQcQty + 0.0001)) {
-                return redirect()->back()->with('error', "Total inspected quantity ({$totalInspected}) cannot exceed pending QC units ({$pendingQcQty}) for operation #{$orderOp->operation_number}.");
-            }
-
-            app(\App\Domains\Production\Services\QualityInspectionService::class)->processShopfloorInspection($tenantId, [
-                'production_order_operation_id' => $op,
-                'accepted_qty' => $acceptedQty,
-                'rejected_qty' => $rejectedQty,
-                'quality_plan_id' => $request->input('quality_plan_id'),
-                'audited_by' => $request->input('audited_by'),
-                'defect_reason' => $request->input('defect_reason'),
-                'batch_id' => $batchId,
-                'remarks' => $request->input('remarks'),
-            ], $request->input('audited_by') ?? auth()->id());
-
-            return redirect()->back()->with('success', 'Shopfloor Quality Inspection recorded successfully.');
-        } catch (InvalidArgumentException $e) {
-            return redirect()->back()->with('error', $e->getMessage());
-        }
-    }
-
     public function recordOperationalScrap(Request $request, int $op)
     {
         abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.execute'), 403);
 
         $request->validate([
             'quantity' => 'nullable|numeric|min:0.0001',
-            'reason' => 'required|string|max:255',
+            'reason' => 'nullable|string|max:255', // QU-01: the MES box sends none — "Process scrap (within BOM %)"
             'product_id' => 'nullable|integer',
             'batch_id' => 'nullable|integer',
             'measurement_type' => 'nullable|string|in:linear,sheet,weight,count,direct',
@@ -406,7 +400,7 @@ class MesController extends Controller
             $tenantId = require_tenant_id();
             $userId = auth()->id();
             $orderOp = ProductionOrderOperation::where('tenant_id', $tenantId)->findOrFail($op);
-            $reason = $request->input('reason');
+            $reason = $request->input('reason') ?: 'Process scrap (within BOM %)';
             $batchId = $request->input('batch_id');
             $outputPid = $orderOp->product_id ?? $orderOp->source_product_id ?? $orderOp->order?->product_id;
             $productId = $request->input('product_id') ?? $outputPid;
@@ -444,6 +438,22 @@ class MesController extends Controller
 
             if ($qty <= 0) {
                 throw new InvalidArgumentException('Scrap quantity or measurement must be greater than zero.');
+            }
+
+            // QU-01: scrap only for a material whose BOM line has a scrap %, and only up to that % of the operation's target
+            $opMaterials = app(\App\Domains\Production\Services\OperationMaterialService::class);
+            $allowance = $opMaterials->scrapAllowance($orderOp)[(int) $productId] ?? null;
+            if ($allowance === null) {
+                throw new InvalidArgumentException("No scrap can be logged for {$product->name} on this operation — its BOM line has no scrap %.");
+            }
+            $fmtQty = static fn (float $v) => rtrim(rtrim(number_format($v, 4, '.', ''), '0'), '.');
+            $alreadyScrapped = $opMaterials->scrapLogged($orderOp, (int) $productId);
+            $scrapLeft = max(0.0, round($allowance['allowed'] - $alreadyScrapped, 4));
+            if ($qty > $scrapLeft + 0.0001) {
+                throw new InvalidArgumentException(
+                    "Scrap of {$product->name} is limited to the BOM's {$fmtQty($allowance['scrap_pct'])}%: {$fmtQty($allowance['allowed'])} allowed on this operation, "
+                    . "{$fmtQty($alreadyScrapped)} already logged, {$fmtQty($scrapLeft)} left."
+                );
             }
 
             // Remaining Quantity Protection
@@ -509,147 +519,6 @@ class MesController extends Controller
         }
     }
 
-    public function recordDisposition(Request $request, int $op)
-    {
-        abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.execute'), 403);
-
-        $request->validate([
-            'disposition_type' => 'required|string|in:rework,scrap',
-            'quantity' => 'required|numeric|min:0.01',
-            'reason' => 'nullable|string|max:255',
-            'work_center_id' => 'nullable|integer',
-            'machine_id' => 'nullable|integer',
-            'instructions' => 'nullable|string|max:500',
-            'batch_id' => 'nullable|integer',
-            'rework_location' => 'nullable|string|in:vendor_rework,internal_repair',
-        ]);
-
-        try {
-            $tenantId = require_tenant_id();
-            $userId = auth()->id();
-            $orderOp = ProductionOrderOperation::where('tenant_id', $tenantId)->findOrFail($op);
-            $dispType = $request->input('disposition_type');
-            $qty = (float) $request->input('quantity');
-            $reason = $request->input('reason', 'Quality Inspection Rejection');
-            $batchId = $request->input('batch_id');
-            $reworkLoc = $request->input('rework_location');
-            $isVendorRework = ($dispType === 'rework') && ($reworkLoc === 'vendor_rework' || ($orderOp->is_external && $reworkLoc !== 'internal_repair'));
-
-            $createdRework = null;
-            DB::transaction(function () use ($tenantId, $orderOp, $dispType, $qty, $reason, $batchId, $userId, $request, $isVendorRework, &$createdRework) {
-                $ncr = ProductionNcr::where('tenant_id', $tenantId)
-                    ->where('production_order_operation_id', $orderOp->id)
-                    ->where('status', 'open')
-                    ->latest()
-                    ->first();
-
-                if (!$ncr) {
-                    $ncr = ProductionNcr::create([
-                        'tenant_id' => $tenantId,
-                        'ncr_number' => 'NCR-SF-' . strtoupper(uniqid()),
-                        'category' => $orderOp->is_external ? 'subcontract' : 'process',
-                        'status' => 'open',
-                        'disposition_type' => 'pending',
-                        'production_order_id' => $orderOp->production_order_id,
-                        'production_order_operation_id' => $orderOp->id,
-                        'batch_id' => $batchId,
-                        'machine_id' => $orderOp->machine_used_id ?? $orderOp->machine_id,
-                        'operator_id' => $userId,
-                        'description' => "Shopfloor Quality Rejection for {$qty} units on operation #{$orderOp->operation_number}.",
-                    ]);
-                }
-
-                if ($dispType === 'rework') {
-                    $createdRework = app(\App\Domains\Production\Services\ReworkService::class)->createReworkOrder($tenantId, $ncr->id, [
-                        'original_production_order_id' => $orderOp->production_order_id,
-                        'production_order_operation_id' => $orderOp->id,
-                        'batch_id' => $batchId,
-                        'rework_type' => $request->input('rework_type', $isVendorRework ? 'vendor_rework' : 'reprocess'),
-                        'quantity' => $qty,
-                        'work_center_id' => $request->input('work_center_id') ?? $orderOp->work_center_id,
-                        'machine_id' => $request->input('machine_id') ?? $orderOp->machine_id,
-                        'instructions' => $request->input('instructions') ?? "Rework for {$qty} rejected units.",
-                        'assigned_to' => $request->input('assigned_to') ?? $userId,
-                        'cost_estimate' => $request->filled('cost_estimate') ? convert_to_base((float) $request->input('cost_estimate')) : null,
-                    ]);
-
-                    \App\Domains\Production\Models\ProductionOrderRework::create([
-                        'tenant_id' => $tenantId,
-                        'company_id' => $orderOp->company_id ?? $orderOp->order?->company_id ?? company_id(),
-                        'branch_id' => $orderOp->branch_id ?? $orderOp->order?->branch_id ?? branch_id(),
-                        'production_order_id' => $orderOp->production_order_id,
-                        'production_order_operation_id' => $orderOp->id,
-                        'production_batch_id' => $batchId,
-                        'quantity' => $qty,
-                        'reason' => $reason,
-                        'status' => 'in_progress',
-                        'recorded_by' => $userId,
-                        'recorded_at' => now(),
-                    ]);
-
-                    if ($isVendorRework) {
-                        app(\App\Domains\Production\Services\SubcontractMaterialBalanceService::class)
-                            ->createReworkChallan($tenantId, $orderOp, $qty, [
-                                'reason' => $reason,
-                                'instructions' => $request->input('instructions'),
-                                'batch_id' => $batchId,
-                            ], $userId);
-                    }
-
-                    $orderOp->quantity_rejected = max(0, $orderOp->quantity_rejected - $qty);
-                    $orderOp->save();
-
-                    $ncr->update(['disposition_type' => $isVendorRework ? 'vendor_rework' : 'rework']);
-                } else { // scrap
-                    ProductionOrderScrap::create([
-                        'tenant_id' => $tenantId,
-                        'company_id' => $orderOp->company_id ?? $orderOp->order?->company_id ?? company_id(),
-                        'branch_id' => $orderOp->branch_id ?? $orderOp->order?->branch_id ?? branch_id(),
-                        'production_order_id' => $orderOp->production_order_id,
-                        'production_order_operation_id' => $orderOp->id,
-                        'production_batch_id' => $batchId,
-                        'product_id' => $orderOp->source_product_id ?? $orderOp->order?->product_id,
-                        'quantity' => $qty,
-                        'reason' => $reason,
-                        'recorded_by' => $userId,
-                        'recorded_at' => now(),
-                    ]);
-
-                    $orderOp->quantity_scrapped += $qty;
-                    $orderOp->quantity_rejected = max(0, $orderOp->quantity_rejected - $qty);
-                    $orderOp->save();
-
-                    if ($ncr) {
-                        $ncr->update(['disposition_type' => 'scrap', 'status' => 'closed', 'closed_at' => now(), 'closed_by' => $userId]);
-                    }
-
-                    // Scrap decoupled: does not automatically generate replacement PR
-                }
-            });
-
-            $reworkNum = $createdRework?->rework_number;
-            $msg = ($dispType === 'rework')
-                ? ($isVendorRework
-                    ? "Subcontract Rework Gate Pass created. {$qty} rejected unit(s) ready for dispatch back to vendor."
-                    : ($reworkNum
-                        ? "Rework Order {$reworkNum} created successfully for {$qty} unit(s) and queued in Quality & Rework."
-                        : "Rework Order created successfully for {$qty} unit(s) and queued in Quality & Rework."))
-                : "Scrap recorded successfully for {$qty} units.";
-
-            if ($request->wantsJson() || $request->ajax()) {
-                return response()->json([
-                    'success' => true,
-                    'message' => $msg,
-                    'rework_number' => $reworkNum,
-                ]);
-            }
-
-            return redirect()->back()->with('success', $msg);
-        } catch (InvalidArgumentException $e) {
-            return redirect()->back()->with('error', $e->getMessage());
-        }
-    }
-
     /**
      * Save an offcut / reusable remnant from the MES shopfloor.
      */
@@ -677,6 +546,16 @@ class MesController extends Controller
             $userId = auth()->id();
             $orderOp = ProductionOrderOperation::where('tenant_id', $tenantId)->findOrFail($op);
 
+            // QU-01: the off-cut goes back to the warehouse the material was issued from (else the default warehouse)
+            $remnantWarehouseId = $request->input('warehouse_id')
+                ?: \App\Domains\Production\Models\ProductionOrderIssue::where('tenant_id', $tenantId)
+                    ->where('production_order_id', $orderOp->production_order_id)
+                    ->where('product_id', (int) $request->input('product_id'))
+                    ->whereNotNull('warehouse_id')
+                    ->latest('id')
+                    ->value('warehouse_id')
+                ?: \App\Domains\Inventory\Models\Warehouse::where('tenant_id', $tenantId)->where('is_default', true)->value('id');
+
             $remnantService = app(\App\Domains\Inventory\Services\RemnantInventoryService::class);
             $remnant = $remnantService->registerRemnant($tenantId, [
                 'product_id' => (int) $request->input('product_id'),
@@ -687,7 +566,7 @@ class MesController extends Controller
                 'weight' => $request->filled('weight') ? (float) $request->input('weight') : null,
                 'weight_unit' => $request->input('weight_unit'),
                 'pieces' => (int) ($request->input('pieces') ?? 1),
-                'warehouse_id' => $request->input('warehouse_id'),
+                'warehouse_id' => $remnantWarehouseId,
                 'warehouse_location' => $request->input('warehouse_location'),
                 'parent_batch_id' => $request->input('batch_id'),
                 'source_production_order_id' => $orderOp->production_order_id,
@@ -822,6 +701,7 @@ class MesController extends Controller
             'operation.order.product',
             'operation.workCenter',
             'operation.machine',
+            'operation.manualProduction',
         ])
             ->where('tenant_id', $tenantId)
             ->where('user_id', $userId);
@@ -863,6 +743,9 @@ class MesController extends Controller
                         })
                         ->orWhereHas('machine', function ($mQ) use ($search) {
                             $mQ->where('name', 'like', $search);
+                        })
+                        ->orWhereHas('manualProduction', function ($bQ) use ($search) {
+                            $bQ->where('batch_name', 'like', $search);
                         });
                 });
             });
@@ -871,7 +754,7 @@ class MesController extends Controller
         $assignments = $query->get();
 
         // Group by Production Order, and sort operations within each order by sequence (then operation_number)
-        $groupedAssignments = $assignments
+        $allGrouped = $assignments
             ->groupBy(function ($assign) {
                 return $assign->operation->production_order_id ?? 0;
             })
@@ -887,6 +770,18 @@ class MesController extends Controller
                 return $first->operation->order->order_number ?? 'ZZZZZ';
             });
 
+        $totalTasks = $assignments->count();
+        $totalOrders = $allGrouped->count();
+        $perPage = 10;
+        $currentPage = \Illuminate\Pagination\LengthAwarePaginator::resolveCurrentPage();
+        $groupedAssignments = (new \Illuminate\Pagination\LengthAwarePaginator(
+            $allGrouped->forPage($currentPage, $perPage),
+            $totalOrders,
+            $perPage,
+            $currentPage,
+            ['path' => $request->url(), 'pageName' => 'page']
+        ))->withQueryString();
+
         // Get distinct production orders for operator's assignments to populate filter dropdown
         $userOrderIds = ProductionOperatorAssignment::where('production_operator_assignments.tenant_id', $tenantId)
             ->where('production_operator_assignments.user_id', $userId)
@@ -901,7 +796,7 @@ class MesController extends Controller
             ->orderBy('order_number')
             ->get();
 
-        return view('modules.production.mes.operator.my-operations', compact('assignments', 'groupedAssignments', 'orders'));
+        return view('modules.production.mes.operator.my-operations', compact('assignments', 'groupedAssignments', 'orders', 'totalTasks', 'totalOrders'));
     }
 
     /**
@@ -911,7 +806,7 @@ class MesController extends Controller
     {
         abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.execute'), 403);
         $tenantId = require_tenant_id();
-        $op = ProductionOrderOperation::with(['order.product', 'workCenter', 'machine'])->findOrFail($opId);
+        $op = ProductionOrderOperation::with(['order.product', 'workCenter', 'machine', 'manualProduction'])->findOrFail($opId);
 
         $order = $op->order;
         $batchService = app(\App\Domains\Production\Services\BatchProductionService::class);
@@ -931,11 +826,7 @@ class MesController extends Controller
         // Try mapping the schedule operation if it exists
         $scheduleOp = ProductionScheduleOperation::where('production_order_operation_id', $opId)->first();
 
-        // Shared MES Master Data for aligned QC, Scrap, and Rework workflows
-        $qualityPlans = \App\Domains\Production\Models\ProductionQualityPlan::where('tenant_id', $tenantId)
-            ->whereIn('status', ['approved', 'draft', 'active'])
-            ->with('parameters')
-            ->get();
+        // QD: the QC checklist lives on the operation inspection page (QC CHECK button)
         $workCenters = \App\Domains\Production\Models\WorkCenter::where('tenant_id', $tenantId)->where(function($q) { $q->where('status', 'active')->orWhereNull('status'); })->get();
         $machines = \App\Domains\Production\Models\Machine::where('tenant_id', $tenantId)->get();
         $warehouses = \App\Domains\Inventory\Models\Warehouse::where('tenant_id', $tenantId)->where('status', 'active')->orderBy('name')->get();
@@ -973,7 +864,11 @@ class MesController extends Controller
         $remainingQty = max(0.0, $targetQty - ($doneQty + $pendingQcQty + $scrapQty + $rejectedQty));
         $progressPercent = $targetQty > 0 ? min(100.0, round(($doneQty / $targetQty) * 100, 1)) : ($op->status === 'completed' ? 100.0 : 0.0);
 
+        // QU-05: this operation's NCRs with units still to decide and its open rework orders (buttons to those pages)
+        $ncrActions = app(\App\Domains\Production\Services\NcrDecisionService::class)->forOperations($tenantId, [$op->id]);
+
         return view('modules.production.mes.operator.operation-execution', compact(
+            'ncrActions',
             'op',
             'order',
             'batches',
@@ -982,7 +877,6 @@ class MesController extends Controller
             'assignment',
             'operators',
             'scheduleOp',
-            'qualityPlans',
             'workCenters',
             'machines',
             'warehouses',

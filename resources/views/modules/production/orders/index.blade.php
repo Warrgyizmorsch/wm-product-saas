@@ -210,6 +210,7 @@
                             <x-ui.odoo-form-ui type="select" name="status">
                                 <option value="">{{ __('production.all_statuses') }}</option>
                                 <option value="draft" {{ request('status') === 'draft' ? 'selected' : '' }}>{{ __('production.draft') }}</option>
+                                <option value="locked" {{ request('status') === 'locked' ? 'selected' : '' }}>{{ __('production.locked') }}</option>
                                 <option value="released" {{ request('status') === 'released' ? 'selected' : '' }}>{{ __('production.released') }}</option>
                                 <option value="in_progress" {{ request('status') === 'in_progress' ? 'selected' : '' }}>{{ __('production.in_progress') }}</option>
                                 <option value="completed" {{ request('status') === 'completed' ? 'selected' : '' }}>{{ __('production.completed') }}</option>
@@ -324,12 +325,24 @@
                                 $hasInt = $order->operations ? $order->operations->contains(fn($o) => !$o->is_external) : false;
                                 $isHybrid = $hasExt && $hasInt;
                                 $isPureSubcontract = $hasExt && !$hasInt;
-                                $hasCompanyMat = $extOps->contains(fn($o) => strtolower($o->material_supply_type ?? '') === 'company_supplied');
-                                $hasVendorMat = $extOps->contains(fn($o) => strtolower($o->material_supply_type ?? '') === 'vendor_supplied');
+                                // SF-2: what goes to the vendor comes from the BOM (operation tick / rows)
+                                $hasVendorMat = $extOps->contains(fn($o) => (bool) $o->vendor_supplies_materials);
+                                $hasCompanyMat = !$hasVendorMat && $extOps->isNotEmpty();
 
                                 $missingVendor = $extOps->contains(fn($o) => empty($o->vendor_id));
                                 $qcHold = $extOps->contains(fn($o) => $o->status === 'subcontract_qc_pending');
-                                $delayedVendor = $extOps->contains(fn($o) => !in_array($o->status, ['completed', 'cancelled']) && $o->actual_start_time && $o->actual_start_time->lt(now()->subDays(3)));
+                                // H-02 / N-18: overdue = a dispatch slip still at the vendor past its expected-back date,
+                                // or (no slip) past the one shared date rule (dispatch + processing + receipt time)
+                                $delayedVendor = $extOps->contains(function ($o) {
+                                    if (in_array($o->status, ['completed', 'cancelled', 'skipped'])) return false;
+                                    $late = $o->deliveryChallans
+                                        ->whereIn('status', \App\Domains\Production\Models\DeliveryChallan::AT_VENDOR_STATUSES)
+                                        ->contains(fn ($c) => $c->expected_return_date && $c->expected_return_date->endOfDay()->lt(now()));
+                                    if ($late) return true;
+                                    // no slip (nothing of ours sent): late once the shared date rule (dispatch + processing + receipt) has passed
+                                    return $o->deliveryChallans->isEmpty() && $o->actual_start_time
+                                        && app(\App\Domains\Production\Services\SubcontractDates::class)->expectedReturnDate($o, \Illuminate\Support\Carbon::parse($o->actual_start_time))->lt(now());
+                                });
                             @endphp
 
                             @if($hasExt)
@@ -375,6 +388,8 @@
                         <td>
                             @if($order->isDraft())
                                 <span class="erp-badge-draft">{{ __('production.draft') }}</span>
+                            @elseif($order->isLocked())
+                                <span class="badge bg-soft-warning text-dark" title="{{ __('production.locked_order_note') }}"><i class="feather-lock me-1"></i>{{ __('production.locked') }}</span>
                             @elseif($order->isReleased())
                                 <span class="erp-badge-pending">{{ __('production.released') }}</span>
                             @elseif($order->isInProgress())
@@ -391,7 +406,7 @@
                         </td>
                         <td class="text-end">
                             <x-ui.action-dropdown :viewUrl="route('production.orders.show', $order->id)">
-                                @if($order->isDraft())
+                                @if($order->isDraft() && !$order->materialsRequestedAndReserved())
                                     <li>
                                         <a href="{{ route('production.orders.edit', $order->id) }}" class="dropdown-item">
                                             <i class="feather-edit me-2 text-muted fs-12"></i>{{ __('production.edit_draft') }}
@@ -414,10 +429,6 @@
     </div>
 
     {{-- Pagination --}}
-    @if($orders->hasPages())
-        <div class="mt-3">
-            {{ $orders->links() }}
-        </div>
-    @endif
+    <x-ui.pagination :paginator="$orders" />
 </div>
 @endsection

@@ -29,6 +29,7 @@ class SchedulingService
         $this->workCentersCache = [];
         $this->calendarsCache = [];
         $this->shiftsCache = [];
+        $this->resourcesCache = [];
     }
 
     public function __construct(
@@ -96,6 +97,58 @@ class SchedulingService
             'machine' => $machine,
             'batch' => $batch,
         ];
+    }
+
+    /**
+     * Public gateway to the shifts of a resource (used by capacity planning, planner moves and the screens):
+     * a manual batch works its own shift, a machine works its section's shifts.
+     *
+     * @param array{section_id?: int|null, manual_production_id?: int|null} $resource
+     */
+    public function getResourceShifts(WorkCenter $wc, array $resource): \Illuminate\Support\Collection
+    {
+        return $this->resolveResourceShifts($wc, $resource);
+    }
+
+    /** Resource context ({section_id, manual_production_id}) of a scheduled operation. */
+    public function resourceContext(ProductionScheduleOperation|\App\Domains\Production\Models\ProductionScheduleScenarioOperation $op): array
+    {
+        return [
+            'section_id' => $op->section_id ?: null,
+            'manual_production_id' => $op->machine_id ? null : ($op->section_manual_production_id ?: null),
+        ];
+    }
+
+    /**
+     * Minutes a resource can work inside one calendar day (00:00–24:00): its own shifts (a manual batch → its shift,
+     * a machine → its section's shifts). Used for capacity so a batch on the evening shift is not credited with the
+     * day shift.
+     *
+     * SW-08: counted per calendar day, the same way as the operations' minutes — a Mon 22:00–06:00 night shift gives
+     * Monday 2 h and Tuesday 6 h (Tuesday gets it even when Tuesday itself is a holiday, because the shift belongs to
+     * Monday). Overlapping shifts of one machine count once, a 24 h shift counts in full (SW-05/06); a manual batch
+     * has only its own shift, so two batches with the same timing each get their full shift.
+     *
+     * @param array{section_id?: int|null, manual_production_id?: int|null} $resource
+     */
+    public function resourceDailyMinutes(WorkCenter $wc, array $resource, Carbon $date): float
+    {
+        $workingDays = [];
+
+        return $this->resourceMinutesInDay($wc, $resource, $date, $workingDays);
+    }
+
+    /** resourceDailyMinutes() with the caller's working-day lookups shared (one walk / one work center). */
+    private function resourceMinutesInDay(WorkCenter $wc, array $resource, Carbon $date, array &$workingDays): float
+    {
+        $calendar = $this->getCachedCalendar($wc, $wc->tenant_id);
+
+        $minutes = 0.0;
+        foreach ($this->resourceWindowsInDay($this->resolveResourceShifts($wc, $resource), $calendar, $date, $wc->tenant_id, $workingDays) as $window) {
+            $minutes += $window['start']->diffInMinutes($window['finish']);
+        }
+
+        return $minutes;
     }
 
     /**
@@ -306,12 +359,15 @@ class SchedulingService
         $this->workCentersCache = [];
         $this->calendarsCache = [];
         $this->shiftsCache = [];
+        $this->resourcesCache = [];
     }
 
     public function generateForwardSchedule(ProductionOrder $order, Carbon $startDate): ProductionSchedule
     {
         return DB::transaction(function () use ($order, $startDate) {
             $this->clearCaches();
+            // UR-07 / SD-02: the operations that make a sub-assembly are predecessors of the operation that needs it (all of them)
+            app(SubAssemblyDependencyService::class)->ensure($order);
             $rawOperations = $order->operations()->with(['workCenter', 'routingOperation', 'predecessorDependencies'])->get();
             if ($rawOperations->isEmpty()) {
                 throw new \LogicException("Cannot generate schedule: Production Order has no operations configured.");
@@ -372,8 +428,7 @@ class SchedulingService
 
             foreach ($operations as $op) {
                 if ($op->is_external || $op->isOutsourced()) {
-                    $totalDays = (int) ($op->dispatch_buffer_days ?? 0) + (int) ($op->subcontract_lead_time_days ?? 0) + (int) ($op->return_buffer_days ?? 0);
-                    $duration = $totalDays * 1440.0;
+                    $duration = $op->vendorTotalHours() * 60.0; // SF-1: dispatch + processing + receipt, calendar hours
 
                     $earliestStart = $this->calculateEarliestStartFromPredecessors(
                         $scheduledData,
@@ -505,6 +560,8 @@ class SchedulingService
     {
         return DB::transaction(function () use ($order, $dueDate) {
             $this->clearCaches();
+            // UR-07 / SD-02: the operations that make a sub-assembly are predecessors of the operation that needs it (all of them)
+            app(SubAssemblyDependencyService::class)->ensure($order);
             $rawOperations = $order->operations()->with(['workCenter', 'routingOperation', 'predecessorDependencies', 'successorDependencies'])->get();
             if ($rawOperations->isEmpty()) {
                 throw new \LogicException("Cannot generate schedule: Production Order has no operations configured.");
@@ -569,9 +626,8 @@ class SchedulingService
             $inMemoryBookings = [];
 
             foreach ($reversedOps as $op) {
-                if ($op->is_external) {
-                    $totalDays = (int) ($op->dispatch_buffer_days ?? 0) + (int) ($op->subcontract_lead_time_days ?? 0) + (int) ($op->return_buffer_days ?? 0);
-                    $duration = $totalDays * 1440.0;
+                if ($op->is_external || $op->isOutsourced()) { // H-01: same test as the forward schedule
+                    $duration = $op->vendorTotalHours() * 60.0; // SF-1: dispatch + processing + receipt, calendar hours
 
                     $latestFinish = $this->calculateLatestFinishFromSuccessors(
                         $scheduledData,
@@ -744,7 +800,13 @@ class SchedulingService
 
         return DB::transaction(function () use ($scheduleId, $newStartDate) {
             $schedule = ProductionSchedule::findOrFail($scheduleId);
-            $ops = $schedule->operations()->orderBy('sequence')->get();
+
+            // SW-09: plan along the order's real links, not the sequence number (it repeats on every BOM level): the operations
+            // that make a sub-assembly come before the operation that needs it, and that operation waits for ALL of them
+            if ($schedule->order) {
+                app(SubAssemblyDependencyService::class)->ensure($schedule->order);
+            }
+            $ops = $this->sortScheduleOperationsTopologically($schedule->operations()->orderBy('sequence')->get());
             $scheduledData = [];
 
             foreach ($ops as $op) {
@@ -762,21 +824,34 @@ class SchedulingService
                         'is_parallel' => $isParallel,
                         'planned_start' => $op->planned_start->copy(),
                         'planned_finish' => $op->planned_finish->copy(),
+                        'work_center_id' => $op->work_center_id,
+                        'machine_id' => $op->machine_id,
+                        'order_op' => $orderOp, // SW-09: so the links to a frozen operation are found
                     ];
                     continue;
                 }
 
-                // Calculate earliest start based on predecessors in scheduledData
+                // Calculate earliest start based on predecessors in scheduledData (SW-09: the operation's own links)
                 $earliestStart = $this->calculateEarliestStartFromPredecessors(
                     $scheduledData,
                     $op->sequence,
                     $parallelGroup,
                     (bool) $isParallel,
                     $newStartDate,
-                    (float) ($schedule->order?->quantity_ordered ?? 1)
+                    (float) ($schedule->order?->quantity_ordered ?? 1),
+                    $orderOp
                 );
 
-                if ($orderOp) {
+                if ($orderOp && $orderOp->is_external) {
+                    // H-01: an outsourced operation has no machine / batch here — its vendor lead time runs on the calendar
+                    $duration = (float) (app(SubcontractDates::class)->totalHours($orderOp) * 60) ?: (float) $op->planned_duration_minutes;
+                    $alloc = [
+                        'start' => $earliestStart->copy(),
+                        'finish' => $this->addWorkingMinutes(null, $earliestStart->copy(), $duration), // no work centre = calendar time
+                        'warnings' => [],
+                        'machine_id' => null,
+                    ];
+                } elseif ($orderOp) {
                     $alloc = $this->allocateOperationSlot($orderOp, $earliestStart, (float) $op->planned_duration_minutes, $schedule->tenant_id, true);
                 } else {
                     $alloc = $this->calculateAvailableSlot(
@@ -932,10 +1007,22 @@ class SchedulingService
         if ($machineId) {
             $downtimes = ProductionMachineDowntime::withoutGlobalScopes()
                 ->where('machine_id', $machineId)
-                ->whereNotIn('status', ['closed', 'resolved', 'cancelled'])
+                ->whereNotIn('status', [ProductionMachineDowntime::STATUS_CLOSED, 'resolved', 'cancelled'])
+                ->blockingMachine()
                 ->get();
 
             foreach ($downtimes as $dt) {
+                if (!$dt->end_time) {
+                    // PX-07 / B-16: an OPEN downtime with no end is not "until now". The machine stays unavailable until
+                    // someone closes it, so the slot is flagged (and the schedule cannot be released) instead of looking free.
+                    $warnings[] = [
+                        'code' => 'MACHINE_DOWNTIME_OPEN',
+                        'message' => 'Machine has an open downtime' . ($dt->start_time ? ' since ' . Carbon::parse($dt->start_time)->format('d M H:i') : '') . ($dt->reason ? " ({$dt->reason})" : '') . '. Close it before this operation can run.',
+                        'severity' => 'error',
+                    ];
+                    continue;
+                }
+
                 $bookings->push((object) [
                     'id' => null,
                     'planned_start' => Carbon::parse($dt->start_time),
@@ -977,21 +1064,29 @@ class SchedulingService
             $bookings = $bookings->whereNotIn('id', $excludeScheduleOpIds)->values();
         }
 
-        $searchDate = $from->copy();
-        $limitDays = 365;
+        // SW-01: a shift belongs to the day it starts on. Forward, start one day early so an overnight
+        // shift that began the evening before $from (e.g. 19:00–04:00 when $from is 01:00) still offers
+        // its remaining hours; that day's other shifts end before $from and drop out below.
+        // Backward needs no look-back: windows are capped at $from, so the day before is reached anyway.
+        $searchDate = $forward ? $from->copy()->subDay()->startOfDay() : $from->copy();
+        $limitDays = $forward ? 366 : 365;
 
         $remainingMinutes = $durationMinutes;
         $plannedStart = null;
         $plannedFinish = null;
+        $workingDays = [];
 
         for ($day = 0; $day < $limitDays; $day++) {
             // Check calendar working days & holidays
-            if (!$this->isWorkingDay($calendar, $searchDate, $tenantId)) {
-                $warnings[] = [
-                    'code' => 'HOLIDAY_SKIPPED',
-                    'message' => "Scheduled date {$searchDate->toDateString()} skipped due to holiday/weekend configuration.",
-                    'severity' => 'info',
-                ];
+            if (!$this->isWorkingDayCached($calendar, $searchDate, $tenantId, $workingDays)) {
+                // the forward look-back day is not a date the operation is scheduled on — no warning for it
+                if (!($forward && $day === 0)) {
+                    $warnings[] = [
+                        'code' => 'HOLIDAY_SKIPPED',
+                        'message' => "Scheduled date {$searchDate->toDateString()} skipped due to holiday/weekend configuration.",
+                        'severity' => 'info',
+                    ];
+                }
                 if ($forward) {
                     $searchDate->addDay()->startOfDay();
                 } else {
@@ -1000,33 +1095,12 @@ class SchedulingService
                 continue;
             }
 
-            // Build work windows from shifts
-            $windows = [];
-            foreach ($shifts as $shift) {
-                $startStr = $searchDate->toDateString() . ' ' . $shift->start_time;
-                $endStr = $searchDate->toDateString() . ' ' . $shift->end_time;
-
-                $start = Carbon::parse($startStr);
-                $end = Carbon::parse($endStr);
-
-                if ($end->lt($start)) {
-                    // Overlapping midnight shift
-                    $end->addDay();
-                }
-
-                // Deduct breaks
-                if ($shift->break_minutes > 0) {
-                    $end->subMinutes($shift->break_minutes);
-                }
-
-                $windows[] = ['start' => $start, 'finish' => $end];
-            }
-
-            // Sort windows: if forward, earliest first; if backward, latest first
-            if ($forward) {
-                usort($windows, fn($a, $b) => $a['start'] <=> $b['start']);
-            } else {
-                usort($windows, fn($a, $b) => $b['start'] <=> $a['start']);
+            // This resource's windows for the day (overnight → next day, 24 h shifts, break off the end,
+            // overlapping shifts merged, night-shift time of the day before left to that day — SW-05/06),
+            // earliest first; backward walks them latest first
+            $windows = $this->resourceWindowsOn($shifts, $calendar, $searchDate, $tenantId, $workingDays);
+            if (!$forward) {
+                $windows = array_reverse($windows);
             }
 
             // Allocate duration into windows
@@ -1319,44 +1393,66 @@ class SchedulingService
         }
 
         $calendar = $this->getCachedCalendar($wc, $wc->tenant_id);
-        if (!$this->isWorkingDay($calendar, $date, $wc->tenant_id)) {
-            return 0.0;
-        }
 
         $shifts = $this->getCachedShifts($wc);
         if ($shifts->isEmpty()) {
             return 0.0;
         }
 
-        $totalMinutes = 0.0;
-            foreach ($shifts as $shift) {
-                $start = Carbon::parse($shift->start_time);
-                $end = Carbon::parse($shift->end_time);
+        // SW-08: capacity per calendar day (00:00–24:00), the same split as the operations' minutes — no early
+        // "non-working day = 0": the after-midnight part of the day before's night shift still runs on this date.
+        // Each shift is worked only when the day it STARTS on is a working day (resourceWindowsOn()).
+        $workingDays = [];
 
-                if ($end->lt($start)) {
-                    $end->addDay();
-                }
-
-                $diff = $start->diffInMinutes($end);
-                if ($shift->break_minutes > 0) {
-                    $diff -= $shift->break_minutes;
-                }
-
-                $totalMinutes += max(0.0, $diff);
+        // Capacity = sum over the work center's resources (active machines + active manual batches) of the minutes
+        // THAT resource works: a machine works its section's shifts, a manual batch works its own shift.
+        $resources = $this->workCenterResources($wc);
+        if ($resources === []) {
+            // no machine / batch: the work center's shift windows, overlaps once, 24 h shifts in full (SW-05/06)
+            $totalMinutes = 0.0;
+            foreach ($this->resourceWindowsInDay($shifts, $calendar, $date, $wc->tenant_id, $workingDays) as $window) {
+                $totalMinutes += $window['start']->diffInMinutes($window['finish']);
             }
 
-        // Resources of the work center = active machines + active manual batches of its sections
-        $machineCount = $wc->machines()->where('production_machines.status', Machine::STATUS_ACTIVE)->count()
-            + SectionManualProduction::withoutGlobalScopes()
-                ->where('active', true)
-                ->whereNull('deleted_at')
-                ->whereIn('section_id', WorkCenterSection::withoutGlobalScopes()->where('work_center_id', $wc->id)->whereNull('deleted_at')->select('id'))
-                ->count();
-        if ($machineCount <= 0) {
-            $machineCount = 1;
+            return $totalMinutes * (($wc->efficiency_percentage ?? 100.0) / 100.0);
         }
 
-        return $totalMinutes * $machineCount * (($wc->efficiency_percentage ?? 100.0) / 100.0);
+        $totalMinutes = 0.0;
+        foreach ($resources as $resource) {
+            $totalMinutes += $this->resourceMinutesInDay($wc, $resource, $date, $workingDays);
+        }
+
+        return $totalMinutes * (($wc->efficiency_percentage ?? 100.0) / 100.0);
+    }
+
+    /** @var array<int, array<int, array{type: string, id: int, section_id: int|null, manual_production_id: int|null}>> */
+    private array $resourcesCache = [];
+
+    /**
+     * Active resources of a work center: machines (through their section) and manual batches of its sections.
+     *
+     * @return array<int, array{type: string, id: int, section_id: int|null, manual_production_id: int|null}>
+     */
+    public function workCenterResources(WorkCenter $wc): array
+    {
+        if (isset($this->resourcesCache[$wc->id])) {
+            return $this->resourcesCache[$wc->id];
+        }
+
+        $resources = [];
+        foreach ($wc->machines()->where('production_machines.status', Machine::STATUS_ACTIVE)->get(['production_machines.id', 'production_machines.section_id']) as $machine) {
+            $resources[] = ['type' => 'machine', 'id' => (int) $machine->id, 'section_id' => $machine->section_id ? (int) $machine->section_id : null, 'manual_production_id' => null];
+        }
+        $batches = SectionManualProduction::withoutGlobalScopes()
+            ->where('active', true)
+            ->whereNull('deleted_at')
+            ->whereIn('section_id', WorkCenterSection::withoutGlobalScopes()->where('work_center_id', $wc->id)->whereNull('deleted_at')->select('id'))
+            ->get(['id', 'section_id']);
+        foreach ($batches as $batch) {
+            $resources[] = ['type' => 'batch', 'id' => (int) $batch->id, 'section_id' => $batch->section_id ? (int) $batch->section_id : null, 'manual_production_id' => (int) $batch->id];
+        }
+
+        return $this->resourcesCache[$wc->id] = $resources;
     }
 
     /**
@@ -1661,7 +1757,7 @@ class SchedulingService
     /**
      * Add working minutes to a timestamp respecting work center shifts, working days, and holidays.
      */
-    public function addWorkingMinutes(?int $workCenterId, Carbon $from, float $minutes): Carbon
+    public function addWorkingMinutes(?int $workCenterId, Carbon $from, float $minutes, array $resource = []): Carbon
     {
         if ($minutes <= 0) {
             return $from->copy();
@@ -1678,47 +1774,35 @@ class SchedulingService
 
         $tenantId = $wc->tenant_id;
         $calendar = $this->getCachedCalendar($wc, $tenantId);
-        $shifts = $this->getCachedShifts($wc);
+        // a resource (machine → its section's shifts, manual batch → its own shift) works only its own shifts
+        $shifts = array_filter($resource) !== [] ? $this->resolveResourceShifts($wc, $resource) : $this->getCachedShifts($wc);
         if ($shifts->isEmpty()) {
             return $from->copy()->addMinutes((int) ceil($minutes));
         }
 
-        $searchDate = $from->copy();
+        // SW-02/03/05: walk the resource's own windows day by day (sorted, overlaps merged, never database
+        // order). Start one day early: a night shift of the day before may still be running at $from.
+        // The cursor only moves forward and never changes which day is read.
+        $cursor = $from->copy();
+        $date = $from->copy()->subDay()->startOfDay();
         $remaining = $minutes;
+        $workingDays = [];
 
-        for ($day = 0; $day < 365; $day++) {
-            if (!$this->isWorkingDay($calendar, $searchDate, $tenantId)) {
-                $searchDate->addDay()->startOfDay();
-                continue;
-            }
-
-            foreach ($shifts as $shift) {
-                $startStr = $searchDate->toDateString() . ' ' . $shift->start_time;
-                $endStr = $searchDate->toDateString() . ' ' . $shift->end_time;
-                $start = Carbon::parse($startStr);
-                $end = Carbon::parse($endStr);
-                if ($end->lt($start)) {
-                    $end->addDay();
-                }
-                if ($shift->break_minutes > 0) {
-                    $end->subMinutes($shift->break_minutes);
-                }
-
-                $searchStart = $start->max($searchDate);
-                if ($searchStart->gte($end)) {
+        for ($day = 0; $day < 366; $day++, $date->addDay()) {
+            foreach ($this->resourceWindowsOn($shifts, $calendar, $date, $tenantId, $workingDays) as $window) {
+                $start = $window['start']->max($cursor)->copy();
+                if ($start->gte($window['finish'])) {
                     continue;
                 }
 
-                $avail = $searchStart->diffInMinutes($end);
+                $avail = $start->diffInMinutes($window['finish']);
                 if ($remaining <= $avail) {
-                    return $searchStart->copy()->addMinutes((int) ceil($remaining));
+                    return $start->addMinutes((int) ceil($remaining));
                 }
 
                 $remaining -= $avail;
-                $searchDate = $end->copy();
+                $cursor = $window['finish']->copy();
             }
-
-            $searchDate->addDay()->startOfDay();
         }
 
         return $from->copy()->addMinutes((int) ceil($minutes));
@@ -1727,7 +1811,7 @@ class SchedulingService
     /**
      * Subtract working minutes from a timestamp respecting work center shifts, working days, and holidays.
      */
-    public function subtractWorkingMinutes(?int $workCenterId, Carbon $from, float $minutes): Carbon
+    public function subtractWorkingMinutes(?int $workCenterId, Carbon $from, float $minutes, array $resource = []): Carbon
     {
         if ($minutes <= 0) {
             return $from->copy();
@@ -1744,52 +1828,173 @@ class SchedulingService
 
         $tenantId = $wc->tenant_id;
         $calendar = $this->getCachedCalendar($wc, $tenantId);
-        $shifts = $this->getCachedShifts($wc);
+        $shifts = array_filter($resource) !== [] ? $this->resolveResourceShifts($wc, $resource) : $this->getCachedShifts($wc);
         if ($shifts->isEmpty()) {
             return $from->copy()->subMinutes((int) ceil($minutes));
         }
 
-        $searchDate = $from->copy();
+        // SW-04/05: same walk as addWorkingMinutes, backwards (latest window first). A night shift is one
+        // window (22:00 → 06:00 next day), so its after-midnight part is no longer lost. Windows of days after
+        // $from's date start after $from and are never needed. The cursor only moves back.
+        $cursor = $from->copy();
+        $date = $from->copy()->startOfDay();
         $remaining = $minutes;
+        $workingDays = [];
 
-        for ($day = 0; $day < 365; $day++) {
-            if (!$this->isWorkingDay($calendar, $searchDate, $tenantId)) {
-                $searchDate->subDay()->endOfDay();
-                continue;
-            }
-
-            $reversedShifts = $shifts->reverse();
-
-            foreach ($reversedShifts as $shift) {
-                $startStr = $searchDate->toDateString() . ' ' . $shift->start_time;
-                $endStr = $searchDate->toDateString() . ' ' . $shift->end_time;
-                $start = Carbon::parse($startStr);
-                $end = Carbon::parse($endStr);
-                if ($end->lt($start)) {
-                    $end->addDay();
-                }
-                if ($shift->break_minutes > 0) {
-                    $end->subMinutes($shift->break_minutes);
-                }
-
-                $searchFinish = $end->min($searchDate);
-                if ($searchFinish->lte($start)) {
+        for ($day = 0; $day < 365; $day++, $date->subDay()) {
+            foreach (array_reverse($this->resourceWindowsOn($shifts, $calendar, $date, $tenantId, $workingDays)) as $window) {
+                $finish = $window['finish']->min($cursor)->copy();
+                if ($finish->lte($window['start'])) {
                     continue;
                 }
 
-                $avail = $start->diffInMinutes($searchFinish);
+                $avail = $window['start']->diffInMinutes($finish);
                 if ($remaining <= $avail) {
-                    return $searchFinish->copy()->subMinutes((int) ceil($remaining));
+                    return $finish->subMinutes((int) ceil($remaining));
                 }
 
                 $remaining -= $avail;
-                $searchDate = $start->copy();
+                $cursor = $window['start']->copy();
             }
-
-            $searchDate->subDay()->endOfDay();
         }
 
         return $from->copy()->subMinutes((int) ceil($minutes));
+    }
+
+    // ─── Shift windows (one overnight-safe rule for the slot finder and the working-minute walks) ───
+
+    /**
+     * Working windows of the shifts that START on $day. A shift belongs to the day it starts on: an
+     * overnight shift (end earlier than start, e.g. 22:00–06:00 or 14:00–00:00) runs into the next day,
+     * and start = end is a 24-hour shift (SW-06, WC-03). The break comes off the end; a window left empty
+     * is dropped. Sorted earliest start first — never database order. The caller decides whether $day is
+     * a working day. Raw shift windows: they may overlap — resourceWindowsOn() is what time is counted on.
+     *
+     * @return array<int, array{start: Carbon, finish: Carbon}>
+     */
+    private function shiftWindowsOn(\Illuminate\Support\Collection $shifts, Carbon $day): array
+    {
+        $date = $day->toDateString();
+        $windows = [];
+
+        foreach ($shifts as $shift) {
+            $start = Carbon::parse($date . ' ' . $shift->start_time);
+            $finish = Carbon::parse($date . ' ' . $shift->end_time);
+            if ($finish->lte($start)) {
+                $finish->addDay();
+            }
+            if ($shift->break_minutes > 0) {
+                $finish->subMinutes($shift->break_minutes);
+            }
+            if ($finish->gt($start)) {
+                $windows[] = ['start' => $start, 'finish' => $finish];
+            }
+        }
+
+        usort($windows, fn($a, $b) => $a['start'] <=> $b['start']);
+
+        return $windows;
+    }
+
+    /**
+     * The windows ONE resource works that belong to $day — the time every scheduler path counts on (slot
+     * finder, working-minute walks, daily capacity, overload minutes):
+     *  1. the resource's shifts that start on $day (a machine: its section's shifts; a manual batch: its own
+     *     shift), only when $day is a working day;
+     *  2. overlapping windows merged into one (SW-05, WC-03: overlap counts once). Back-to-back shifts
+     *     (06–14 + 14–22) stay two windows, so the slot finder's "don't split around a booking" check is unchanged;
+     *  3. time already covered by a night shift of the day before is left to that day — the earlier shift owns
+     *     the minute (e.g. a 22:00–06:30 shift and a 06:00 morning shift: 06:00–06:30 belongs to the night).
+     * So every minute belongs to exactly one day and the windows never overlap, within a day or across midnight.
+     * Sorted earliest first.
+     *
+     * Two manual batches are two resources (two crews): each is called with its own shift only, so batches with
+     * the same or overlapping timing never merge, and each gets its own time and capacity.
+     *
+     * @param array<string, bool> $workingDays isWorkingDay() per date, kept by the caller for one walk
+     * @return array<int, array{start: Carbon, finish: Carbon}>
+     */
+    private function resourceWindowsOn(\Illuminate\Support\Collection $shifts, ProductionCalendar $calendar, Carbon $day, int $tenantId, array &$workingDays): array
+    {
+        if (!$this->isWorkingDayCached($calendar, $day, $tenantId, $workingDays)) {
+            return [];
+        }
+
+        // merge overlapping windows (they are sorted by start)
+        $windows = [];
+        foreach ($this->shiftWindowsOn($shifts, $day) as $window) {
+            $last = count($windows) - 1;
+            if ($last >= 0 && $window['start']->lt($windows[$last]['finish'])) {
+                if ($window['finish']->gt($windows[$last]['finish'])) {
+                    $windows[$last]['finish'] = $window['finish'];
+                }
+                continue;
+            }
+            $windows[] = $window;
+        }
+
+        // leave to the day before what its night shifts still cover after midnight
+        $previousDay = $day->copy()->subDay();
+        if ($windows !== [] && $this->isWorkingDayCached($calendar, $previousDay, $tenantId, $workingDays)) {
+            $dayStart = $day->copy()->startOfDay();
+            foreach ($this->shiftWindowsOn($shifts, $previousDay) as $earlier) {
+                if (!$earlier['finish']->gt($dayStart)) {
+                    continue;
+                }
+
+                $kept = [];
+                foreach ($windows as $window) {
+                    if (!$window['start']->lt($earlier['finish']) || !$window['finish']->gt($earlier['start'])) {
+                        $kept[] = $window; // no overlap
+                        continue;
+                    }
+                    if ($window['start']->lt($earlier['start'])) {
+                        $kept[] = ['start' => $window['start'], 'finish' => $earlier['start']->copy()];
+                    }
+                    if ($window['finish']->gt($earlier['finish'])) {
+                        $kept[] = ['start' => $earlier['finish']->copy(), 'finish' => $window['finish']];
+                    }
+                }
+                $windows = $kept;
+            }
+        }
+
+        return $windows;
+    }
+
+    /**
+     * The part of a resource's windows that runs INSIDE one calendar day [00:00, next 00:00) — what is counted per
+     * day for capacity and for an operation's minutes (SW-08): the after-midnight part of the day before's night
+     * shift, then this day's shifts up to midnight. A Mon 22:00–06:00 shift gives Mon 22:00–24:00 on Monday and
+     * Tue 00:00–06:00 on Tuesday — counted on both days, each only with its own part. The windows of
+     * resourceWindowsOn() never overlap, so no minute is counted on two days. Sorted earliest first.
+     *
+     * @param array<string, bool> $workingDays isWorkingDay() per date, kept by the caller
+     * @return array<int, array{start: Carbon, finish: Carbon}>
+     */
+    private function resourceWindowsInDay(\Illuminate\Support\Collection $shifts, ProductionCalendar $calendar, Carbon $date, int $tenantId, array &$workingDays): array
+    {
+        $dayStart = $date->copy()->startOfDay();
+        $dayEnd = $dayStart->copy()->addDay();
+
+        $inDay = [];
+        foreach ([$dayStart->copy()->subDay(), $dayStart->copy()] as $shiftDay) {
+            foreach ($this->resourceWindowsOn($shifts, $calendar, $shiftDay, $tenantId, $workingDays) as $window) {
+                $start = $window['start']->max($dayStart)->copy();
+                $finish = $window['finish']->min($dayEnd)->copy();
+                if ($finish->gt($start)) {
+                    $inDay[] = ['start' => $start, 'finish' => $finish];
+                }
+            }
+        }
+
+        return $inDay;
+    }
+
+    /** isWorkingDay() looked up once per date for one walk. */
+    private function isWorkingDayCached(ProductionCalendar $calendar, Carbon $day, int $tenantId, array &$workingDays): bool
+    {
+        return $workingDays[$day->toDateString()] ??= $this->isWorkingDay($calendar, $day, $tenantId);
     }
 
     /**
@@ -1801,8 +2006,7 @@ class SchedulingService
         float $orderQuantity
     ): Carbon {
         if ((bool) ($orderOp->is_external || $orderOp->isOutsourced())) {
-            $totalDays = (int) ($orderOp->dispatch_buffer_days ?? 0) + (int) ($orderOp->subcontract_lead_time_days ?? 0) + (int) ($orderOp->return_buffer_days ?? 0);
-            $durationMinutes = $totalDays * 1440.0;
+            $durationMinutes = $orderOp->vendorTotalHours() * 60.0; // SF-1: calendar hours
             return $plannedStart->copy()->addMinutes((int) ceil($durationMinutes));
         }
 
@@ -1843,6 +2047,7 @@ class SchedulingService
         ?ProductionOrderOperation $currentOp = null
     ): Carbon {
         $successorOpIds = [];
+        $strictSuccessorIds = []; // UR-07 / SD-01: successors that need THIS operation's sub-assembly — always finish-to-start
         if ($currentOp) {
             $allOps = ProductionOrderOperation::where('tenant_id', $currentOp->tenant_id)
                 ->where('production_order_id', $currentOp->production_order_id)
@@ -1852,6 +2057,9 @@ class SchedulingService
                 $predIds = $aOp->predecessorDependencies->pluck('id')->toArray();
                 if ($aOp->previous_operation_id === $currentOp->id || in_array($currentOp->id, $predIds)) {
                     $successorOpIds[] = $aOp->id;
+                }
+                if (in_array((int) $currentOp->id, $aOp->subAssemblyPredecessorIds(), true)) {
+                    $strictSuccessorIds[] = (int) $aOp->id;
                 }
             }
         }
@@ -1883,11 +2091,15 @@ class SchedulingService
             return $defaultDueDate->copy();
         }
 
-        $latestFinishTimestamps = $successors->map(function ($succ) use ($orderQuantity, $currentOp) {
+        $latestFinishTimestamps = $successors->map(function ($succ) use ($orderQuantity, $currentOp, $strictSuccessorIds) {
             $succStart = $succ['planned_start']->copy();
 
             if ($currentOp && (bool) $currentOp->is_external) {
                 return $succStart;
+            }
+
+            if (in_array((int) ($succ['order_op']?->id ?? $succ['production_order_operation_id'] ?? 0), $strictSuccessorIds, true)) {
+                return $succStart; // sub-assembly maker: must be finished before the operation that needs it starts
             }
 
             if ($currentOp && (bool) $currentOp->overlap_enabled) {
@@ -1899,7 +2111,10 @@ class SchedulingService
                 $setupMinutes = (float) ($currentOp->setup_time_planned ?? 0);
                 $batchQty = (float) ($currentOp->transfer_batch_quantity ?? 0);
                 $lagMinutes = (float) ($currentOp->transfer_lag_minutes ?? 0);
-                $effectiveTransferQty = min($batchQty, $orderQuantity);
+                // SW-10: the operation's OWN quantity (a sub-assembly maker runs the semi quantity, not the order quantity), and the
+                // same first-batch rule as forward: min(batch, own quantity), the whole quantity when no batch size is set
+                $opTarget = (float) ($currentOp->target_produced_qty > 0 ? $currentOp->target_produced_qty : $orderQuantity);
+                $effectiveTransferQty = ($batchQty > 0) ? min($batchQty, $opTarget) : $opTarget;
 
                 $firstBatchTimes = $this->calculateOperationTimes($currentOp, $effectiveTransferQty);
                 $firstBatchRunDuration = (float) ($firstBatchTimes['processing_minutes'] ?? 0);
@@ -1913,8 +2128,8 @@ class SchedulingService
                         $totalOffsetMinutes
                     );
 
-                    // Latest allowable finish time for currentOp
-                    $totalTimes = $this->calculateOperationTimes($currentOp, $orderQuantity);
+                    // Latest allowable finish time for currentOp (SW-10: its own quantity)
+                    $totalTimes = $this->calculateOperationTimes($currentOp, $opTarget);
                     return $this->addWorkingMinutes(
                         $currentOp->work_center_id,
                         $maxStart,
@@ -1989,8 +2204,15 @@ class SchedulingService
             return $defaultStart->copy();
         }
 
-        $earliestStartTimestamps = $predecessors->map(function ($prev) use ($orderQuantity) {
+        // UR-07 / SD-01: an operation that makes a sub-assembly this one needs is ALWAYS finish-to-start (no transfer-batch early start)
+        $strictPredIds = $currentOp ? $currentOp->subAssemblyPredecessorIds() : [];
+
+        $earliestStartTimestamps = $predecessors->map(function ($prev) use ($orderQuantity, $strictPredIds) {
             $prevOrderOp = $prev['order_op'] ?? null;
+
+            if ($prevOrderOp && in_array((int) $prevOrderOp->id, $strictPredIds, true)) {
+                return $prev['planned_finish']->copy();
+            }
 
             if ($prevOrderOp && (bool) ($prevOrderOp->is_external || $prevOrderOp->isOutsourced())) {
                 return $prev['planned_finish']->copy();
@@ -2024,7 +2246,29 @@ class SchedulingService
             return $prev['planned_finish']->copy();
         });
 
-        return $earliestStartTimestamps->max()->copy();
+        // SW-11: never earlier than the start date asked for — in a reschedule, finished predecessors keep their old (possibly past)
+        // planned finish, and the operation must still start from the new date. (Generation, planner moves and scenarios already
+        // have every predecessor on or after this date, so for them nothing changes.)
+        return $earliestStartTimestamps->max()->copy()->max($defaultStart)->copy();
+    }
+
+    /**
+     * Schedule operations in dependency order (the order's operation graph, incl. sub-assembly makers before the operation that needs them).
+     * Operations without an order operation keep their place at the end.
+     */
+    public function sortScheduleOperationsTopologically(\Illuminate\Support\Collection $scheduleOps): \Illuminate\Support\Collection
+    {
+        $orderOps = ProductionOrderOperation::withoutGlobalScopes()
+            ->whereIn('id', $scheduleOps->pluck('production_order_operation_id')->filter()->unique()->all())
+            ->with('predecessorDependencies')
+            ->get();
+        if ($orderOps->isEmpty()) {
+            return $scheduleOps;
+        }
+
+        $position = $this->sortOperationsTopologically($orderOps)->pluck('id')->flip();
+
+        return $scheduleOps->sortBy(fn ($s) => $position[$s->production_order_operation_id] ?? PHP_INT_MAX)->values();
     }
 
     /**
@@ -2071,8 +2315,16 @@ class SchedulingService
             }
         }
 
+        // UR-10 (M-23 / M-24): the BOM order of the sub-assemblies is only an INDICATION for the scheduler — of the operations that are ready,
+        // the one that comes first in the execution order is planned first (so the semi listed first in the BOM gets the earlier slot).
+        // It is never a link between the sub-assemblies: nothing waits for it.
+        $prioritised = $operations->isNotEmpty() && $operations->every(fn ($o) => $o->execution_order !== null);
+
         $sorted = collect();
         while (!empty($queue)) {
+            if ($prioritised) {
+                usort($queue, fn ($a, $b) => [(int) $opMap->get($a)->execution_order, (int) $a] <=> [(int) $opMap->get($b)->execution_order, (int) $b]);
+            }
             $currId = array_shift($queue);
             $sorted->push($opMap->get($currId));
 
@@ -2337,6 +2589,7 @@ class SchedulingService
             $workingDaysStr = implode(', ', array_map(fn($d) => $daysMap[$d] ?? $d, $workingDays));
 
             $activeMachinesCount = $wc->activeMachines()->count();
+            $activeBatchesCount = collect($this->workCenterResources($wc))->where('type', 'batch')->count();
 
             $dailyBreakdown = [];
             $date = $minDate->copy()->startOfDay();
@@ -2426,6 +2679,7 @@ class SchedulingService
                 'working_days' => $workingDaysStr,
                 'shifts' => empty($shiftsList) ? 'No Active Shifts' : implode(', ', $shiftsList),
                 'active_machines' => $activeMachinesCount,
+                'active_batches' => $activeBatchesCount,
                 'scheduled_minutes' => $totalScheduled,
                 'capacity_minutes' => $totalCapacity,
                 'utilization' => min(100.00, $utilization),
@@ -2446,35 +2700,27 @@ class SchedulingService
         $tenantId = $wc->tenant_id;
         $calendar = $this->getCachedCalendar($wc, $tenantId);
 
-        // If it's a holiday or weekend, no active work can be done
-        if (!$this->isWorkingDay($calendar, $date, $tenantId)) {
-            return 0.0;
-        }
+        // SW-08: no early "holiday = 0" — the after-midnight part of the day before's night shift runs on this date
+        // even when this date is a holiday. Each shift is worked only when the day it STARTS on is a working day.
 
-        // Retrieve shift windows
-        $shifts = $this->getCachedShifts($wc);
+        // SW-05: measure the operation against ITS OWN resource's shifts (a machine: its section's shifts,
+        // a manual batch: its own shift) — never every shift of the work center. Two batches with the same or
+        // overlapping timing are two resources, so a job on one batch is not counted again inside the other
+        // batch's shift. Overlaps once, 24 h shifts in full (SW-06).
+        $resource = [
+            'section_id' => ($op->section_id ?? null) ?: null,
+            'manual_production_id' => !empty($op->machine_id) ? null : (($op->section_manual_production_id ?? null) ?: null),
+        ];
+        $shifts = $this->resolveResourceShifts($wc, $resource);
         if ($shifts->isEmpty()) {
             return 0.0;
         }
 
-        $windows = [];
-        foreach ($shifts as $shift) {
-            $startStr = $date->toDateString() . ' ' . $shift->start_time;
-            $endStr = $date->toDateString() . ' ' . $shift->end_time;
-
-            $start = Carbon::parse($startStr);
-            $end = Carbon::parse($endStr);
-
-            if ($end->lt($start)) {
-                $end->addDay();
-            }
-
-            if ($shift->break_minutes > 0) {
-                $end->subMinutes($shift->break_minutes);
-            }
-
-            $windows[] = ['start' => $start, 'finish' => $end];
-        }
+        // SW-08: only the part of the operation that runs inside THIS calendar day's working time is counted here.
+        // A job Mon 23:00 → Tue 03:00 on a Mon 22:00–06:00 night shift counts 1 h on Monday and 3 h on Tuesday —
+        // on both days, each only with its own part (before: 4 h on Monday + 3 h again on Tuesday).
+        $workingDays = [];
+        $windows = $this->resourceWindowsInDay($shifts, $calendar, $date, $tenantId, $workingDays);
 
         $totalOverlap = 0.0;
         $opStart = $op->planned_start;
@@ -2492,8 +2738,13 @@ class SchedulingService
             }
         }
 
-        // Fallback for standard unlimited capacity scheduling (outside shifts)
+        // Fallback for standard unlimited capacity scheduling (outside shifts) — only on a working day, as before
+        // (a job outside every shift on a holiday / weekend counts 0)
         if ($totalOverlap === 0.0) {
+            if (!$this->isWorkingDayCached($calendar, $date, $tenantId, $workingDays)) {
+                return 0.0;
+            }
+
             $dayStart = $date->copy()->startOfDay();
             $dayEnd = $date->copy()->endOfDay();
 
@@ -2587,10 +2838,15 @@ class SchedulingService
                 throw new \LogicException("Cannot reschedule: Production Order is missing for Schedule [{$schedule->schedule_number}].");
             }
 
+            // UR-07 / SD-02 / SD-03: every operation that makes a sub-assembly is a predecessor of the operation that needs it
+            app(SubAssemblyDependencyService::class)->ensure($order);
+
             $operations = $schedule->operations()->orderBy('sequence')->get();
             if ($operations->isEmpty()) {
                 return $schedule;
             }
+            // predecessors first (sub-assembly operations before the operation that needs them) — plain sequence order is not enough across BOM levels
+            $operations = $this->sortScheduleOperationsTopologically($operations);
 
             $tenantId = $schedule->tenant_id;
             $scheduledData = [];
@@ -2640,8 +2896,13 @@ class SchedulingService
                     $times = $this->calculateOperationTimes($op->orderOperation, $opTarget);
                     $duration = $times['total_minutes'];
 
-                    // Find slot
-                    $alloc = $this->allocateOperationSlot($op->orderOperation, $earliestStart, $duration, $tenantId, true, [$op->id]);
+                    // Find slot (H-01: an outsourced operation keeps its vendor lead time, calendar days, no resource)
+                    if ($op->orderOperation?->is_external) {
+                        $duration = (float) (app(SubcontractDates::class)->totalHours($op->orderOperation) * 60) ?: (float) $op->planned_duration_minutes;
+                        $alloc = ['start' => $earliestStart->copy(), 'finish' => $this->addWorkingMinutes(null, $earliestStart->copy(), $duration), 'warnings' => []];
+                    } else {
+                        $alloc = $this->allocateOperationSlot($op->orderOperation, $earliestStart, $duration, $tenantId, true, [$op->id]);
+                    }
 
                     $plannedStart = $alloc['start'] ?? $earliestStart->copy();
                     $plannedFinish = $alloc['finish'] ?? $earliestStart->copy()->addMinutes((int) ceil($duration));
@@ -2663,7 +2924,7 @@ class SchedulingService
                         'section_manual_production_id' => $batchId,
                         'priority' => $priority,
                         'warnings' => $warnings,
-                        'resource_id' => $this->resourceKey($machineId, $batchId, 'WorkCenter_' . $op->work_center_id),
+                        'resource_id' => $this->resourceKey($machineId, $batchId, ($op->orderOperation?->is_external && !$op->work_center_id ? 'Vendor_' . ($op->orderOperation?->vendor_id ?? 'External') : 'WorkCenter_' . $op->work_center_id)),
                         'status' => $isFirstPending
                             ? ProductionScheduleOperation::STATUS_READY
                             : ProductionScheduleOperation::STATUS_WAITING,
@@ -2724,7 +2985,13 @@ class SchedulingService
                     $times = $this->calculateOperationTimes($op->orderOperation, $opTarget);
                     $duration = $times['total_minutes'];
 
-                    $alloc = $this->allocateOperationSlot($op->orderOperation, $latestFinish, $duration, $tenantId, false, [$op->id]);
+                    if ($op->orderOperation?->is_external) {
+                        // H-01: vendor lead time backwards from the latest finish, calendar days, no resource
+                        $duration = (float) (app(SubcontractDates::class)->totalHours($op->orderOperation) * 60) ?: (float) $op->planned_duration_minutes;
+                        $alloc = ['start' => $latestFinish->copy()->subMinutes((int) ceil($duration)), 'finish' => $latestFinish->copy(), 'warnings' => []];
+                    } else {
+                        $alloc = $this->allocateOperationSlot($op->orderOperation, $latestFinish, $duration, $tenantId, false, [$op->id]);
+                    }
 
                     $plannedStart = $alloc['start'] ?? $latestFinish->copy()->subMinutes((int) ceil($duration));
                     $plannedFinish = $alloc['finish'] ?? $latestFinish->copy();
@@ -2745,7 +3012,7 @@ class SchedulingService
                         'section_manual_production_id' => $batchId,
                         'priority' => $priority,
                         'warnings' => $warnings,
-                        'resource_id' => $this->resourceKey($machineId, $batchId, 'WorkCenter_' . $op->work_center_id),
+                        'resource_id' => $this->resourceKey($machineId, $batchId, ($op->orderOperation?->is_external && !$op->work_center_id ? 'Vendor_' . ($op->orderOperation?->vendor_id ?? 'External') : 'WorkCenter_' . $op->work_center_id)),
                         'status' => ProductionScheduleOperation::STATUS_WAITING,
                     ]);
 

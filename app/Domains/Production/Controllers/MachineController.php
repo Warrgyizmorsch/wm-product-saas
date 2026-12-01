@@ -32,7 +32,7 @@ class MachineController extends Controller
         Gate::authorize('viewAny', Machine::class);
 
         $filters      = $request->only(['work_center_id', 'status', 'search']);
-        $machines     = $this->repository->paginateAll($filters, 15)->withQueryString();
+        $machines     = $this->repository->paginateAll($filters, 10)->withQueryString();
         $workCenters  = $this->workCenterRepository->getActiveWorkCenters();
         $statuses     = config('production.machine_statuses', []);
         $unregisteredMachineryAssets = $this->unregisteredMachineryAssetsQuery(require_tenant_id())->get();

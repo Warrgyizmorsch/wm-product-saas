@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Domains\Production\Services\DashboardRefreshService;
 use App\Domains\Production\Services\DashboardPreferenceService;
 use App\Domains\Production\Services\KpiCalculationService;
+use App\Domains\Production\Models\Machine;
 use App\Domains\Production\Models\WorkCenter;
 use Illuminate\Http\Request;
 use App\Domains\Production\Requests\SaveDashboardPreferencesRequest;
@@ -24,25 +25,43 @@ class ManufacturingDashboardController extends Controller
         $tenantId = require_tenant_id();
         $userId   = auth()->id();
 
-        $filters = $request->only(['date_start', 'date_end', 'work_center_id', 'machine_id']);
-        
+        // Load saved preferences and apply default_filters when query string doesn't override or reset
+        $prefs = $this->preferenceService->getPreferences($tenantId, $userId, 'executive');
+        $rawFilters = $request->only(['date_start', 'date_end', 'work_center_id', 'machine_id']);
+        $hasExplicitFilters = $request->hasAny(['date_start', 'date_end', 'work_center_id', 'machine_id']);
+        $filters = (!$hasExplicitFilters && !$request->boolean('reset') && is_array($prefs['default_filters'] ?? null))
+            ? array_merge($prefs['default_filters'], array_filter($rawFilters, fn ($v) => $v !== null && $v !== ''))
+            : $rawFilters;
+
         // Fetch dashboard refresh payload
         $data = $this->refreshService->refreshExecutiveDashboard($tenantId, $filters);
-        
-        // Load preference
-        $prefs = $this->preferenceService->getPreferences($tenantId, $userId, 'executive');
 
-        // Fetch targets for display
-        $oeeKpi          = $this->kpiService->getKpiWithTargetsAndVariance($tenantId, 'oee', $data['today_oee']['current_value']);
+        // Bind real OEE/KPI targets directly from refresh payload (zero hardcoded multipliers)
+        $oeeKpi          = $data['today_oee'];
         $scrapKpi        = $this->kpiService->getKpiWithTargetsAndVariance($tenantId, 'scrap_rate', $data['scrap_stats']['scrap_rate']);
         $downtimeKpi     = $this->kpiService->getKpiWithTargetsAndVariance($tenantId, 'downtime', $data['downtime_rate']);
-        $availabilityKpi = $this->kpiService->getKpiWithTargetsAndVariance($tenantId, 'availability', $data['today_oee']['current_value'] * 1.05);
+        $availabilityKpi = $data['availability_kpi'];
+        $performanceKpi  = $data['performance_kpi'];
+        $qualityKpi      = $data['quality_kpi'];
+        $throughputKpi   = $data['throughput_kpi'];
 
-        // Fetch drop downs
-        $workCenters = WorkCenter::where('tenant_id', $tenantId)->get();
+        // Fetch filter dropdowns
+        $workCenters = WorkCenter::where('tenant_id', $tenantId)->orderBy('name')->get();
+        $machines    = Machine::where('tenant_id', $tenantId)->orderBy('name')->get();
 
         return view('modules.production.intelligence.dashboard', compact(
-            'data', 'prefs', 'oeeKpi', 'scrapKpi', 'downtimeKpi', 'availabilityKpi', 'workCenters'
+            'data',
+            'prefs',
+            'filters',
+            'oeeKpi',
+            'scrapKpi',
+            'downtimeKpi',
+            'availabilityKpi',
+            'performanceKpi',
+            'qualityKpi',
+            'throughputKpi',
+            'workCenters',
+            'machines'
         ));
     }
 
@@ -50,7 +69,7 @@ class ManufacturingDashboardController extends Controller
     {
         abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.intelligence.view'), 403);
         $tenantId = require_tenant_id();
-        $workCenters = WorkCenter::where('tenant_id', $tenantId)->get();
+        $workCenters = WorkCenter::where('tenant_id', $tenantId)->orderBy('name')->get();
 
         $wcSummaries = [];
         foreach ($workCenters as $wc) {
@@ -68,7 +87,12 @@ class ManufacturingDashboardController extends Controller
 
         $data = $request->validated();
 
-        $this->preferenceService->savePreferences($tenantId, $userId, $request->input('dashboard_type'), $request->only(['widgets', 'layout', 'default_filters']));
+        $this->preferenceService->savePreferences(
+            $tenantId,
+            $userId,
+            $data['dashboard_type'],
+            array_intersect_key($data, array_flip(['widgets', 'layout', 'default_filters']))
+        );
 
         return response()->json(['success' => true, 'message' => 'Dashboard preferences saved successfully.']);
     }

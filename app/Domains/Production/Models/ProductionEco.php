@@ -19,6 +19,8 @@ class ProductionEco extends BaseModel
     public const CHANGE_TYPE_ROUTING = 'ROUTING_CHANGE';
     public const CHANGE_TYPE_BOM_AND_ROUTING = 'BOM_AND_ROUTING_CHANGE';
 
+    public const STATUS_OPEN = 'open';
+    public const STATUS_COMPLETED = 'completed';
     public const STATUS_DRAFT = 'draft';
     public const STATUS_UNDER_REVIEW = 'under_review';
     public const STATUS_APPROVED = 'approved';
@@ -116,6 +118,40 @@ class ProductionEco extends BaseModel
     }
 
     // Status Helpers
+    public function isOpen(): bool
+    {
+        return $this->status === self::STATUS_OPEN;
+    }
+
+    public function isCompleted(): bool
+    {
+        return $this->status === self::STATUS_COMPLETED || $this->status === self::STATUS_CLOSED;
+    }
+
+    public function isEditable(): bool
+    {
+        return in_array($this->status, [self::STATUS_OPEN, self::STATUS_DRAFT], true);
+    }
+
+    public function canBeCompleted(): bool
+    {
+        return in_array($this->status, [
+            self::STATUS_OPEN,
+            self::STATUS_DRAFT,
+            self::STATUS_APPROVED,
+            self::STATUS_RELEASED,
+        ], true);
+    }
+
+    public function canBeCancelled(): bool
+    {
+        return !in_array($this->status, [
+            self::STATUS_COMPLETED,
+            self::STATUS_CLOSED,
+            self::STATUS_CANCELLED,
+        ], true);
+    }
+
     public function isDraft(): bool
     {
         return $this->status === self::STATUS_DRAFT;

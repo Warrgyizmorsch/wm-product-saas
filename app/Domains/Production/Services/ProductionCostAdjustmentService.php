@@ -164,14 +164,16 @@ class ProductionCostAdjustmentService
         $labor    = (float) ($rows['labor'] ?? 0.0);
         $machine  = (float) ($rows['machine'] ?? 0.0);
         $overhead = (float) ($rows['overhead'] ?? 0.0);
+        $subcontract = (float) ($rows['subcontract'] ?? 0.0);
         $other    = (float) ($rows['other'] ?? 0.0);
-        $total    = $material + $labor + $machine + $overhead + $other;
+        $total    = $material + $labor + $machine + $overhead + $subcontract + $other;
 
         return [
             'material' => $material,
             'labor'    => $labor,
             'machine'  => $machine,
             'overhead' => $overhead,
+            'subcontract' => $subcontract,
             'other'    => $other,
             'total'    => $total,
         ];
@@ -206,8 +208,9 @@ class ProductionCostAdjustmentService
         $laborAuto    = (float) ($automaticCosts['labor']['actual'] ?? 0.0);
         $machineAuto  = (float) ($automaticCosts['machine']['actual'] ?? 0.0);
         $overheadAuto = (float) ($automaticCosts['overhead']['actual'] ?? 0.0);
+        $subcontractAuto = (float) ($automaticCosts['subcontract']['actual'] ?? 0.0);
         $otherAuto    = 0.0;
-        $totalAuto    = (float) ($automaticCosts['totals']['actual'] ?? 0.0);
+        $totalAuto    = (float) ($automaticCosts['totals']['actual'] ?? ($materialAuto + $laborAuto + $machineAuto + $overheadAuto + $subcontractAuto));
 
         return [
             'material' => [
@@ -229,6 +232,11 @@ class ProductionCostAdjustmentService
                 'auto'   => $overheadAuto,
                 'manual' => $manual['overhead'],
                 'final'  => $overheadAuto + $manual['overhead'],
+            ],
+            'subcontract' => [
+                'auto'   => $subcontractAuto,
+                'manual' => $manual['subcontract'],
+                'final'  => $subcontractAuto + $manual['subcontract'],
             ],
             'other' => [
                 'auto'   => $otherAuto,

@@ -98,8 +98,6 @@
             </tbody>
         </x-ui.odoo-form-ui>
 
-        <div class="mt-4">
-            {{ $shifts->links() }}
-        </div>
+        <x-ui.pagination :paginator="$shifts" />
     </div>
 @endsection

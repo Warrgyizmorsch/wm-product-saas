@@ -71,7 +71,13 @@ class ProductionQualityInspection extends BaseModel
 
     public function plan(): BelongsTo
     {
-        return $this->belongsTo(ProductionQualityPlan::class, 'quality_plan_id');
+        return $this->belongsTo(ProductionQualityPlan::class, 'quality_plan_id')->withTrashed();
+    }
+
+    /** QR-16: every plan this inspection covered. */
+    public function planLinks(): HasMany
+    {
+        return $this->hasMany(ProductionQualityInspectionPlan::class, 'quality_inspection_id');
     }
 
     public function order(): BelongsTo
@@ -102,5 +108,11 @@ class ProductionQualityInspection extends BaseModel
     public function results(): HasMany
     {
         return $this->hasMany(ProductionQualityInspectionResult::class, 'quality_inspection_id');
+    }
+
+    /** QU-03: NCRs that point at this inspection record */
+    public function ncrs(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(ProductionNcr::class, 'quality_inspection_id');
     }
 }

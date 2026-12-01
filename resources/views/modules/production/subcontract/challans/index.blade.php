@@ -125,11 +125,7 @@
             </x-ui.odoo-form-ui>
         </div>
 
-        @if($challans->hasPages())
-            <div class="pt-3 border-top">
-                {{ $challans->links() }}
-            </div>
-        @endif
+        <x-ui.pagination :paginator="$challans" />
 
     </x-ui.odoo-form-ui>
 </div>

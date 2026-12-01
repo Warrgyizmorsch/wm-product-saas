@@ -74,6 +74,9 @@ class ProductionOrder extends BaseModel
 
     public const STATUS_DRAFT = 'draft';
 
+    /** UR-12 (M-24): a draft whose first material request has been sent — it can no longer be edited or deleted, only cancelled or released. */
+    public const STATUS_LOCKED = 'locked';
+
     public const STATUS_RELEASED = 'released';
 
     public const STATUS_IN_PROGRESS = 'in_progress';
@@ -86,6 +89,7 @@ class ProductionOrder extends BaseModel
 
     public const STATUSES = [
         self::STATUS_DRAFT,
+        self::STATUS_LOCKED,
         self::STATUS_RELEASED,
         self::STATUS_IN_PROGRESS,
         self::STATUS_COMPLETED,
@@ -140,9 +144,11 @@ class ProductionOrder extends BaseModel
         'project_id',
         'project_milestone_id',
         'project_task_id',
+        'sub_assembly_plan',
     ];
 
     protected $casts = [
+        'sub_assembly_plan' => 'array',
         'quantity_ordered' => 'float',
         'quantity_produced' => 'float',
         'quantity_rejected' => 'float',
@@ -223,7 +229,11 @@ class ProductionOrder extends BaseModel
 
     public function operations(): HasMany
     {
+        // UR-10: planned operations carry their execution order (sub-assembly operations first, then the operation that needs them);
+        // orders created before that have none and keep the old order (deepest BOM level first, then sequence).
         return $this->hasMany(ProductionOrderOperation::class, 'production_order_id')
+            ->orderByRaw('execution_order IS NULL')
+            ->orderBy('execution_order', 'asc')
             ->orderBy('bom_level', 'desc')
             ->orderBy('sequence', 'asc')
             ->orderBy('id', 'asc');
@@ -247,6 +257,18 @@ class ProductionOrder extends BaseModel
     public function receipts(): HasMany
     {
         return $this->hasMany(ProductionOrderReceipt::class, 'production_order_id');
+    }
+
+    /** PX-19: finished goods already received into stock for this order. */
+    public function receivedFgQuantity(): float
+    {
+        return (float) $this->receipts()->sum('quantity_received');
+    }
+
+    /** PX-19: good output produced but not yet received into stock. */
+    public function pendingFgQuantity(): float
+    {
+        return max(0.0, round((float) $this->quantity_produced - $this->receivedFgQuantity(), 4));
     }
 
     public function scraps(): HasMany
@@ -311,6 +333,17 @@ class ProductionOrder extends BaseModel
         return $this->status === self::STATUS_DRAFT;
     }
 
+    public function isLocked(): bool
+    {
+        return $this->status === self::STATUS_LOCKED;
+    }
+
+    /** Not released to the shop floor yet: a draft, or a locked draft (material requested). */
+    public function isPreRelease(): bool
+    {
+        return in_array($this->status, [self::STATUS_DRAFT, self::STATUS_LOCKED], true);
+    }
+
     public function isReleased(): bool
     {
         return $this->status === self::STATUS_RELEASED;
@@ -339,12 +372,52 @@ class ProductionOrder extends BaseModel
     public function isFrozen(): bool
     {
         return in_array($this->status, [
+            self::STATUS_LOCKED,
             self::STATUS_RELEASED,
             self::STATUS_IN_PROGRESS,
             self::STATUS_COMPLETED,
             self::STATUS_CLOSED,
             self::STATUS_CANCELLED,
         ]);
+    }
+
+    /**
+     * M-35: material has been requested from the store (a requisition slip that is not cancelled / rejected) AND the store has reserved
+     * it for this order (or already issued it) — from then on the order cannot be edited any more, whatever its status.
+     */
+    public function materialsRequestedAndReserved(): bool
+    {
+        $requested = $this->requisitionSlips()
+            ->whereNotIn('status', ['cancelled', 'Cancelled', 'rejected', 'Rejected'])
+            ->exists();
+        if (!$requested) {
+            return false;
+        }
+
+        return $this->reservations()
+            ->where(fn ($q) => $q->where('quantity_reserved', '>', 0)->orWhere('quantity_issued', '>', 0))
+            ->exists();
+    }
+
+    /**
+     * Why this order cannot be edited (M-36: or deleted — the two rules are the same) right now; null = it can. One place for the Edit
+     * screen, the save, the delete, the API and the buttons.
+     *
+     * @param string $action 'edited' or 'deleted' — only used to word the message
+     */
+    public function editBlockReason(string $action = 'edited'): ?string
+    {
+        if ($this->isLocked()) {
+            return "This order is locked (a material request was sent): it can no longer be {$action} — only cancelled or released.";
+        }
+        if ($this->isFrozen()) {
+            return "Frozen Production Orders cannot be {$action}.";
+        }
+        if ($this->materialsRequestedAndReserved()) {
+            return "Material has been requested from the store and is reserved for this order, so it can no longer be {$action}.";
+        }
+
+        return null;
     }
 
     // ── Production Model Helpers ──
@@ -384,7 +457,8 @@ class ProductionOrder extends BaseModel
         }
 
         if ($hasExt && !$hasInt) {
-            $allVendorSupplied = $collection->every(fn($op) => ($op->material_supply_type ?? null) === 'vendor_supplied');
+            // SF-2: fully vendor work = every outsourced op has the BOM "Vendor-supplied materials" tick
+            $allVendorSupplied = $collection->every(fn($op) => (bool) ($op->vendor_supplies_materials ?? false));
             if ($allVendorSupplied) {
                 return in_array($fallback, ['complete_subcontracting', self::MODEL_SUBCONTRACT_COMPLETE], true)
                     ? $fallback

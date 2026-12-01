@@ -8,7 +8,7 @@
     <div class="erp-single-panel bg-white p-4 rounded shadow-sm">
         {{-- Filters form with Odoo UI Components --}}
         <form method="GET" action="{{ route('production.intelligence.analytics') }}" class="row g-3 mb-4 pb-4 border-bottom align-items-end">
-            <div class="col-md-3">
+            <div class="col-md-2">
                 <label class="form-label fw-bold">{{ __('production.col_machine') ?? 'Machine' }}</label>
                 <x-ui.odoo-form-ui type="select" name="machine_id">
                     <option value="">{{ __('production.all_machines') }}</option>
@@ -17,7 +17,7 @@
                     @endforeach
                 </x-ui.odoo-form-ui>
             </div>
-            <div class="col-md-3">
+            <div class="col-md-2">
                 <label class="form-label fw-bold">{{ __('production.col_work_center') }}</label>
                 <x-ui.odoo-form-ui type="select" name="work_center_id">
                     <option value="">{{ __('production.all_work_centers') }}</option>
@@ -29,13 +29,17 @@
             <div class="col-md-2">
                 <label class="form-label fw-bold">{{ __('production.period_grouping') }}</label>
                 <x-ui.odoo-form-ui type="select" name="period">
-                    <option value="daily" {{ request('period') === 'daily' ? 'selected' : '' }}>{{ __('production.daily') }}</option>
-                    <option value="weekly" {{ request('period') === 'weekly' ? 'selected' : '' }}>{{ __('production.weekly') }}</option>
+                    <option value="daily" {{ ($period ?? request('period')) === 'daily' ? 'selected' : '' }}>{{ __('production.daily') }}</option>
+                    <option value="weekly" {{ ($period ?? request('period')) === 'weekly' ? 'selected' : '' }}>{{ __('production.weekly') }}</option>
                 </x-ui.odoo-form-ui>
             </div>
             <div class="col-md-2">
-                <label class="form-label fw-bold">{{ __('production.date_range') }}</label>
-                <x-ui.odoo-form-ui type="input" inputType="date" name="date_start" value="{{ request('date_start', today()->subDays(6)->toDateString()) }}" />
+                <label class="form-label fw-bold">{{ __('production.start_date') }}</label>
+                <x-ui.odoo-form-ui type="input" inputType="date" name="date_start" value="{{ $filters['date_start'] ?? request('date_start', today()->subDays(6)->toDateString()) }}" />
+            </div>
+            <div class="col-md-2">
+                <label class="form-label fw-bold">{{ __('production.end_date') }}</label>
+                <x-ui.odoo-form-ui type="input" inputType="date" name="date_end" value="{{ $filters['date_end'] ?? request('date_end', today()->toDateString()) }}" />
             </div>
             <div class="col-md-2 d-flex gap-2">
                 <button type="submit" class="btn btn-primary w-100"><i class="feather-filter me-2"></i>{{ __('production.analyze') }}</button>
@@ -66,10 +70,10 @@
                                     @foreach($oeeTrend['labels'] as $index => $label)
                                         <tr>
                                             <td class="fw-bold text-dark">{{ $label }}</td>
-                                            <td class="text-primary fw-bold">{{ number_format($oeeTrend['datasets'][0]['data'][$index], 1) }}%</td>
-                                            <td>{{ number_format($oeeTrend['datasets'][1]['data'][$index], 1) }}%</td>
-                                            <td>{{ number_format($oeeTrend['datasets'][2]['data'][$index], 1) }}%</td>
-                                            <td class="text-success">{{ number_format($oeeTrend['datasets'][3]['data'][$index], 1) }}%</td>
+                                            <td class="text-primary fw-bold">{{ number_format($oeeTrend['datasets'][0]['data'][$index] ?? 0, 1) }}%</td>
+                                            <td>{{ number_format($oeeTrend['datasets'][1]['data'][$index] ?? 0, 1) }}%</td>
+                                            <td>{{ number_format($oeeTrend['datasets'][2]['data'][$index] ?? 0, 1) }}%</td>
+                                            <td class="text-success">{{ number_format($oeeTrend['datasets'][3]['data'][$index] ?? 0, 1) }}%</td>
                                         </tr>
                                     @endforeach
                                 </tbody>
@@ -99,16 +103,16 @@
                                 <tbody>
                                     @foreach($prodTrend['labels'] as $index => $label)
                                         @php
-                                            $planned = $prodTrend['datasets'][0]['data'][$index];
-                                            $actual = $prodTrend['datasets'][1]['data'][$index];
+                                            $planned = (float) ($prodTrend['datasets'][0]['data'][$index] ?? 0);
+                                            $actual = (float) ($prodTrend['datasets'][1]['data'][$index] ?? 0);
                                             $variance = $actual - $planned;
                                         @endphp
                                         <tr>
                                             <td class="fw-bold text-dark">{{ $label }}</td>
-                                            <td>{{ number_format($planned, 0) }}</td>
-                                            <td>{{ number_format($actual, 0) }}</td>
+                                            <td>{{ format_decimal($planned, 4) }}</td>
+                                            <td>{{ format_decimal($actual, 4) }}</td>
                                             <td class="{{ $variance >= 0 ? 'text-success fw-bold' : 'text-danger fw-bold' }}">
-                                                {{ $variance >= 0 ? '+' : '' }}{{ number_format($variance, 0) }}
+                                                {{ $variance > 0 ? '+' : '' }}{{ format_decimal($variance, 4) }}
                                             </td>
                                         </tr>
                                     @endforeach

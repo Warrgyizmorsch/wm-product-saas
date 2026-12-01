@@ -3,58 +3,85 @@
 namespace App\Domains\Production\Services;
 
 use App\Domains\Production\Models\ProductionOrder;
+use App\Domains\Production\Models\ProductionOrderOperation;
+use App\Domains\Production\Models\ProductionScheduleOperation;
 
 class ProductionCostVarianceService
 {
+    private array $sectionCostsCache = [];
+
+    private array $wcLaborRateCache = [];
+
+    public function __construct(
+        private readonly ?ProductionCostService $costService = null,
+        private readonly ?SectionCalculationService $sectionCalculationService = null
+    ) {}
+
     /**
      * Compute cost analysis comparing Planned vs. Actual manufacturing costs for the order.
      */
     public function getCostAnalysis(ProductionOrder $order): array
     {
-        // 1. Material Costs
+        $order->loadMissing([
+            'reservations.product',
+            'issues.product',
+            'operations.routingOperation',
+            'operations.workCenter',
+            'operations.section',
+            'operations.machine',
+            'operations.machineUsed',
+            'operations.manualProduction',
+            'operations.scheduleOperation',
+        ]);
+
+        // 1. Material Costs (unit_cost primary, cost_price fallback)
         $plannedMaterialCost = 0.0;
         foreach ($order->reservations as $res) {
-            $plannedMaterialCost += ($res->quantity_planned * (float) ($res->product->unit_cost ?? 0.0));
+            $plannedMaterialCost += ((float) $res->quantity_planned * $this->resolveProductUnitCost($res->product));
         }
 
         $actualMaterialCost = 0.0;
         foreach ($order->issues as $iss) {
             // Negative issues (returns) naturally deduct from the sum
-            $actualMaterialCost += ($iss->quantity_issued * (float) ($iss->product->unit_cost ?? 0.0));
+            $actualMaterialCost += ((float) $iss->quantity_issued * $this->resolveProductUnitCost($iss->product));
         }
 
-        // 2. Routing Operations Costs (Labor, Machine & Work Center Overheads)
+        // 2. Routing Operations Costs (Labor & Machine; Overhead ON HOLD = 0.0 per RT-17; Subcontract L/M = 0.0 per SF-1)
         $plannedLaborCost = 0.0;
         $plannedMachineCost = 0.0;
         $plannedOverheadCost = 0.0;
+        $plannedSubcontractCost = 0.0;
 
         $actualLaborCost = 0.0;
         $actualMachineCost = 0.0;
         $actualOverheadCost = 0.0;
 
         foreach ($order->operations as $op) {
-            $routingLaborRate = $op->routingOperation ? (float) $op->routingOperation->labor_cost_rate : 0.0;
-            $wcLaborRate = $op->workCenter ? ($op->workCenter->calculatedLaborCostPerHour() / 60.0) : 0.0;
-            $laborRate = $routingLaborRate > 0.0 ? $routingLaborRate : $wcLaborRate;
+            if ($op->is_external) {
+                // SF-1: outsourced ops never charge in-house labor, machine, or planned subcontract rate
+                continue;
+            }
 
-            $machineRate = $op->routingOperation ? (float) $op->routingOperation->machine_cost_rate : 0.0;
-            $overheadRatePerMin = $op->workCenter ? ($op->workCenter->calculatedOverheadCostPerHour() / 60.0) : 0.0;
+            ['labor' => $laborRate, 'machine' => $machineRate] = $this->resolveOperationPerMinuteRates($op);
 
-            // Planned Calculations
-            $plannedLaborCost += ($op->total_time_planned * $laborRate);
-            $plannedMachineCost += ($op->total_time_planned * $machineRate);
-            $plannedOverheadCost += ($op->total_time_planned * $overheadRatePerMin);
+            $plannedTime = (float) ($op->total_time_planned > 0
+                ? $op->total_time_planned
+                : ((float) $op->setup_time_planned + (float) $op->processing_time_planned));
+            $plannedLaborCost += ($plannedTime * $laborRate);
+            $plannedMachineCost += ($plannedTime * $machineRate);
 
-            // Actual Calculations
-            $actualTime = (float) $op->setup_time_actual + (float) $op->processing_time_actual;
+            $actualTime = $this->resolveActualOperationMinutes($op);
             $actualLaborCost += ($actualTime * $laborRate);
             $actualMachineCost += ($actualTime * $machineRate);
-            $actualOverheadCost += ($actualTime * $overheadRatePerMin);
         }
 
+        // SF-5: Actual job-work subcontracting cost comes exclusively from non-cancelled vendor bills linked to GRNs
+        $costSvc = $this->costService ?? app(ProductionCostService::class);
+        $actualSubcontractCost = (float) ($costSvc->calculateSubcontractCost($order)['actual'] ?? 0.0);
+
         // 3. Sum totals
-        $plannedTotal = $plannedMaterialCost + $plannedLaborCost + $plannedMachineCost + $plannedOverheadCost;
-        $actualTotal = $actualMaterialCost + $actualLaborCost + $actualMachineCost + $actualOverheadCost;
+        $plannedTotal = $plannedMaterialCost + $plannedLaborCost + $plannedMachineCost + $plannedOverheadCost + $plannedSubcontractCost;
+        $actualTotal = $actualMaterialCost + $actualLaborCost + $actualMachineCost + $actualOverheadCost + $actualSubcontractCost;
         $totalVariance = $actualTotal - $plannedTotal;
 
         return [
@@ -76,7 +103,12 @@ class ProductionCostVarianceService
             'overhead' => [
                 'planned'  => $plannedOverheadCost,
                 'actual'   => $actualOverheadCost,
-                'variance' => $actualOverheadCost - $plannedOverheadCost,
+                'variance' => 0.0,
+            ],
+            'subcontract' => [
+                'planned'  => $plannedSubcontractCost,
+                'actual'   => $actualSubcontractCost,
+                'variance' => $actualSubcontractCost - $plannedSubcontractCost,
             ],
             'totals' => [
                 'planned'  => $plannedTotal,
@@ -92,11 +124,23 @@ class ProductionCostVarianceService
      */
     public function getDailyCostHistory(ProductionOrder $order, array $dailyManualAdjustments = []): array
     {
+        $order->loadMissing([
+            'issues.product',
+            'progressLogs.operation.routingOperation',
+            'progressLogs.operation.workCenter',
+            'progressLogs.operation.section',
+            'progressLogs.operation.machine',
+            'progressLogs.operation.machineUsed',
+            'progressLogs.operation.manualProduction',
+            'progressLogs.user',
+            'progressLogs.machine',
+        ]);
+
         // 1. Group material issues by date Y-m-d
         $dailyMaterialCost = [];
         foreach ($order->issues as $iss) {
             $date = $iss->issued_at ? $iss->issued_at->format('Y-m-d') : ($iss->created_at ? $iss->created_at->format('Y-m-d') : now()->format('Y-m-d'));
-            $cost = (float) $iss->quantity_issued * (float) ($iss->product->unit_cost ?? 0.0);
+            $cost = (float) $iss->quantity_issued * $this->resolveProductUnitCost($iss->product);
             $dailyMaterialCost[$date] = ($dailyMaterialCost[$date] ?? 0.0) + $cost;
         }
 
@@ -132,7 +176,7 @@ class ProductionCostVarianceService
             $runMinutes = 0.0;
             $laborCost = 0.0;
             $machineCost = 0.0;
-            $overheadCost = 0.0;
+            $overheadCost = 0.0; // RT-17: Overhead ON HOLD = 0.0
             $operators = [];
             $machines = [];
             $operationsWorked = [];
@@ -151,23 +195,21 @@ class ProductionCostVarianceService
                 $op = $log->operation;
                 if ($op) {
                     $operationsWorked[$op->operation_number] = $op->name;
-                    $routingLaborRate = $op->routingOperation ? (float) $op->routingOperation->labor_cost_rate : 0.0;
-                    $wcLaborRate = $op->workCenter ? ($op->workCenter->calculatedLaborCostPerHour() / 60.0) : 0.0;
-                    $laborRate = $routingLaborRate > 0.0 ? $routingLaborRate : $wcLaborRate;
-
-                    $machineRate = $op->routingOperation ? (float) $op->routingOperation->machine_cost_rate : 0.0;
-                    $overheadRatePerMin = $op->workCenter ? ($op->workCenter->calculatedOverheadCostPerHour() / 60.0) : 0.0;
-
-                    $laborCost += ($actualTime * $laborRate);
-                    $machineCost += ($actualTime * $machineRate);
-                    $overheadCost += ($actualTime * $overheadRatePerMin);
+                    if (!$op->is_external) {
+                        ['labor' => $laborRate, 'machine' => $machineRate] = $this->resolveOperationPerMinuteRates($op, $log->machine);
+                        $laborCost += ($actualTime * $laborRate);
+                        $machineCost += ($actualTime * $machineRate);
+                    }
+                    if ($op->section_manual_production_id && $op->manualProduction && !in_array($op->manualProduction->name, $machines, true)) {
+                        $machines[] = $op->manualProduction->name . ' (Manual)';
+                    }
                 }
 
-                if ($log->user && !in_array($log->user->name, $operators)) {
+                if ($log->user && !in_array($log->user->name, $operators, true)) {
                     $operators[] = $log->user->name;
                 }
 
-                if ($log->machine && !in_array($log->machine->name, $machines)) {
+                if ($log->machine && !in_array($log->machine->name, $machines, true)) {
                     $machines[] = $log->machine->name;
                 }
             }
@@ -213,5 +255,114 @@ class ProductionCostVarianceService
         usort($history, fn($a, $b) => strcmp($b['date'], $a['date']));
 
         return $history;
+    }
+
+    private function resolveProductUnitCost(?object $product): float
+    {
+        if (!$product) {
+            return 0.0;
+        }
+        $unitCost = (float) ($product->unit_cost ?? 0.0);
+        return $unitCost > 0.0 ? $unitCost : (float) ($product->cost_price ?? 0.0);
+    }
+
+    /**
+     * Resolve effective per-minute labor & machine cost rates matching RT-06/RT-14/SF-1 rules.
+     *
+     * @return array{labor: float, machine: float}
+     */
+    private function resolveOperationPerMinuteRates(ProductionOrderOperation $op, ?object $logMachine = null): array
+    {
+        if ($op->is_external) {
+            return ['labor' => 0.0, 'machine' => 0.0];
+        }
+
+        $ro = $op->routingOperation;
+        $laborRate = $ro ? (float) $ro->labor_cost_rate : 0.0;
+
+        if ($laborRate <= 0.0) {
+            if ($op->section_manual_production_id && $op->section) {
+                $sectionCosts = $this->getCachedSectionCosts($op->section);
+                foreach ($sectionCosts['manual_batches'] ?? [] as $mb) {
+                    if ((int) ($mb['id'] ?? 0) === (int) $op->section_manual_production_id) {
+                        $laborRate = ((float) ($mb['labor_cost_per_hour'] ?? 0.0)) / 60.0;
+                        break;
+                    }
+                }
+            } elseif ($op->machine_id && $op->section) {
+                $sectionCosts = $this->getCachedSectionCosts($op->section);
+                $laborRate = ((float) ($sectionCosts['operator_labor_cost_per_machine_per_hour'] ?? 0.0)) / 60.0;
+            }
+        }
+
+        if ($laborRate <= 0.0 && $ro && $ro->labor_cost_per_unit !== null && (float) $ro->labor_cost_per_unit > 0.0) {
+            $cycleMins = max(0.0, $ro->cycleTimePerPieceMinutes() + (float) $ro->setup_time_minutes);
+            if ($cycleMins > 0.0) {
+                $laborRate = (float) $ro->labor_cost_per_unit / $cycleMins;
+            }
+        }
+
+        if ($laborRate <= 0.0 && $op->work_center_id && $op->workCenter) {
+            if (!array_key_exists($op->work_center_id, $this->wcLaborRateCache)) {
+                $this->wcLaborRateCache[$op->work_center_id] = $op->workCenter->calculatedLaborCostPerHour() / 60.0;
+            }
+            $laborRate = $this->wcLaborRateCache[$op->work_center_id];
+        }
+
+        // RT-06: manual batches have no machine cost
+        $machineRate = 0.0;
+        if (!$op->section_manual_production_id) {
+            $machineRate = $ro ? (float) $ro->machine_cost_rate : 0.0;
+            if ($machineRate <= 0.0 && $ro && $ro->machine_cost_per_unit !== null && (float) $ro->machine_cost_per_unit > 0.0) {
+                $cycleMins = max(0.0, $ro->cycleTimePerPieceMinutes() + (float) $ro->setup_time_minutes);
+                if ($cycleMins > 0.0) {
+                    $machineRate = (float) $ro->machine_cost_per_unit / $cycleMins;
+                }
+            }
+            if ($machineRate <= 0.0) {
+                $activeMachine = $logMachine ?? $op->machineUsed ?? $op->machine;
+                if ($activeMachine) {
+                    $machineRate = ((float) ($activeMachine->operating_cost_per_hour ?? 0.0)) / 60.0;
+                }
+            }
+        }
+
+        return [
+            'labor' => max(0.0, $laborRate),
+            'machine' => max(0.0, $machineRate),
+        ];
+    }
+
+    private function getCachedSectionCosts(object $section): array
+    {
+        $id = (int) $section->id;
+        if (!isset($this->sectionCostsCache[$id])) {
+            $svc = $this->sectionCalculationService ?? app(SectionCalculationService::class);
+            $this->sectionCostsCache[$id] = $svc->getSectionResourceCosts($section);
+        }
+        return $this->sectionCostsCache[$id];
+    }
+
+    private function resolveActualOperationMinutes(ProductionOrderOperation $op): float
+    {
+        $actualTime = (float) $op->setup_time_actual + (float) $op->processing_time_actual;
+        if ($actualTime > 0.0) {
+            return $actualTime;
+        }
+
+        if ($op->actual_start_time && $op->actual_end_time) {
+            $rawMinutes = max(0.0, (float) $op->actual_start_time->diffInMinutes($op->actual_end_time, false));
+            $pausedSeconds = 0;
+            $schedOp = $op->scheduleOperation;
+            if ($schedOp) {
+                $pausedSeconds = (int) ($schedOp->accumulated_paused_seconds ?? 0);
+                if ($schedOp->status === ProductionScheduleOperation::STATUS_PAUSED && $schedOp->last_paused_at) {
+                    $pausedSeconds += max(0, (int) $schedOp->last_paused_at->diffInSeconds($op->actual_end_time, false));
+                }
+            }
+            return max(0.0, $rawMinutes - ($pausedSeconds / 60.0));
+        }
+
+        return 0.0;
     }
 }

@@ -6,6 +6,7 @@ use App\Domains\Inventory\Models\Product;
 use App\Domains\Production\Models\Machine;
 use App\Domains\Production\Models\ProductionOrder;
 use App\Domains\Production\Models\WorkCenter;
+use App\Domains\Production\Models\WorkCenterSection;
 use App\Models\Tenant;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -18,6 +19,7 @@ class ProductionDashboardsVerificationTest extends TestCase
     private int $tenantId = 1;
     private User $user;
     private WorkCenter $workCenter;
+    private WorkCenterSection $section;
     private Machine $machine;
 
     protected function setUp(): void
@@ -42,9 +44,17 @@ class ProductionDashboardsVerificationTest extends TestCase
             'status' => 'active',
         ]);
 
-        $this->machine = Machine::create([
+        $this->section = WorkCenterSection::create([
             'tenant_id' => $this->tenantId,
             'work_center_id' => $this->workCenter->id,
+            'name' => 'Assembly Section 1',
+            'code' => 'SEC-001',
+            'status' => 'active',
+        ]);
+
+        $this->machine = Machine::create([
+            'tenant_id' => $this->tenantId,
+            'section_id' => $this->section->id,
             'name' => 'CNC Mill 1',
             'code' => 'MCH-001',
             'status' => 'active',
@@ -120,7 +130,7 @@ class ProductionDashboardsVerificationTest extends TestCase
     {
         $breakdownMachine = Machine::create([
             'tenant_id' => $this->tenantId,
-            'work_center_id' => $this->workCenter->id,
+            'section_id' => $this->section->id,
             'name' => 'Breakdown Grinder',
             'code' => 'MCH-BD-01',
             'status' => Machine::STATUS_INACTIVE,
@@ -141,7 +151,7 @@ class ProductionDashboardsVerificationTest extends TestCase
 
         $maintMachine = Machine::create([
             'tenant_id' => $this->tenantId,
-            'work_center_id' => $this->workCenter->id,
+            'section_id' => $this->section->id,
             'name' => 'Preventive Maintenance Lathe',
             'code' => 'MCH-PM-01',
             'status' => Machine::STATUS_UNDER_MAINTENANCE,

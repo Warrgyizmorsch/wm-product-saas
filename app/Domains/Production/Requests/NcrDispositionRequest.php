@@ -4,6 +4,9 @@ namespace App\Domains\Production\Requests;
 
 use Illuminate\Foundation\Http\FormRequest;
 
+/**
+ * QU-05 / QU-06: a decision on an NCR — part (or all) of its units go to rework, scrap or use as is (with a waiver).
+ */
 class NcrDispositionRequest extends FormRequest
 {
     public function authorize(): bool
@@ -14,14 +17,24 @@ class NcrDispositionRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'disposition_type'             => 'required|string|in:rework,scrap,use_as_is',
-            'original_production_order_id' => 'nullable|integer',
-            'cost_estimate'                => 'nullable|numeric|min:0',
-            'work_center_id'               => 'nullable|integer',
-            'category'                     => 'nullable|string|max:255',
-            'reason_code'                  => 'nullable|string|max:255',
-            'quantity'                     => 'nullable|numeric|min:0',
-            'cost'                         => 'nullable|numeric|min:0',
+            'decision'        => 'required|string|in:rework,scrap,use_as_is',
+            'quantity'        => 'required|numeric|min:0.0001',
+            'rework_type'     => 'nullable|required_if:decision,rework|string|in:reprocess,repair,re_machining,re_coating',
+            'rework_location' => 'nullable|string|in:in_house,vendor',
+            'work_center_id'  => 'nullable|integer',
+            'machine_id'      => 'nullable|integer',
+            'instructions'    => 'nullable|string|max:1000',
+            'reason'          => 'nullable|required_if:decision,scrap|string|max:500',
+            'deviation_id'    => 'nullable|required_if:decision,use_as_is|integer',
+        ];
+    }
+
+    public function messages(): array
+    {
+        return [
+            'reason.required_if' => 'Give the scrap reason.',
+            'deviation_id.required_if' => '"Use as is" needs a valid deviation waiver.',
+            'rework_type.required_if' => 'Choose the rework type.',
         ];
     }
 }
