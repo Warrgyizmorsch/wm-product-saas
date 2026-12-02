@@ -270,6 +270,10 @@
                 const $row = $(row);
                 const $select = $row.find('.vendor-hidden-select');
                 const $badgeContainer = $row.find('.selected-vendors-badges');
+                const $inlineSelect = $badgeContainer.find('.inline-vendor-select');
+                if ($inlineSelect.length && $inlineSelect.data('select2')) {
+                    $inlineSelect.select2('destroy');
+                }
                 $badgeContainer.empty();
                 
                 const selectedOptions = $select.find('option:selected');
@@ -411,22 +415,43 @@
                 
                 // Build dropdown options containing non-selected vendors
                 let optionsHtml = '<option value="">{{ __('purchase.choose') }}</option>';
+                let availableCount = 0;
                 $select.find('option').each(function() {
                     const id = $(this).val();
                     const name = $(this).text();
                     if (!currentVals.includes(id)) {
                         optionsHtml += `<option value="${id}">${name}</option>`;
+                        availableCount++;
                     }
                 });
                 
                 const $dropdown = $(`
-                    <select class="inline-vendor-select border" style="font-size: 11px; padding: 2px 4px; border-radius: 4px; width: 130px; height: 24px; vertical-align: middle; background-color: #fff; color: #333;">
+                    <select class="inline-vendor-select form-select form-select-sm border" data-no-search style="font-size: 11px; padding: 2px 4px; border-radius: 4px; width: 130px; height: 24px; vertical-align: middle; background-color: #fff; color: #333;">
                         ${optionsHtml}
                     </select>
                 `);
                 
                 $(this).replaceWith($dropdown);
-                $dropdown.focus();
+                if (typeof $.fn.select2 === 'function' && availableCount > 5) {
+                    $dropdown.select2({
+                        theme: 'bootstrap-5',
+                        width: '190px',
+                        selectionCssClass: 'erp-s2-sm',
+                        dropdownCssClass: 'erp-s2-sm-dropdown',
+                        minimumResultsForSearch: 0,
+                        placeholder: '{{ __('purchase.choose') }}'
+                    });
+                    $dropdown.on('select2:close', function() {
+                        setTimeout(() => {
+                            if ($row.find('.inline-vendor-select').length) {
+                                updateBadgeDisplay($row);
+                            }
+                        }, 50);
+                    });
+                    $dropdown.select2('open');
+                } else {
+                    $dropdown.focus();
+                }
             });
 
             // Handle dropdown change event to add supplier
@@ -445,8 +470,11 @@
                 updateBadgeDisplay($row);
             });
 
-            // Revert back to normal display when losing focus
+            // Revert back to normal display when losing focus (plain select only)
             $(document).on('blur', '.inline-vendor-select', function() {
+                if ($(this).data('select2')) {
+                    return;
+                }
                 const $row = $(this).closest('tr');
                 setTimeout(() => {
                     if ($row.find('.inline-vendor-select').length) {
