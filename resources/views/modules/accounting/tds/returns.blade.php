@@ -83,7 +83,7 @@
                                 <td class="text-end">{{ format_currency($d->base_amount + $d->catchup_base) }}</td>
                                 @unless ($isSalary)<td class="text-end">{{ rtrim(rtrim(number_format($d->rate, 3), '0'), '.') }}%</td>@endunless
                                 <td class="text-end">{{ format_currency($d->tds_amount) }}</td>
-                                <td>{!! $d->challan?->challan_number ?? '<span class="text-danger">not deposited</span>' !!}</td>
+                                <td>@if ($d->challan?->challan_number !== null){{ $d->challan->challan_number }}@else<span class="text-danger">not deposited</span>@endif</td>
                             </tr>
                         @empty
                             <tr><td colspan="8" class="text-center py-4 text-muted">

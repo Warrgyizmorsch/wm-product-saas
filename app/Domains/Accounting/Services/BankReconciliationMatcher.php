@@ -65,18 +65,31 @@ class BankReconciliationMatcher
     {
         $this->assertInProgress($reconciliation);
 
-        $candidates = $this->candidates($reconciliation);
+        // Both amount passes only ever consider entries whose amount already
+        // equals the line's, so group the candidates by amount once instead of
+        // scanning the whole list per line: a statement of N lines against M
+        // open entries used to cost N*M comparisons (and N*M reference-token
+        // builds), which is what made large reconciliations time out.
+        $byAmount = $this->indexByAmount($this->candidates($reconciliation));
         $lines = $reconciliation->statementLines()->unmatched()->orderBy('transaction_date')->orderBy('id')->get();
         $matched = 0;
 
         // Pass 1 — reference and amount agree. Strongest signal, so it runs
         // across all lines before any amount-only guess can take an entry.
         foreach ($lines as $index => $line) {
-            $entry = $candidates->first(fn (JournalEntry $entry) => $this->sameAmount($entry, $line) && $this->referenceMatches($line, $entry));
+            $amount = $this->amountKey($line);
+            $entry = null;
+
+            foreach ($byAmount[$amount] ?? [] as $candidate) {
+                if ($this->referenceMatches($line, $candidate)) {
+                    $entry = $candidate;
+                    break;
+                }
+            }
 
             if ($entry !== null) {
                 $this->attach($reconciliation, $line->id, [$entry->id], $matchedBy, BankStatementMatch::METHOD_REFERENCE);
-                $candidates = $candidates->reject(fn ($c) => $c->id === $entry->id)->values();
+                unset($byAmount[$amount][$entry->id]);
                 $lines->forget($index);
                 $matched++;
             }
@@ -84,11 +97,12 @@ class BankReconciliationMatcher
 
         // Pass 2 — exact amount, closest date.
         foreach ($lines as $line) {
-            $entry = $this->bestAmountMatch($line, $candidates);
+            $amount = $this->amountKey($line);
+            $entry = $this->bestAmountMatch($line, $byAmount[$amount] ?? []);
 
             if ($entry !== null) {
                 $this->attach($reconciliation, $line->id, [$entry->id], $matchedBy, BankStatementMatch::METHOD_AMOUNT);
-                $candidates = $candidates->reject(fn ($c) => $c->id === $entry->id)->values();
+                unset($byAmount[$amount][$entry->id]);
                 $line->is_matched = true;
                 $matched++;
             }
@@ -125,13 +139,16 @@ class BankReconciliationMatcher
     {
         $suggestions = [];
 
+        // Grouped once, then looked up per line — see autoMatch(). The screen
+        // that renders these calls it with every line and every open entry.
+        $byAmount = $this->indexByAmount($candidates);
+
         foreach ($lines as $line) {
             if ($line->is_matched) {
                 continue;
             }
 
-            $suggestions[$line->id] = $candidates
-                ->filter(fn (JournalEntry $entry) => $this->sameAmount($entry, $line))
+            $suggestions[$line->id] = collect($byAmount[$this->amountKey($line)] ?? [])
                 ->sortBy(fn (JournalEntry $entry) => [
                     $this->referenceMatches($line, $entry) ? 0 : 1,
                     $this->daysApart($entry, $line),
@@ -536,10 +553,12 @@ class BankReconciliationMatcher
     /**
      * @param Collection<int, JournalEntry> $candidates
      */
-    private function bestAmountMatch(BankStatementLine $line, Collection $candidates): ?JournalEntry
+    /**
+     * @param array<int, JournalEntry> $candidates entries whose amount already equals the line's
+     */
+    private function bestAmountMatch(BankStatementLine $line, array $candidates): ?JournalEntry
     {
-        $sameAmount = $candidates
-            ->filter(fn (JournalEntry $entry) => $this->sameAmount($entry, $line))
+        $sameAmount = collect($candidates)
             ->map(fn (JournalEntry $entry) => ['entry' => $entry, 'days' => $this->daysApart($entry, $line)])
             ->filter(fn ($row) => $row['days'] <= self::FAR_WINDOW_DAYS)
             ->sortBy('days')
@@ -560,9 +579,29 @@ class BankReconciliationMatcher
         return $runnerUp === null ? $best['entry'] : null;
     }
 
-    private function sameAmount(JournalEntry $entry, BankStatementLine $line): bool
+    /**
+     * Candidates grouped by their exact signed amount in minor units, keyed by
+     * entry id inside each group so a taken entry can be dropped in place.
+     * Group order follows candidates(), i.e. oldest journal date first.
+     *
+     * @param Collection<int, JournalEntry> $candidates
+     * @return array<int, array<int, JournalEntry>> amount in minor units => entry id => entry
+     */
+    private function indexByAmount(Collection $candidates): array
     {
-        return (int) round($entry->signedAmount() * 100) === (int) round((float) $line->amount * 100);
+        $index = [];
+
+        foreach ($candidates as $entry) {
+            $index[(int) round($entry->signedAmount() * 100)][(int) $entry->id] = $entry;
+        }
+
+        return $index;
+    }
+
+    /** A statement line's amount in minor units — the key into indexByAmount(). */
+    private function amountKey(BankStatementLine $line): int
+    {
+        return (int) round((float) $line->amount * 100);
     }
 
     private function daysApart(JournalEntry $entry, BankStatementLine $line): int
@@ -605,9 +644,20 @@ class BankReconciliationMatcher
         return false;
     }
 
+    /** @var array<int, list<string>> tokens already extracted this request, keyed by statement line id */
+    private array $tokenCache = [];
+
     /** @return list<string> */
     private function referenceTokens(BankStatementLine $line): array
     {
+        // referenceMatches() is asked once per candidate entry, so the regex
+        // scan over the narration would otherwise repeat for the same line.
+        $cacheKey = (int) $line->id;
+
+        if ($cacheKey > 0 && isset($this->tokenCache[$cacheKey])) {
+            return $this->tokenCache[$cacheKey];
+        }
+
         $tokens = [];
 
         if ($line->reference) {
@@ -629,7 +679,13 @@ class BankReconciliationMatcher
             }
         }
 
-        return array_values(array_unique($tokens));
+        $tokens = array_values(array_unique($tokens));
+
+        if ($cacheKey > 0) {
+            $this->tokenCache[$cacheKey] = $tokens;
+        }
+
+        return $tokens;
     }
 
     private function assertInProgress(BankReconciliation $reconciliation): void

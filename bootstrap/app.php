@@ -27,6 +27,13 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->appendToGroup('api', \App\Http\Middleware\EnsureIdempotency::class);
         $middleware->append(\App\Http\Middleware\SecurityHeaders::class);
 
+        // Global and first: it has to run before the authentication middleware
+        // chooses between a JSON 401 and a redirect to /login. As route middleware
+        // it lost that race — Authenticate is in the middleware priority list and
+        // sorting pushed ForceJsonResponse behind it. The middleware decides for
+        // itself which paths it applies to.
+        $middleware->prepend(\App\Http\Middleware\ForceJsonResponse::class);
+
         $middleware->alias([
             'identify.tenant' => IdentifyTenant::class,
             'tenant' => ResolveTenant::class,

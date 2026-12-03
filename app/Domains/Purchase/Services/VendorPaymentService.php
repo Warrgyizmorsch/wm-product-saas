@@ -128,7 +128,7 @@ class VendorPaymentService
             ->where('due_amount', '>', 0)
             ->orderBy('bill_date')
             ->orderBy('id')
-            ->get(['id', 'bill_number', 'vendor_invoice_number', 'bill_date', 'due_date', 'grand_total', 'total_amount', 'due_amount', 'status']);
+            ->get(['id', 'bill_number', 'vendor_invoice_number', 'bill_date', 'due_date', 'grand_total', 'due_amount', 'status']);
     }
 
     /**

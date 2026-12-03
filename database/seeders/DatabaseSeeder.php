@@ -13,6 +13,15 @@ class DatabaseSeeder extends Seeder
      */
     public function run(): void
     {
+        // Laravel's own production prompt is bypassed by --force, which deploy
+        // scripts routinely pass. This seeder creates demo masters and calls
+        // CleanBeforeHrmsSeeder, which truncates tables, so it refuses outright.
+        if (app()->isProduction()) {
+            $this->command?->error('DatabaseSeeder seeds demo data and resets tables — refusing to run in production.');
+
+            return;
+        }
+
         $tenantSlug = config('tenancy.local_fallback_slug') ?: 'demo';
         $tenant = Tenant::query()->updateOrCreate(
             ['slug' => $tenantSlug],

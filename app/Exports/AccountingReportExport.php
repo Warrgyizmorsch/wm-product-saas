@@ -31,19 +31,22 @@ class AccountingReportExport implements FromArray, ShouldAutoSize, WithStrictNul
 
     public function array(): array
     {
+        // Every cell goes through spreadsheet_safe(): descriptions, narrations and
+        // master names reach these rows verbatim, so a value starting with =, +,
+        // - or @ would otherwise be evaluated as a formula when the file is opened.
         $rows = [[$this->report['title']]];
 
         foreach ($this->report['meta'] as $line) {
-            $rows[] = $line;
+            $rows[] = array_map('spreadsheet_safe', $line);
         }
 
         foreach ($this->report['sections'] as $section) {
             $rows[] = [];
-            $rows[] = [$section['title']];
+            $rows[] = [spreadsheet_safe($section['title'])];
             $rows[] = $section['header'];
 
             foreach ([...$section['rows'], ...$section['footer']] as $row) {
-                $rows[] = $row;
+                $rows[] = array_map('spreadsheet_safe', $row);
             }
         }
 

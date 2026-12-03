@@ -263,6 +263,10 @@ class TallySyncService
             $this->plan($connection, [], $userId);
         }
 
+        // Retried: concurrent relay polls take index/gap locks on the same queued
+        // rows, so MariaDB picks a deadlock victim (SQLSTATE 40001 / 1213). That is
+        // a transient serialization failure, not a real error — a single-attempt
+        // transaction surfaced it to the agent as an unhandled HTTP 500.
         return DB::transaction(function () use ($connection, $limit) {
             $jobs = IntegrationAgentJob::query()
                 ->where('connection_id', $connection->id)
@@ -281,7 +285,7 @@ class TallySyncService
             }
 
             return $jobs;
-        });
+        }, 3);
     }
 
     /**

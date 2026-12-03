@@ -9,13 +9,15 @@ use App\Services\Access\AccessService;
 
 class AssetPolicy
 {
-    public function __construct(private readonly AccessService $access)
-    {
+    public function __construct(
+        private readonly AccessService $access,
+        private readonly HrmsScopeService $scope,
+    ) {
     }
 
     public function viewAny(User $user): bool
     {
-        if (HrmsScopeService::isCompanyAdmin($user)) {
+        if ($this->scope->isCompanyAdmin($user)) {
             return true;
         }
 
@@ -30,7 +32,7 @@ class AssetPolicy
 
     public function create(User $user): bool
     {
-        if (HrmsScopeService::isCompanyAdmin($user)) {
+        if ($this->scope->isCompanyAdmin($user)) {
             return true;
         }
 
@@ -45,7 +47,7 @@ class AssetPolicy
 
     public function update(User $user, mixed $asset = null): bool
     {
-        if (HrmsScopeService::isCompanyAdmin($user)) {
+        if ($this->scope->isCompanyAdmin($user)) {
             return true;
         }
 
@@ -62,7 +64,7 @@ class AssetPolicy
 
     public function delete(User $user, mixed $asset = null): bool
     {
-        if (HrmsScopeService::isCompanyAdmin($user)) {
+        if ($this->scope->isCompanyAdmin($user)) {
             return true;
         }
 
@@ -79,7 +81,7 @@ class AssetPolicy
 
     public function approve(User $user, mixed $asset = null): bool
     {
-        if (HrmsScopeService::isCompanyAdmin($user)) {
+        if ($this->scope->isCompanyAdmin($user)) {
             return true;
         }
 

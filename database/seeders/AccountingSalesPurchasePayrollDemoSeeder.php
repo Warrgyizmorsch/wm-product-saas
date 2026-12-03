@@ -58,6 +58,14 @@ class AccountingSalesPurchasePayrollDemoSeeder extends Seeder
 
     public function run(): void
     {
+        // Injects synthetic invoices, bills and payroll transactions, so it must
+        // never run against real data — including under db:seed --force.
+        if (app()->isProduction()) {
+            $this->command?->error('AccountingSalesPurchasePayrollDemoSeeder seeds demo transactions — refusing to run in production.');
+
+            return;
+        }
+
         $tenant = Tenant::where('slug', config('tenancy.local_fallback_slug', 'demo'))->first()
             ?? Tenant::where('slug', 'demo')->first()
             ?? Tenant::first();
