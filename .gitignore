@@ -31,3 +31,6 @@ Thumbs.db
 
 # browser-console scripts that seed test data into a live site (local use only)
 /scripts/live-seed/
+
+# napkin runbook (local only)
+/.claude/napkin.md
