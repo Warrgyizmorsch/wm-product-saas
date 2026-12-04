@@ -92,41 +92,44 @@ class PurchaseRequisitionService
 
     public function updateRequisition(PurchaseRequisition $requisition, array $validated): PurchaseRequisition
     {
-        $sourceId = null;
-        if ($validated['source_type'] === 'so') {
-            $sourceId = $validated['sales_order_id'] ?? null;
-        } elseif ($validated['source_type'] === 'mo') {
-            $sourceId = $validated['production_order_id'] ?? null;
-        } elseif ($validated['source_type'] === 'material_request') {
-            $sourceId = $validated['production_requisition_slip_id'] ?? null;
-        } elseif ($validated['source_type'] === 'material_requirement') {
-            $sourceId = $validated['material_requirement_id'] ?? null;
-        } elseif ($validated['source_type'] === 'project') {
-            $sourceId = $validated['project_id'] ?? null;
+        $sourceType = $validated['source_type'] ?? $requisition->source_type;
+        $sourceId = $requisition->source_id;
+
+        if (array_key_exists('source_type', $validated)) {
+            $sourceId = match ($sourceType) {
+                'so' => $validated['sales_order_id'] ?? null,
+                'mo' => $validated['production_order_id'] ?? null,
+                'material_request' => $validated['production_requisition_slip_id'] ?? null,
+                'material_requirement' => $validated['material_requirement_id'] ?? null,
+                'project' => $validated['project_id'] ?? null,
+                default => null,
+            };
         }
 
-        return DB::transaction(function () use ($validated, $sourceId, $requisition) {
+        return DB::transaction(function () use ($validated, $sourceType, $sourceId, $requisition) {
             $requisition->update([
-                'requisition_date' => $validated['requisition_date'],
-                'expected_date' => $validated['expected_date'] ?? null,
-                'source_type' => $validated['source_type'],
+                'requisition_date' => $validated['requisition_date'] ?? $requisition->requisition_date,
+                'expected_date' => array_key_exists('expected_date', $validated) ? $validated['expected_date'] : $requisition->expected_date,
+                'source_type' => $sourceType,
                 'source_id' => $sourceId,
-                'requisition_slip_number' => $validated['requisition_slip_number'] ?? null,
-                'notes' => $validated['notes'] ?? null,
+                'requisition_slip_number' => array_key_exists('requisition_slip_number', $validated) ? $validated['requisition_slip_number'] : $requisition->requisition_slip_number,
+                'notes' => array_key_exists('notes', $validated) ? $validated['notes'] : $requisition->notes,
             ]);
 
-            $requisition->items()->delete();
+            if (isset($validated['items'])) {
+                $requisition->items()->delete();
 
-            foreach ($validated['items'] as $item) {
-                PurchaseRequisitionItem::create([
-                    'purchase_requisition_id' => $requisition->id,
-                    'sales_order_item_id' => $item['sales_order_item_id'] ?? null,
-                    'project_task_id' => $item['project_task_id'] ?? null,
-                    'product_id' => $item['product_id'],
-                    'warehouse_id' => $item['warehouse_id'] ?? null,
-                    'quantity' => $item['quantity'],
-                    'estimated_cost' => convert_to_base((float)($item['estimated_cost'] ?? 0)),
-                ]);
+                foreach ($validated['items'] as $item) {
+                    PurchaseRequisitionItem::create([
+                        'purchase_requisition_id' => $requisition->id,
+                        'sales_order_item_id' => $item['sales_order_item_id'] ?? null,
+                        'project_task_id' => $item['project_task_id'] ?? null,
+                        'product_id' => $item['product_id'],
+                        'warehouse_id' => $item['warehouse_id'] ?? null,
+                        'quantity' => $item['quantity'],
+                        'estimated_cost' => convert_to_base((float)($item['estimated_cost'] ?? 0)),
+                    ]);
+                }
             }
 
             return $requisition;
@@ -329,6 +332,7 @@ class PurchaseRequisitionService
                     $year = now()->format('Y');
                     $prefix = "RFQ-{$year}-";
                     $latest = PurchaseRfq::withoutGlobalScopes()
+                        ->withTrashed()
                         ->where('tenant_id', $tenantId)
                         ->where('rfq_number', 'like', "{$prefix}%")
                         ->orderBy('id', 'desc')
@@ -339,7 +343,7 @@ class PurchaseRequisitionService
                         $nextNum = intval($lastNumStr) + 1;
                     }
                     $rfqNumber = $prefix . str_pad($nextNum, 4, '0', STR_PAD_LEFT);
-                    while (PurchaseRfq::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('rfq_number', $rfqNumber)->exists()) {
+                    while (PurchaseRfq::withoutGlobalScopes()->withTrashed()->where('tenant_id', $tenantId)->where('rfq_number', $rfqNumber)->exists()) {
                         $nextNum++;
                         $rfqNumber = $prefix . str_pad($nextNum, 4, '0', STR_PAD_LEFT);
                     }

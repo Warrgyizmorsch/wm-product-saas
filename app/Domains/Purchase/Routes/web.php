@@ -54,7 +54,7 @@ Route::prefix('purchase')
 
         Route::get('landed-costs/get-grn-items', [LandedCostController::class, 'getGrnItems'])->name('landed-costs.get-grn-items');
         Route::post('landed-costs/{landed_cost}/post', [LandedCostController::class, 'post'])->name('landed-costs.post');
-        Route::resource('landed-costs', LandedCostController::class);
+        Route::resource('landed-costs', LandedCostController::class)->except(['edit', 'update']);
 
         Route::get('bills/export', [VendorBillController::class, 'export'])->name('bills.export');
         Route::get('bills/pending', [VendorBillController::class, 'pendingGrns'])->name('bills.pending');

@@ -3,19 +3,25 @@
 namespace App\Exports;
 
 use App\Domains\Purchase\Models\PurchaseReturn;
-use Maatwebsite\Excel\Concerns\FromCollection;
+use Maatwebsite\Excel\Concerns\FromQuery;
+use Maatwebsite\Excel\Concerns\WithCustomChunkSize;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithMapping;
 use Maatwebsite\Excel\Concerns\ShouldAutoSize;
 
-class PurchaseReturnExport implements FromCollection, WithHeadings, WithMapping, ShouldAutoSize
+class PurchaseReturnExport implements FromQuery, WithCustomChunkSize, WithHeadings, WithMapping, ShouldAutoSize
 {
     public function __construct(
         private readonly int $tenantId,
         private readonly array $filters = []
     ) {}
 
-    public function collection()
+    public function chunkSize(): int
+    {
+        return 500;
+    }
+
+    public function query()
     {
         $query = PurchaseReturn::where('tenant_id', $this->tenantId)
             ->with(['vendor', 'purchaseOrder', 'goodsReceiptNote', 'vendorBill']);
@@ -68,7 +74,7 @@ class PurchaseReturnExport implements FromCollection, WithHeadings, WithMapping,
             $query->orderBy('return_date', 'desc');
         }
 
-        return $query->get();
+        return $query;
     }
 
     public static function availableColumns(): array

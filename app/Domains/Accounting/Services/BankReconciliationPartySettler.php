@@ -68,7 +68,7 @@ class BankReconciliationPartySettler
                 'number' => $bill->bill_number . ($bill->vendor_invoice_number ? " ({$bill->vendor_invoice_number})" : ''),
                 'date' => $bill->bill_date?->format('d M Y'),
                 'due' => $bill->due_date?->format('d M Y'),
-                'total' => round((float) ($bill->grand_total ?: $bill->total_amount), 2),
+                'total' => round((float) $bill->grand_total, 2),
                 'balance' => round((float) $bill->due_amount, 2),
             ])->values()->all();
         }

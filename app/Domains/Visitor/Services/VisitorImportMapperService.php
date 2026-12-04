@@ -5,12 +5,13 @@ namespace App\Domains\Visitor\Services;
 use App\Domains\Visitor\Models\Visitor;
 use App\Domains\Visitor\Models\VisitorPass;
 use App\Models\User;
+use App\Support\SpreadsheetRowReader;
 use Carbon\Carbon;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
-use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 
 class VisitorImportMapperService
 {
@@ -117,58 +118,68 @@ class VisitorImportMapperService
 
         $fullPath = Storage::disk('local')->path($tempPath);
 
-        $spreadsheet = IOFactory::load($fullPath);
-        $worksheet = $spreadsheet->getActiveSheet();
-        $rows = $worksheet->toArray(null, true, true, true);
+        // Stream the file: only header and 5 preview rows are needed here (prevents OOM on 100k+ rows).
+        $fileHeaders = [];
+        $headerRowIndex = 0;
+        $previewRows = [];
+        $rowNumber = 0;
+        $isNonEmpty = fn (array $row) => count(array_filter($row, fn ($v) => !is_null($v) && trim((string) $v) !== '')) > 0;
 
-        if (empty($rows)) {
-            Storage::disk('local')->delete($tempPath);
-            throw new \Exception('Uploaded spreadsheet is completely empty.');
-        }
+        foreach (SpreadsheetRowReader::rows($fullPath, $extension) as $row) {
+            $rowNumber++;
+            if (!$isNonEmpty($row)) {
+                continue;
+            }
 
-        // Find header row (first non-empty row)
-        $headerRow = null;
-        $headerRowIndex = 1;
-        foreach ($rows as $rIndex => $rData) {
-            $filtered = array_filter($rData, fn($v) => !is_null($v) && trim((string)$v) !== '');
-            if (count($filtered) >= 2) {
-                $headerRow = $rData;
-                $headerRowIndex = $rIndex;
+            if ($fileHeaders === []) {
+                foreach ($row as $colIdx => $headerName) {
+                    $trimmed = trim((string) $headerName);
+                    if ($trimmed !== '') {
+                        $colLetter = Coordinate::stringFromColumnIndex($colIdx + 1);
+                        $fileHeaders[$colLetter] = $trimmed;
+                    }
+                }
+                if (count($fileHeaders) >= 2) {
+                    $headerRowIndex = $rowNumber;
+                } else {
+                    $fileHeaders = [];
+                }
+                continue;
+            }
+
+            $rowSample = [];
+            foreach ($fileHeaders as $colLetter => $headerName) {
+                $colIdx = Coordinate::columnIndexFromString($colLetter) - 1;
+                $rowSample[$colLetter] = isset($row[$colIdx]) ? trim((string) $row[$colIdx]) : '';
+            }
+            $previewRows[] = $rowSample;
+            if (count($previewRows) >= 5) {
                 break;
             }
         }
 
-        if (!$headerRow) {
+        if ($rowNumber === 0) {
+            Storage::disk('local')->delete($tempPath);
+            throw new \Exception('Uploaded spreadsheet is completely empty.');
+        }
+
+        if ($fileHeaders === []) {
             Storage::disk('local')->delete($tempPath);
             throw new \Exception('No valid header row found in spreadsheet.');
         }
 
-        // Map column letters to sanitized header names
-        $fileHeaders = [];
-        foreach ($headerRow as $colLetter => $headerName) {
-            if (!empty(trim((string)$headerName))) {
-                $fileHeaders[$colLetter] = trim((string)$headerName);
+        $lastRow = SpreadsheetRowReader::lastRowNumber($fullPath, $extension);
+        if ($lastRow !== null) {
+            $totalDataRows = max(0, $lastRow - $headerRowIndex);
+        } else {
+            $totalDataRows = 0;
+            $n = 0;
+            foreach (SpreadsheetRowReader::rows($fullPath, $extension) as $row) {
+                if (++$n > $headerRowIndex && $isNonEmpty($row)) {
+                    $totalDataRows++;
+                }
             }
         }
-
-        // Extract first 5 data rows for real-time visual preview
-        $previewRows = [];
-        $dataRowCounter = 0;
-        foreach ($rows as $rIndex => $rData) {
-            if ($rIndex <= $headerRowIndex) continue;
-            $filtered = array_filter($rData, fn($v) => !is_null($v) && trim((string)$v) !== '');
-            if (empty($filtered)) continue;
-
-            $rowSample = [];
-            foreach ($fileHeaders as $colLetter => $headerName) {
-                $rowSample[$colLetter] = isset($rData[$colLetter]) ? trim((string)$rData[$colLetter]) : '';
-            }
-            $previewRows[] = $rowSample;
-            $dataRowCounter++;
-            if ($dataRowCounter >= 5) break;
-        }
-
-        $totalDataRows = max(0, count($rows) - $headerRowIndex);
 
         // Auto-match file columns with ERP Visitor fields using aliases
         $autoMapping = [];
@@ -229,9 +240,8 @@ class VisitorImportMapperService
         }
 
         $fullPath = Storage::disk('local')->path($matchedFile);
-        $spreadsheet = IOFactory::load($fullPath);
-        $worksheet = $spreadsheet->getActiveSheet();
-        $rows = $worksheet->toArray(null, true, true, true);
+        $extension = strtolower(pathinfo($matchedFile, PATHINFO_EXTENSION));
+        @set_time_limit(600);
 
         // Find header row index
         $headerRowIndex = (int)($options['header_row_index'] ?? 1);
@@ -242,28 +252,93 @@ class VisitorImportMapperService
         $defaultEntryType = !empty($options['default_entry_type']) ? trim($options['default_entry_type']) : 'Walk-in';
         $updateExisting = !empty($options['update_existing']);
 
+        // Pre-convert column-letter mapping to 0-based column indexes once
+        $indexMapping = [];
+        foreach (self::ERP_FIELDS as $erpKey => $erpDef) {
+            $mappedColLetter = $mapping[$erpKey] ?? null;
+            $indexMapping[$erpKey] = !empty($mappedColLetter)
+                ? (Coordinate::columnIndexFromString((string) $mappedColLetter) - 1)
+                : null;
+        }
+
+        // Pre-cache tenant users and existing visitors by phone to avoid per-row DB queries
+        $users = User::where('tenant_id', $tenantId)->get(['id', 'name', 'email']);
+        $usersByEmail = [];
+        $usersByName = [];
+        foreach ($users as $u) {
+            if (!empty($u->email)) {
+                $usersByEmail[strtolower(trim($u->email))] = (int) $u->id;
+            }
+            if (!empty($u->name)) {
+                $usersByName[strtolower(trim($u->name))] = (int) $u->id;
+            }
+        }
+
+        $existingVisitorsByPhone = Visitor::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->pluck('id', 'phone')
+            ->mapWithKeys(fn ($id, $p) => [trim((string) $p) => (int) $id])
+            ->all();
+
         $totalProcessed = 0;
         $importedCount = 0;
         $updatedCount = 0;
         $errors = [];
 
         $visitorService = app(VisitorService::class);
+        $nowStr = now()->toDateTimeString();
+        $pendingVisitors = [];
+        $pendingPasses = [];
+        $batchSize = 500;
+
+        $flushBatch = function () use (&$pendingVisitors, &$pendingPasses, &$existingVisitorsByPhone, $tenantId, $nowStr): void {
+            if (!empty($pendingVisitors)) {
+                $newPhones = array_keys($pendingVisitors);
+                DB::table('visitors')->insert(array_values($pendingVisitors));
+                $insertedIds = DB::table('visitors')
+                    ->where('tenant_id', $tenantId)
+                    ->whereIn('phone', $newPhones)
+                    ->pluck('id', 'phone');
+                foreach ($insertedIds as $p => $vId) {
+                    $existingVisitorsByPhone[trim((string) $p)] = (int) $vId;
+                }
+                $pendingVisitors = [];
+            }
+
+            if (!empty($pendingPasses)) {
+                foreach ($pendingPasses as &$passRow) {
+                    if (empty($passRow['visitor_id']) && !empty($passRow['_phone'])) {
+                        $passRow['visitor_id'] = $existingVisitorsByPhone[$passRow['_phone']] ?? null;
+                    }
+                    unset($passRow['_phone']);
+                }
+                unset($passRow);
+                $validPasses = array_values(array_filter($pendingPasses, fn ($p) => !empty($p['visitor_id'])));
+                if (!empty($validPasses)) {
+                    DB::table('visitor_passes')->insert($validPasses);
+                }
+                $pendingPasses = [];
+            }
+        };
+
+        $isNonEmpty = fn (array $row) => count(array_filter($row, fn ($v) => !is_null($v) && trim((string) $v) !== '')) > 0;
 
         DB::beginTransaction();
         try {
-            foreach ($rows as $rIndex => $rData) {
+            $rIndex = 0;
+            foreach (SpreadsheetRowReader::rows($fullPath, $extension) as $rData) {
+                $rIndex++;
                 if ($rIndex <= $headerRowIndex) continue;
-                $filtered = array_filter($rData, fn($v) => !is_null($v) && trim((string)$v) !== '');
-                if (empty($filtered)) continue;
+                if (!$isNonEmpty($rData)) continue;
 
                 $totalProcessed++;
 
-                // Map row data using selected mapping
+                // Map row data using pre-computed column indexes
                 $rowPayload = [];
                 foreach (self::ERP_FIELDS as $erpKey => $erpDef) {
-                    $mappedColLetter = $mapping[$erpKey] ?? null;
-                    if (!empty($mappedColLetter) && isset($rData[$mappedColLetter])) {
-                        $val = trim((string)$rData[$mappedColLetter]);
+                    $colIdx = $indexMapping[$erpKey];
+                    if ($colIdx !== null && isset($rData[$colIdx])) {
+                        $val = trim((string) $rData[$colIdx]);
                         $rowPayload[$erpKey] = $val !== '' ? $val : null;
                     } else {
                         $rowPayload[$erpKey] = null;
@@ -288,82 +363,105 @@ class VisitorImportMapperService
                     continue;
                 }
 
-                // Resolve Host User ID
+                // Resolve Host User ID from pre-cached maps
                 $hostId = $defaultHostId;
                 if (!empty($rowPayload['host_email'])) {
-                    $hInput = trim($rowPayload['host_email']);
-                    $host = User::where('tenant_id', $tenantId)
-                        ->where(function ($q) use ($hInput) {
-                            $q->where('email', $hInput)->orWhere('name', 'like', "%{$hInput}%");
-                        })
-                        ->first();
-                    if ($host) {
-                        $hostId = $host->id;
+                    $hInput = strtolower(trim($rowPayload['host_email']));
+                    if (isset($usersByEmail[$hInput])) {
+                        $hostId = $usersByEmail[$hInput];
+                    } else {
+                        foreach ($usersByName as $uName => $uId) {
+                            if (str_contains($uName, $hInput)) {
+                                $hostId = $uId;
+                                break;
+                            }
+                        }
                     }
                 }
 
-                // 1. Find or create Visitor
-                $visitor = Visitor::firstOrNew([
-                    'tenant_id' => $tenantId,
-                    'phone'     => $phone,
-                ]);
+                $existingVisitorId = $existingVisitorsByPhone[$phone] ?? null;
+                $isNewVisitor = $existingVisitorId === null && !isset($pendingVisitors[$phone]);
 
-                $isNewVisitor = !$visitor->exists;
-
-                if ($isNewVisitor || $updateExisting) {
-                    $visitor->company_id = $companyId;
-                    $visitor->branch_id = $branchId;
-                    $visitor->full_name = $fullName;
-                    if (!empty($rowPayload['email'])) $visitor->email = $rowPayload['email'];
-                    if (!empty($rowPayload['company_name'])) $visitor->company_name = $rowPayload['company_name'];
-                    if (!empty($rowPayload['designation'])) $visitor->designation = $rowPayload['designation'];
-                    if (!empty($rowPayload['id_proof_type'])) $visitor->id_proof_type = $rowPayload['id_proof_type'];
-                    if (!empty($rowPayload['id_proof_number'])) $visitor->id_proof_number = $rowPayload['id_proof_number'];
-                    $visitor->save();
+                if ($existingVisitorId === null && !isset($pendingVisitors[$phone])) {
+                    $pendingVisitors[$phone] = [
+                        'tenant_id'       => $tenantId,
+                        'company_id'      => $companyId,
+                        'branch_id'       => $branchId,
+                        'full_name'       => $fullName,
+                        'phone'           => $phone,
+                        'email'           => $rowPayload['email'] ?? null,
+                        'company_name'    => $rowPayload['company_name'] ?? null,
+                        'designation'     => $rowPayload['designation'] ?? null,
+                        'id_proof_type'   => $rowPayload['id_proof_type'] ?? null,
+                        'id_proof_number' => $rowPayload['id_proof_number'] ?? null,
+                        'status'          => 'Active',
+                        'created_at'      => $nowStr,
+                        'updated_at'      => $nowStr,
+                    ];
+                } elseif ($existingVisitorId !== null && $updateExisting) {
+                    $updateData = [
+                        'company_id' => $companyId,
+                        'branch_id'  => $branchId,
+                        'full_name'  => $fullName,
+                        'updated_at' => $nowStr,
+                    ];
+                    if (!empty($rowPayload['email'])) $updateData['email'] = $rowPayload['email'];
+                    if (!empty($rowPayload['company_name'])) $updateData['company_name'] = $rowPayload['company_name'];
+                    if (!empty($rowPayload['designation'])) $updateData['designation'] = $rowPayload['designation'];
+                    if (!empty($rowPayload['id_proof_type'])) $updateData['id_proof_type'] = $rowPayload['id_proof_type'];
+                    if (!empty($rowPayload['id_proof_number'])) $updateData['id_proof_number'] = $rowPayload['id_proof_number'];
+                    DB::table('visitors')->where('id', $existingVisitorId)->update($updateData);
                 }
 
                 // Parse Expected Arrival Date
-                $expectedArrival = now();
+                $expectedArrival = $nowStr;
                 if (!empty($rowPayload['expected_arrival_at'])) {
                     try {
-                        $expectedArrival = Carbon::parse($rowPayload['expected_arrival_at']);
+                        $expectedArrival = Carbon::parse($rowPayload['expected_arrival_at'])->toDateTimeString();
                     } catch (\Exception) {
-                        $expectedArrival = now();
+                        $expectedArrival = $nowStr;
                     }
                 }
 
                 // Parse Fee Amount
                 $feeAmount = 0.00;
                 if (!empty($rowPayload['fee_amount']) && is_numeric($rowPayload['fee_amount'])) {
-                    $feeAmount = (float)$rowPayload['fee_amount'];
+                    $feeAmount = (float) $rowPayload['fee_amount'];
                 }
 
-                // 2. Create Pass
-                $passNumber = $visitorService->generatePassNumber($tenantId);
-                $qrToken = 'QR-' . Str::uuid()->toString();
-
-                VisitorPass::create([
+                $pendingPasses[] = [
+                    '_phone'              => $phone,
                     'tenant_id'           => $tenantId,
                     'company_id'          => $companyId,
                     'branch_id'           => $branchId,
-                    'pass_number'         => $passNumber,
-                    'visitor_id'          => $visitor->id,
+                    'pass_number'         => $visitorService->generatePassNumber($tenantId),
+                    'visitor_id'          => $existingVisitorId,
                     'host_user_id'        => $hostId,
                     'purpose'             => $rowPayload['purpose'] ?: $defaultPurpose,
                     'entry_type'          => $rowPayload['entry_type'] ?: $defaultEntryType,
                     'status'              => 'Expected',
                     'expected_arrival_at' => $expectedArrival,
-                    'qr_token'            => $qrToken,
+                    'qr_token'            => 'QR-' . Str::uuid()->toString(),
                     'gate_number'         => $rowPayload['gate_number'] ?: $defaultGate,
                     'fee_amount'          => $feeAmount,
                     'notes'               => $rowPayload['notes'] ?? null,
-                ]);
+                    'created_at'          => $nowStr,
+                    'updated_at'          => $nowStr,
+                ];
 
                 if ($isNewVisitor) {
                     $importedCount++;
                 } else {
                     $updatedCount++;
                 }
+
+                if (count($pendingPasses) >= $batchSize) {
+                    $flushBatch();
+                }
+            }
+
+            if (!$isDryRun) {
+                $flushBatch();
             }
 
             if ($isDryRun) {

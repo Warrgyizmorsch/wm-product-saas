@@ -19,6 +19,7 @@ use App\Domains\Inventory\Models\Vendor;
 use App\Domains\Production\Models\ProductionRequisitionSlip;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
@@ -35,27 +36,59 @@ class SupplyChainDashboardController extends Controller
 
         [$startDate, $endDate] = $this->resolveDatePeriod($preset, $fromDate, $toDate);
 
-        // 1. Sales & Customer Orders Metrics
-        $salesOrderQuery = SalesOrder::where('tenant_id', $tenantId)->whereBetween('created_at', [$startDate, $endDate]);
-        $totalSalesValue = (float) (clone $salesOrderQuery)->sum('total_amount');
-        $salesOrdersCount = (clone $salesOrderQuery)->count();
-        $pendingSalesOrdersCount = SalesOrder::where('tenant_id', $tenantId)
-            ->whereIn(DB::raw('LOWER(status)'), ['pending', 'draft', 'processing', 'in_progress'])
-            ->count();
+        $cacheKey = sprintf('sc_dashboard_kpis:t%d:%s:%s:%s', (int)$tenantId, $preset, (string)$fromDate, (string)$toDate);
+        $kpis = Cache::remember($cacheKey, now()->addMinutes(5), function () use ($tenantId, $startDate, $endDate) {
+            // 1. Sales & Customer Orders Metrics
+            $salesOrderQuery = SalesOrder::where('tenant_id', $tenantId)->whereBetween('created_at', [$startDate, $endDate]);
+            $totalSalesValue = (float) (clone $salesOrderQuery)->sum('total_amount');
+            $salesOrdersCount = (clone $salesOrderQuery)->count();
+            $pendingSalesOrdersCount = SalesOrder::where('tenant_id', $tenantId)
+                ->whereIn(DB::raw('LOWER(status)'), ['pending', 'draft', 'processing', 'in_progress'])
+                ->count();
 
-        $invoiceQuery = Invoice::where('tenant_id', $tenantId)->whereBetween('created_at', [$startDate, $endDate]);
-        $invoicesTotalValue = (float) (clone $invoiceQuery)->sum('total_amount');
-        $invoicesCount = (clone $invoiceQuery)->count();
+            $invoiceQuery = Invoice::where('tenant_id', $tenantId)->whereBetween('created_at', [$startDate, $endDate]);
+            $invoicesTotalValue = (float) (clone $invoiceQuery)->sum('total_amount');
+            $invoicesCount = (clone $invoiceQuery)->count();
 
-        $paymentsQuery = CustomerPayment::where('tenant_id', $tenantId)->whereBetween('created_at', [$startDate, $endDate]);
-        $paymentsTotalValue = (float) (clone $paymentsQuery)->sum('amount');
-        $paymentsCount = (clone $paymentsQuery)->count();
+            $paymentsQuery = CustomerPayment::where('tenant_id', $tenantId)->whereBetween('created_at', [$startDate, $endDate]);
+            $paymentsTotalValue = (float) (clone $paymentsQuery)->sum('amount');
+            $paymentsCount = (clone $paymentsQuery)->count();
 
-        // 2. Inventory & Stock Valuation Metrics (optimized direct DB aggregate)
-        $totalProductsCount = Product::where('tenant_id', $tenantId)->sellable()->count();
-        $totalInventoryValuation = (float) ProductWarehouseStock::where('tenant_id', $tenantId)
-            ->selectRaw('SUM(quantity * unit_cost) as total_val')
-            ->value('total_val') ?: 0.0;
+            // 2. Inventory & Stock Valuation Metrics (optimized direct DB aggregate)
+            $totalProductsCount = Product::where('tenant_id', $tenantId)->sellable()->count();
+            $totalInventoryValuation = (float) ProductWarehouseStock::where('tenant_id', $tenantId)
+                ->selectRaw('SUM(quantity * unit_cost) as total_val')
+                ->value('total_val') ?: 0.0;
+
+            $materialRequestsCount = MaterialRequirement::where('tenant_id', $tenantId)->count();
+            $dispatchOrdersCount = DispatchOrder::where('tenant_id', $tenantId)->count();
+
+            // 3. Purchase & Goods Receipt Metrics
+            $poQuery = PurchaseOrder::where('tenant_id', $tenantId)->whereBetween('created_at', [$startDate, $endDate]);
+            $totalPurchaseValue = (float) (clone $poQuery)->sum('grand_total');
+            $purchaseOrdersCount = (clone $poQuery)->count();
+            $pendingPurchaseOrdersCount = PurchaseOrder::where('tenant_id', $tenantId)
+                ->whereIn(DB::raw('LOWER(status)'), ['pending', 'draft', 'issued', 'sent'])
+                ->count();
+
+            $grnQuery = GoodsReceiptNote::where('tenant_id', $tenantId)->whereBetween('created_at', [$startDate, $endDate]);
+            $goodsReceiptsCount = (clone $grnQuery)->count();
+            $vendorsCount = Vendor::where('tenant_id', $tenantId)->count();
+
+            // 4. Monthly Trend Data (Last 6 Months)
+            $monthlyTrend = $this->calculateMonthlyTrend($tenantId);
+
+            return compact(
+                'totalSalesValue', 'salesOrdersCount', 'pendingSalesOrdersCount',
+                'invoicesTotalValue', 'invoicesCount', 'paymentsTotalValue', 'paymentsCount',
+                'totalProductsCount', 'totalInventoryValuation',
+                'materialRequestsCount', 'dispatchOrdersCount',
+                'totalPurchaseValue', 'purchaseOrdersCount', 'pendingPurchaseOrdersCount',
+                'goodsReceiptsCount', 'vendorsCount', 'monthlyTrend'
+            );
+        });
+
+        extract($kpis);
 
         $lowStockProductsList = Product::where('tenant_id', $tenantId)
             ->sellable()
@@ -65,24 +98,6 @@ class SupplyChainDashboardController extends Controller
             ->get();
 
         $lowStockCount = $lowStockProductsList->count();
-
-        $materialRequestsCount = MaterialRequirement::where('tenant_id', $tenantId)->count();
-        $dispatchOrdersCount = DispatchOrder::where('tenant_id', $tenantId)->count();
-
-        // 3. Purchase & Goods Receipt Metrics
-        $poQuery = PurchaseOrder::where('tenant_id', $tenantId)->whereBetween('created_at', [$startDate, $endDate]);
-        $totalPurchaseValue = (float) (clone $poQuery)->sum('grand_total');
-        $purchaseOrdersCount = (clone $poQuery)->count();
-        $pendingPurchaseOrdersCount = PurchaseOrder::where('tenant_id', $tenantId)
-            ->whereIn(DB::raw('LOWER(status)'), ['pending', 'draft', 'issued', 'sent'])
-            ->count();
-
-        $grnQuery = GoodsReceiptNote::where('tenant_id', $tenantId)->whereBetween('created_at', [$startDate, $endDate]);
-        $goodsReceiptsCount = (clone $grnQuery)->count();
-        $vendorsCount = Vendor::where('tenant_id', $tenantId)->count();
-
-        // 4. Monthly Trend Data (Last 6 Months)
-        $monthlyTrend = $this->calculateMonthlyTrend($tenantId);
 
         // 5. Recent Records & Material Requirements
         $pendingMrStatuses = ['Pending', 'Draft', 'Processing', 'Partially Ready', 'Partially Dispatched', 'Partially Delivered'];

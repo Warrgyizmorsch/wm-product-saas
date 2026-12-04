@@ -61,6 +61,7 @@ class GoodsReceiptNoteRepository
         $year = now()->format('Y');
         $prefix = "GRN-{$year}-";
         $lastGrn = GoodsReceiptNote::withoutGlobalScopes()
+            ->withTrashed()
             ->where('tenant_id', $tenantId)
             ->where('grn_number', 'like', "{$prefix}%")
             ->orderBy('id', 'desc')
@@ -71,7 +72,7 @@ class GoodsReceiptNoteRepository
             $nextNum = ((int) $lastNumStr) + 1;
         }
         $candidate = $prefix . str_pad($nextNum, 6, '0', STR_PAD_LEFT);
-        while (GoodsReceiptNote::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('grn_number', $candidate)->exists()) {
+        while (GoodsReceiptNote::withoutGlobalScopes()->withTrashed()->where('tenant_id', $tenantId)->where('grn_number', $candidate)->exists()) {
             $nextNum++;
             $candidate = $prefix . str_pad($nextNum, 6, '0', STR_PAD_LEFT);
         }

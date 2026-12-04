@@ -275,6 +275,104 @@ class GoodsReceiptNoteService
     }
 
     /**
+     * Approve a Draft GRN atomically, record physical stock inflows, and dispatch approval events.
+     */
+    public function approveGrn(GoodsReceiptNote $grn): GoodsReceiptNote
+    {
+        $assetLineIds = [];
+
+        $approvedGrn = DB::transaction(function () use ($grn, &$assetLineIds) {
+            $lockedGrn = GoodsReceiptNote::where('id', $grn->id)
+                ->lockForUpdate()
+                ->with(['items.product', 'items.purchaseOrderItem.order'])
+                ->firstOrFail();
+
+            if ($lockedGrn->status !== 'Draft') {
+                throw new \InvalidArgumentException('Only Draft GRNs can be approved.');
+            }
+
+            $tenantId = (int) $lockedGrn->tenant_id;
+            $targetWhId = $lockedGrn->warehouse_id
+                ?? Warehouse::where('tenant_id', $tenantId)->value('id');
+
+            if (!$targetWhId) {
+                $defaultWh = Warehouse::create([
+                    'tenant_id' => $tenantId,
+                    'name'      => 'Main Warehouse',
+                    'code'      => 'WH-MAIN-' . rand(100, 999),
+                    'status'    => 'active',
+                ]);
+                $targetWhId = $defaultWh->id;
+            }
+
+            $isSubcontractReceipt = ($lockedGrn->source_type ?? null) === self::SOURCE_SUBCONTRACT_RECEIPT;
+
+            foreach ($lockedGrn->items as $item) {
+                if (($item->line_type ?? null) === PurchaseOrderItem::LINE_TYPE_ASSET) {
+                    $assetLineIds[] = $item->id;
+                }
+
+                $qty = (float) ($item->accepted_qty > 0 ? $item->accepted_qty : $item->received_qty);
+                if ($qty <= 0 || !$item->product_id) {
+                    continue;
+                }
+
+                $poItem = $item->purchaseOrderItem;
+                $product = $item->product;
+                $shouldAffectStock = !$isSubcontractReceipt && ($poItem
+                    ? $this->shouldAffectPhysicalInventory($poItem)
+                    : ($product && strtolower((string) ($product->item_type ?? '')) !== 'service' && strtolower((string) ($product->type ?? '')) !== 'service'));
+
+                if (!$shouldAffectStock) {
+                    continue;
+                }
+
+                $serials = [];
+                if (!empty($item->serial_numbers)) {
+                    $serials = is_array($item->serial_numbers)
+                        ? $item->serial_numbers
+                        : array_values(array_filter(array_map('trim', explode(',', (string) $item->serial_numbers))));
+                }
+
+                StockService::recordInflow(
+                    tenantId: $tenantId,
+                    productId: (int) $item->product_id,
+                    warehouseId: (int) $targetWhId,
+                    quantity: $qty,
+                    unitCost: (float) ($item->unit_rate ?? $item->unit_price ?? 0),
+                    referenceType: 'GoodsReceiptNote',
+                    referenceId: $lockedGrn->id,
+                    batchNumber: $item->batch_number ?? null,
+                    serialNumbers: $serials,
+                    mfgDate: $item->manufacturing_date ?? null,
+                    expiryDate: $item->expiry_date ?? null
+                );
+            }
+
+            $lockedGrn->update([
+                'status'       => 'Approved',
+                'warehouse_id' => $targetWhId,
+                'approved_by'  => auth()->id() ?: $lockedGrn->created_by,
+                'approved_at'  => now(),
+            ]);
+
+            return $lockedGrn;
+        });
+
+        DB::afterCommit(function () use ($approvedGrn, $assetLineIds) {
+            event(new \App\Domains\Purchase\Events\GoodsReceiptNoteApproved($approvedGrn));
+
+            if (!empty($assetLineIds)) {
+                foreach (GoodsReceiptNoteItem::whereIn('id', $assetLineIds)->get() as $assetLine) {
+                    event(new \App\Domains\Purchase\Events\GrnAssetLineReceived($assetLine));
+                }
+            }
+        });
+
+        return $approvedGrn;
+    }
+
+    /**
      * Centralized decision to determine if a PO item / product receipt affects physical warehouse inventory.
      */
     public function shouldAffectPhysicalInventory(PurchaseOrderItem $poItem): bool

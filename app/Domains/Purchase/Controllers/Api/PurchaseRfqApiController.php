@@ -143,9 +143,10 @@ class PurchaseRfqApiController extends Controller
                 'data'    => $rfq->load(['items.product', 'rfqVendors.vendor', 'creator']),
             ], 201);
         } catch (\Exception $e) {
+            \Illuminate\Support\Facades\Log::error('Failed to create RFQ via API', ['exception' => $e]);
             return response()->json([
                 'success' => false,
-                'message' => 'Failed to create RFQ: ' . $e->getMessage(),
+                'message' => config('app.debug') ? ('Failed to create RFQ: ' . $e->getMessage()) : 'Failed to create RFQ.',
             ], 500);
         }
     }
@@ -389,6 +390,9 @@ class PurchaseRfqApiController extends Controller
             'gst_type'                  => ['nullable', 'string'],
             'subtotal'                  => ['required', 'numeric'],
             'discount_amount'           => ['nullable', 'numeric'],
+            'cgst_amount'               => ['nullable', 'numeric'],
+            'sgst_amount'               => ['nullable', 'numeric'],
+            'igst_amount'               => ['nullable', 'numeric'],
             'tax_amount'                => ['nullable', 'numeric'],
             'grand_total'               => ['required', 'numeric'],
             'notes'                     => ['nullable', 'string'],
@@ -396,6 +400,16 @@ class PurchaseRfqApiController extends Controller
             'items.*.product_id'        => ['required', 'integer'],
             'items.*.quantity'          => ['required', 'numeric'],
             'items.*.rate'              => ['required', 'numeric'],
+            'items.*.discount_percent'  => ['nullable', 'numeric'],
+            'items.*.discount_amount'   => ['nullable', 'numeric'],
+            'items.*.tax_percent'       => ['nullable', 'numeric'],
+            'items.*.cgst_percent'      => ['nullable', 'numeric'],
+            'items.*.sgst_percent'      => ['nullable', 'numeric'],
+            'items.*.igst_percent'      => ['nullable', 'numeric'],
+            'items.*.cgst_amount'       => ['nullable', 'numeric'],
+            'items.*.sgst_amount'       => ['nullable', 'numeric'],
+            'items.*.igst_amount'       => ['nullable', 'numeric'],
+            'items.*.tax_amount'        => ['nullable', 'numeric'],
         ]);
 
         if ($validator->fails()) {

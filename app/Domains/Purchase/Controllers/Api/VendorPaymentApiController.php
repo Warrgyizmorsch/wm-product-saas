@@ -33,6 +33,8 @@ class VendorPaymentApiController extends Controller
      */
     public function meta(Request $request): JsonResponse
     {
+        $this->authorize('viewAny', VendorPayment::class);
+
         [$tenantId] = $this->resolveTenantContext();
         $vendors    = Vendor::where('tenant_id', $tenantId)->where('status', 'active')->orderBy('name')->get(['id', 'name', 'company_name', 'email', 'phone']);
 
@@ -74,6 +76,8 @@ class VendorPaymentApiController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
+        $this->authorize('viewAny', VendorPayment::class);
+
         [$tenantId] = $this->resolveTenantContext();
 
         $query = VendorPayment::query()
@@ -115,6 +119,8 @@ class VendorPaymentApiController extends Controller
      */
     public function store(Request $request): JsonResponse
     {
+        $this->authorize('create', VendorPayment::class);
+
         $validator = Validator::make($request->all(), [
             'vendor_id'           => ['required', 'integer'],
             'vendor_bill_id'      => ['nullable', 'integer'],
@@ -242,6 +248,8 @@ class VendorPaymentApiController extends Controller
             ], 404);
         }
 
+        $this->authorize('view', $payment);
+
         // Calculate advance adjusted across linked bills matching the web voucher view
         $allLinkedAdvanceSettled = 0.0;
         $advanceVouchers = [];
@@ -288,19 +296,9 @@ class VendorPaymentApiController extends Controller
             ], 404);
         }
 
-        DB::transaction(function () use ($payment) {
-            foreach ($payment->allocations as $alloc) {
-                $bill = VendorBill::find($alloc->vendor_bill_id);
-                if ($bill) {
-                    $bill->amount_paid = max(0, (float)$bill->amount_paid - (float)$alloc->allocated_amount);
-                    $bill->balance_due = max(0, (float)$bill->total_amount - (float)$bill->amount_paid);
-                    $bill->status      = $bill->amount_paid <= 0 ? 'Approved' : 'Partial';
-                    $bill->save();
-                }
-                $alloc->delete();
-            }
-            $payment->delete();
-        });
+        $this->authorize('delete', $payment);
+
+        app(\App\Domains\Purchase\Services\VendorPaymentService::class)->deletePayment($payment);
 
         return response()->json([
             'success' => true,
@@ -313,6 +311,8 @@ class VendorPaymentApiController extends Controller
      */
     public function export(Request $request)
     {
+        $this->authorize('viewAny', VendorPayment::class);
+
         [$tenantId] = $this->resolveTenantContext();
 
         return \Maatwebsite\Excel\Facades\Excel::download(

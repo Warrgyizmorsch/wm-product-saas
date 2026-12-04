@@ -748,4 +748,5 @@ return array (
   'scrap_reason' => 'स्क्रैप का कारण',
   'scrap_reason_placeholder' => 'उदा. अत्यधिक जंग, मुड़ा हुआ, अनुपयोगी',
   'confirm_scrap' => 'स्क्रैप की पुष्टि करें',
+  'all_inventory_above_threshold' => 'सभी इन्वेंट्री आइटम न्यूनतम सीमा से ऊपर हैं।',
 );

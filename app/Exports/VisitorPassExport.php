@@ -6,19 +6,20 @@ use App\Domains\Visitor\Models\VisitorPass;
 use Maatwebsite\Excel\Concerns\FromQuery;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithMapping;
-use Maatwebsite\Excel\Concerns\ShouldAutoSize;
 
-class VisitorPassExport implements FromQuery, WithHeadings, WithMapping, ShouldAutoSize
+class VisitorPassExport implements FromQuery, WithHeadings, WithMapping
 {
+    public const XLSX_MAX_ROWS = 5000;
+
     public function __construct(
         private readonly int $tenantId,
         private readonly array $filters = []
     ) {}
 
-    public function query()
+    public function buildQuery()
     {
         $query = VisitorPass::where('tenant_id', $this->tenantId)
-            ->with(['visitor', 'host', 'belongings']);
+            ->with(['visitor', 'host']);
 
         // 1. Status Filter
         if (!empty($this->filters['status']) && $this->filters['status'] !== 'all') {
@@ -59,7 +60,25 @@ class VisitorPassExport implements FromQuery, WithHeadings, WithMapping, ShouldA
             });
         }
 
-        return $query->latest();
+        return $query;
+    }
+
+    public function query()
+    {
+        return $this->buildQuery()->latest()->limit(self::XLSX_MAX_ROWS);
+    }
+
+    /**
+     * Stream all matching rows as CSV in constant memory (safe for 50k+ rows).
+     */
+    public function streamCsv($handle): void
+    {
+        fwrite($handle, "\xEF\xBB\xBF");
+        fputcsv($handle, $this->headings());
+
+        foreach ($this->buildQuery()->lazyByIdDesc(1000) as $pass) {
+            fputcsv($handle, $this->map($pass));
+        }
     }
 
     public static function availableColumns(): array

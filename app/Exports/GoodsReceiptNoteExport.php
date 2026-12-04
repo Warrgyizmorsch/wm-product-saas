@@ -3,19 +3,25 @@
 namespace App\Exports;
 
 use App\Domains\Purchase\Models\GoodsReceiptNote;
-use Maatwebsite\Excel\Concerns\FromCollection;
+use Maatwebsite\Excel\Concerns\FromQuery;
+use Maatwebsite\Excel\Concerns\WithCustomChunkSize;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithMapping;
 use Maatwebsite\Excel\Concerns\ShouldAutoSize;
 
-class GoodsReceiptNoteExport implements FromCollection, WithHeadings, WithMapping, ShouldAutoSize
+class GoodsReceiptNoteExport implements FromQuery, WithCustomChunkSize, WithHeadings, WithMapping, ShouldAutoSize
 {
     public function __construct(
         private readonly int $tenantId,
         private readonly array $filters = []
     ) {}
 
-    public function collection()
+    public function chunkSize(): int
+    {
+        return 500;
+    }
+
+    public function query()
     {
         $query = GoodsReceiptNote::where('tenant_id', $this->tenantId)
             ->with(['purchaseOrder', 'vendor', 'warehouse', 'items.product', 'creator']);
@@ -72,7 +78,7 @@ class GoodsReceiptNoteExport implements FromCollection, WithHeadings, WithMappin
             $query->orderBy('received_date', 'desc');
         }
 
-        return $query->get();
+        return $query;
     }
 
     public static function availableColumns(): array

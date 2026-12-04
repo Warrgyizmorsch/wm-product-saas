@@ -68,7 +68,9 @@ class InventoryAuthorizationTest extends TestCase
     /** @test */
     public function a_role_without_inventory_permission_cannot_view_products(): void
     {
-        $response = $this->actingAs($this->salesExecutive)
+        $readOnlyUser = $this->createUserWithRole('readonly@example.com', 'read_only');
+
+        $response = $this->actingAs($readOnlyUser)
             ->withHeader('X-Tenant', 'test-tenant')
             ->get(route('inventory.products.index'));
 
@@ -147,9 +149,15 @@ class InventoryAuthorizationTest extends TestCase
     /** @test */
     public function inventory_manager_can_access_material_requirements(): void
     {
-        $response = $this->actingAs($this->inventoryManager)
+        $aliasResponse = $this->actingAs($this->inventoryManager)
             ->withHeader('X-Tenant', 'test-tenant')
             ->get(route('sales.material-requirements.index'));
+
+        $aliasResponse->assertRedirect(route('inventory.material-requirements.index'));
+
+        $response = $this->actingAs($this->inventoryManager)
+            ->withHeader('X-Tenant', 'test-tenant')
+            ->get(route('inventory.material-requirements.index'));
 
         $response->assertStatus(200);
         $response->assertViewIs('modules.sales.material-requirements.index');

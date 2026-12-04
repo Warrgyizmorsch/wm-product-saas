@@ -256,37 +256,56 @@ class StockAdjustmentApiController extends Controller
         }
 
         try {
-            DB::transaction(function () use ($adjustment, $tenantId) {
-                foreach ($adjustment->items as $item) {
+            $notDraft = false;
+            DB::transaction(function () use ($adjustment, $tenantId, &$notDraft) {
+                $lockedAdj = StockAdjustment::where('tenant_id', $tenantId)
+                    ->where('id', $adjustment->id)
+                    ->with('items')
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                if ($lockedAdj->status !== 'Draft') {
+                    $notDraft = true;
+                    return;
+                }
+
+                foreach ($lockedAdj->items as $item) {
                     if ($item->type === 'Addition') {
                         StockService::recordInflow(
                             tenantId: $tenantId,
                             productId: $item->product_id,
-                            warehouseId: $adjustment->warehouse_id,
+                            warehouseId: $lockedAdj->warehouse_id,
                             quantity: (float)$item->quantity,
                             unitCost: (float)$item->unit_cost,
                             referenceType: 'StockAdjustment',
-                            referenceId: $adjustment->id,
+                            referenceId: $lockedAdj->id,
                             serialNumbers: $item->serial_numbers ?? []
                         );
                     } else {
                         StockService::recordOutflow(
                             tenantId: $tenantId,
                             productId: $item->product_id,
-                            warehouseId: $adjustment->warehouse_id,
+                            warehouseId: $lockedAdj->warehouse_id,
                             quantity: (float)$item->quantity,
                             referenceType: 'StockAdjustment',
-                            referenceId: $adjustment->id,
+                            referenceId: $lockedAdj->id,
                             serialNumbers: $item->serial_numbers ?? []
                         );
                     }
                 }
 
-                $adjustment->update([
+                $lockedAdj->update([
                     'status'      => 'Approved',
                     'approved_by' => auth()->id() ?? auth()->user()?->id,
                 ]);
-            });
+            }, 3);
+
+            if ($notDraft) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Only Draft adjustments can be approved.',
+                ], 422);
+            }
         } catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json([
                 'success' => false,

@@ -48,8 +48,30 @@
     }
 
     function isManagedElsewhere(select) {
-        // Already a live Select2 (page initialised it itself) or uses the theme's own selectors.
-        return !!$(select).data('select2') || select.hasAttribute('data-select2-selector');
+        var s2 = $(select).data('select2');
+        if (s2) {
+            // Upgrade plain non-AJAX Select2 on product dropdowns to paginated AJAX
+            if (isProductSelect(select)) {
+                var hasAjax = s2.options && s2.options.get && !!s2.options.get('ajax');
+                return hasAjax;
+            }
+            return true;
+        }
+        return select.hasAttribute('data-select2-selector');
+    }
+
+    function isProductSelect(select) {
+        if (select.hasAttribute('data-no-ajax')) {
+            return false;
+        }
+        if (select.hasAttribute('data-ajax-products')) {
+            return true;
+        }
+        var name = select.getAttribute('name') || '';
+        return name === 'product_id'
+            || /\[product_id\]$/.test(name)
+            || select.classList.contains('product-select')
+            || select.classList.contains('product-select-dropdown');
     }
 
     function shouldEnhance(select) {
@@ -66,7 +88,7 @@
         if (select.style.display === 'none' || select.classList.contains('d-none') || select.hidden) {
             return false;
         }
-        if (select.hasAttribute('data-searchable') || select.multiple) {
+        if (select.hasAttribute('data-searchable') || select.multiple || isProductSelect(select)) {
             return true;
         }
         return realOptionCount(select) > SEARCH_THRESHOLD;
@@ -130,6 +152,16 @@
         });
     }
 
+    function stripStaticProductOptions(select) {
+        var opts = select.options;
+        for (var i = opts.length - 1; i >= 0; i--) {
+            var o = opts[i];
+            if (o.value !== '' && !o.selected) {
+                select.remove(i);
+            }
+        }
+    }
+
     function enhanceOne(select) {
         cleanClone(select);
         if (!shouldEnhance(select)) {
@@ -137,6 +169,12 @@
         }
 
         var $select = $(select);
+        if (isProductSelect(select) && $select.data('select2')) {
+            $select.select2('destroy');
+        }
+        if (isProductSelect(select)) {
+            stripStaticProductOptions(select);
+        }
         var $parent = $select.closest('.modal, .offcanvas');
         var placeholder = placeholderFor(select);
         var small = select.classList.contains('form-select-sm') || select.classList.contains('form-control-sm');
@@ -156,8 +194,84 @@
             options.allowClear = !select.required && !select.multiple && select.options[0] && select.options[0].value === '';
         }
 
+        if (isProductSelect(select)) {
+            var searchUrl = window.ERP_PRODUCT_SEARCH_URL || '/inventory/products/ajax-search';
+            options.ajax = {
+                url: searchUrl,
+                dataType: 'json',
+                delay: 250,
+                cache: true,
+                data: function (params) {
+                    return {
+                        q: params.term || '',
+                        page: params.page || 1,
+                        per_page: 100,
+                        track_serial: select.dataset.trackSerial || undefined,
+                        track_batch: select.dataset.trackBatch || undefined,
+                        item_type: select.dataset.itemType || undefined,
+                        include_inactive: select.dataset.includeInactive || undefined
+                    };
+                },
+                processResults: function (data, params) {
+                    params.page = params.page || 1;
+                    return {
+                        results: data.results || [],
+                        pagination: {
+                            more: !!(data.pagination && data.pagination.more)
+                        }
+                    };
+                }
+            };
+            options.language = $.extend({}, options.language, {
+                loadingMore: function () {
+                    return '<span class="erp-s2-loader"><span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>Loading next 100 products...</span>';
+                },
+                searching: function () {
+                    return '<span class="erp-s2-loader"><span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>Searching all products...</span>';
+                }
+            });
+            options.escapeMarkup = function (markup) {
+                return markup;
+            };
+            options.templateResult = function (item) {
+                if (item.loading) {
+                    return item.text;
+                }
+                return $('<span></span>').text(item.text || '');
+            };
+            options.templateSelection = function (item) {
+                return item.text || '';
+            };
+        }
+
         select.dataset[FLAG] = '1';
         $select.select2(options);
+
+        if (isProductSelect(select)) {
+            $select.on('select2:select', function (e) {
+                var item = e.params && e.params.data;
+                if (!item || !item.id) {
+                    return;
+                }
+                var opt = select.querySelector('option[value="' + String(item.id).replace(/"/g, '\\"') + '"]');
+                if (opt) {
+                    opt.dataset.price = item.selling_price ?? 0;
+                    opt.dataset.sellingPrice = item.selling_price ?? 0;
+                    opt.dataset.cost = item.cost_price ?? 0;
+                    opt.dataset.costPrice = item.cost_price ?? 0;
+                    opt.dataset.gst = item.gst_rate ?? 0;
+                    opt.dataset.hsn = item.hsn_sac ?? '';
+                    opt.dataset.sku = item.sku ?? '';
+                    opt.dataset.uom = item.uom_name ?? '';
+                    opt.dataset.uomCode = item.uom_code ?? '';
+                    opt.dataset.uomId = item.uom_id ?? '';
+                    opt.dataset.trackSerial = item.track_serial_number ? '1' : '0';
+                    opt.dataset.trackBatch = item.track_batch ? '1' : '0';
+                    opt.dataset.vendor = item.preferred_vendor_id ?? '';
+                }
+            });
+        }
+
         patchValueSetters(select);
     }
 

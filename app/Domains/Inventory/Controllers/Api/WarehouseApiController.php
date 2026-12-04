@@ -208,15 +208,21 @@ class WarehouseApiController extends Controller
 
         $this->authorize('delete', $warehouse);
 
-        $hasStock = ProductWarehouseStock::where('warehouse_id', $id)->where('quantity', '>', 0)->exists();
-        if ($hasStock) {
+        try {
+            $success = app(\App\Domains\Inventory\Repositories\WarehouseRepository::class)->delete($warehouse);
+
+            if ($success === false) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Cannot delete the only warehouse. Add another one first.',
+                ], 422);
+            }
+        } catch (\InvalidArgumentException $e) {
             return response()->json([
                 'success' => false,
-                'message' => 'Cannot delete warehouse with active stock inventory.',
+                'message' => $e->getMessage(),
             ], 422);
         }
-
-        $warehouse->delete();
 
         return response()->json([
             'success' => true,

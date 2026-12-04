@@ -95,7 +95,9 @@ class StockTransactionController extends Controller
 
         $transactions = $query->paginate(10)->withQueryString();
         $warehouses = Warehouse::where('tenant_id', $tenantId)->get();
-        $products = Product::where('tenant_id', $tenantId)->sellable()->orderBy('name')->take(100)->get(['id', 'name', 'sku']);
+        $products = $request->filled('product_id')
+            ? Product::where('tenant_id', $tenantId)->where('id', $request->product_id)->get(['id', 'name', 'sku'])
+            : collect();
 
         return view('modules.inventory.transactions.index', compact(
             'transactions',

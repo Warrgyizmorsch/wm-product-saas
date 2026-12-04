@@ -994,6 +994,57 @@ class AppServiceProvider extends ServiceProvider
             \App\Domains\Purchase\Policies\VendorBillPolicy::class
         );
 
+        \Illuminate\Support\Facades\Gate::policy(
+            \App\Domains\Purchase\Models\Vendor::class,
+            \App\Domains\Purchase\Policies\VendorPolicy::class
+        );
+
+        \Illuminate\Support\Facades\Gate::policy(
+            \App\Domains\Inventory\Models\Vendor::class,
+            \App\Domains\Purchase\Policies\VendorPolicy::class
+        );
+
+        \Illuminate\Support\Facades\Gate::policy(
+            \App\Domains\Purchase\Models\LandedCostVoucher::class,
+            \App\Domains\Purchase\Policies\LandedCostVoucherPolicy::class
+        );
+
+        \Illuminate\Support\Facades\Gate::policy(
+            \App\Domains\Purchase\Models\VendorPayment::class,
+            \App\Domains\Purchase\Policies\VendorPaymentPolicy::class
+        );
+
+        \Illuminate\Support\Facades\Gate::policy(
+            \App\Domains\Purchase\Models\PurchaseAdvancePayment::class,
+            \App\Domains\Purchase\Policies\PurchaseAdvancePaymentPolicy::class
+        );
+
+        \Illuminate\Support\Facades\Gate::policy(
+            \App\Domains\Purchase\Models\PurchaseReturn::class,
+            \App\Domains\Purchase\Policies\PurchaseReturnPolicy::class
+        );
+
+        foreach ([
+            \App\Domains\Purchase\Models\ApprovalReminder::class,
+            \App\Domains\Purchase\Models\GoodsReceiptNoteItem::class,
+            \App\Domains\Purchase\Models\LandedCostExpense::class,
+            \App\Domains\Purchase\Models\LandedCostItem::class,
+            \App\Domains\Purchase\Models\LandedCostReceipt::class,
+            \App\Domains\Purchase\Models\PurchaseOrderItem::class,
+            \App\Domains\Purchase\Models\PurchaseRequisitionItem::class,
+            \App\Domains\Purchase\Models\PurchaseReturnItem::class,
+            \App\Domains\Purchase\Models\PurchaseRfqItem::class,
+            \App\Domains\Purchase\Models\PurchaseRfqVendor::class,
+            \App\Domains\Purchase\Models\PurchaseRfqVendorRate::class,
+            \App\Domains\Purchase\Models\VendorBillItem::class,
+            \App\Domains\Purchase\Models\VendorPaymentAllocation::class,
+        ] as $purchaseChildModel) {
+            \Illuminate\Support\Facades\Gate::policy(
+                $purchaseChildModel,
+                \App\Domains\Purchase\Policies\PurchaseChildModelPolicy::class
+            );
+        }
+
         // ── Sales Policies ─────────────────────────────────────────────────────
         \Illuminate\Support\Facades\Gate::policy(
             \App\Domains\Sales\Models\SalesOrder::class,

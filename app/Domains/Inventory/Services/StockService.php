@@ -796,31 +796,62 @@ class StockService
 
             // 4. Update Serial Number Status
             $serialIds = [];
-            if ($product->track_serial_number && !empty($serialNumbers)) {
-                foreach ($serialNumbers as $snString) {
-                    if (empty($snString)) continue;
-                    $snRecord = SerialNumber::query()
-                        ->where('tenant_id', $tenantId)
-                        ->where('product_id', $productId)
-                        ->where(function($q) use ($snString) {
-                            $q->where('serial_number', $snString)
-                              ->orWhere('serial_number', 'like', "%-{$snString}")
-                              ->orWhere('serial_number', 'like', "%{$snString}");
-                        })
-                        ->whereIn('status', ['Available', 'Reserved', 'In-Transit'])
-                        ->first();
+            if ($product->track_serial_number) {
+                $statusOut = match ($referenceType) {
+                    'StockTransfer' => 'In-Transit',
+                    'StockAdjustment' => 'Unavailable',
+                    default => 'Sold',
+                };
 
-                    if ($snRecord) {
-                        $statusOut = match ($referenceType) {
-                            'StockTransfer' => 'In-Transit',
-                            'StockAdjustment' => 'Unavailable',
-                            default => 'Sold',
-                        };
-                        $snRecord->update([
-                            'status' => $statusOut,
-                            'stock_transaction_id_out' => $transaction->id,
-                        ]);
-                        $serialIds[] = $snRecord->id;
+                if (!empty($serialNumbers)) {
+                    foreach ($serialNumbers as $snString) {
+                        if (empty($snString)) continue;
+                        $snRecord = SerialNumber::query()
+                            ->where('tenant_id', $tenantId)
+                            ->where('product_id', $productId)
+                            ->where(function ($q) use ($snString) {
+                                $q->where('serial_number', $snString)
+                                  ->orWhere('serial_number', 'like', "%-{$snString}")
+                                  ->orWhere('serial_number', 'like', "%{$snString}");
+                            })
+                            ->whereIn('status', ['Available', 'Reserved', 'In-Transit'])
+                            ->lockForUpdate()
+                            ->first();
+
+                        if ($snRecord) {
+                            $snRecord->update([
+                                'status' => $statusOut,
+                                'stock_transaction_id_out' => $transaction->id,
+                            ]);
+                            $serialIds[] = $snRecord->id;
+                        }
+                    }
+                } else {
+                    $neededCount = (int) round($quantity);
+                    if ($neededCount > 0) {
+                        $snRecords = SerialNumber::query()
+                            ->where('tenant_id', $tenantId)
+                            ->where('product_id', $productId)
+                            ->where('warehouse_id', $warehouseId)
+                            ->where('status', 'Available')
+                            ->orderBy('id', 'asc')
+                            ->limit($neededCount)
+                            ->lockForUpdate()
+                            ->get();
+
+                        if ($snRecords->count() < $neededCount) {
+                            throw ValidationException::withMessages([
+                                'serial_numbers' => "Insufficient available serial numbers in warehouse ({$snRecords->count()} available, {$neededCount} required).",
+                            ]);
+                        }
+
+                        foreach ($snRecords as $snRecord) {
+                            $snRecord->update([
+                                'status' => $statusOut,
+                                'stock_transaction_id_out' => $transaction->id,
+                            ]);
+                            $serialIds[] = $snRecord->id;
+                        }
                     }
                 }
             }

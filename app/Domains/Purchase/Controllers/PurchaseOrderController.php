@@ -346,14 +346,14 @@ class PurchaseOrderController extends Controller
             'tax_type' => 'nullable|string',
             'gst_type' => 'nullable|string',
             'freight_terms' => 'nullable|string',
-            'freight_amount' => 'nullable|numeric|min:0',
-            'subtotal' => 'nullable|numeric',
-            'discount_amount' => 'nullable|numeric|min:0',
-            'tax_amount' => 'nullable|numeric|min:0',
-            'cgst_amount' => 'nullable|numeric|min:0',
-            'sgst_amount' => 'nullable|numeric|min:0',
-            'igst_amount' => 'nullable|numeric|min:0',
-            'grand_total' => 'nullable|numeric|min:0',
+            'freight_amount' => 'nullable|numeric|min:0|max:99999999999.9999',
+            'subtotal' => 'nullable|numeric|min:0|max:99999999999.9999',
+            'discount_amount' => 'nullable|numeric|min:0|max:99999999999.9999',
+            'tax_amount' => 'nullable|numeric|min:0|max:99999999999.9999',
+            'cgst_amount' => 'nullable|numeric|min:0|max:99999999999.9999',
+            'sgst_amount' => 'nullable|numeric|min:0|max:99999999999.9999',
+            'igst_amount' => 'nullable|numeric|min:0|max:99999999999.9999',
+            'grand_total' => 'nullable|numeric|min:0|max:99999999999.9999',
             'notes' => 'nullable|string',
             'terms_conditions' => 'nullable|string',
             'items' => 'required|array|min:1',
@@ -363,28 +363,29 @@ class PurchaseOrderController extends Controller
             'items.*.asset_category_id' => 'required_if:items.*.line_type,asset|nullable|integer|exists:asset_categories,id',
             'items.*.chart_of_account_id' => 'required_if:items.*.line_type,expense|nullable|integer|exists:chart_of_accounts,id',
             'items.*.warehouse_id' => 'nullable|integer|exists:warehouses,id',
-            'items.*.quantity' => 'required|numeric|min:0.0001',
-            'items.*.unit_price' => 'nullable|numeric|min:0',
-            'items.*.rate' => 'nullable|numeric|min:0',
-            'items.*.amount' => 'nullable|numeric|min:0',
-            'items.*.discount' => 'nullable|numeric|min:0',
-            'items.*.discount_percent' => 'nullable|numeric|min:0',
-            'items.*.discount_amount' => 'nullable|numeric|min:0',
-            'items.*.tax_rate' => 'nullable|numeric|min:0',
-            'items.*.tax_percent' => 'nullable|numeric|min:0',
-            'items.*.cgst_percent' => 'nullable|numeric|min:0',
-            'items.*.sgst_percent' => 'nullable|numeric|min:0',
-            'items.*.igst_percent' => 'nullable|numeric|min:0',
-            'items.*.cgst_amount' => 'nullable|numeric|min:0',
-            'items.*.sgst_amount' => 'nullable|numeric|min:0',
-            'items.*.igst_amount' => 'nullable|numeric|min:0',
-            'items.*.tax_amount' => 'nullable|numeric|min:0',
-            'items.*.total_amount' => 'nullable|numeric|min:0',
+            'items.*.quantity' => 'required|numeric|min:0.0001|max:99999999999.9999',
+            'items.*.unit_price' => 'nullable|numeric|min:0|max:99999999999.9999',
+            'items.*.rate' => 'nullable|numeric|min:0|max:99999999999.9999',
+            'items.*.amount' => 'nullable|numeric|min:0|max:99999999999.9999',
+            'items.*.discount' => 'nullable|numeric|min:0|max:99999999999.9999',
+            'items.*.discount_percent' => 'nullable|numeric|min:0|max:100',
+            'items.*.discount_amount' => 'nullable|numeric|min:0|max:99999999999.9999',
+            'items.*.tax_rate' => 'nullable|numeric|min:0|max:100',
+            'items.*.tax_percent' => 'nullable|numeric|min:0|max:100',
+            'items.*.cgst_percent' => 'nullable|numeric|min:0|max:100',
+            'items.*.sgst_percent' => 'nullable|numeric|min:0|max:100',
+            'items.*.igst_percent' => 'nullable|numeric|min:0|max:100',
+            'items.*.cgst_amount' => 'nullable|numeric|min:0|max:99999999999.9999',
+            'items.*.sgst_amount' => 'nullable|numeric|min:0|max:99999999999.9999',
+            'items.*.igst_amount' => 'nullable|numeric|min:0|max:99999999999.9999',
+            'items.*.tax_amount' => 'nullable|numeric|min:0|max:99999999999.9999',
+            'items.*.total_amount' => 'nullable|numeric|min:0|max:99999999999.9999',
         ]);
 
         // Asset/Expense lines need a product OR a description to identify what's
         // being purchased — but not both, so a reused stocked/traded product can
         // still be picked for a capital/expense line without retyping its name.
+        $runningSubtotal = 0.0;
         foreach ($validated['items'] as $idx => $item) {
             $lineType = $item['line_type'] ?? 'stock';
             if (
@@ -394,6 +395,18 @@ class PurchaseOrderController extends Controller
             ) {
                 return back()->withInput()->withErrors([
                     "items.{$idx}.description" => 'Select a product or enter a description for this line.',
+                ]);
+            }
+
+            $qty = (float) ($item['quantity'] ?? 0);
+            $price = (float) ($item['unit_price'] ?? $item['rate'] ?? 0);
+            $runningSubtotal += $qty * $price;
+            if ($qty * $price > 99999999999.9999 || $runningSubtotal > 99999999999.9999) {
+                if ($request->expectsJson()) {
+                    return response()->json(['success' => false, 'message' => 'Line or order total exceeds maximum allowed amount (99,999,999,999.9999).'], 422);
+                }
+                return back()->withInput()->withErrors([
+                    "items.{$idx}.unit_price" => 'Line or order total exceeds maximum allowed amount.',
                 ]);
             }
         }
@@ -509,11 +522,11 @@ class PurchaseOrderController extends Controller
             'supplier_quotation_number' => 'nullable|string|max:255',
             'purchase_requisition_id' => 'nullable|integer|exists:purchase_requisitions,id',
             'discount_type' => 'nullable|string|in:without_discount,item_wise,order_wise',
-            'discount_amount' => 'nullable|numeric|min:0',
+            'discount_amount' => 'nullable|numeric|min:0|max:99999999999.9999',
             'tax_type' => 'nullable|string|in:without_tax,item_wise_tax,order_wise_tax',
             'gst_type' => 'nullable|string|in:cgst_sgst,igst',
             'freight_terms' => 'nullable|string|in:to_pay,to_be_billed,prepaid,customer_pickup',
-            'freight_amount' => 'nullable|numeric|min:0',
+            'freight_amount' => 'nullable|numeric|min:0|max:99999999999.9999',
             'items' => 'nullable|array',
             'items.*.product_id' => 'nullable|integer|exists:products,id',
             'items.*.description' => 'nullable|string',
@@ -521,23 +534,23 @@ class PurchaseOrderController extends Controller
             'items.*.chart_of_account_id' => 'nullable|integer|exists:chart_of_accounts,id',
             'items.*.asset_category_id' => 'nullable|integer|exists:asset_categories,id',
             'items.*.warehouse_id' => 'nullable|integer|exists:warehouses,id',
-            'items.*.quantity' => 'nullable|numeric|min:0.0001',
-            'items.*.unit_price' => 'nullable|numeric|min:0',
-            'items.*.rate' => 'nullable|numeric|min:0',
-            'items.*.amount' => 'nullable|numeric|min:0',
-            'items.*.discount' => 'nullable|numeric|min:0',
-            'items.*.discount_percent' => 'nullable|numeric|min:0',
-            'items.*.discount_amount' => 'nullable|numeric|min:0',
-            'items.*.tax_rate' => 'nullable|numeric|min:0',
-            'items.*.tax_percent' => 'nullable|numeric|min:0',
-            'items.*.cgst_percent' => 'nullable|numeric|min:0',
-            'items.*.sgst_percent' => 'nullable|numeric|min:0',
-            'items.*.igst_percent' => 'nullable|numeric|min:0',
-            'items.*.cgst_amount' => 'nullable|numeric|min:0',
-            'items.*.sgst_amount' => 'nullable|numeric|min:0',
-            'items.*.igst_amount' => 'nullable|numeric|min:0',
-            'items.*.tax_amount' => 'nullable|numeric|min:0',
-            'items.*.total_amount' => 'nullable|numeric|min:0',
+            'items.*.quantity' => 'nullable|numeric|min:0.0001|max:99999999999.9999',
+            'items.*.unit_price' => 'nullable|numeric|min:0|max:99999999999.9999',
+            'items.*.rate' => 'nullable|numeric|min:0|max:99999999999.9999',
+            'items.*.amount' => 'nullable|numeric|min:0|max:99999999999.9999',
+            'items.*.discount' => 'nullable|numeric|min:0|max:99999999999.9999',
+            'items.*.discount_percent' => 'nullable|numeric|min:0|max:100',
+            'items.*.discount_amount' => 'nullable|numeric|min:0|max:99999999999.9999',
+            'items.*.tax_rate' => 'nullable|numeric|min:0|max:100',
+            'items.*.tax_percent' => 'nullable|numeric|min:0|max:100',
+            'items.*.cgst_percent' => 'nullable|numeric|min:0|max:100',
+            'items.*.sgst_percent' => 'nullable|numeric|min:0|max:100',
+            'items.*.igst_percent' => 'nullable|numeric|min:0|max:100',
+            'items.*.cgst_amount' => 'nullable|numeric|min:0|max:99999999999.9999',
+            'items.*.sgst_amount' => 'nullable|numeric|min:0|max:99999999999.9999',
+            'items.*.igst_amount' => 'nullable|numeric|min:0|max:99999999999.9999',
+            'items.*.tax_amount' => 'nullable|numeric|min:0|max:99999999999.9999',
+            'items.*.total_amount' => 'nullable|numeric|min:0|max:99999999999.9999',
         ]);
 
         if (!empty($validated['items'])) {
@@ -622,6 +635,16 @@ class PurchaseOrderController extends Controller
         if ($order->status !== 'Draft') {
             return redirect()->route('purchase.orders.show', $id)
                 ->with('error', 'Only Draft Purchase Orders can be deleted.');
+        }
+
+        if ($order->goodsReceiptNotes()->exists() || $order->vendorBills()->exists()) {
+            $msg = 'Cannot delete Purchase Order because it has linked Goods Receipt Notes or Vendor Bills.';
+            if (request()->expectsJson()) {
+                return response()->json(['success' => false, 'message' => $msg], 422);
+            }
+            return redirect()->route('purchase.orders.show', $id)
+                ->withErrors(['order' => $msg])
+                ->with('error', $msg);
         }
 
         $this->orderRepo->delete($order);
