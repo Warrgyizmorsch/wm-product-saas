@@ -30,6 +30,8 @@ class VendorApiController extends Controller
      */
     public function meta(): JsonResponse
     {
+        $this->authorize('viewAny', Vendor::class);
+
         return response()->json([
             'success' => true,
             'data' => [
@@ -45,6 +47,8 @@ class VendorApiController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
+        $this->authorize('viewAny', Vendor::class);
+
         [$tenantId] = $this->resolveTenantContext();
 
         $query = Vendor::query()
@@ -95,6 +99,8 @@ class VendorApiController extends Controller
      */
     public function store(Request $request): JsonResponse
     {
+        $this->authorize('create', Vendor::class);
+
         [$tenantId, $companyId, $branchId] = $this->resolveTenantContext();
         $uniqueScope = $this->scopeUniqueVendor($tenantId, $companyId, $branchId);
 
@@ -188,6 +194,8 @@ class VendorApiController extends Controller
             ], 404);
         }
 
+        $this->authorize('view', $vendor);
+
         $bills = VendorBill::where('tenant_id', $tenantId)->where('vendor_id', $id)->get();
         $payments = VendorPayment::where('tenant_id', $tenantId)->where('vendor_id', $id)->get();
         $advances = \App\Domains\Purchase\Models\PurchaseAdvancePayment::where('tenant_id', $tenantId)->where('vendor_id', $id)->get();
@@ -237,6 +245,8 @@ class VendorApiController extends Controller
                 'message' => 'Vendor not found',
             ], 404);
         }
+
+        $this->authorize('update', $vendor);
 
         $targetCompanyId = $vendor->company_id ?? $companyId;
         $targetBranchId = $vendor->branch_id ?? $branchId;
@@ -307,6 +317,8 @@ class VendorApiController extends Controller
             ], 404);
         }
 
+        $this->authorize('delete', $vendor);
+
         $hasOrders = PurchaseOrder::where('tenant_id', $tenantId)->where('vendor_id', $id)->exists();
         if ($hasOrders) {
             $vendor->update(['status' => 'inactive']);
@@ -329,6 +341,8 @@ class VendorApiController extends Controller
      */
     public function quickCreate(Request $request): JsonResponse
     {
+        $this->authorize('create', Vendor::class);
+
         [$tenantId, $companyId, $branchId] = $this->resolveTenantContext();
         $uniqueScope = $this->scopeUniqueVendor($tenantId, $companyId, $branchId);
 
@@ -388,6 +402,8 @@ class VendorApiController extends Controller
             ], 404);
         }
 
+        $this->authorize('update', $vendor);
+
         $vendor->status = $vendor->status === 'active' ? 'inactive' : 'active';
         $vendor->save();
 
@@ -403,6 +419,8 @@ class VendorApiController extends Controller
      */
     public function export(Request $request)
     {
+        $this->authorize('viewAny', Vendor::class);
+
         [$tenantId] = $this->resolveTenantContext();
 
         return \Maatwebsite\Excel\Facades\Excel::download(

@@ -35,6 +35,8 @@ class PurchaseAdvancePaymentApiController extends Controller
      */
     public function meta(Request $request): JsonResponse
     {
+        $this->authorize('viewAny', PurchaseAdvancePayment::class);
+
         [$tenantId] = $this->resolveTenantContext();
         $vendors    = Vendor::where('tenant_id', $tenantId)->where('status', 'active')->orderBy('name')->get(['id', 'name', 'company_name', 'email', 'phone']);
 
@@ -77,6 +79,8 @@ class PurchaseAdvancePaymentApiController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
+        $this->authorize('viewAny', PurchaseAdvancePayment::class);
+
         [$tenantId] = $this->resolveTenantContext();
 
         $query = PurchaseAdvancePayment::query()
@@ -121,6 +125,8 @@ class PurchaseAdvancePaymentApiController extends Controller
      */
     public function store(Request $request): JsonResponse
     {
+        $this->authorize('create', PurchaseAdvancePayment::class);
+
         $validator = Validator::make($request->all(), [
             'payment_date'      => ['required', 'date'],
             'vendor_id'         => ['required', 'integer'],
@@ -197,6 +203,8 @@ class PurchaseAdvancePaymentApiController extends Controller
                 'message' => 'Purchase Advance Payment not found',
             ], 404);
         }
+
+        $this->authorize('view', $advance);
 
         // Mirror vendor payment allocations
         $vendorPayment = \App\Domains\Purchase\Models\VendorPayment::where('tenant_id', $tenantId)

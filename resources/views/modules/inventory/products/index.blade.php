@@ -236,7 +236,7 @@
                                         {{ $product->variants->count() }} {{ __('inventory.variants') }}
                                     </span>
                                 @else
-                                    <span class="badge bg-soft-secondary text-secondary px-2 py-0.5 fs-11 fw-semibold">{{ __('inventory.single') }}</span>
+                                    <span class="badge bg-soft-secondary text-dark border border-secondary-subtle px-2 py-0.5 fs-11 fw-semibold">{{ __('inventory.single') }}</span>
                                 @endif
                             </td>
                             <td class="text-end fw-bold text-nowrap" style="white-space: nowrap;">
@@ -262,7 +262,7 @@
                                 @if ($product->status === 'active')
                                     <span class="badge bg-soft-success text-success border border-success px-2 py-0.5 fs-11 fw-semibold">{{ __('inventory.active') }}</span>
                                 @else
-                                    <span class="badge bg-secondary text-white px-2 py-0.5 fs-11 fw-semibold">{{ __('inventory.inactive') }}</span>
+                                    <span class="badge bg-dark text-white px-2 py-0.5 fs-11 fw-semibold">{{ __('inventory.inactive') }}</span>
                                 @endif
                             </td>
                             <td class="text-end pe-4">

@@ -260,11 +260,11 @@
                     <table class="table" id="items-table">
                         <thead>
                             <tr>
-                                <th style="width: 32%;" class="ps-3">{{ __('inventory.product') }} <span class="text-danger">*</span></th>
-                                <th style="width: 13%;">{{ __('inventory.type') }} <span class="text-danger">*</span></th>
+                                <th style="width: 30%;" class="ps-3">{{ __('inventory.product') }} <span class="text-danger">*</span></th>
+                                <th style="width: 17%;">{{ __('inventory.type') }} <span class="text-danger">*</span></th>
                                 <th style="width: 11%;" class="text-center">{{ __('inventory.quantity') }} <span class="text-danger">*</span></th>
                                 <th style="width: 10%;" class="text-center">{{ __('inventory.unit_cost') }} ({{ active_currency_symbol() }})</th>
-                                <th style="width: 30%;">Tracking (Batch / Serial Numbers)</th>
+                                <th style="width: 28%;">Tracking (Batch / Serial Numbers)</th>
                                 <th style="width: 4%;" class="text-center"></th>
                             </tr>
                         </thead>

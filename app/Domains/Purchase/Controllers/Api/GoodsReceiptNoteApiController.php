@@ -103,8 +103,7 @@ class GoodsReceiptNoteApiController extends Controller
         $validated = $validator->validated();
 
         $grn = DB::transaction(function () use ($validated, $tenantId, $companyId, $branchId) {
-            $lastId = (GoodsReceiptNote::where('tenant_id', $tenantId)->max('id') ?? 0) + 1;
-            $grnNo  = 'GRN-' . str_pad((string)$lastId, 5, '0', STR_PAD_LEFT);
+            $grnNo = app(\App\Domains\Purchase\Repositories\GoodsReceiptNoteRepository::class)->getNextGrnNumber($tenantId);
 
             $grnModel = GoodsReceiptNote::create([
                 'tenant_id'         => $tenantId,
@@ -204,7 +203,25 @@ class GoodsReceiptNoteApiController extends Controller
             ], 422);
         }
 
-        $grn->status = $request->input('status');
+        $newStatus = (string) $request->input('status');
+        $allowedTransitions = [
+            'Draft'     => ['Received', 'Inspected', 'Rejected'],
+            'Received'  => ['Inspected', 'Rejected'],
+            'Inspected' => ['Rejected'],
+            'Approved'  => [],
+            'Rejected'  => [],
+            'Cancelled' => [],
+        ];
+
+        $validTargets = $allowedTransitions[$grn->status] ?? [];
+        if (!in_array($newStatus, $validTargets, true)) {
+            return response()->json([
+                'success' => false,
+                'message' => "Cannot transition GRN from '{$grn->status}' to '{$newStatus}'.",
+            ], 422);
+        }
+
+        $grn->status = $newStatus;
         $grn->save();
 
         return response()->json([

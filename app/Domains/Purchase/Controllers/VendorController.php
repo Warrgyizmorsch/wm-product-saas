@@ -448,6 +448,32 @@ class VendorController extends Controller
             ->with('success', "Vendor '{$vendor->name}' marked as {$statusLabel} successfully.");
     }
 
+    public function destroy(int $id)
+    {
+        $this->authorizePurchase('purchase.vendors.edit');
+
+        $tenantId = require_tenant_id();
+        $vendor = Vendor::where('tenant_id', $tenantId)->findOrFail($id);
+
+        $hasTransactions = \App\Domains\Purchase\Models\PurchaseOrder::where('tenant_id', $tenantId)->where('vendor_id', $id)->exists()
+            || \App\Domains\Purchase\Models\VendorBill::where('tenant_id', $tenantId)->where('vendor_id', $id)->exists()
+            || \App\Domains\Purchase\Models\VendorPayment::where('tenant_id', $tenantId)->where('vendor_id', $id)->exists()
+            || \App\Domains\Purchase\Models\PurchaseAdvancePayment::where('tenant_id', $tenantId)->where('vendor_id', $id)->exists()
+            || \App\Domains\Purchase\Models\GoodsReceiptNote::where('tenant_id', $tenantId)->where('vendor_id', $id)->exists()
+            || \App\Domains\Purchase\Models\PurchaseReturn::where('tenant_id', $tenantId)->where('vendor_id', $id)->exists();
+
+        if ($hasTransactions) {
+            $vendor->update(['status' => 'inactive']);
+            return redirect()->route('purchase.vendors.index')
+                ->with('success', 'Vendor has transaction history; status set to inactive.');
+        }
+
+        $vendor->delete();
+
+        return redirect()->route('purchase.vendors.index')
+            ->with('success', 'Vendor deleted successfully.');
+    }
+
     private function authorizePurchase(string $permission): void
     {
         abort_unless(

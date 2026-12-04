@@ -37,6 +37,8 @@ class PurchaseReturnApiController extends Controller
      */
     public function meta(): JsonResponse
     {
+        $this->authorize('viewAny', PurchaseReturn::class);
+
         [$tenantId] = $this->resolveTenantContext();
         $vendors    = Vendor::where('tenant_id', $tenantId)->where('status', 'active')->orderBy('name')->get(['id', 'name', 'company_name', 'phone']);
         $warehouses = Warehouse::where('tenant_id', $tenantId)->orderBy('name')->get(['id', 'name', 'code']);
@@ -58,6 +60,8 @@ class PurchaseReturnApiController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
+        $this->authorize('viewAny', PurchaseReturn::class);
+
         [$tenantId] = $this->resolveTenantContext();
 
         $query = PurchaseReturn::query()
@@ -98,6 +102,8 @@ class PurchaseReturnApiController extends Controller
      */
     public function store(Request $request): JsonResponse
     {
+        $this->authorize('create', PurchaseReturn::class);
+
         $validator = Validator::make($request->all(), [
             'vendor_id'              => ['required', 'integer'],
             'purchase_order_id'      => ['nullable', 'integer'],
@@ -144,14 +150,24 @@ class PurchaseReturnApiController extends Controller
             }
         }
 
+        if ($grnQtyError = PurchaseReturn::validateReturnQuantitiesAgainstGrn(
+            $tenantId,
+            !empty($validated['goods_receipt_note_id']) ? (int) $validated['goods_receipt_note_id'] : null,
+            $validated['items']
+        )) {
+            return response()->json(['success' => false, 'message' => $grnQtyError], 422);
+        }
+
         $return = DB::transaction(function () use ($validated, $tenantId, $companyId, $branchId) {
             $lastId   = (PurchaseReturn::where('tenant_id', $tenantId)->max('id') ?? 0) + 1;
             $returnNo = 'PRET-' . str_pad((string)$lastId, 5, '0', STR_PAD_LEFT);
 
-            $totalAmount = 0;
-            foreach ($validated['items'] as $item) {
-                $totalAmount += (float)$item['quantity'] * (float)$item['unit_price'];
-            }
+            $totals = PurchaseReturn::calculateTotalsWithTax(
+                $tenantId,
+                !empty($validated['vendor_bill_id']) ? (int) $validated['vendor_bill_id'] : null,
+                $validated['items'],
+                false
+            );
 
             $purchaseReturn = PurchaseReturn::create([
                 'tenant_id'             => $tenantId,
@@ -165,18 +181,19 @@ class PurchaseReturnApiController extends Controller
                 'return_date'           => $validated['return_date'],
                 'status'                => 'Pending',
                 'reason'                => $validated['reason'] ?? null,
-                'total_amount'          => $totalAmount,
-                'total_refund_amount'   => $totalAmount,
+                'total_amount'          => $totals['total_refund'],
+                'total_refund_amount'   => $totals['total_refund'],
             ]);
 
-            foreach ($validated['items'] as $item) {
+            foreach ($validated['items'] as $idx => $item) {
+                $lineCalc = $totals['lines'][$idx];
                 PurchaseReturnItem::create([
                     'purchase_return_id' => $purchaseReturn->id,
                     'product_id'         => $item['product_id'],
                     'warehouse_id'       => $item['warehouse_id'],
                     'quantity'           => $item['quantity'],
-                    'unit_price'         => $item['unit_price'],
-                    'total_amount'       => (float)$item['quantity'] * (float)$item['unit_price'],
+                    'unit_price'         => $lineCalc['unit_price'],
+                    'total_amount'       => $lineCalc['total_amount'],
                     'serial_numbers'     => $item['serial_numbers'] ?? null,
                 ]);
             }
@@ -209,6 +226,8 @@ class PurchaseReturnApiController extends Controller
             ], 404);
         }
 
+        $this->authorize('view', $return);
+
         return response()->json([
             'success' => true,
             'data'    => $return,
@@ -229,6 +248,8 @@ class PurchaseReturnApiController extends Controller
                 'message' => 'Purchase Return not found',
             ], 404);
         }
+
+        $this->authorize('approve', $purchaseReturn);
 
         if (!in_array($purchaseReturn->status, ['Pending', 'Draft'])) {
             return response()->json(['success' => false, 'message' => 'Only Pending or Draft Purchase Returns can be approved.'], 422);
@@ -299,6 +320,8 @@ class PurchaseReturnApiController extends Controller
      */
     public function export(Request $request)
     {
+        $this->authorize('viewAny', PurchaseReturn::class);
+
         [$tenantId] = $this->resolveTenantContext();
 
         return Excel::download(

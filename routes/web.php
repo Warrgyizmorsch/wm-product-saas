@@ -136,6 +136,10 @@ Route::middleware(['tenant'])->group(function (): void {
             Route::delete('/deactivate', [\App\Http\Controllers\AccountSettingsController::class, 'deactivateAccount'])->name('settings.delete');
         });
 
+        // Global paginated product search endpoint for Select2 infinite-scroll dropdowns across all modules
+        Route::get('inventory/products/ajax-search', [\App\Domains\Inventory\Controllers\ProductController::class, 'ajaxSearch'])
+            ->name('inventory.products.ajax-search');
+
         Route::middleware(['module.access'])->group(function (): void {
             foreach (glob(str_replace('/', DIRECTORY_SEPARATOR, app_path('Domains/*/Routes/web.php'))) as $moduleRoutes) {
                 require $moduleRoutes;

@@ -18,7 +18,8 @@ class PurchaseAdvancePaymentController extends Controller
         protected PurchaseAdvancePaymentRepository $advanceRepo,
         protected PurchaseOrderRepository $orderRepo,
         protected PurchaseAdvancePaymentService $advanceService
-    ) {}
+    ) {
+    }
 
     public function index(Request $request)
     {
@@ -128,7 +129,8 @@ class PurchaseAdvancePaymentController extends Controller
         $this->authorizePurchase('purchase.advances.view');
 
         $advance = $this->advanceRepo->find($id);
-        if (!$advance) abort(404);
+        if (!$advance)
+            abort(404);
 
         $advance->load(['vendor', 'purchaseOrder.items', 'bankAccount', 'creator']);
 
@@ -141,13 +143,13 @@ class PurchaseAdvancePaymentController extends Controller
             'allocations.bill.purchaseOrder',
             'allocations.vendorBill.purchaseOrder',
         ])
-        ->where('payment_number', $advance->payment_number)
-        ->orWhere(function ($q) use ($advance) {
-            $q->where('payment_type', 'Advance')
-              ->where('purchase_order_id', $advance->purchase_order_id)
-              ->where('amount', $advance->amount);
-        })
-        ->first();
+            ->where('payment_number', $advance->payment_number)
+            ->orWhere(function ($q) use ($advance) {
+                $q->where('payment_type', 'Advance')
+                    ->where('purchase_order_id', $advance->purchase_order_id)
+                    ->where('amount', $advance->amount);
+            })
+            ->first();
 
         return view('modules.purchase.advances.show', compact('advance', 'vendorPayment'));
     }
@@ -157,7 +159,8 @@ class PurchaseAdvancePaymentController extends Controller
         $this->authorizePurchase('purchase.advances.view');
 
         $advance = $this->advanceRepo->find($id);
-        if (!$advance) abort(404);
+        if (!$advance)
+            abort(404);
 
         $advance->load(['vendor', 'purchaseOrder.items', 'bankAccount', 'creator']);
 
@@ -171,8 +174,8 @@ class PurchaseAdvancePaymentController extends Controller
             'allocations.vendorBill.allocations.vendorPayment',
             'allocations.bill.allocations.vendorPayment',
         ])
-        ->where('payment_number', $advance->payment_number)
-        ->first();
+            ->where('payment_number', $advance->payment_number)
+            ->first();
 
         $payment = $vendorPayment ?: $advance;
 
@@ -190,17 +193,59 @@ class PurchaseAdvancePaymentController extends Controller
 
     public function edit(int $id)
     {
+        $this->authorizePurchase('purchase.advances.create');
+
         return $this->show($id);
     }
 
     public function update(Request $request, int $id)
     {
-        return redirect()->route('purchase.advances.index');
+        $this->authorizePurchase('purchase.advances.create');
+
+        $tenantId = require_tenant_id();
+        $advance = PurchaseAdvancePayment::where('tenant_id', $tenantId)->findOrFail($id);
+
+        $validated = $request->validate([
+            'payment_date' => 'sometimes|required|date',
+            'amount' => 'sometimes|required|numeric|min:0.01|max:99999999999.9999',
+            'payment_method' => 'sometimes|required|string|in:Bank Transfer,Cash,Cheque,UPI,Credit Card,RTGS / NEFT',
+            'bank_account_id' => 'nullable|integer',
+            'reference_number' => 'nullable|string|max:255',
+            'notes' => 'nullable|string',
+        ]);
+
+        try {
+            $this->advanceService->updateAdvancePayment($advance, $validated);
+        } catch (\InvalidArgumentException $e) {
+            if ($request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+            }
+            return redirect()->back()->withInput()->withErrors(['amount' => $e->getMessage()])->with('error', $e->getMessage());
+        }
+
+        return redirect()->route('purchase.advances.show', $advance->id)
+            ->with('success', "Advance Payment {$advance->payment_number} updated successfully.");
     }
 
     public function destroy(int $id)
     {
-        return redirect()->route('purchase.advances.index');
+        $this->authorizePurchase('purchase.advances.create');
+
+        $tenantId = require_tenant_id();
+        $advance = PurchaseAdvancePayment::where('tenant_id', $tenantId)->findOrFail($id);
+
+        try {
+            $this->advanceService->deleteAdvancePayment($advance);
+        } catch (\InvalidArgumentException $e) {
+            if (request()->expectsJson()) {
+                return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+            }
+            return redirect()->route('purchase.advances.show', $advance->id)
+                ->with('error', $e->getMessage());
+        }
+
+        return redirect()->route('purchase.advances.index')
+            ->with('success', "Advance Payment {$advance->payment_number} deleted and GL journal reversed.");
     }
 
     private function authorizePurchase(string $permission): void

@@ -230,6 +230,9 @@ class ChartOfAccountsService
             ['code' => '2200', 'key' => 'advance_from_customers', 'name' => 'Advance from Customers', 'type' => ChartOfAccount::TYPE_LIABILITY, 'subtype' => 'current_liability', 'normal_balance' => ChartOfAccount::BALANCE_CREDIT, 'parent' => '2000'],
             ['code' => '2070', 'key' => 'outstanding_expenses', 'name' => 'Outstanding Expenses', 'type' => ChartOfAccount::TYPE_LIABILITY, 'subtype' => 'current_liability', 'normal_balance' => ChartOfAccount::BALANCE_CREDIT, 'parent' => '2000'],
             ['code' => '2080', 'key' => 'statutory_dues_payable', 'name' => 'Statutory Dues Payable', 'type' => ChartOfAccount::TYPE_LIABILITY, 'subtype' => 'current_liability', 'normal_balance' => ChartOfAccount::BALANCE_CREDIT, 'parent' => '2000'],
+            ['code' => '2085', 'key' => 'rcm_igst_payable', 'name' => 'RCM IGST Payable', 'type' => ChartOfAccount::TYPE_LIABILITY, 'subtype' => 'duties_taxes', 'normal_balance' => ChartOfAccount::BALANCE_CREDIT, 'parent' => '2000'],
+            ['code' => '2086', 'key' => 'rcm_cgst_payable', 'name' => 'RCM CGST Payable', 'type' => ChartOfAccount::TYPE_LIABILITY, 'subtype' => 'duties_taxes', 'normal_balance' => ChartOfAccount::BALANCE_CREDIT, 'parent' => '2000'],
+            ['code' => '2087', 'key' => 'rcm_sgst_payable', 'name' => 'RCM SGST Payable', 'type' => ChartOfAccount::TYPE_LIABILITY, 'subtype' => 'duties_taxes', 'normal_balance' => ChartOfAccount::BALANCE_CREDIT, 'parent' => '2000'],
 
             // --- Suspense / Misc. (sheet rows 100-101) ---
             ['code' => '2900', 'key' => 'suspense_account', 'name' => 'Suspense Account', 'type' => ChartOfAccount::TYPE_LIABILITY, 'subtype' => 'suspense', 'normal_balance' => ChartOfAccount::BALANCE_CREDIT, 'parent' => '2000'],
@@ -273,6 +276,9 @@ class ChartOfAccountsService
             ['code' => '1610', 'key' => 'input_cgst', 'name' => 'Input CGST', 'type' => ChartOfAccount::TYPE_ASSET, 'subtype' => 'duties_taxes', 'normal_balance' => ChartOfAccount::BALANCE_DEBIT, 'parent' => '1000'],
             ['code' => '1620', 'key' => 'input_sgst', 'name' => 'Input SGST', 'type' => ChartOfAccount::TYPE_ASSET, 'subtype' => 'duties_taxes', 'normal_balance' => ChartOfAccount::BALANCE_DEBIT, 'parent' => '1000'],
             ['code' => '1630', 'key' => 'input_igst', 'name' => 'Input IGST', 'type' => ChartOfAccount::TYPE_ASSET, 'subtype' => 'duties_taxes', 'normal_balance' => ChartOfAccount::BALANCE_DEBIT, 'parent' => '1000'],
+            ['code' => '1631', 'key' => 'rcm_input_cgst', 'name' => 'RCM Input CGST', 'type' => ChartOfAccount::TYPE_ASSET, 'subtype' => 'duties_taxes', 'normal_balance' => ChartOfAccount::BALANCE_DEBIT, 'parent' => '1000'],
+            ['code' => '1632', 'key' => 'rcm_input_sgst', 'name' => 'RCM Input SGST', 'type' => ChartOfAccount::TYPE_ASSET, 'subtype' => 'duties_taxes', 'normal_balance' => ChartOfAccount::BALANCE_DEBIT, 'parent' => '1000'],
+            ['code' => '1633', 'key' => 'rcm_input_igst', 'name' => 'RCM Input IGST', 'type' => ChartOfAccount::TYPE_ASSET, 'subtype' => 'duties_taxes', 'normal_balance' => ChartOfAccount::BALANCE_DEBIT, 'parent' => '1000'],
 
             // --- Sales Accounts (sheet rows 53-58) ---
             ['code' => '4010', 'key' => 'sales_revenue', 'name' => 'Sales Revenue', 'type' => ChartOfAccount::TYPE_INCOME, 'subtype' => 'direct_income', 'normal_balance' => ChartOfAccount::BALANCE_CREDIT, 'parent' => '4000'],

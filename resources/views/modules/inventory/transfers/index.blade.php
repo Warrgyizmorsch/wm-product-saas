@@ -120,7 +120,7 @@
                     <thead class="table-light bg-light">
                         <tr>
                             <th style="width: 3%" class="text-center">
-                                <input type="checkbox" class="form-check-input">
+                                <input type="checkbox" class="form-check-input" aria-label="Select all transfers">
                             </th>
                             <th>{{ __('inventory.transfer_number') }}</th>
                             <th>{{ __('inventory.from_warehouse') }}</th>
@@ -135,7 +135,7 @@
                         @forelse ($transfers as $transfer)
                             <tr>
                                 <td class="text-center">
-                                    <input type="checkbox" class="form-check-input">
+                                    <input type="checkbox" class="form-check-input" aria-label="Select transfer {{ $transfer->transfer_number }}">
                                 </td>
                                 <td>
                                     @php

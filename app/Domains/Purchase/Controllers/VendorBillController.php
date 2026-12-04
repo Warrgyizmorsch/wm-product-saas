@@ -195,14 +195,20 @@ class VendorBillController extends Controller
 
         $tenantId = require_tenant_id();
 
+        $invoiceUniqueRule = \Illuminate\Validation\Rule::unique('vendor_bills', 'vendor_invoice_number')
+            ->where(fn ($q) => $q
+                ->where('tenant_id', $tenantId)
+                ->where('vendor_id', (int) $request->input('vendor_id'))
+                ->where('status', '!=', 'Cancelled'));
+
         $validated = $request->validate([
             'bill_date' => 'required|date',
             'due_date' => 'required|date|after_or_equal:bill_date',
             'purchase_order_id' => 'nullable|integer',
             'goods_receipt_note_id' => 'nullable|integer',
             'vendor_id' => 'required|integer|exists:vendors,id',
-            'vendor_bill_number'    => 'nullable|string|max:255',
-            'vendor_invoice_number' => 'nullable|string|max:255',
+            'vendor_bill_number'    => ['nullable', 'string', 'max:255', $invoiceUniqueRule],
+            'vendor_invoice_number' => ['nullable', 'string', 'max:255', $invoiceUniqueRule],
             'discount_type'         => 'nullable|string',
             'tax_type'              => 'nullable|string',
             'gst_type'              => 'nullable|string',
@@ -235,7 +241,14 @@ class VendorBillController extends Controller
             $validated['vendor_bill_number'] = $validated['vendor_invoice_number'];
         }
 
-        $bill = $this->billService->storeBill($validated, $tenantId);
+        try {
+            $bill = $this->billService->storeBill($validated, $tenantId);
+        } catch (\InvalidArgumentException|\DomainException $e) {
+            if ($request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+            }
+            return redirect()->back()->withInput()->withErrors(['bill_date' => $e->getMessage()]);
+        }
 
         event(new BillPosted($bill));
 
@@ -469,6 +482,12 @@ class VendorBillController extends Controller
 
         $tenantId = require_tenant_id();
 
+        $invoiceUniqueRule = \Illuminate\Validation\Rule::unique('vendor_bills', 'vendor_invoice_number')
+            ->where(fn ($q) => $q
+                ->where('tenant_id', $tenantId)
+                ->where('vendor_id', (int) $request->input('vendor_id'))
+                ->where('status', '!=', 'Cancelled'));
+
         $validated = $request->validate([
             'vendor_id'             => 'required|integer|exists:vendors,id',
             'goods_receipt_note_id' => 'nullable|integer|exists:goods_receipt_notes,id',
@@ -479,12 +498,22 @@ class VendorBillController extends Controller
             'gst_type'              => 'required|string|in:cgst_sgst,igst,rcm,rcm_cgst_sgst,rcm_igst',
             'bill_date'             => 'required|date',
             'due_date'              => 'required|date|after_or_equal:bill_date',
-            'vendor_invoice_number' => 'nullable|string|max:255',
+            'vendor_invoice_number' => ['nullable', 'string', 'max:255', $invoiceUniqueRule],
             'tds_section_id'        => 'nullable|integer|exists:tds_sections,id',
             'tds_amount'            => 'nullable|numeric|min:0',
             'tds_overridden'        => 'nullable|boolean',
             'notes'                 => 'nullable|string',
         ]);
+
+        try {
+            app(\App\Domains\Accounting\Services\FiscalPeriodService::class)
+                ->assertOpenPeriodForDate(\Carbon\Carbon::parse($validated['bill_date']));
+        } catch (\InvalidArgumentException|\DomainException $e) {
+            if ($request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+            }
+            return redirect()->back()->withInput()->withErrors(['bill_date' => $e->getMessage()]);
+        }
 
         $rawAmount  = (float) $validated['amount'];
         $subtotal   = convert_to_base($rawAmount);
@@ -526,43 +555,61 @@ class VendorBillController extends Controller
         }
         $notes = implode(' | ', array_filter($notesParts));
 
-        $bill = \App\Domains\Purchase\Models\VendorBill::create([
-            'tenant_id'             => $tenantId,
-            'company_id'            => require_company_id(),
-            'branch_id'             => require_branch_id(),
-            'bill_number'           => $billNumber,
-            'vendor_invoice_number' => $validated['vendor_invoice_number'] ?: "SRV-BILL-" . time(),
-            'vendor_id'             => (int) $validated['vendor_id'],
-            'goods_receipt_note_id' => $grn?->id,
-            'dispatch_order_id'     => $dispatchOrder?->id,
-            'purchase_order_id'     => $grn?->purchase_order_id,
-            'bill_date'             => $validated['bill_date'],
-            'due_date'              => $validated['due_date'],
-            'status'                => 'Unpaid',
-            'gst_type'              => $gstType,
-            'subtotal'              => $subtotal,
-            'tax_amount'            => $taxAmount,
-            'cgst_amount'           => $cgstAmount,
-            'sgst_amount'           => $sgstAmount,
-            'igst_amount'           => $igstAmount,
-            'grand_total'           => $grandTotal,
-            'paid_amount'           => 0,
-            'due_amount'            => round($grandTotal, 4),
-            ...\App\Domains\Purchase\Services\VendorBillTdsService::fromInput($validated),
-            'notes'                 => $notes,
-            'created_by'            => auth()->id() ?: 1,
-        ]);
+        try {
+            $bill = DB::transaction(function () use (
+                $tenantId, $billNumber, $validated, $grn, $dispatchOrder,
+                $gstType, $subtotal, $taxAmount, $cgstAmount, $sgstAmount,
+                $igstAmount, $grandTotal, $taxRate, $notes
+            ) {
+                $bill = \App\Domains\Purchase\Models\VendorBill::create([
+                    'tenant_id'             => $tenantId,
+                    'company_id'            => require_company_id(),
+                    'branch_id'             => require_branch_id(),
+                    'bill_number'           => $billNumber,
+                    'vendor_invoice_number' => $validated['vendor_invoice_number'] ?: "SRV-BILL-" . time(),
+                    'vendor_id'             => (int) $validated['vendor_id'],
+                    'goods_receipt_note_id' => $grn?->id,
+                    'dispatch_order_id'     => $dispatchOrder?->id,
+                    'purchase_order_id'     => $grn?->purchase_order_id,
+                    'bill_date'             => $validated['bill_date'],
+                    'due_date'              => $validated['due_date'],
+                    'status'                => 'Unpaid',
+                    'gst_type'              => $gstType,
+                    'subtotal'              => $subtotal,
+                    'tax_amount'            => $taxAmount,
+                    'cgst_amount'           => $cgstAmount,
+                    'sgst_amount'           => $sgstAmount,
+                    'igst_amount'           => $igstAmount,
+                    'grand_total'           => $grandTotal,
+                    'paid_amount'           => 0,
+                    'due_amount'            => round($grandTotal, 4),
+                    ...\App\Domains\Purchase\Services\VendorBillTdsService::fromInput($validated),
+                    'notes'                 => $notes,
+                    'created_by'            => auth()->id() ?: 1,
+                ]);
 
-        \App\Domains\Purchase\Models\VendorBillItem::create([
-            'tenant_id'      => $tenantId,
-            'vendor_bill_id' => $bill->id,
-            'quantity'       => 1,
-            'unit_rate'      => $subtotal,
-            'tax_percentage' => $taxRate,
-            'total_amount'   => $grandTotal,
-        ]);
+                \App\Domains\Purchase\Models\VendorBillItem::create([
+                    'tenant_id'      => $tenantId,
+                    'vendor_bill_id' => $bill->id,
+                    'quantity'       => 1,
+                    'unit_rate'      => $subtotal,
+                    'tax_percentage' => $taxRate,
+                    'total_amount'   => $grandTotal,
+                ]);
 
-        // Dispatch BillPosted event to trigger GL Journal Entry Posting
+                app(\App\Domains\Accounting\Listeners\PostPurchaseBillJournal::class)
+                    ->handle(new \App\Domains\Purchase\Events\BillPosted($bill));
+
+                return $bill;
+            });
+        } catch (\InvalidArgumentException|\DomainException $e) {
+            if ($request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+            }
+            return redirect()->back()->withInput()->withErrors(['bill_date' => $e->getMessage()]);
+        }
+
+        // Dispatch BillPosted event for any additional listeners
         event(new \App\Domains\Purchase\Events\BillPosted($bill));
 
         \App\Domains\Purchase\Services\PurchaseNotificationService::notifyBillCreated($bill);

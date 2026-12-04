@@ -94,14 +94,43 @@ class PostPurchaseBillJournal
             // RCM: the buyer self-assesses this tax rather than paying it to the
             // vendor, so it needs its own input-credit and payable accounts,
             // distinct from ordinary purchase ITC and Accounts Payable.
-            $isRcmBill  = str_starts_with((string) $bill->gst_type, 'rcm');
-            $rcmInputCgst   = $this->accounts->findByCode('1631', $tenantId) ?: $inputCgst;
-            $rcmInputSgst   = $this->accounts->findByCode('1632', $tenantId) ?: $inputSgst;
-            $rcmInputIgst   = $this->accounts->findByCode('1633', $tenantId) ?: $inputIgst;
-            $rcmPayableCgst = $this->accounts->findByCode('2086', $tenantId);
-            $rcmPayableSgst = $this->accounts->findByCode('2087', $tenantId);
-            $rcmPayableIgst = $this->accounts->findByCode('2085', $tenantId);
+            $isRcmBill      = str_starts_with((string) $bill->gst_type, 'rcm');
+            $rcmInputCgst   = $rcmInputCgst ?: $inputCgst;
+            $rcmInputSgst   = $rcmInputSgst ?: $inputSgst;
+            $rcmInputIgst   = $rcmInputIgst ?: $inputIgst;
+            $rcmPayableCgst = $rcmCgstPayable;
+            $rcmPayableSgst = $rcmSgstPayable;
+            $rcmPayableIgst = $rcmIgstPayable;
             $roundOff       = $this->accounts->findByCode('5730', $tenantId);
+
+            if ($isRcmBill) {
+                $liabilityHeaderId = $accountsPayable?->parent_id
+                    ?? ChartOfAccount::where('tenant_id', $tenantId)->where('code', '2000')->value('id');
+                $rcmDefaults = [
+                    '2085' => ['rcmPayableIgst', 'rcm_igst_payable', 'RCM IGST Payable'],
+                    '2086' => ['rcmPayableCgst', 'rcm_cgst_payable', 'RCM CGST Payable'],
+                    '2087' => ['rcmPayableSgst', 'rcm_sgst_payable', 'RCM SGST Payable'],
+                ];
+                foreach ($rcmDefaults as $code => [$varName, $sysKey, $accName]) {
+                    if (!$$varName) {
+                        $$varName = ChartOfAccount::withoutGlobalScopes()->firstOrCreate(
+                            ['tenant_id' => $tenantId, 'code' => $code],
+                            [
+                                'system_key'     => $sysKey,
+                                'name'           => $accName,
+                                'type'           => ChartOfAccount::TYPE_LIABILITY,
+                                'subtype'        => 'duties_taxes',
+                                'normal_balance' => ChartOfAccount::BALANCE_CREDIT,
+                                'parent_id'      => $liabilityHeaderId,
+                                'company_id'     => $accountsPayable?->company_id ?? $bill->company_id,
+                                'branch_id'      => $accountsPayable?->branch_id ?? $bill->branch_id,
+                                'is_system'      => true,
+                                'is_active'      => true,
+                            ]
+                        );
+                    }
+                }
+            }
 
             if (!$accountsPayable) {
                 Log::warning('PostPurchaseBillJournal: missing Accounts Payable (2010) account, skipping auto-post', [
@@ -405,6 +434,11 @@ class PostPurchaseBillJournal
                 'bill_id' => $bill->id,
                 'error'   => $e->getMessage(),
             ]);
+
+            if (\Illuminate\Support\Facades\DB::transactionLevel() > 0) {
+                throw $e;
+            }
+
             $this->failures->record($bill->tenant_id, BillPosted::class, $bill, $e->getMessage());
         }
     }

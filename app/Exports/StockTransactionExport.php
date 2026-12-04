@@ -75,7 +75,7 @@ class StockTransactionExport implements FromQuery, WithHeadings, WithMapping, Sh
             $query->orderBy('created_at', 'desc');
         }
 
-        return $query->get();
+        return $query;
     }
 
     public static function availableColumns(): array

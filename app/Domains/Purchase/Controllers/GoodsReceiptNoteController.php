@@ -390,7 +390,22 @@ class GoodsReceiptNoteController extends Controller
             'items.*.batches.*.expiry_date' => 'nullable|date',
         ]);
 
-        $grn = $this->grnService->storeGrn($validated, $tenantId);
+        try {
+            $grn = $this->grnService->storeGrn($validated, $tenantId);
+        } catch (\Illuminate\Database\QueryException $e) {
+            throw $e;
+        } catch (\InvalidArgumentException|\DomainException|\Exception $e) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => $e->getMessage(),
+                ], 422);
+            }
+            return redirect()->back()
+                ->withInput()
+                ->withErrors(['items' => $e->getMessage()])
+                ->with('error', $e->getMessage());
+        }
 
         \App\Domains\Purchase\Services\PurchaseNotificationService::notifyGrnReceived($grn);
 
@@ -460,7 +475,11 @@ class GoodsReceiptNoteController extends Controller
             return redirect()->back()->with('error', 'Only Draft GRNs can be approved.');
         }
 
-        $this->grnRepo->update($grn, ['status' => 'Approved']);
+        try {
+            $grn = $this->grnService->approveGrn($grn);
+        } catch (\InvalidArgumentException $e) {
+            return redirect()->back()->with('error', $e->getMessage());
+        }
 
         \App\Domains\Purchase\Services\PurchaseNotificationService::notifyGrnApproved($grn);
 

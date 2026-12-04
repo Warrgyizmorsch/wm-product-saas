@@ -107,8 +107,8 @@ class PostPurchaseReturnJournal
                 // 2. Check line item GST Tax rates from Vendor Bill
                 if ($bill) {
                     $billItem = $bill->items->where('product_id', $item->product_id)->first();
-                    if ($billItem && (float) $billItem->tax_rate > 0) {
-                        $taxRate   = (float) $billItem->tax_rate;
+                    $taxRate  = (float) ($billItem?->tax_percentage ?? $billItem?->tax_rate ?? 0);
+                    if ($billItem && $taxRate > 0) {
                         $lineTax   = round(($lineBase * $taxRate) / 100, 2);
                         $totalTaxAmount += $lineTax;
 
@@ -240,7 +240,7 @@ class PostPurchaseReturnJournal
             Log::info("PostPurchaseReturnJournal: Successfully posted GL entry for Purchase Return {$return->return_number}", [
                 'purchase_return_id' => $return->id,
                 'vendor_refund'      => $vendorRefundAmount,
-                'inventory_credit'   => $totalInventoryCredit,
+                'inventory_credit'   => round($totalBaseAmount + $totalExtraFreight, 2),
                 'extra_freight'      => $totalExtraFreight,
             ]);
         } catch (\Throwable $e) {

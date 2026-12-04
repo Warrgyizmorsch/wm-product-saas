@@ -179,29 +179,33 @@ class ProductImportMapperService
         $tempPath = $file->storeAs('temp-imports', $token, 'local');
         $fullPath = Storage::disk('local')->path($tempPath);
 
-        // Read rows from spreadsheet
-        $spreadsheet = IOFactory::load($fullPath);
-        $worksheet = $spreadsheet->getActiveSheet();
-        $rawRows = $worksheet->toArray();
-
-        if (empty($rawRows) || count($rawRows) < 1) {
-            throw new \Exception('Uploaded spreadsheet is empty.');
-        }
-
-        // Find header row (first non-empty row)
-        $headerRowIndex = 0;
+        // Stream the file: only the header and 5 sample rows are needed here.
         $headers = [];
-        foreach ($rawRows as $idx => $row) {
-            $nonEmpty = array_filter($row, fn($cell) => $cell !== null && trim((string)$cell) !== '');
-            if (count($nonEmpty) > 0) {
-                $headerRowIndex = $idx;
-                $headers = array_map(fn($h) => trim((string)$h), $row);
+        $headerRowNumber = 0;
+        $sampleRows = [];
+        $rowNumber = 0;
+        $isNonEmpty = fn (array $row) => count(array_filter($row, fn ($cell) => $cell !== null && trim((string) $cell) !== '')) > 0;
+
+        foreach (\App\Support\SpreadsheetRowReader::rows($fullPath, $extension) as $row) {
+            $rowNumber++;
+            if (!$isNonEmpty($row)) {
+                continue;
+            }
+
+            if ($headers === []) {
+                $headers = array_map(fn ($h) => trim((string) $h), $row);
+                $headerRowNumber = $rowNumber;
+                continue;
+            }
+
+            $sampleRows[] = $row;
+            if (count($sampleRows) >= 5) {
                 break;
             }
         }
 
-        if (empty($headers)) {
-            throw new \Exception('Could not find a valid header row in the file.');
+        if ($headers === []) {
+            throw new \Exception($rowNumber === 0 ? 'Uploaded spreadsheet is empty.' : 'Could not find a valid header row in the file.');
         }
 
         // Filter out completely empty trailing header columns
@@ -210,28 +214,28 @@ class ProductImportMapperService
             if ($headerTitle !== '') {
                 $filteredHeaders[$colIdx] = $headerTitle;
             } else {
-                // If header has no title but has column index
                 $filteredHeaders[$colIdx] = 'Column ' . ($colIdx + 1);
             }
         }
 
-        // Extract 3-5 sample rows
-        $sampleRows = [];
-        $totalDataRows = 0;
-        for ($i = $headerRowIndex + 1; $i < count($rawRows); $i++) {
-            $row = $rawRows[$i];
-            $nonEmpty = array_filter($row, fn($cell) => $cell !== null && trim((string)$cell) !== '');
-            if (count($nonEmpty) === 0) {
-                continue; // skip blank row
+        $sampleRows = array_map(function (array $row) use ($filteredHeaders) {
+            $sampleRow = [];
+            foreach ($filteredHeaders as $colIdx => $headerTitle) {
+                $sampleRow[$headerTitle] = isset($row[$colIdx]) ? (string) $row[$colIdx] : '';
             }
-            $totalDataRows++;
+            return $sampleRow;
+        }, $sampleRows);
 
-            if (count($sampleRows) < 5) {
-                $sampleRow = [];
-                foreach ($filteredHeaders as $colIdx => $headerTitle) {
-                    $sampleRow[$headerTitle] = isset($row[$colIdx]) ? (string)$row[$colIdx] : '';
+        $lastRow = \App\Support\SpreadsheetRowReader::lastRowNumber($fullPath, $extension);
+        if ($lastRow !== null) {
+            $totalDataRows = max(0, $lastRow - $headerRowNumber);
+        } else {
+            $totalDataRows = 0;
+            $n = 0;
+            foreach (\App\Support\SpreadsheetRowReader::rows($fullPath, $extension) as $row) {
+                if (++$n > $headerRowNumber && $isNonEmpty($row)) {
+                    $totalDataRows++;
                 }
-                $sampleRows[] = $sampleRow;
             }
         }
 
@@ -320,10 +324,9 @@ class ProductImportMapperService
             throw new \Exception('Uploaded file session expired. Please upload the file again.');
         }
 
+        @set_time_limit(0);
         $fullPath = Storage::disk('local')->path($filePath);
-        $spreadsheet = IOFactory::load($fullPath);
-        $worksheet = $spreadsheet->getActiveSheet();
-        $rawRows = $worksheet->toArray();
+        $extension = strtolower(pathinfo($fullPath, PATHINFO_EXTENSION));
 
         // Options
         $autoCreateUom = !empty($options['auto_create_uom']);
@@ -432,22 +435,8 @@ class ProductImportMapperService
             }
         };
 
-        // Locate header row & map column names to indexes
+        // Header map will be populated from the first non-empty streamed row
         $headerMap = [];
-        $headerRowIndex = 0;
-        foreach ($rawRows as $idx => $row) {
-            $nonEmpty = array_filter($row, fn($c) => $c !== null && trim((string)$c) !== '');
-            if (count($nonEmpty) > 0) {
-                $headerRowIndex = $idx;
-                foreach ($row as $colIdx => $colName) {
-                    $trimmed = trim((string)$colName);
-                    if ($trimmed !== '') {
-                        $headerMap[$trimmed] = $colIdx;
-                    }
-                }
-                break;
-            }
-        }
 
         // Multi-indexed UOM cache (indexed by both Name and Code)
         $allUoms = Uom::withoutGlobalScopes()
@@ -558,17 +547,104 @@ class ProductImportMapperService
             return $val !== null ? trim((string)$val) : null;
         };
 
+        // Pre-load existing SKUs into O(1) lookup map (avoids 100k per-row SELECT queries)
+        $existingSkuQuery = Product::withoutGlobalScopes()->where('tenant_id', $tenantId);
+        if ($resolvedCompanyId) {
+            $existingSkuQuery->where('company_id', $resolvedCompanyId);
+        }
+        $existingSkuMap = $existingSkuQuery->pluck('id', 'sku')->all();
+        $parentSkuMap = Product::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->pluck('id', 'sku')
+            ->all();
+
+        $cleanNumeric = function (?string $val, float $default = 0.0): float {
+            if ($val === null || $val === '') return $default;
+            $clean = preg_replace('/[^0-9.-]/', '', $val);
+            return is_numeric($clean) ? (float)$clean : $default;
+        };
+
+        $nowStr = now()->toDateTimeString();
+        $pendingInserts = [];
+        $pendingOpeningStocks = [];
+
+        $flushPending = function () use (&$pendingInserts, &$pendingOpeningStocks, &$existingSkuMap, &$parentSkuMap, $tenantId, $resolvedCompanyId, $resolvedBranchId, $defaultWarehouseId, $nowStr): void {
+            if ($pendingInserts === []) {
+                return;
+            }
+
+            $skus = array_column($pendingInserts, 'sku');
+            DB::table('products')
+                ->where('tenant_id', $tenantId)
+                ->whereIn('sku', $skus)
+                ->whereNotNull('deleted_at')
+                ->delete();
+            DB::table('products')->insert($pendingInserts);
+
+            $insertedMap = DB::table('products')
+                ->where('tenant_id', $tenantId)
+                ->whereIn('sku', $skus)
+                ->pluck('id', 'sku')
+                ->all();
+
+            foreach ($insertedMap as $s => $id) {
+                $existingSkuMap[$s] = $id;
+                $parentSkuMap[$s] = $id;
+            }
+
+            if (!empty($pendingOpeningStocks) && $defaultWarehouseId) {
+                $stockRows = [];
+                foreach ($pendingOpeningStocks as $s => $stockInfo) {
+                    if (!isset($insertedMap[$s])) {
+                        continue;
+                    }
+                    $stockRows[] = [
+                        'tenant_id'     => $tenantId,
+                        'company_id'    => $resolvedCompanyId,
+                        'branch_id'     => $resolvedBranchId,
+                        'product_id'    => $insertedMap[$s],
+                        'warehouse_id'  => $defaultWarehouseId,
+                        'quantity'      => $stockInfo['quantity'],
+                        'reserved_qty'  => 0,
+                        'available_qty' => $stockInfo['quantity'],
+                        'unit_cost'     => $stockInfo['unit_cost'],
+                        'created_at'    => $nowStr,
+                        'updated_at'    => $nowStr,
+                    ];
+                }
+                if (!empty($stockRows)) {
+                    DB::table('product_warehouse_stocks')->insert($stockRows);
+                }
+            }
+
+            $pendingInserts = [];
+            $pendingOpeningStocks = [];
+        };
+
         if (!$dryRun) {
             DB::beginTransaction();
         }
 
         try {
-            for ($i = $headerRowIndex + 1; $i < count($rawRows); $i++) {
-                $rowNum = $i + 1;
-                $row = $rawRows[$i];
+            $rowNum = 0;
+            $headerFound = false;
+
+            foreach (\App\Support\SpreadsheetRowReader::rows($fullPath, $extension) as $row) {
+                $rowNum++;
                 $nonEmpty = array_filter($row, fn($c) => $c !== null && trim((string)$c) !== '');
                 if (count($nonEmpty) === 0) {
                     continue; // skip blank line
+                }
+
+                if (!$headerFound) {
+                    foreach ($row as $colIdx => $colName) {
+                        $trimmed = trim((string)$colName);
+                        if ($trimmed !== '') {
+                            $headerMap[$trimmed] = $colIdx;
+                        }
+                    }
+                    $headerFound = true;
+                    continue;
                 }
 
                 $name = $getValue($row, 'name');
@@ -576,7 +652,9 @@ class ProductImportMapperService
 
                 // Validation
                 if (empty($name)) {
-                    $errors[] = "Row #{$rowNum}: Skipped because 'Item Name' is empty.";
+                    if (count($errors) < 500) {
+                        $errors[] = "Row #{$rowNum}: Skipped because 'Item Name' is empty.";
+                    }
                     $skippedCount++;
                     continue;
                 }
@@ -589,13 +667,15 @@ class ProductImportMapperService
                 // Clean and normalize SKU
                 $sku = trim((string)$sku);
 
-                // Check duplicate SKU in the same file
-                if (in_array($sku, $processedSkus, true) && !$updateExisting) {
-                    $errors[] = "Row #{$rowNum}: Duplicate SKU '{$sku}' in this file. Skipped.";
+                // Check duplicate SKU in the same file (O(1) hash lookup)
+                if (isset($processedSkus[$sku]) && !$updateExisting) {
+                    if (count($errors) < 500) {
+                        $errors[] = "Row #{$rowNum}: Duplicate SKU '{$sku}' in this file. Skipped.";
+                    }
                     $skippedCount++;
                     continue;
                 }
-                $processedSkus[] = $sku;
+                $processedSkus[$sku] = true;
 
                 // Resolve Material Type
                 $typeRaw = strtolower(trim((string)$getValue($row, 'type')));
@@ -653,12 +733,6 @@ class ProductImportMapperService
                 $uomId = $resolveUom($getValue($row, 'uom'));
 
                 // Numeric Fields
-                $cleanNumeric = function (?string $val, float $default = 0.0): float {
-                    if ($val === null || $val === '') return $default;
-                    $clean = preg_replace('/[^0-9.-]/', '', $val);
-                    return is_numeric($clean) ? (float)$clean : $default;
-                };
-
                 $sellingPrice = $cleanNumeric($getValue($row, 'selling_price'), 0.0);
                 $costPrice = $cleanNumeric($getValue($row, 'cost_price'), 0.0);
                 $rawUnitCost = $getValue($row, 'unit_cost');
@@ -731,9 +805,8 @@ class ProductImportMapperService
                 }
 
                 if (!empty($parentSku)) {
-                    $parent = Product::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('sku', $parentSku)->first();
-                    if ($parent) {
-                        $parentId = $parent->id;
+                    if (isset($parentSkuMap[$parentSku])) {
+                        $parentId = $parentSkuMap[$parentSku];
                         $variationType = 'Single';
                     }
                 }
@@ -799,59 +872,62 @@ class ProductImportMapperService
                 }
 
                 if (!$dryRun) {
-                    $existingQuery = Product::withoutGlobalScopes()
-                        ->where('tenant_id', $tenantId)
-                        ->where('sku', $sku);
+                    $existingId = $existingSkuMap[$sku] ?? null;
 
-                    if ($resolvedCompanyId) {
-                        $existingQuery->where('company_id', $resolvedCompanyId);
-                    }
-
-                    $existing = $existingQuery->first();
-
-                    if ($existing) {
+                    if ($existingId) {
                         if ($updateExisting) {
-                            $existing->update($productPayload);
-                            $productObj = $existing;
-                            $updatedCount++;
+                            $flushPending();
+                            $productObj = Product::withoutGlobalScopes()->find($existingId);
+                            if ($productObj) {
+                                $productObj->update($productPayload);
+                                $updatedCount++;
+
+                                if ($openingStock > 0 && $defaultWarehouseId) {
+                                    \App\Domains\Inventory\Models\ProductWarehouseStock::updateOrCreate(
+                                        [
+                                            'tenant_id' => $tenantId,
+                                            'company_id' => $resolvedCompanyId,
+                                            'branch_id' => $resolvedBranchId,
+                                            'product_id' => $productObj->id,
+                                            'warehouse_id' => $defaultWarehouseId,
+                                        ],
+                                        [
+                                            'quantity' => $openingStock,
+                                            'unit_cost' => $openingStockRate ?: $costPrice,
+                                        ]
+                                    );
+                                }
+                            } else {
+                                $skippedCount++;
+                            }
                         } else {
                             $skippedCount++;
                             continue;
                         }
                     } else {
-                        $productObj = Product::create($productPayload);
-                        $importedCount++;
-                    }
+                        $insertRow = $productPayload;
+                        $insertRow['variant_values'] = !empty($variantValues) ? json_encode($variantValues) : null;
+                        $insertRow['created_at'] = $createdAt ? $createdAt->toDateTimeString() : $nowStr;
+                        $insertRow['updated_at'] = $updatedAt ? $updatedAt->toDateTimeString() : $nowStr;
 
-                    // Record initial opening stock in warehouse stock if specified
-                    if ($openingStock > 0 && $defaultWarehouseId) {
-                        \App\Domains\Inventory\Models\ProductWarehouseStock::updateOrCreate(
-                            [
-                                'tenant_id' => $tenantId,
-                                'company_id' => $resolvedCompanyId,
-                                'branch_id' => $resolvedBranchId,
-                                'product_id' => $productObj->id,
-                                'warehouse_id' => $defaultWarehouseId,
-                            ],
-                            [
-                                'quantity' => $openingStock,
+                        $pendingInserts[] = $insertRow;
+                        $existingSkuMap[$sku] = true; // prevent duplicate insert within same batch
+                        $importedCount++;
+
+                        if ($openingStock > 0 && $defaultWarehouseId) {
+                            $pendingOpeningStocks[$sku] = [
+                                'quantity'  => $openingStock,
                                 'unit_cost' => $openingStockRate ?: $costPrice,
-                            ]
-                        );
+                            ];
+                        }
+
+                        if (count($pendingInserts) >= 500) {
+                            $flushPending();
+                        }
                     }
                 } else {
-                    // Dry run counting
-                    $existingQuery = Product::withoutGlobalScopes()
-                        ->where('tenant_id', $tenantId)
-                        ->where('sku', $sku);
-
-                    if ($resolvedCompanyId) {
-                        $existingQuery->where('company_id', $resolvedCompanyId);
-                    }
-
-                    $existing = $existingQuery->exists();
-
-                    if ($existing) {
+                    // Dry run counting (O(1) lookup)
+                    if (isset($existingSkuMap[$sku])) {
                         if ($updateExisting) {
                             $updatedCount++;
                         } else {
@@ -864,6 +940,7 @@ class ProductImportMapperService
             }
 
             if (!$dryRun) {
+                $flushPending();
                 DB::commit();
                 // Clean up file
                 Storage::disk('local')->delete($filePath);

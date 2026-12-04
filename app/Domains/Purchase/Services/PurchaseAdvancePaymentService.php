@@ -16,7 +16,8 @@ class PurchaseAdvancePaymentService
         protected PurchaseAdvancePaymentRepository $advanceRepo,
         protected JournalService $journalService,
         protected ChartOfAccountRepositoryInterface $accountRepo
-    ) {}
+    ) {
+    }
 
     public function recordAdvancePayment(array $validated, int $tenantId): PurchaseAdvancePayment
     {
@@ -103,12 +104,12 @@ class PurchaseAdvancePaymentService
                         'chart_of_account_id' => $advanceAccount->id,
                         'party_type' => \App\Domains\Accounting\Models\JournalEntry::PARTY_VENDOR,
                         'party_id' => $advance->vendor_id,
-                        'debit' => (float)$advance->amount,
+                        'debit' => (float) $advance->amount,
                         'description' => "Advance to Vendor (" . ($advance->vendor?->name ?? 'Vendor #' . $advance->vendor_id) . ")",
                     ],
                     [
                         'chart_of_account_id' => $paymentAccount->id,
-                        'credit' => (float)$advance->amount,
+                        'credit' => (float) $advance->amount,
                         'description' => "Paid via {$advance->payment_method}" . ($advance->reference_number ? " Ref: {$advance->reference_number}" : ""),
                     ],
                 ];
@@ -129,5 +130,106 @@ class PurchaseAdvancePaymentService
                 'error' => $e->getMessage(),
             ]);
         }
+    }
+
+    public function updateAdvancePayment(PurchaseAdvancePayment $advance, array $validated): PurchaseAdvancePayment
+    {
+        return DB::transaction(function () use ($advance, $validated) {
+            $lockedAdvance = PurchaseAdvancePayment::where('id', $advance->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $tenantId = (int) $lockedAdvance->tenant_id;
+
+            $vendorPayment = \App\Domains\Purchase\Models\VendorPayment::where('tenant_id', $tenantId)
+                ->where('payment_number', $lockedAdvance->payment_number)
+                ->with('allocations')
+                ->first();
+
+            $hasAllocations = $vendorPayment && $vendorPayment->allocations->isNotEmpty();
+            $newAmount = isset($validated['amount'])
+                ? convert_to_base((float) $validated['amount'])
+                : (float) $lockedAdvance->amount;
+            $amountChanged = abs($newAmount - (float) $lockedAdvance->amount) > 0.0001;
+
+            if ($hasAllocations && $amountChanged) {
+                throw new \InvalidArgumentException('Cannot change the amount of an advance payment that has already been allocated to bills.');
+            }
+
+            $updateData = [
+                'payment_date' => $validated['payment_date'] ?? $lockedAdvance->payment_date,
+                'amount' => $newAmount,
+                'payment_method' => $validated['payment_method'] ?? $lockedAdvance->payment_method,
+                'bank_account_id' => array_key_exists('bank_account_id', $validated) ? $validated['bank_account_id'] : $lockedAdvance->bank_account_id,
+                'reference_number' => array_key_exists('reference_number', $validated) ? $validated['reference_number'] : $lockedAdvance->reference_number,
+                'notes' => array_key_exists('notes', $validated) ? $validated['notes'] : $lockedAdvance->notes,
+            ];
+
+            $lockedAdvance->update($updateData);
+
+            if ($vendorPayment) {
+                $vendorPayment->update($updateData);
+            }
+
+            if ($amountChanged) {
+                $journals = Journal::where('tenant_id', $tenantId)
+                    ->where('reference_type', 'vendor_advance_payment')
+                    ->where('reference_id', $lockedAdvance->id)
+                    ->where('status', Journal::STATUS_POSTED)
+                    ->get();
+
+                foreach ($journals as $journal) {
+                    $this->journalService->reverse(
+                        $journal->id,
+                        "Advance payment {$lockedAdvance->payment_number} updated",
+                        auth()->id()
+                    );
+                }
+
+                $this->postAccountingJournal($lockedAdvance->fresh(), $tenantId);
+            }
+
+            return $lockedAdvance->fresh();
+        });
+    }
+
+    public function deleteAdvancePayment(PurchaseAdvancePayment $advance): void
+    {
+        DB::transaction(function () use ($advance) {
+            $lockedAdvance = PurchaseAdvancePayment::where('id', $advance->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $tenantId = (int) $lockedAdvance->tenant_id;
+
+            $vendorPayment = \App\Domains\Purchase\Models\VendorPayment::where('tenant_id', $tenantId)
+                ->where('payment_number', $lockedAdvance->payment_number)
+                ->with('allocations')
+                ->first();
+
+            if ($vendorPayment && $vendorPayment->allocations->isNotEmpty()) {
+                throw new \InvalidArgumentException('Cannot delete an advance payment that has already been allocated to bills.');
+            }
+
+            $journals = Journal::where('tenant_id', $tenantId)
+                ->where('reference_type', 'vendor_advance_payment')
+                ->where('reference_id', $lockedAdvance->id)
+                ->where('status', Journal::STATUS_POSTED)
+                ->get();
+
+            foreach ($journals as $journal) {
+                $this->journalService->reverse(
+                    $journal->id,
+                    "Advance payment {$lockedAdvance->payment_number} deleted",
+                    auth()->id()
+                );
+            }
+
+            if ($vendorPayment) {
+                $vendorPayment->delete();
+            }
+
+            $lockedAdvance->delete();
+        });
     }
 }

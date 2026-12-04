@@ -307,24 +307,49 @@ class StockTransferApiController extends Controller
         }
 
         try {
-            DB::transaction(function () use ($transfer, $tenantId) {
-                foreach ($transfer->items as $item) {
+            $invalidStatus = false;
+            DB::transaction(function () use ($transfer, $tenantId, &$invalidStatus) {
+                $lockedTransfer = StockTransfer::where('tenant_id', $tenantId)
+                    ->where('id', $transfer->id)
+                    ->with('items')
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                if (!in_array($lockedTransfer->status, ['Draft', 'Pending'])) {
+                    $invalidStatus = true;
+                    return;
+                }
+
+                foreach ($lockedTransfer->items as $item) {
                     \App\Domains\Inventory\Services\StockService::recordOutflow(
                         tenantId: $tenantId,
                         productId: $item->product_id,
-                        warehouseId: $transfer->from_warehouse_id,
+                        warehouseId: $lockedTransfer->from_warehouse_id,
                         quantity: (float)$item->quantity,
                         referenceType: 'StockTransfer',
-                        referenceId: $transfer->id,
+                        referenceId: $lockedTransfer->id,
                         serialNumbers: $item->serial_numbers ?? []
                     );
                 }
 
-                $transfer->update([
+                $lockedTransfer->update([
                     'status'      => 'In-Transit',
                     'approved_by' => auth()->id() ?? 1,
                 ]);
-            });
+            }, 3);
+
+            if ($invalidStatus) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Only Draft or Pending transfers can be dispatched.',
+                ], 422);
+            }
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => $e->getMessage(),
+                'errors'  => $e->errors(),
+            ], 422);
         } catch (\Exception $e) {
             return response()->json([
                 'success' => false,
@@ -364,11 +389,23 @@ class StockTransferApiController extends Controller
         }
 
         try {
-            DB::transaction(function () use ($transfer, $tenantId) {
-                foreach ($transfer->items as $item) {
+            $invalidStatus = false;
+            DB::transaction(function () use ($transfer, $tenantId, &$invalidStatus) {
+                $lockedTransfer = StockTransfer::where('tenant_id', $tenantId)
+                    ->where('id', $transfer->id)
+                    ->with('items')
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                if (!in_array($lockedTransfer->status, ['In Transit', 'In-Transit'])) {
+                    $invalidStatus = true;
+                    return;
+                }
+
+                foreach ($lockedTransfer->items as $item) {
                     $outTx = \App\Domains\Inventory\Models\StockTransaction::where('tenant_id', $tenantId)
                         ->where('reference_type', 'StockTransfer')
-                        ->where('reference_id', $transfer->id)
+                        ->where('reference_id', $lockedTransfer->id)
                         ->where('product_id', $item->product_id)
                         ->where('type', 'OUT')
                         ->first();
@@ -384,11 +421,11 @@ class StockTransferApiController extends Controller
                     \App\Domains\Inventory\Services\StockService::recordInflow(
                         tenantId: $tenantId,
                         productId: $item->product_id,
-                        warehouseId: $transfer->to_warehouse_id,
+                        warehouseId: $lockedTransfer->to_warehouse_id,
                         quantity: (float)$item->quantity,
                         unitCost: $unitCost,
                         referenceType: 'StockTransfer',
-                        referenceId: $transfer->id,
+                        referenceId: $lockedTransfer->id,
                         batchNumber: $batchNumber,
                         serialNumbers: $item->serial_numbers ?? [],
                         mfgDate: $mfgDate,
@@ -398,11 +435,24 @@ class StockTransferApiController extends Controller
                     $item->update(['received_quantity' => $item->quantity]);
                 }
 
-                $transfer->update([
+                $lockedTransfer->update([
                     'status'      => 'Completed',
                     'received_by' => auth()->id() ?? 1,
                 ]);
-            });
+            }, 3);
+
+            if ($invalidStatus) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Only In-Transit transfers can be received.',
+                ], 422);
+            }
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => $e->getMessage(),
+                'errors'  => $e->errors(),
+            ], 422);
         } catch (\Exception $e) {
             return response()->json([
                 'success' => false,

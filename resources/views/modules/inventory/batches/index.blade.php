@@ -154,7 +154,7 @@
                 <tbody class="text-dark">
                     @forelse($batches as $b)
                         @php
-                            $daysLeft = $b->expiry_date ? (int)now()->diffInDays($b->expiry_date, false) : 999;
+                            $daysLeft = $b->expiry_date ? (int)today()->diffInDays($b->expiry_date->copy()->startOfDay(), false) : 999;
                             $isExpired = $daysLeft < 0;
                             $isExpiringSoon = $daysLeft >= 0 && $daysLeft <= 30;
                         @endphp

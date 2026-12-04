@@ -34,6 +34,8 @@ class LandedCostApiController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
+        $this->authorize('viewAny', \App\Domains\Purchase\Models\LandedCostVoucher::class);
+
         [$tenantId] = $this->resolveTenantContext();
 
         $landedCosts = $this->landedCostRepo->getPaginatedVouchers($tenantId, $request->all(), min((int)$request->input('per_page', 15), 100));
@@ -55,6 +57,8 @@ class LandedCostApiController extends Controller
      */
     public function store(Request $request): JsonResponse
     {
+        $this->authorize('create', \App\Domains\Purchase\Models\LandedCostVoucher::class);
+
         $validator = Validator::make($request->all(), [
             'voucher_date'                 => ['required', 'date'],
             'grn_ids'                      => ['required', 'array', 'min:1'],
@@ -101,6 +105,8 @@ class LandedCostApiController extends Controller
             return response()->json(['success' => false, 'message' => 'Landed Cost Voucher not found.'], 404);
         }
 
+        $this->authorize('view', $voucher);
+
         return response()->json([
             'success' => true,
             'data'    => $voucher,
@@ -113,6 +119,13 @@ class LandedCostApiController extends Controller
     public function post(int $id): JsonResponse
     {
         [$tenantId] = $this->resolveTenantContext();
+        $voucher    = $this->landedCostRepo->findById($tenantId, $id);
+
+        if (!$voucher) {
+            return response()->json(['success' => false, 'message' => 'Landed Cost Voucher not found.'], 404);
+        }
+
+        $this->authorize('post', $voucher);
 
         try {
             $voucher = $this->landedCostService->postVoucher($tenantId, $id);
@@ -134,6 +147,13 @@ class LandedCostApiController extends Controller
     public function destroy(int $id): JsonResponse
     {
         [$tenantId] = $this->resolveTenantContext();
+        $voucher    = $this->landedCostRepo->findById($tenantId, $id);
+
+        if (!$voucher) {
+            return response()->json(['success' => false, 'message' => 'Landed Cost Voucher not found.'], 404);
+        }
+
+        $this->authorize('delete', $voucher);
 
         try {
             $voucher = $this->landedCostService->cancelVoucher($tenantId, $id);
@@ -151,6 +171,8 @@ class LandedCostApiController extends Controller
      */
     public function getGrnItems(Request $request): JsonResponse
     {
+        $this->authorize('viewAny', \App\Domains\Purchase\Models\LandedCostVoucher::class);
+
         [$tenantId] = $this->resolveTenantContext();
         $grnIds     = $request->input('grn_ids', []);
 

@@ -3,6 +3,34 @@
 
 <head>
     @include('layouts.partials.head')
+    <style>
+        @media (max-width: 767.98px) {
+            .nxl-content .btn,
+            .nxl-content .action-dropdown-btn,
+            .nxl-content .erp-icon-btn,
+            .nxl-content .page-link {
+                min-width: 44px;
+                min-height: 44px;
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+            }
+        }
+        @media print {
+            .nxl-navigation,
+            .nxl-header,
+            .page-header,
+            .ax-context-bar,
+            .no-print,
+            .d-print-none {
+                display: none !important;
+            }
+            .nxl-container {
+                margin-left: 0 !important;
+                padding-top: 0 !important;
+            }
+        }
+    </style>
 </head>
 
 <body>
@@ -90,6 +118,7 @@
     <script src="{{ asset('assets/vendors/js/daterangepicker.min.js') }}"></script>
     <script src="{{ asset('assets/vendors/js/select2.min.js') }}"></script>
     <script src="{{ asset('assets/vendors/js/select2-active.min.js') }}"></script>
+    <script>window.ERP_PRODUCT_SEARCH_URL = @json(route('inventory.products.ajax-search'));</script>
     <script src="{{ asset('assets/js/erp-searchable-select.js') }}?v={{ @filemtime(public_path('assets/js/erp-searchable-select.js')) }}"></script>
     {{-- nxlNavigation is already bundled in vendors.min.js; loading it again bound every
          sidebar/menu handler twice (the mobile menu opened and closed on the same tap). --}}

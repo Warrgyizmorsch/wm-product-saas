@@ -238,7 +238,7 @@ class VendorPaymentController extends Controller
         $payment = $this->paymentRepo->find($id);
         if (!$payment) abort(404);
 
-        $payment->delete();
+        $this->paymentService->deletePayment($payment);
 
         return redirect()->route('purchase.payments.index')
             ->with('success', 'Payment deleted successfully.');
