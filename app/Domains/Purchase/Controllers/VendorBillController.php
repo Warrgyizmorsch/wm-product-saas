@@ -89,6 +89,8 @@ class VendorBillController extends Controller
 
     public function pendingGrns(Request $request)
     {
+        $this->authorize('viewAny', VendorBill::class);
+
         $tenantId = require_tenant_id();
 
         $query = $this->getPendingGrnsQuery($tenantId);
@@ -114,6 +116,8 @@ class VendorBillController extends Controller
 
     public function pendingFreight(Request $request)
     {
+        $this->authorize('viewAny', VendorBill::class);
+
         $tenantId = require_tenant_id();
 
         $query = \App\Domains\Sales\Models\DispatchOrder::where('tenant_id', $tenantId)
@@ -311,15 +315,6 @@ class VendorBillController extends Controller
             ->with('error', 'No available vendor advance credit found to apply.');
     }
 
-    public function edit(int $id)
-    {
-        $bill = $this->billRepo->findWithDetails($id);
-        if ($bill) {
-            $this->authorize('update', $bill);
-        }
-        return view('modules.purchase.bills.edit', compact('bill'));
-    }
-
     public function update(Request $request, int $id)
     {
         $bill = $this->billRepo->find($id);
@@ -362,6 +357,8 @@ class VendorBillController extends Controller
 
     public function createService(Request $request)
     {
+        $this->authorize('create', VendorBill::class);
+
         $tenantId = require_tenant_id();
 
         $mode = $request->query('mode', $request->query('dispatch_order_id') ? 'outbound' : ($request->query('grn_id') ? 'inbound' : 'outbound'));

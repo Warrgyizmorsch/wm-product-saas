@@ -52,6 +52,8 @@ class PurchaseRfqController extends Controller
 
     public function savingsDashboard(Request $request)
     {
+        $this->authorize('viewAny', PurchaseRfq::class);
+
         $tenantId = require_tenant_id();
         $user = auth()->user();
         $data = $this->rfqService->getSavingsDashboardData($request, $tenantId, $user);
@@ -60,6 +62,8 @@ class PurchaseRfqController extends Controller
 
     public function poSavingsDetails(int $id)
     {
+        $this->authorize('viewAny', PurchaseRfq::class);
+
         $tenantId = require_tenant_id();
         $order = PurchaseOrder::where('tenant_id', $tenantId)
             ->with(['vendor', 'creator', 'items.product', 'requisition'])
@@ -356,6 +360,7 @@ class PurchaseRfqController extends Controller
     public function enterQuotes(int $id)
     {
         $rfq = $this->rfqRepo->findWithDetails($id);
+        $this->authorize('update', $rfq);
         return view('modules.purchase.rfqs.enter-quotes', compact('rfq'));
     }
 
@@ -499,6 +504,7 @@ class PurchaseRfqController extends Controller
         if (!$rv) {
             return response()->json(['success' => false, 'message' => 'Vendor record not found.'], 404);
         }
+        $this->authorize('update', $rv->rfq);
 
         $vendorName = $rv->vendor?->name ?? 'Valued Supplier';
         $phone = $request->input('phone', $rv->vendor?->phone);
@@ -570,6 +576,10 @@ class PurchaseRfqController extends Controller
         if (!$rfq) abort(404);
         $this->authorize('update', $rfq);
 
+        $request->validate([
+            'vendors.*.attachment' => 'nullable|file|mimes:pdf,png,jpg,jpeg|max:10240',
+        ]);
+
         $vendorsData = $request->input('vendors', []);
         $quotesData = $request->input('vendor_quotes', []);
         $files = $request->file('vendors', []);
@@ -591,7 +601,7 @@ class PurchaseRfqController extends Controller
                 }
 
                 if (isset($files[$rvId]['attachment']) && $files[$rvId]['attachment']->isValid()) {
-                    $updateData['attachment_path'] = $files[$rvId]['attachment']->storeTenantFile('rfq_attachments', 'public');
+                    $updateData['attachment_path'] = $files[$rvId]['attachment']->storeTenantFile('rfq_attachments', 'local');
                 }
 
                 $hasRates = false;
@@ -635,6 +645,8 @@ class PurchaseRfqController extends Controller
 
     public function getRequisitionItems(Request $request)
     {
+        $this->authorize('create', PurchaseRfq::class);
+
         $tenantId = require_tenant_id();
         $requisitionId = (int) $request->query('requisition_id');
         $requisition = PurchaseRequisition::where('tenant_id', $tenantId)
@@ -664,6 +676,7 @@ class PurchaseRfqController extends Controller
     public function quotesComparison(int $id)
     {
         $rfq = $this->rfqRepo->findWithDetails($id);
+        $this->authorize('view', $rfq);
         return view('modules.purchase.rfqs.quotes-comparison', compact('rfq'));
     }
 
@@ -671,6 +684,7 @@ class PurchaseRfqController extends Controller
     {
         $tenantId = require_tenant_id();
         $rfq = $this->rfqRepo->findWithDetails($id);
+        $this->authorize('update', $rfq);
         $vendor = Vendor::where('tenant_id', $tenantId)->findOrFail($vendor_id);
         $warehouses = Warehouse::where('tenant_id', $tenantId)->get();
 
@@ -752,6 +766,35 @@ class PurchaseRfqController extends Controller
         return view('modules.purchase.rfqs.portal', compact('rfqVendor', 'rfq', 'vendor', 'existingRates', 'paymentTerms'));
     }
 
+    /** Staff download of a vendor quote attachment (RFQ view permission). */
+    public function downloadAttachment(int $rfqVendorId)
+    {
+        $rv = PurchaseRfqVendor::with('rfq')->where('tenant_id', require_tenant_id())->findOrFail($rfqVendorId);
+        $this->authorize('view', $rv->rfq);
+
+        return $this->serveAttachment($rv);
+    }
+
+    /** Vendor download of their own attachment, authorized by the portal token. */
+    public function portalAttachment(string $token)
+    {
+        return $this->serveAttachment(PurchaseRfqVendor::where('token', $token)->firstOrFail());
+    }
+
+    private function serveAttachment(PurchaseRfqVendor $rv)
+    {
+        abort_unless($rv->attachment_path, 404);
+
+        // shortcut: 'public' is checked only for files uploaded before they moved to the private disk; drop once those are migrated.
+        foreach (['local', 'public'] as $disk) {
+            if (\Illuminate\Support\Facades\Storage::disk($disk)->exists($rv->attachment_path)) {
+                return \Illuminate\Support\Facades\Storage::disk($disk)->download($rv->attachment_path);
+            }
+        }
+
+        abort(404);
+    }
+
     public function submitPortal(Request $request, string $token)
     {
         $rfqVendor = PurchaseRfqVendor::with('rfq')->where('token', $token)->firstOrFail();
@@ -788,7 +831,7 @@ class PurchaseRfqController extends Controller
 
         $attachmentPath = $rfqVendor->attachment_path;
         if ($request->hasFile('attachment')) {
-            $attachmentPath = $request->file('attachment')->storeTenantFile('rfq_attachments', 'public');
+            $attachmentPath = $request->file('attachment')->storeTenantFile('rfq_attachments', 'local');
         }
 
         DB::transaction(function () use ($validated, $rfqVendor, $attachmentPath, $rfq) {

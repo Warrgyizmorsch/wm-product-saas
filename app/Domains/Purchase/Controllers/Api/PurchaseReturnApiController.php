@@ -104,11 +104,14 @@ class PurchaseReturnApiController extends Controller
     {
         $this->authorize('create', PurchaseReturn::class);
 
+        [$tenantId, $companyId, $branchId] = $this->resolveTenantContext();
+        $ownTenant = fn (string $table) => \Illuminate\Validation\Rule::exists($table, 'id')->where('tenant_id', $tenantId);
+
         $validator = Validator::make($request->all(), [
-            'vendor_id'              => ['required', 'integer'],
-            'purchase_order_id'      => ['nullable', 'integer'],
-            'goods_receipt_note_id'  => ['nullable', 'integer'],
-            'vendor_bill_id'         => ['nullable', 'integer'],
+            'vendor_id'              => ['required', 'integer', $ownTenant('vendors')],
+            'purchase_order_id'      => ['nullable', 'integer', $ownTenant('purchase_orders')],
+            'goods_receipt_note_id'  => ['nullable', 'integer', $ownTenant('goods_receipt_notes')],
+            'vendor_bill_id'         => ['nullable', 'integer', $ownTenant('vendor_bills')],
             'return_date'            => ['required', 'date'],
             'reason'                 => ['nullable', 'string', 'max:500'],
             'items'                  => ['required', 'array', 'min:1'],
@@ -123,7 +126,6 @@ class PurchaseReturnApiController extends Controller
             return response()->json(['success' => false, 'message' => 'Validation error', 'errors' => $validator->errors()], 422);
         }
 
-        [$tenantId, $companyId, $branchId] = $this->resolveTenantContext();
         $validated = $validator->validated();
 
         // Level 1: Auto-detect linked Vendor Bill if not explicitly provided

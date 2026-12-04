@@ -114,7 +114,7 @@
                     <div class="p-3 rounded-3 border bg-soft-success shadow-2xs h-100">
                         <span class="text-success fs-11 fw-bold text-uppercase d-block mb-1">{{ __('purchase.total_paid_amount') }}</span>
                         <h4 class="fw-bold text-success mb-0 fs-18 font-monospace">{!! format_currency($totalPaid) !!}</h4>
-                        <span class="fs-11 text-success">{{ __('purchase.payment_records_count', ['count' => $payments->count()]) }}</span>
+                        <span class="fs-11 text-success">{{ __('purchase.payment_records_count', ['count' => $payments->total()]) }}</span>
                     </div>
                 </div>
                 <div class="col-xl col-md-4 col-sm-6">
@@ -123,7 +123,7 @@
                             <i class="feather-shield me-1"></i>Available Advance
                         </span>
                         <h4 class="fw-bold text-info mb-0 fs-18 font-monospace">{!! format_currency($availableAdvance ?? $vendorAdvanceCredit ?? 0) !!}</h4>
-                        <span class="fs-11 text-muted">{{ $advances->count() }} advance records</span>
+                        <span class="fs-11 text-muted">{{ $advances->total() }} advance records</span>
                     </div>
                 </div>
                 <div class="col-xl col-md-4 col-sm-6">
@@ -151,10 +151,10 @@
                     <button class="nav-link fw-bold fs-13" id="bills-tab" data-bs-toggle="tab" data-bs-target="#bills-pane" type="button" role="tab"><i class="feather-file-text me-1.5"></i>{{ __('purchase.vendor_bills_tab') }} ({{ $bills->count() }})</button>
                 </li>
                 <li class="nav-item" role="presentation">
-                    <button class="nav-link fw-bold fs-13" id="payments-tab" data-bs-toggle="tab" data-bs-target="#payments-pane" type="button" role="tab"><i class="feather-credit-card me-1.5"></i>{{ __('purchase.payments_paid_tab') }} ({{ $payments->count() }})</button>
+                    <button class="nav-link fw-bold fs-13" id="payments-tab" data-bs-toggle="tab" data-bs-target="#payments-pane" type="button" role="tab"><i class="feather-credit-card me-1.5"></i>{{ __('purchase.payments_paid_tab') }} ({{ $payments->total() }})</button>
                 </li>
                 <li class="nav-item" role="presentation">
-                    <button class="nav-link fw-bold fs-13 text-info" id="advances-tab" data-bs-toggle="tab" data-bs-target="#advances-pane" type="button" role="tab"><i class="feather-shield me-1.5"></i>{{ __('purchase.advance_payments') }} ({{ $advances->count() }})</button>
+                    <button class="nav-link fw-bold fs-13 text-info" id="advances-tab" data-bs-toggle="tab" data-bs-target="#advances-pane" type="button" role="tab"><i class="feather-shield me-1.5"></i>{{ __('purchase.advance_payments') }} ({{ $advances->total() }})</button>
                 </li>
                 <li class="nav-item" role="presentation">
                     <button class="nav-link fw-bold fs-13" id="orders-tab" data-bs-toggle="tab" data-bs-target="#orders-pane" type="button" role="tab"><i class="feather-truck me-1.5"></i>{{ __('purchase.purchase_orders_tab') }} ({{ $purchaseOrders->count() }})</button>
@@ -318,6 +318,7 @@
                             </tbody>
                         </x-ui.odoo-form-ui>
                     </div>
+                    <div class="mt-2 px-3">{{ $bills->links() }}</div>
                 </div>
 
                 {{-- TAB 3: PAYMENTS PAID --}}
@@ -365,6 +366,7 @@
                             </tbody>
                         </x-ui.odoo-form-ui>
                     </div>
+                    <div class="mt-2 px-3">{{ $payments->links() }}</div>
                 </div>
 
                 {{-- TAB: ADVANCE PAYMENTS --}}
@@ -437,6 +439,7 @@
                             </tbody>
                         </x-ui.odoo-form-ui>
                     </div>
+                    <div class="mt-2 px-3">{{ $advances->links() }}</div>
                 </div>
 
                 {{-- TAB 4: PURCHASE ORDERS --}}
@@ -464,7 +467,7 @@
                                         </td>
                                         <td>{{ \Carbon\Carbon::parse($po->order_date)->format('d-M-Y') }}</td>
                                         <td>{{ $po->expected_date ? \Carbon\Carbon::parse($po->expected_date)->format('d-M-Y') : '—' }}</td>
-                                        <td class="text-center font-monospace">{{ __('purchase.items_count_badge', ['count' => $po->items->count()]) }}</td>
+                                        <td class="text-center font-monospace">{{ __('purchase.items_count_badge', ['count' => $po->items_count]) }}</td>
                                         <td class="text-end font-monospace fw-bold text-dark">{!! format_currency($po->total_amount) !!}</td>
                                         <td class="text-center">
                                             <x-ui.status-badge :status="$po->status" size="sm" />
@@ -481,6 +484,7 @@
                             </tbody>
                         </x-ui.odoo-form-ui>
                     </div>
+                    <div class="mt-2 px-3">{{ $purchaseOrders->links() }}</div>
                 </div>
 
                 {{-- TAB 5: VENDOR LEDGER STATEMENT --}}
@@ -547,6 +551,7 @@
                             </tfoot>
                         </x-ui.odoo-form-ui>
                     </div>
+                    <div class="mt-2 px-3">{{ $statement['rows']->links() }}</div>
                     @else
                     <div class="table-responsive">
                         <x-ui.odoo-form-ui type="table" class="mb-0">
@@ -614,11 +619,21 @@
                             </tbody>
                         </x-ui.odoo-form-ui>
                     </div>
+                    <div class="mt-2 px-3">{{ $ledgerWithBalance->links() }}</div>
                     @endif
                 </div>
 
             </div>
         </x-ui.odoo-form-ui>
     </div>
+@push('scripts')
+<script>
+    // Pagination links end in #<tab>-pane: reopen that tab after the page reloads.
+    document.addEventListener('DOMContentLoaded', function () {
+        var btn = location.hash && document.querySelector('[data-bs-target="' + location.hash + '"]');
+        if (btn && window.bootstrap) { bootstrap.Tab.getOrCreateInstance(btn).show(); }
+    });
+</script>
+@endpush
 @endsection
 

@@ -256,17 +256,25 @@ class PurchaseRequisitionController extends Controller
 
     public function getSourceItems(Request $request)
     {
+        $this->authorize('viewAny', PurchaseRequisition::class);
+
         return response()->json(['success' => true, 'items' => []]);
     }
 
     public function pendingItems(Request $request)
     {
+        $this->authorize('viewAny', PurchaseRequisition::class);
+
         $data = $this->requisitionRepo->getPendingItemsData($request->all());
         return view('modules.purchase.requisitions.pending-items', $data);
     }
 
     public function createPosFromPendingItems(Request $request)
     {
+        $this->authorize('create', $request->input('bulk_action', 'po') === 'po'
+            ? \App\Domains\Purchase\Models\PurchaseOrder::class
+            : \App\Domains\Purchase\Models\PurchaseRfq::class);
+
         $tenantId = require_tenant_id();
         $selectedItemIds = $request->input('item_ids', []);
         $actionType = $request->input('bulk_action', 'po');

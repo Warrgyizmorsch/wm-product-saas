@@ -124,9 +124,17 @@ class VendorExport implements FromQuery, WithCustomChunkSize, WithHeadings, With
 
         $output = [];
         foreach ($this->getActiveColumns() as $col) {
-            $output[] = $values[$col] ?? '';
+            $output[] = self::neutralizeFormula($values[$col] ?? '');
         }
 
         return $output;
+    }
+
+    /** Prefix a quote so Excel/Calc read text starting with = + - @ tab CR as text, not a formula. */
+    private static function neutralizeFormula(mixed $value): mixed
+    {
+        return is_string($value) && $value !== '' && strpbrk($value[0], "=+-@\t\r") !== false
+            ? "'" . $value
+            : $value;
     }
 }
