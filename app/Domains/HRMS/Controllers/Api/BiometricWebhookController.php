@@ -20,6 +20,22 @@ class BiometricWebhookController extends Controller
      */
     public function syncLogs(Request $request): JsonResponse
     {
+        $user = auth()->user();
+        $scopeService = app(\App\Domains\HRMS\Services\HrmsScopeService::class);
+        $canSync = $user && (
+            $scopeService->isCompanyAdmin($user)
+            || $user->hasHrPermission('hrms.attendance.manage')
+            || $user->hasHrPermission('hrms.biometric_devices.manage')
+            || $user->hasHrPermission('hr.settings.manage')
+        );
+
+        if (!$canSync) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Unauthorized action. Biometric or attendance management permission required.',
+            ], 403);
+        }
+
         $validated = $request->validate([
             'logs'                   => 'required|array',
             'logs.*.biometric_id'    => 'required|string',

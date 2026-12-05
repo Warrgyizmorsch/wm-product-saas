@@ -767,7 +767,7 @@ class EmployeeExitApiController extends Controller
             + floatval($validated['other_deductions'] ?? 0);
 
         if ($totalDeductions > $totalEarnings) {
-            return $this->sendError("Total deductions (₹" . number_format($totalDeductions, 2) . ") cannot exceed total earnings (₹" . number_format($totalEarnings, 2) . "). Negative settlement recovery is not allowed.", 422);
+            return $this->sendError("Total deductions (" . active_currency_symbol() . number_format($totalDeductions, 2) . ") cannot exceed total earnings (" . active_currency_symbol() . number_format($totalEarnings, 2) . "). Negative settlement recovery is not allowed.", 422);
         }
 
         try {

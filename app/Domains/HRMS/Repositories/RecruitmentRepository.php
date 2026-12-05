@@ -630,7 +630,7 @@ class RecruitmentRepository implements RecruitmentRepositoryInterface
                     'job_title'       => $designation?->name ?? '',
                     'designation'     => $designation?->name ?? '',
                     'department'      => $department?->name ?? '',
-                    'annual_ctc'      => number_format((float)$validated['offered_annual_ctc'], 2),
+                    'annual_ctc'      => format_currency(convert_to_base((float) $validated['offered_annual_ctc']), 2, false),
                     'joining_date'    => date('d M, Y', strtotime($validated['joining_date'])),
                     'offer_code'      => $code,
                     'company_name'    => $company?->company_name ?? config('app.name'),
@@ -662,7 +662,7 @@ class RecruitmentRepository implements RecruitmentRepositoryInterface
                 'offer_code'             => $code,
                 'offered_designation_id' => $validated['offered_designation_id'],
                 'offered_department_id'  => $validated['offered_department_id'],
-                'offered_annual_ctc'     => $validated['offered_annual_ctc'],
+                'offered_annual_ctc'     => convert_to_base((float) $validated['offered_annual_ctc']),
                 'joining_date'           => $validated['joining_date'],
                 'document_template_id'   => $validated['document_template_id'] ?? null,
                 'offer_letter_content'   => $offerLetterContent,
@@ -685,7 +685,7 @@ class RecruitmentRepository implements RecruitmentRepositoryInterface
 
             NotificationService::sendToHrAdmins(
                 'Job Offer Generated',
-                "Official Job Offer #{$code} generated for {$candidateName} (Annual CTC: $" . number_format((float)$validated['offered_annual_ctc'], 2) . ").",
+                "Official Job Offer #{$code} generated for {$candidateName} (Annual CTC: " . format_currency(convert_to_base((float) $validated['offered_annual_ctc'])) . ").",
                 $pipelineUrl,
                 'job_offer_created',
                 'feather-file-text'
@@ -726,7 +726,7 @@ class RecruitmentRepository implements RecruitmentRepositoryInterface
                     <p><strong>Offer Details:</strong></p>
                     <ul>
                         <li><strong>Offer Reference:</strong> {$offer->offer_code}</li>
-                        <li><strong>Annual Compensation (CTC):</strong> $" . number_format($offer->offered_annual_ctc, 2) . "</li>
+                        <li><strong>Annual Compensation (CTC):</strong> " . format_currency($offer->offered_annual_ctc) . "</li>
                         <li><strong>Target Joining Date:</strong> " . (optional($offer->joining_date)->format('d M, Y') ?? 'TBD') . "</li>
                     </ul>
                     <p>Please review your offer details and contact HR for confirmation.</p>
@@ -985,7 +985,7 @@ class RecruitmentRepository implements RecruitmentRepositoryInterface
                     <p><strong>Offer Details:</strong></p>
                     <ul>
                         <li><strong>Offer Reference:</strong> {$offer->offer_code}</li>
-                        <li><strong>Annual Compensation (CTC):</strong> $" . number_format($offer->offered_annual_ctc, 2) . "</li>
+                        <li><strong>Annual Compensation (CTC):</strong> " . format_currency($offer->offered_annual_ctc) . "</li>
                         <li><strong>Target Joining Date:</strong> " . (optional($offer->joining_date)->format('d M, Y') ?? 'TBD') . "</li>
                     </ul>
                     <p>Please review your offer details and contact HR for confirmation.</p>

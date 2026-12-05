@@ -126,6 +126,8 @@ class MrpShortageController extends Controller
      */
     public function calculate(Request $request): RedirectResponse
     {
+        $this->checkPermission(['inventory.warehouses.manage', 'inventory.material_requirements.view', 'production.plans.view']);
+
         $params = $request->only([
             'mode',
             'mr_ids',

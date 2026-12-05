@@ -30,7 +30,8 @@
     $isLabeled = isset($slot) && trim($slot) !== '';
     $labeledClass = $isLabeled ? 'erp-icon-btn--labeled' : '';
     $classes = trim("btn erp-icon-btn $variantClass $sizeClass $labeledClass");
-    $extras  = $title ? 'title="' . e($title) . '" data-bs-toggle="tooltip"' : '';
+    $hasAriaLabel = $attributes->has('aria-label');
+    $extras  = $title ? 'title="' . e($title) . '"' . ($hasAriaLabel ? '' : ' aria-label="' . e($title) . '"') . ' data-bs-toggle="tooltip"' : '';
 @endphp
 
 @once

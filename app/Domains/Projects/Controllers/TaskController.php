@@ -418,7 +418,7 @@ class TaskController extends Controller
                         ]);
                     }
 
-                    return $this->tasks->updateField($task, 'billing_amount', $value ? (float) $value : 0.0);
+                    return $this->tasks->updateField($task, 'billing_amount', $value ? convert_to_base((float) $value) : 0.0);
                 },
             ],
         ];

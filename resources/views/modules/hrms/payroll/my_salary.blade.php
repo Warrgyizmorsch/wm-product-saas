@@ -160,7 +160,7 @@
                                         <span class="fs-11 text-muted">{{ $employee->account_number ?? __('hrms.common.na') }}</span>
                                     </td>
                                     <td class="text-end fw-bold text-success">
-                                        ₹{{ number_format($calc['net_payout'] ?? 0, 2) }}
+                                        {{ format_currency($calc['net_payout'] ?? 0) }}
                                     </td>
                                     <td class="text-center">
                                         <span class="badge bg-soft-success text-success px-2.5 py-1 rounded-pill fs-11">{{ __('hrms.payroll.released') }}</span>
@@ -238,14 +238,14 @@
                                                     @if(($item['type'] ?? '') === 'earning')
                                                         <div class="d-flex justify-content-between fs-12 mb-2">
                                                             <span class="text-muted">{{ $item['name'] }}</span>
-                                                            <span class="fw-medium text-dark">₹{{ number_format($item['calculated_value'] ?? 0, 2) }}</span>
+                                                            <span class="fw-medium text-dark">{{ format_currency($item['calculated_value'] ?? 0) }}</span>
                                                         </div>
                                                     @endif
                                                 @endforeach
 
                                                 <div class="d-flex justify-content-between border-top pt-2 mt-auto fs-12 fw-bold text-dark">
                                                     <span>{{ __('hrms.payroll.gross_earnings') }}</span>
-                                                    <span>₹{{ number_format($calc['total_earnings'] ?? 0, 2) }}</span>
+                                                    <span>{{ format_currency($calc['total_earnings'] ?? 0) }}</span>
                                                 </div>
                                             </div>
                                         </div>
@@ -259,14 +259,14 @@
                                                     @if(($item['type'] ?? '') === 'deduction')
                                                         <div class="d-flex justify-content-between fs-12 mb-2">
                                                             <span class="text-muted">{{ $item['name'] }}</span>
-                                                            <span class="fw-medium text-dark">₹{{ number_format($item['calculated_value'] ?? 0, 2) }}</span>
+                                                            <span class="fw-medium text-dark">{{ format_currency($item['calculated_value'] ?? 0) }}</span>
                                                         </div>
                                                     @endif
                                                 @endforeach
 
                                                 <div class="d-flex justify-content-between border-top pt-2 mt-auto fs-12 fw-bold text-dark">
                                                     <span>{{ __('hrms.payroll.total_deductions') }}</span>
-                                                    <span>₹{{ number_format($calc['total_deductions'] ?? 0, 2) }}</span>
+                                                    <span>{{ format_currency($calc['total_deductions'] ?? 0) }}</span>
                                                 </div>
                                             </div>
                                         </div>
@@ -278,7 +278,7 @@
                                             <i class="feather-check-circle me-1"></i> {{ __('hrms.payroll.net_salary_payout') }} ({{ __('hrms.payroll.paid_for_days', ['days' => $calc['paid_days'] ?? (($calc['total_days'] ?? 30) - ($calc['lop_days'] ?? 0))]) }})
                                         </div>
                                         <div class="fs-16 fw-bold text-success-900">
-                                            ₹{{ number_format($calc['net_payout'] ?? 0, 2) }}
+                                            {{ format_currency($calc['net_payout'] ?? 0) }}
                                         </div>
                                     </div>
                                 </div>

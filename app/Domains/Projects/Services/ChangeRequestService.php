@@ -81,7 +81,7 @@ class ChangeRequestService
                 'description'          => $data['description'],
                 'requested_by'         => !empty($data['requested_by']) ? (int) $data['requested_by'] : $requester->id,
                 'impact_schedule_days' => (int) ($data['impact_schedule_days'] ?? 0),
-                'impact_budget_amount' => (float) ($data['impact_budget_amount'] ?? 0.00),
+                'impact_budget_amount' => convert_to_base((float) ($data['impact_budget_amount'] ?? 0.00)),
                 'impact_budget_hours'  => (float) ($data['impact_budget_hours'] ?? 0.00),
                 'status'               => ChangeRequest::STATUS_PENDING,
                 'created_by'           => $requester->id,

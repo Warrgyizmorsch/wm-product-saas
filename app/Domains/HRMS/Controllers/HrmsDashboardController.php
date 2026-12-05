@@ -27,6 +27,9 @@ use Illuminate\View\View;
 
 class HrmsDashboardController extends Controller
 {
+    private const ACTIVE_EXIT_STATUSES = ['pending_manager', 'pending_hr', 'approved', 'in_clearance'];
+    private const PENDING_EXPENSE_STATUSES = ['submitted', 'l1_approved'];
+
     public function __construct(
         private readonly \App\Domains\Platform\Services\DashboardService $layouts,
         private readonly \App\Domains\HRMS\Repositories\AttendanceRepositoryInterface $attendanceRepository,
@@ -58,7 +61,6 @@ class HrmsDashboardController extends Controller
             ->whereDate('date_of_joining', '>=', $now->copy()->subDays(30))
             ->whereDate('date_of_joining', '<=', $today)
             ->orderBy('date_of_joining', 'desc')
-            ->take(6)
             ->get();
         $newHiresThisMonth = $newHiresList->count();
 
@@ -72,11 +74,7 @@ class HrmsDashboardController extends Controller
         })->count();
         $lateCount = $todayAttendances->where('status', 'late')->count();
 
-        $wfhCount = WfhRequest::where('tenant_id', $tenantId)
-            ->where('status', 'approved')
-            ->whereDate('start_date', '<=', $today)
-            ->whereDate('end_date', '>=', $today)
-            ->count() + $todayAttendances->where('location_type', 'wfh')->count();
+        $wfhCount = $this->countUniqueWfhEmployees($tenantId, $today, $todayAttendances);
 
         $onLeaveCount = LeaveRequest::where('tenant_id', $tenantId)
             ->where('status', 'approved')
@@ -329,27 +327,31 @@ class HrmsDashboardController extends Controller
             ->where('tenant_id', $tenantId)
             ->where('status', 'pending');
         $scopeService->applyRelatedScope($pendingLeavesQuery, $user);
+        $pendingLeavesCount = (clone $pendingLeavesQuery)->count();
         $pendingLeaves = $pendingLeavesQuery->latest()->take(20)->get();
 
         $pendingWfhQuery = WfhRequest::with(['employee.department', 'employee.designation'])
             ->where('tenant_id', $tenantId)
             ->where('status', 'pending');
         $scopeService->applyRelatedScope($pendingWfhQuery, $user);
+        $pendingWfhCount = (clone $pendingWfhQuery)->count();
         $pendingWfh = $pendingWfhQuery->latest()->take(20)->get();
 
         $pendingCorrectionsQuery = AttendanceCorrection::with(['employee.department', 'attendance'])
             ->where('tenant_id', $tenantId)
             ->where('status', 'pending');
         $scopeService->applyRelatedScope($pendingCorrectionsQuery, $user);
+        $pendingCorrectionsCount = (clone $pendingCorrectionsQuery)->count();
         $pendingCorrections = $pendingCorrectionsQuery->latest()->take(20)->get();
 
         $pendingExpensesQuery = ExpenseReport::with(['employee.department'])
             ->where('tenant_id', $tenantId)
-            ->where('status', 'pending');
+            ->whereIn('status', self::PENDING_EXPENSE_STATUSES);
         $scopeService->applyRelatedScope($pendingExpensesQuery, $user);
+        $pendingExpensesCount = (clone $pendingExpensesQuery)->count();
         $pendingExpenses = $pendingExpensesQuery->latest()->take(20)->get();
 
-        $totalPendingApprovals = $pendingLeaves->count() + $pendingWfh->count() + $pendingCorrections->count() + $pendingExpenses->count();
+        $totalPendingApprovals = $pendingLeavesCount + $pendingWfhCount + $pendingCorrectionsCount + $pendingExpensesCount;
 
         // 6. Probation Watch
         $upcomingProbationEmployees = Employee::with(['department', 'designation', 'reportingManager'])
@@ -363,7 +365,7 @@ class HrmsDashboardController extends Controller
         // 7. Offboarding & Active Exits Pipeline
         $activeExits = EmployeeExit::with(['employee.department', 'employee.designation', 'clearances'])
             ->where('tenant_id', $tenantId)
-            ->whereIn('status', ['initiated', 'in_clearance', 'approved'])
+            ->whereIn('status', self::ACTIVE_EXIT_STATUSES)
             ->latest()
             ->take(15)
             ->get();
@@ -553,6 +555,10 @@ class HrmsDashboardController extends Controller
             'pendingWfh',
             'pendingCorrections',
             'pendingExpenses',
+            'pendingLeavesCount',
+            'pendingWfhCount',
+            'pendingCorrectionsCount',
+            'pendingExpensesCount',
             'totalPendingApprovals',
             'upcomingProbationEmployees',
             'activeExits',
@@ -806,26 +812,30 @@ class HrmsDashboardController extends Controller
         $pendingLeavesQuery = LeaveRequest::with(['employee.department', 'employee.designation', 'leaveType'])
             ->where('tenant_id', $tenantId)->where('status', 'pending');
         $scopeService->applyRelatedScope($pendingLeavesQuery, $user);
+        $pendingLeavesCount = (clone $pendingLeavesQuery)->count();
         $pendingLeaves = $pendingLeavesQuery->latest()->take(10)->get();
 
         $pendingWfhQuery = WfhRequest::with(['employee.department', 'employee.designation'])
             ->where('tenant_id', $tenantId)->where('status', 'pending');
         $scopeService->applyRelatedScope($pendingWfhQuery, $user);
+        $pendingWfhCount = (clone $pendingWfhQuery)->count();
         $pendingWfh = $pendingWfhQuery->latest()->take(10)->get();
 
         $pendingCorrectionsQuery = AttendanceCorrection::with(['employee.department', 'attendance'])
             ->where('tenant_id', $tenantId)->where('status', 'pending');
         $scopeService->applyRelatedScope($pendingCorrectionsQuery, $user);
+        $pendingCorrectionsCount = (clone $pendingCorrectionsQuery)->count();
         $pendingCorrections = $pendingCorrectionsQuery->latest()->take(10)->get();
 
         $pendingExpensesQuery = ExpenseReport::with(['employee.department'])
-            ->where('tenant_id', $tenantId)->where('status', 'pending');
+            ->where('tenant_id', $tenantId)->whereIn('status', self::PENDING_EXPENSE_STATUSES);
         $scopeService->applyRelatedScope($pendingExpensesQuery, $user);
+        $pendingExpensesCount = (clone $pendingExpensesQuery)->count();
         $pendingExpenses = $pendingExpensesQuery->latest()->take(10)->get();
 
-        $totalPendingApprovals = $pendingLeaves->count() + $pendingWfh->count() + $pendingCorrections->count() + $pendingExpenses->count();
+        $totalPendingApprovals = $pendingLeavesCount + $pendingWfhCount + $pendingCorrectionsCount + $pendingExpensesCount;
 
-        return compact('pendingLeaves', 'pendingWfh', 'pendingCorrections', 'pendingExpenses', 'totalPendingApprovals');
+        return compact('pendingLeaves', 'pendingWfh', 'pendingCorrections', 'pendingExpenses', 'pendingLeavesCount', 'pendingWfhCount', 'pendingCorrectionsCount', 'pendingExpensesCount', 'totalPendingApprovals');
     }
 
     public function getLeaveBalancesData(?\App\Models\User $user, int $tenantId): array
@@ -993,7 +1003,7 @@ class HrmsDashboardController extends Controller
         $scopeService = app(\App\Domains\HRMS\Services\HrmsScopeService::class);
         $query = EmployeeExit::with(['employee.department'])
             ->where('tenant_id', $tenantId)
-            ->whereIn('status', ['initiated', 'in_clearance', 'approved']);
+            ->whereIn('status', self::ACTIVE_EXIT_STATUSES);
         $scopeService->applyRelatedScope($query, $user);
 
         $activeExits = $query
@@ -1028,9 +1038,7 @@ class HrmsDashboardController extends Controller
         })->count();
         $lateCount = $todayAttendances->where('status', 'late')->count();
 
-        $wfhQuery = WfhRequest::where('tenant_id', $tenantId)->where('status', 'approved')->whereDate('start_date', '<=', $today)->whereDate('end_date', '>=', $today);
-        $scopeService->applyRelatedScope($wfhQuery, $user);
-        $wfhCount = $wfhQuery->count() + $todayAttendances->where('location_type', 'wfh')->count();
+        $wfhCount = $this->countUniqueWfhEmployees($tenantId, $today, $todayAttendances, $user, true);
 
         $leaveQuery = LeaveRequest::where('tenant_id', $tenantId)->where('status', 'approved')->whereDate('start_date', '<=', $today)->whereDate('end_date', '>=', $today);
         $scopeService->applyRelatedScope($leaveQuery, $user);
@@ -1050,17 +1058,52 @@ class HrmsDashboardController extends Controller
         $scopeService->applyRelatedScope($pendingCorrectionsQuery, $user);
         $pendingCorrections = $pendingCorrectionsQuery->get();
 
-        $totalPendingApprovals = $pendingLeaves->count() + $pendingWfh->count() + $pendingCorrections->count();
+        $pendingExpensesQuery = ExpenseReport::where('tenant_id', $tenantId)->whereIn('status', self::PENDING_EXPENSE_STATUSES);
+        $scopeService->applyRelatedScope($pendingExpensesQuery, $user);
+        $pendingExpenses = $pendingExpensesQuery->get();
+
+        $totalPendingApprovals = $pendingLeaves->count() + $pendingWfh->count() + $pendingCorrections->count() + $pendingExpenses->count();
 
         $probationQuery = Employee::where('tenant_id', $tenantId)->where('employee_stage', 'Probation')->whereNotNull('probation_end_date');
         $scopeService->applyEmployeeScope($probationQuery, $user);
         $upcomingProbationEmployees = $probationQuery->get();
 
-        $exitQuery = EmployeeExit::where('tenant_id', $tenantId)->whereIn('status', ['initiated', 'in_clearance', 'approved']);
+        $exitQuery = EmployeeExit::where('tenant_id', $tenantId)->whereIn('status', self::ACTIVE_EXIT_STATUSES);
         $scopeService->applyRelatedScope($exitQuery, $user);
         $activeExits = $exitQuery->get();
 
-        return compact('totalEmployees', 'probationCount', 'confirmedCount', 'noticeCount', 'presentCount', 'lateCount', 'wfhCount', 'onLeaveCount', 'attendancePercent', 'pendingLeaves', 'pendingWfh', 'pendingCorrections', 'totalPendingApprovals', 'upcomingProbationEmployees', 'activeExits');
+        return compact('totalEmployees', 'probationCount', 'confirmedCount', 'noticeCount', 'presentCount', 'lateCount', 'wfhCount', 'onLeaveCount', 'attendancePercent', 'pendingLeaves', 'pendingWfh', 'pendingCorrections', 'pendingExpenses', 'totalPendingApprovals', 'upcomingProbationEmployees', 'activeExits');
+    }
+
+    /**
+     * Count unique employees working from home today across approved WFH requests and WFH attendance logs.
+     */
+    private function countUniqueWfhEmployees(
+        int $tenantId,
+        string $today,
+        \Illuminate\Support\Collection $todayAttendances,
+        ?\App\Models\User $user = null,
+        bool $applyScope = false
+    ): int {
+        $wfhQuery = WfhRequest::where('tenant_id', $tenantId)
+            ->where('status', 'approved')
+            ->whereDate('start_date', '<=', $today)
+            ->whereDate('end_date', '>=', $today);
+
+        if ($applyScope) {
+            app(\App\Domains\HRMS\Services\HrmsScopeService::class)->applyRelatedScope($wfhQuery, $user);
+        }
+
+        $wfhRequestEmployeeIds = $wfhQuery->pluck('employee_id');
+        $wfhAttendanceEmployeeIds = $todayAttendances
+            ->where('location_type', 'wfh')
+            ->pluck('employee_id');
+
+        return $wfhRequestEmployeeIds
+            ->merge($wfhAttendanceEmployeeIds)
+            ->filter()
+            ->unique()
+            ->count();
     }
 
     public function getLateArrivalsData(?\App\Models\User $user, int $tenantId): array
@@ -1170,9 +1213,15 @@ class HrmsDashboardController extends Controller
         if ($user && $user->tenant_id) {
             $tenantId = (int) $user->tenant_id;
         }
-        $totalEmployees = Employee::where('tenant_id', $tenantId)->count();
+        $scopeService = app(\App\Domains\HRMS\Services\HrmsScopeService::class);
+
+        $empQuery = Employee::where('tenant_id', $tenantId);
+        $scopeService->applyEmployeeScope($empQuery, $user);
+        $totalEmployees = (clone $empQuery)->count();
+
         $departments = Department::where('tenant_id', $tenantId)
-            ->withCount('employees')
+            ->whereHas('employees', fn ($q) => $scopeService->applyEmployeeScope($q, $user))
+            ->withCount(['employees' => fn ($q) => $scopeService->applyEmployeeScope($q, $user)])
             ->orderBy('employees_count', 'desc')
             ->take(6)
             ->get();
@@ -1193,7 +1242,6 @@ class HrmsDashboardController extends Controller
             ->whereDate('date_of_joining', '>=', $now->copy()->subDays(30))
             ->whereDate('date_of_joining', '<=', $today)
             ->orderBy('date_of_joining', 'desc')
-            ->take(6)
             ->get();
 
         $newHiresThisMonth = $newHiresList->count();

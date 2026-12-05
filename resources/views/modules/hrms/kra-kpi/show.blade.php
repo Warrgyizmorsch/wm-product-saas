@@ -497,7 +497,7 @@
                         @php
                             $unitLabel = match($item->unit) {
                                 'percentage', '%' => '%',
-                                'currency', '₹', '$' => '₹',
+                                'currency', '₹', '$' => active_currency_symbol(),
                                 'number', 'qty' => __('hrms.kra_kpi.unit_qty_short'),
                                 'rating' => __('hrms.kra_kpi.unit_rating_scale'),
                                 'boolean' => __('hrms.kra_kpi.unit_milestone_label'),
@@ -1219,7 +1219,7 @@
                         if (targetInput.value === '1' || targetInput.value === '100' || targetInput.value === '95') {
                             targetInput.value = 100000;
                         }
-                        targetInput.setAttribute('placeholder', '₹ e.g. 500000');
+                        targetInput.setAttribute('placeholder', @json(active_currency_symbol() . ' e.g. 500000'));
                     } else if (unitVal === 'number') {
                         if (targetInput.value === '100' || targetInput.value === '1') {
                             targetInput.value = 10;

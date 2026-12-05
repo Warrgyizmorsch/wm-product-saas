@@ -597,12 +597,22 @@ class VisitorController extends Controller
             'search', 'status', 'visitor_type', 'purpose', 'host_user_id', 'date_from', 'date_to', 'columns'
         ]);
 
-        $fileName = 'visitor_passes_' . now()->format('Ymd_His') . '.xlsx';
+        $export = new \App\Exports\VisitorPassExport($tenantId, $filters);
 
-        return \Maatwebsite\Excel\Facades\Excel::download(
-            new \App\Exports\VisitorPassExport($tenantId, $filters),
-            $fileName
-        );
+        if ($request->input('format') === 'xlsx' && $export->buildQuery()->count() <= \App\Exports\VisitorPassExport::XLSX_MAX_ROWS) {
+            $fileName = 'visitor_passes_' . now()->format('Ymd_His') . '.xlsx';
+            return \Maatwebsite\Excel\Facades\Excel::download($export, $fileName);
+        }
+
+        $fileName = 'visitor_passes_' . now()->format('Ymd_His') . '.csv';
+
+        return response()->streamDownload(function () use ($export) {
+            $handle = fopen('php://output', 'w');
+            $export->streamCsv($handle);
+            fclose($handle);
+        }, $fileName, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+        ]);
     }
 
     /**

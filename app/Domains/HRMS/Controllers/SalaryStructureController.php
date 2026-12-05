@@ -44,18 +44,20 @@ class SalaryStructureController extends Controller
         $validated = $request->validate($rules, $messages);
 
         $payGroupId = !empty($validated['pay_group_id']) ? (int)$validated['pay_group_id'] : null;
-        $minCtc = (float)$validated['min_ctc'];
-        $maxCtc = (float)$validated['max_ctc'];
+        $minCtc = convert_to_base((float)$validated['min_ctc']);
+        $maxCtc = convert_to_base((float)$validated['max_ctc']);
+        $validated['min_ctc'] = $minCtc;
+        $validated['max_ctc'] = $maxCtc;
 
         if (!empty($validated['status'])) {
             $overlap = $this->salaryStructureRepository->findOverlappingStructure($payGroupId, $minCtc, $maxCtc);
             if ($overlap) {
                 $overlapMsg = __('hrms.salary.structure_overlap_error', [
                     'name' => $overlap->name,
-                    'min' => number_format($minCtc, 2),
-                    'max' => number_format($maxCtc, 2),
-                    'existing_min' => number_format($overlap->min_ctc, 2),
-                    'existing_max' => number_format($overlap->max_ctc, 2),
+                    'min' => format_currency($minCtc, 2, false),
+                    'max' => format_currency($maxCtc, 2, false),
+                    'existing_min' => format_currency($overlap->min_ctc, 2, false),
+                    'existing_max' => format_currency($overlap->max_ctc, 2, false),
                 ]);
 
                 if ($request->ajax() || $request->wantsJson()) {
@@ -114,18 +116,20 @@ class SalaryStructureController extends Controller
         $validated = $request->validate($rules, $messages);
 
         $payGroupId = $salaryStructure->pay_group_id;
-        $minCtc = (float)$validated['min_ctc'];
-        $maxCtc = (float)$validated['max_ctc'];
+        $minCtc = convert_to_base((float)$validated['min_ctc']);
+        $maxCtc = convert_to_base((float)$validated['max_ctc']);
+        $validated['min_ctc'] = $minCtc;
+        $validated['max_ctc'] = $maxCtc;
 
         if (!empty($validated['status'])) {
             $overlap = $this->salaryStructureRepository->findOverlappingStructure($payGroupId, $minCtc, $maxCtc, $salaryStructure->id);
             if ($overlap) {
                 $overlapMsg = __('hrms.salary.structure_overlap_error', [
                     'name' => $overlap->name,
-                    'min' => number_format($minCtc, 2),
-                    'max' => number_format($maxCtc, 2),
-                    'existing_min' => number_format($overlap->min_ctc, 2),
-                    'existing_max' => number_format($overlap->max_ctc, 2),
+                    'min' => format_currency($minCtc, 2, false),
+                    'max' => format_currency($maxCtc, 2, false),
+                    'existing_min' => format_currency($overlap->min_ctc, 2, false),
+                    'existing_max' => format_currency($overlap->max_ctc, 2, false),
                 ]);
 
                 if ($request->ajax() || $request->wantsJson()) {
@@ -358,7 +362,10 @@ class SalaryStructureController extends Controller
     {
         $this->authorize('delete', SalaryStructure::class);
 
-        $this->salaryStructureRepository->destroyPayGroup($payGroup);
+        if (!$this->salaryStructureRepository->destroyPayGroup($payGroup)) {
+            return redirect()->route('hrms.salary-structure.index')
+                ->with('error', 'Cannot delete pay group because employees are still assigned to it. Please reassign them first.');
+        }
 
         return redirect()->route('hrms.salary-structure.index')->with('success', __('hrms.salary.pay_group_deleted_success'));
     }

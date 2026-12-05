@@ -992,9 +992,9 @@
                                                                             </td>
                                                                             <td class="text-dark">{{ $policy->designation ? $policy->designation->name : __('hrms.penalization.all_grades') }}</td>
                                                                             <td class="text-muted">{{ $policy->name }}</td>
-                                                                            <td>{{ $policy->max_limit_per_claim ? '₹' . number_format($policy->max_limit_per_claim, 2) : __('hrms.penalization.no_limit') }}</td>
-                                                                            <td>{{ $policy->max_monthly_limit ? '₹' . number_format($policy->max_monthly_limit, 2) : __('hrms.penalization.no_limit') }}</td>
-                                                                            <td>{{ $policy->receipt_required_threshold ? '₹' . number_format($policy->receipt_required_threshold, 2) : __('hrms.penalization.always') }}</td>
+                                                                            <td>{{ $policy->max_limit_per_claim ? format_currency($policy->max_limit_per_claim) : __('hrms.penalization.no_limit') }}</td>
+                                                                            <td>{{ $policy->max_monthly_limit ? format_currency($policy->max_monthly_limit) : __('hrms.penalization.no_limit') }}</td>
+                                                                            <td>{{ $policy->receipt_required_threshold ? format_currency($policy->receipt_required_threshold) : __('hrms.penalization.always') }}</td>
                                                                             <td>
                                                                                 <x-ui.badge variant="{{ $policy->status ? 'success' : 'danger' }}" soft class="px-2 py-1">
                                                                                     {{ $policy->status ? __('hrms.penalization.active') : __('hrms.penalization.inactive') }}

@@ -3,19 +3,25 @@
 namespace App\Exports;
 
 use App\Domains\Inventory\Models\Vendor;
-use Maatwebsite\Excel\Concerns\FromCollection;
+use Maatwebsite\Excel\Concerns\FromQuery;
+use Maatwebsite\Excel\Concerns\WithCustomChunkSize;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithMapping;
 use Maatwebsite\Excel\Concerns\ShouldAutoSize;
 
-class VendorExport implements FromCollection, WithHeadings, WithMapping, ShouldAutoSize
+class VendorExport implements FromQuery, WithCustomChunkSize, WithHeadings, WithMapping, ShouldAutoSize
 {
     public function __construct(
         private readonly int $tenantId,
         private readonly array $filters = []
     ) {}
 
-    public function collection()
+    public function chunkSize(): int
+    {
+        return 500;
+    }
+
+    public function query()
     {
         $query = Vendor::where('tenant_id', $this->tenantId);
 
@@ -48,7 +54,7 @@ class VendorExport implements FromCollection, WithHeadings, WithMapping, ShouldA
             $query->orderBy('created_at', 'desc');
         }
 
-        return $query->get();
+        return $query;
     }
 
     public static function availableColumns(): array

@@ -258,18 +258,73 @@ if (! function_exists('tenant_branding_url')) {
     }
 }
 
+if (! function_exists('currency_has_rate')) {
+    /**
+     * Whether a currency is active (in config/currency.php or the currencies
+     * table) and has a configured conversion rate against the base currency
+     * for $tenantId. Cached on the container for the current request/test.
+     */
+    function currency_has_rate(string $code, ?int $tenantId = null): bool
+    {
+        $code = strtoupper(trim($code));
+        if ($code === '') {
+            return false;
+        }
+
+        if (isset(config('currency.currencies', [])[$code])) {
+            return true;
+        }
+
+        $key = "{$code}|{$tenantId}";
+        $cache = app()->bound('currency.supported_cache') ? app('currency.supported_cache') : [];
+        if (array_key_exists($key, $cache)) {
+            return $cache[$key];
+        }
+
+        $ok = false;
+        try {
+            $ok = \Illuminate\Support\Facades\Schema::hasTable('currencies')
+                && \App\Models\Currency::query()->where('code', $code)->where('is_active', true)->exists();
+
+            if ($ok) {
+                $baseCode = strtoupper((string) config('currency.base', 'INR'));
+                if ($code !== $baseCode) {
+                    if ($tenantId === null) {
+                        $ok = false;
+                    } else {
+                        app(\App\Domains\Accounting\Services\CurrencyService::class)
+                            ->rate($baseCode, $code, now(), $tenantId);
+                    }
+                }
+            }
+        } catch (\Throwable) {
+            $ok = false;
+        }
+
+        $cache[$key] = $ok;
+        app()->instance('currency.supported_cache', $cache);
+
+        return $ok;
+    }
+}
+
 if (! function_exists('active_currency')) {
     function active_currency(): string
     {
-        $currencies = config('currency.currencies', []);
-        $sessionCurrency = session('active_currency');
+        $tenantId = current_tenant_id();
 
-        if ($sessionCurrency && isset($currencies[$sessionCurrency])) {
+        $companyCurrency = strtoupper((string) (company()?->currency ?? ''));
+        if (currency_has_rate($companyCurrency, $tenantId)) {
+            return $companyCurrency;
+        }
+
+        $sessionCurrency = strtoupper((string) (session('active_currency') ?? ''));
+        if (currency_has_rate($sessionCurrency, $tenantId)) {
             return $sessionCurrency;
         }
 
-        $tenantCurrency = tenant()?->settings['currency'] ?? null;
-        if ($tenantCurrency && isset($currencies[$tenantCurrency])) {
+        $tenantCurrency = strtoupper((string) (tenant()?->settings['currency'] ?? ''));
+        if (currency_has_rate($tenantCurrency, $tenantId)) {
             return $tenantCurrency;
         }
 
@@ -283,7 +338,52 @@ if (! function_exists('active_currency_info')) {
         $code = active_currency();
         $currencies = config('currency.currencies', []);
 
-        return $currencies[$code] ?? [
+        if (isset($currencies[$code])) {
+            return $currencies[$code];
+        }
+
+        $baseCode = strtoupper((string) config('currency.base', 'INR'));
+        $tenantId = current_tenant_id();
+        $cacheKey = "{$code}|{$tenantId}";
+
+        $cache = app()->bound('currency.info_cache') ? app('currency.info_cache') : [];
+        if (isset($cache[$cacheKey])) {
+            return $cache[$cacheKey];
+        }
+
+        $currency = null;
+        try {
+            if (\Illuminate\Support\Facades\Schema::hasTable('currencies')) {
+                $currency = \App\Models\Currency::query()->where('code', $code)->first(['code', 'name', 'symbol']);
+            }
+        } catch (\Throwable) {
+            $currency = null;
+        }
+
+        if ($currency !== null) {
+            $rate = 1.0;
+            if ($code !== $baseCode && $tenantId !== null) {
+                try {
+                    $rate = app(\App\Domains\Accounting\Services\CurrencyService::class)
+                        ->rate($baseCode, $code, now(), (int) $tenantId);
+                } catch (\Throwable) {
+                    $rate = 1.0;
+                }
+            }
+
+            $cache[$cacheKey] = [
+                'code' => $code,
+                'name' => $currency->name,
+                'symbol' => $currency->symbol,
+                'rate' => $rate,
+                'position' => 'prefix',
+            ];
+            app()->instance('currency.info_cache', $cache);
+
+            return $cache[$cacheKey];
+        }
+
+        return $currencies[$baseCode] ?? [
             'code' => 'INR',
             'name' => 'Indian Rupee',
             'symbol' => '₹',

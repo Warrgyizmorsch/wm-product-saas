@@ -746,4 +746,7 @@ return array (
   'scrap_reason' => 'Причина за бракуване',
   'scrap_reason_placeholder' => 'напр. Силна корозия, огънат, неизползваем',
   'confirm_scrap' => 'Потвърди бракуването',
+  'mark_active' => 'Маркирай като активен',
+  'mark_inactive' => 'Маркирай като неактивен',
+  'all_inventory_above_threshold' => 'Всички инвентарни артикули са над минималния праг.',
 );

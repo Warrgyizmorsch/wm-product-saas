@@ -3,8 +3,10 @@
 namespace Tests\Feature;
 
 use App\Core\Tenant\TenantContext;
+use App\Domains\HRMS\Models\Company;
 use App\Domains\HRMS\Models\Document;
 use App\Domains\HRMS\Models\Employee;
+use App\Domains\HRMS\Models\LeavePlan;
 use App\Domains\HRMS\Models\LeaveRequest;
 use App\Domains\HRMS\Models\LeaveType;
 use App\Models\Tenant;
@@ -18,6 +20,8 @@ class HrmsApprovalTest extends TestCase
 
     private Tenant $tenant;
     private User $adminUser;
+    private Company $company;
+    private LeavePlan $leavePlan;
 
     protected function setUp(): void
     {
@@ -41,6 +45,21 @@ class HrmsApprovalTest extends TestCase
         ]);
 
         $this->withHeaders(['X-Tenant' => $this->tenant->slug]);
+
+        $this->company = Company::create([
+            'tenant_id' => $this->tenant->id,
+            'company_name' => 'Acme Corp',
+            'company_code' => 'ACME',
+            'status' => true,
+        ]);
+
+        $this->leavePlan = LeavePlan::create([
+            'tenant_id' => $this->tenant->id,
+            'company_id' => $this->company->id,
+            'name' => 'Default Leave Plan',
+            'effective_from' => '2025-01-01',
+            'status' => true,
+        ]);
     }
 
     /** @test */
@@ -52,17 +71,21 @@ class HrmsApprovalTest extends TestCase
             'last_name' => 'Doe',
             'office_email' => 'jane.doe@acme.test',
             'employee_code' => 'EMP-101',
+            'date_of_joining' => '2025-01-01',
             'status' => true,
         ]);
 
         $leaveType = LeaveType::create([
             'tenant_id' => $this->tenant->id,
+            'leave_plan_id' => $this->leavePlan->id,
             'name' => 'Annual Leave',
             'code' => 'AL',
+            'type' => 'paid',
         ]);
 
         LeaveRequest::create([
             'tenant_id' => $this->tenant->id,
+            'company_id' => $this->company->id,
             'employee_id' => $employee->id,
             'leave_type_id' => $leaveType->id,
             'start_date' => now()->toDateString(),
@@ -74,6 +97,8 @@ class HrmsApprovalTest extends TestCase
 
         Document::create([
             'tenant_id' => $this->tenant->id,
+            'documentable_type' => Employee::class,
+            'documentable_id' => $employee->id,
             'name' => 'Passport Copy',
             'file_name' => 'passport.pdf',
             'file_path' => 'documents/passport.pdf',
@@ -102,11 +127,13 @@ class HrmsApprovalTest extends TestCase
             'last_name' => 'Smith',
             'office_email' => 'john.smith@acme.test',
             'employee_code' => 'EMP-102',
+            'date_of_joining' => '2025-01-01',
             'status' => true,
         ]);
 
         $wfh = \App\Domains\HRMS\Models\WfhRequest::create([
             'tenant_id' => $this->tenant->id,
+            'company_id' => $this->company->id,
             'employee_id' => $employee->id,
             'start_date' => now()->toDateString(),
             'end_date' => now()->toDateString(),
@@ -134,6 +161,7 @@ class HrmsApprovalTest extends TestCase
             'last_name' => 'Smith',
             'office_email' => 'john.smith@acme.test',
             'employee_code' => 'EMP-103',
+            'date_of_joining' => '2025-01-01',
             'status' => true,
         ]);
 
@@ -160,19 +188,42 @@ class HrmsApprovalTest extends TestCase
     /** @test */
     public function two_level_leave_approval_workflow_operates_correctly(): void
     {
+        $managerUser = User::create([
+            'tenant_id' => $this->tenant->id,
+            'name' => 'Reporting Manager',
+            'email' => 'manager@acme.test',
+            'password' => bcrypt('password'),
+            'role' => 'employee',
+        ]);
+
+        $managerEmp = Employee::create([
+            'tenant_id' => $this->tenant->id,
+            'user_id' => $managerUser->id,
+            'first_name' => 'Bob',
+            'last_name' => 'Manager',
+            'office_email' => 'manager@acme.test',
+            'employee_code' => 'EMP-199',
+            'date_of_joining' => '2025-01-01',
+            'status' => true,
+        ]);
+
         $employee = Employee::create([
             'tenant_id' => $this->tenant->id,
+            'reporting_manager_id' => $managerEmp->id,
             'first_name' => 'Alice',
             'last_name' => 'Worker',
             'office_email' => 'alice@acme.test',
             'employee_code' => 'EMP-200',
+            'date_of_joining' => '2025-01-01',
             'status' => true,
         ]);
 
         $leaveType = LeaveType::create([
             'tenant_id' => $this->tenant->id,
+            'leave_plan_id' => $this->leavePlan->id,
             'name' => 'Sick Leave',
             'code' => 'SL',
+            'type' => 'paid',
             'rules' => [
                 'approval' => [
                     'workflow_level' => '2_level',
@@ -182,8 +233,19 @@ class HrmsApprovalTest extends TestCase
             ]
         ]);
 
+        \App\Domains\HRMS\Models\LeaveBalance::create([
+            'tenant_id' => $this->tenant->id,
+            'company_id' => $this->company->id,
+            'employee_id' => $employee->id,
+            'leave_type_id' => $leaveType->id,
+            'allocated' => 10,
+            'used' => 0,
+            'encashed' => 0,
+        ]);
+
         $leaveRequest = LeaveRequest::create([
             'tenant_id' => $this->tenant->id,
+            'company_id' => $this->company->id,
             'employee_id' => $employee->id,
             'leave_type_id' => $leaveType->id,
             'start_date' => now()->toDateString(),
@@ -194,9 +256,8 @@ class HrmsApprovalTest extends TestCase
             'current_level' => '1',
         ]);
 
-        $this->actingAs($this->adminUser);
-
-        // Level 1 Approval: should set current_level to '2' while status stays 'pending'
+        // Level 1 Approval by Reporting Manager: should set current_level to '2' while status stays 'pending'
+        $this->actingAs($managerUser);
         $response = $this->post(route('hrms.leaves.update-status', $leaveRequest->id), ['action' => 'approved']);
         $response->assertRedirect();
 
@@ -204,7 +265,8 @@ class HrmsApprovalTest extends TestCase
         $this->assertEquals('pending', $leaveRequest->status);
         $this->assertEquals('2', (string)$leaveRequest->current_level);
 
-        // Level 2 Approval: should set status to 'approved' and current_level to 'approved'
+        // Level 2 Approval by HR Admin: should set status to 'approved' and current_level to 'approved'
+        $this->actingAs($this->adminUser);
         $response2 = $this->post(route('hrms.leaves.update-status', $leaveRequest->id), ['action' => 'approved']);
         $response2->assertRedirect();
 
@@ -222,13 +284,16 @@ class HrmsApprovalTest extends TestCase
             'last_name' => 'Connor',
             'office_email' => 'sara@acme.test',
             'employee_code' => 'EMP-301',
+            'date_of_joining' => '2025-01-01',
             'status' => true,
         ]);
 
         $leaveType = LeaveType::create([
             'tenant_id' => $this->tenant->id,
+            'leave_plan_id' => $this->leavePlan->id,
             'name' => 'Casual Leave',
             'code' => 'CL',
+            'type' => 'paid',
         ]);
 
         // 1. Leave Encashment
@@ -253,6 +318,7 @@ class HrmsApprovalTest extends TestCase
         // 3. Job Requisition
         \App\Domains\HRMS\Models\JobRequisition::create([
             'tenant_id' => $this->tenant->id,
+            'requisition_code' => 'REQ-001',
             'job_title' => 'Senior Backend Engineer',
             'vacancies' => 2,
             'status' => 'pending_approval',

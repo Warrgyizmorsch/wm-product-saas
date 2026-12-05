@@ -156,8 +156,7 @@ class VendorBillApiController extends Controller
             : null;
 
         $bill = DB::transaction(function () use ($validated, $po, $tenantId, $companyId, $branchId) {
-            $lastId = (VendorBill::where('tenant_id', $tenantId)->max('id') ?? 0) + 1;
-            $billNo = 'BILL-' . str_pad((string)$lastId, 5, '0', STR_PAD_LEFT);
+            $billNo = app(\App\Domains\Purchase\Repositories\VendorBillRepository::class)->getNextBillNumber($tenantId);
 
             $subtotal    = 0;
             $totalTax    = 0;
@@ -450,8 +449,18 @@ class VendorBillApiController extends Controller
         $validated = $validator->validated();
 
         $bill = DB::transaction(function () use ($validated, $tenantId, $companyId, $branchId) {
-            $lastId = (VendorBill::where('tenant_id', $tenantId)->max('id') ?? 0) + 1;
-            $billNo = 'BILL-SRV-' . str_pad((string)$lastId, 5, '0', STR_PAD_LEFT);
+            $prefix = 'BILL-SRV-';
+            $lastSrvBill = VendorBill::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('bill_number', 'like', "{$prefix}%")
+                ->orderBy('id', 'desc')
+                ->value('bill_number');
+            $nextNum = $lastSrvBill ? ((int) str_replace($prefix, '', $lastSrvBill)) + 1 : 1;
+            $billNo = $prefix . str_pad((string)$nextNum, 5, '0', STR_PAD_LEFT);
+            while (VendorBill::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('bill_number', $billNo)->exists()) {
+                $nextNum++;
+                $billNo = $prefix . str_pad((string)$nextNum, 5, '0', STR_PAD_LEFT);
+            }
 
             $subtotal = 0;
             $totalTax = 0;

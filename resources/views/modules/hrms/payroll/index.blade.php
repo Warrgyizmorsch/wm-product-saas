@@ -360,7 +360,7 @@
                                             <span class="text-muted">({{ $prior['employee']->employee_id }}) &bull; {{ __('hrms.payroll.withheld_for') }} {{ Carbon\Carbon::parse($prior['hold']->payroll_month . '-01')->format('F Y') }}</span>
                                         </div>
                                         <div class="d-flex align-items-center gap-3">
-                                            <span class="fw-bold text-primary">₹{{ number_format($prior['net_payout'], 2) }}</span>
+                                            <span class="fw-bold text-primary">{{ format_currency($prior['net_payout']) }}</span>
                                             @if($selectedRun->status === 'draft')
                                                 <form action="{{ route('hrms.payroll.hold.toggle', [$prior['employee']->id, $prior['hold']->payroll_month]) }}" method="POST" class="m-0">
                                                     @csrf
@@ -425,30 +425,30 @@
                                                 {{ $summary['lop_days'] ?? 0 }} {{ __('hrms.payroll.days') }}
                                             </span>
                                         </td>
-                                        <td class="text-end fw-semibold">₹{{ number_format($summary['base_gross_earnings'] ?? 0, 2) }}</td>
-                                        <td class="text-end text-danger">₹{{ number_format($summary['base_deductions'] ?? 0, 2) }}</td>
+                                        <td class="text-end fw-semibold">{{ format_currency($summary['base_gross_earnings'] ?? 0) }}</td>
+                                        <td class="text-end text-danger">{{ format_currency($summary['base_deductions'] ?? 0) }}</td>
                                         @php
                                             $netAdhoc = ($summary['adhoc_earnings'] ?? 0) - ($summary['adhoc_deductions'] ?? 0);
                                         @endphp
                                         <td class="text-end fw-semibold @if($netAdhoc > 0) text-success @elseif($netAdhoc < 0) text-danger @else text-secondary @endif">
                                             @if($netAdhoc > 0)
-                                                +₹{{ number_format($netAdhoc, 2) }}
+                                                +{{ format_currency($netAdhoc) }}
                                             @elseif($netAdhoc < 0)
-                                                -₹{{ number_format(abs($netAdhoc), 2) }}
+                                                -{{ format_currency(abs($netAdhoc)) }}
                                             @else
-                                                ₹0.00
+                                                {{ format_currency(0) }}
                                             @endif
                                         </td>
                                         <td class="text-end fw-semibold text-success">
                                             @if(($summary['overtime_payout'] ?? 0) > 0)
-                                                ₹{{ number_format($summary['overtime_payout'], 2) }}
+                                                {{ format_currency($summary['overtime_payout']) }}
                                                 <div class="fs-10 text-muted" style="font-size: 10px;">{{ number_format($summary['overtime_hours'] ?? 0, 1) }} {{ __('hrms.payroll.hrs') }}</div>
                                             @else
-                                                <span class="text-secondary">₹0.00</span>
+                                                <span class="text-secondary">{{ format_currency(0) }}</span>
                                             @endif
                                         </td>
-                                        <td class="text-end text-primary">₹{{ number_format($summary['retro_lop_reversals'] ?? 0, 2) }}</td>
-                                        <td class="text-end fw-bold text-primary">₹{{ number_format($summary['net_payout'] ?? 0, 2) }}</td>
+                                        <td class="text-end text-primary">{{ format_currency($summary['retro_lop_reversals'] ?? 0) }}</td>
+                                        <td class="text-end fw-bold text-primary">{{ format_currency($summary['net_payout'] ?? 0) }}</td>
                                         <td class="text-center text-nowrap">
                                             @if($selectedRun->status === 'paid')
                                                 @if($row['hold_status'] === 'on_hold')
@@ -663,7 +663,7 @@
                         <div id="earningsTableBody" class="d-flex flex-column gap-2" style="min-height:60px;"></div>
                         <div class="d-flex justify-content-between align-items-center mt-3 pt-2 border-top">
                             <span class="fw-bold text-dark fs-13">{{ __('hrms.payroll.gross_earnings') }}</span>
-                            <span class="fw-bold text-dark fs-13" id="modalGrossEarnings">₹0.00</span>
+                            <span class="fw-bold text-dark fs-13" id="modalGrossEarnings">{{ format_currency(0) }}</span>
                         </div>
                     </div>
                     <!-- Deductions -->
@@ -675,7 +675,7 @@
                         <div id="deductionsTableBody" class="d-flex flex-column gap-2" style="min-height:60px;"></div>
                         <div class="d-flex justify-content-between align-items-center mt-3 pt-2 border-top">
                             <span class="fw-bold text-dark fs-13">{{ __('hrms.payroll.total_deductions') }}</span>
-                            <span class="fw-bold text-dark fs-13" id="modalTotalDeductions">₹0.00</span>
+                            <span class="fw-bold text-dark fs-13" id="modalTotalDeductions">{{ format_currency(0) }}</span>
                         </div>
                     </div>
                 </div>
@@ -688,7 +688,7 @@
                             {{ __('hrms.payroll.net_salary_payout') }}
                         </div>
                     </div>
-                    <span class="fw-bold fs-18 text-success" id="modalNetPayout">₹0.00</span>
+                    <span class="fw-bold fs-18 text-success" id="modalNetPayout">{{ format_currency(0) }}</span>
                 </div>
             </div>
 
@@ -1369,7 +1369,10 @@
                 netLabel.innerHTML = `<span>{{ __('hrms.payroll.net_salary_payout') }} (${paidDaysVal} {{ __('hrms.payroll.days') }})</span> <span class="badge bg-soft-primary text-primary ms-2">{{ __('hrms.payroll.status_draft') }}</span>`;
             }
 
-            const fmt = v => '₹' + parseFloat(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            const currRate = {{ active_currency_rate() }};
+            const currSym = @json(active_currency_symbol());
+            const currLocale = @json(active_currency() === 'INR' ? 'en-IN' : 'en-US');
+            const fmt = v => currSym + (parseFloat(v || 0) * currRate).toLocaleString(currLocale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
             let earningsHtml = '';
             let deductionsHtml = '';

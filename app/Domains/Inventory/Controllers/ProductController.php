@@ -46,6 +46,8 @@ class ProductController extends Controller
 
         $file = $request->file('file');
         $ext = strtolower($file->getClientOriginalExtension());
+        $limitMsg = 'Import file exceeds the maximum batch limit of 500 rows. Please split your file.';
+
         if (in_array($ext, ['csv', 'txt'], true)) {
             $lineCount = 0;
             $handle = fopen($file->getRealPath(), 'r');
@@ -54,11 +56,25 @@ class ProductController extends Controller
                     if (trim($line) !== '') $lineCount++;
                     if ($lineCount > 501) {
                         fclose($handle);
-                        return redirect()->route('inventory.products.index')
-                            ->withErrors(['file' => 'Import file exceeds the maximum batch limit of 500 rows. Please split your file.']);
+                        throw \Illuminate\Validation\ValidationException::withMessages(['file' => $limitMsg]);
                     }
                 }
                 fclose($handle);
+            }
+        } elseif (in_array($ext, ['xlsx', 'xls'], true) && class_exists(\PhpOffice\PhpSpreadsheet\IOFactory::class)) {
+            try {
+                $reader = \PhpOffice\PhpSpreadsheet\IOFactory::createReaderForFile($file->getRealPath());
+                if (method_exists($reader, 'listWorksheetInfo')) {
+                    $info = $reader->listWorksheetInfo($file->getRealPath());
+                    $totalRows = (int) ($info[0]['totalRows'] ?? 0);
+                    if ($totalRows > 501) {
+                        throw \Illuminate\Validation\ValidationException::withMessages(['file' => $limitMsg]);
+                    }
+                }
+            } catch (\Illuminate\Validation\ValidationException $e) {
+                throw $e;
+            } catch (\Throwable $e) {
+                // Let Excel::import handle malformed/unreadable spreadsheets
             }
         }
 
@@ -482,6 +498,83 @@ class ProductController extends Controller
             'id'   => $product->id,
             'name' => $product->name,
             'type' => $product->type,
+        ]);
+    }
+
+    /**
+     * Global paginated AJAX product search for Select2 infinite-scroll dropdowns
+     * across Inventory, Purchase, Sales, CRM, and Visitor Management.
+     */
+    public function ajaxSearch(Request $request): JsonResponse
+    {
+        $tenantId = current_tenant_id() ?? tenant_id() ?? auth()->user()?->tenant_id;
+        if (!$tenantId) {
+            return response()->json(['results' => [], 'pagination' => ['more' => false]], 403);
+        }
+
+        $term = trim((string) ($request->input('q', $request->input('term', ''))));
+        $perPage = max(10, min(100, (int) $request->input('per_page', 100)));
+
+        $query = Product::query()
+            ->where('tenant_id', $tenantId)
+            ->sellable()
+            ->with('uom:id,name,code');
+
+        if (!$request->boolean('include_inactive')) {
+            $query->where('status', 'active');
+        }
+        if ($request->boolean('track_serial')) {
+            $query->where('track_serial_number', true);
+        }
+        if ($request->boolean('track_batch')) {
+            $query->where('track_batch', true);
+        }
+        if ($request->filled('item_type')) {
+            $query->where('item_type', $request->input('item_type'));
+        }
+
+        if ($term !== '') {
+            $query->where(function ($q) use ($term) {
+                $q->where('name', 'like', "%{$term}%")
+                  ->orWhere('sku', 'like', "%{$term}%")
+                  ->orWhere('barcode', 'like', "%{$term}%")
+                  ->orWhere('hsn_sac', 'like', "%{$term}%");
+            });
+        }
+
+        $paginator = $query->orderBy('name')
+            ->select([
+                'id', 'name', 'sku', 'barcode', 'hsn_sac', 'gst_rate',
+                'selling_price', 'cost_price', 'uom_id', 'item_type',
+                'preferred_vendor_id', 'track_serial_number', 'track_batch',
+            ])
+            ->simplePaginate($perPage);
+
+        $results = $paginator->getCollection()->map(function (Product $p) {
+            $label = $p->sku ? "{$p->name} ({$p->sku})" : $p->name;
+            return [
+                'id'                  => $p->id,
+                'text'                => $label,
+                'name'                => $p->name,
+                'sku'                 => $p->sku ?? '',
+                'hsn_sac'             => $p->hsn_sac ?? '',
+                'gst_rate'            => (float) ($p->gst_rate ?? 0),
+                'selling_price'       => (float) ($p->selling_price ?? 0),
+                'cost_price'          => (float) ($p->cost_price ?? 0),
+                'uom_id'              => $p->uom_id,
+                'uom_name'            => $p->uom?->name ?? $p->uom?->code ?? 'PCS',
+                'uom_code'            => $p->uom?->code ?? 'PCS',
+                'preferred_vendor_id' => $p->preferred_vendor_id,
+                'track_serial_number' => (bool) $p->track_serial_number,
+                'track_batch'         => (bool) $p->track_batch,
+            ];
+        })->values();
+
+        return response()->json([
+            'results'    => $results,
+            'pagination' => [
+                'more' => $paginator->hasMorePages(),
+            ],
         ]);
     }
 

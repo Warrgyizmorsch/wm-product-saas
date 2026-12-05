@@ -44,11 +44,14 @@ class AttendanceController extends Controller
 
         $scopeService = app(\App\Domains\HRMS\Services\HrmsScopeService::class);
         $user = auth()->user();
+        $hasAttendanceCompanyScope = $scopeService->hasAttendanceCompanyScope($user);
 
         // Calculate simple stats for today scoped to user's organizational boundary
         $today = \Carbon\Carbon::today()->format('Y-m-d');
         $todayAttQuery = Attendance::where('date', $today);
-        $scopeService->applyRelatedScope($todayAttQuery, $user);
+        if (!$hasAttendanceCompanyScope) {
+            $scopeService->applyRelatedScope($todayAttQuery, $user);
+        }
 
         $stats = [
             'total_present' => (clone $todayAttQuery)->whereIn('status', ['present', 'late', 'half_day', 'wfh', 'onsite', 'missing_logs'])->whereNotNull('check_in')->count(),
@@ -63,7 +66,9 @@ class AttendanceController extends Controller
 
         if ($view === 'corrections') {
             $query = \App\Domains\HRMS\Models\AttendanceCorrection::with(['employee.designation', 'attendance']);
-            $scopeService->applyRelatedScope($query, $user);
+            if (!$hasAttendanceCompanyScope) {
+                $scopeService->applyRelatedScope($query, $user);
+            }
 
             $correctionsStatus = $request->get('corrections_status');
             if (!empty($correctionsStatus)) {
@@ -183,7 +188,8 @@ class AttendanceController extends Controller
                 $dateStrings = $dates->pluck('date')->map(fn($d) => $d->format('Y-m-d'))->toArray();
                 
                 // Fetch active employees scoped to user's organizational boundary and applied filters
-                $allEmployeesQuery = \App\Domains\HRMS\Models\Employee::where('status', true)->forUserScope($user);
+                $allEmployeesQuery = \App\Domains\HRMS\Models\Employee::where('status', true)
+                    ->when(!$hasAttendanceCompanyScope, fn($q) => $q->forUserScope($user));
                 if ($departmentId) {
                     $allEmployeesQuery->where('department_id', $departmentId);
                 }
@@ -201,7 +207,7 @@ class AttendanceController extends Controller
 
                 // Fetch attendances for these dates
                 $allAttendances = Attendance::whereBetween('date', [$minDate, $maxDate])
-                    ->forUserScope($user)
+                    ->when(!$hasAttendanceCompanyScope, fn($q) => $q->forUserScope($user))
                     ->get()
                     ->groupBy(function ($a) {
                         return $a->date instanceof \Carbon\Carbon ? $a->date->format('Y-m-d') : substr((string)$a->date, 0, 10);
@@ -275,7 +281,7 @@ class AttendanceController extends Controller
         // view === 'employee'
         $queryDate = $date ?? \Carbon\Carbon::today()->format('Y-m-d');
         $query = \App\Domains\HRMS\Models\Employee::where('status', true)
-            ->forUserScope($user)
+            ->when(!$hasAttendanceCompanyScope, fn($q) => $q->forUserScope($user))
             ->with(['department', 'designation', 'attendances' => function($q) use ($queryDate) {
                 $q->where('date', $queryDate)->with('breaks');
             }]);
@@ -1184,12 +1190,13 @@ class AttendanceController extends Controller
             403
         );
         $user = auth()->user();
+        $hasAttendanceCompanyScope = app(\App\Domains\HRMS\Services\HrmsScopeService::class)->hasAttendanceCompanyScope($user);
 
         $carbonDate = \Carbon\Carbon::parse($date);
         $dateStr = $carbonDate->format('Y-m-d');
 
         $employees = \App\Domains\HRMS\Models\Employee::where('status', true)
-            ->forUserScope($user)
+            ->when(!$hasAttendanceCompanyScope, fn($q) => $q->forUserScope($user))
             ->with(['department'])
             ->get();
 
@@ -1210,7 +1217,7 @@ class AttendanceController extends Controller
             ->keyBy('employee_id');
 
         $attendances = Attendance::where('date', $dateStr)
-            ->forUserScope($user)
+            ->when(!$hasAttendanceCompanyScope, fn($q) => $q->forUserScope($user))
             ->with(['breaks', 'locationLogs'])
             ->get()
             ->keyBy('employee_id');
@@ -1830,8 +1837,11 @@ class AttendanceController extends Controller
             403
         );
         $user = auth()->user();
+        $hasAttendanceCompanyScope = app(\App\Domains\HRMS\Services\HrmsScopeService::class)->hasAttendanceCompanyScope($user);
 
-        $attendances = Attendance::where('date', $date)->forUserScope($user)->get();
+        $attendances = Attendance::where('date', $date)
+            ->when(!$hasAttendanceCompanyScope, fn($q) => $q->forUserScope($user))
+            ->get();
         foreach ($attendances as $attendance) {
             $attendance->breaks()->delete();
             $attendance->locationLogs()->delete();

@@ -91,7 +91,7 @@
             </div>
 
             @if ($unbilledTimeLogs->isEmpty())
-                <div class="p-3 bg-light rounded text-center text-muted fs-12">
+                <div class="p-3 bg-light rounded text-center text-secondary fs-12">
                     {{ __('projects.no_unbilled_time_logs') }}
                 </div>
             @else
@@ -100,7 +100,7 @@
                         <thead class="table-light sticky-top">
                             <tr>
                                 <th style="width: 36px;" class="text-center">
-                                    <input type="checkbox" class="form-check-input" id="checkAllTimeLogs">
+                                    <input type="checkbox" class="form-check-input" id="checkAllTimeLogs" aria-label="{{ __('projects.select_all', ['default' => 'Select all time logs']) }}">
                                 </th>
                                 <th>{{ __('projects.task') }}</th>
                                 <th>{{ __('projects.member') }}</th>
@@ -153,7 +153,7 @@
             </div>
 
             @if ($unbilledMilestones->isEmpty())
-                <div class="p-3 bg-light rounded text-center text-muted fs-12">
+                <div class="p-3 bg-light rounded text-center text-secondary fs-12">
                     {{ __('projects.no_unbilled_milestones') }}
                 </div>
             @else
@@ -162,7 +162,7 @@
                         <thead class="table-light sticky-top">
                             <tr>
                                 <th style="width: 36px;" class="text-center">
-                                    <input type="checkbox" class="form-check-input" id="checkAllMilestones">
+                                    <input type="checkbox" class="form-check-input" id="checkAllMilestones" aria-label="{{ __('projects.select_all', ['default' => 'Select all milestones']) }}">
                                 </th>
                                 <th>{{ __('projects.milestone') }}</th>
                                 <th>{{ __('projects.description') }}</th>
@@ -206,7 +206,7 @@
             </div>
 
             @if ($unbilledTasks->isEmpty())
-                <div class="p-3 bg-light rounded text-center text-muted fs-12">
+                <div class="p-3 bg-light rounded text-center text-secondary fs-12">
                     {{ __('projects.no_unbilled_tasks') }}
                 </div>
             @else
@@ -215,7 +215,7 @@
                         <thead class="table-light sticky-top">
                             <tr>
                                 <th style="width: 36px;" class="text-center">
-                                    <input type="checkbox" class="form-check-input" id="checkAllTasks">
+                                    <input type="checkbox" class="form-check-input" id="checkAllTasks" aria-label="{{ __('projects.select_all', ['default' => 'Select all tasks']) }}">
                                 </th>
                                 <th>{{ __('projects.task_name') }}</th>
                                 <th>{{ __('projects.task_list') }}</th>

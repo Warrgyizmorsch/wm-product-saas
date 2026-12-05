@@ -188,14 +188,14 @@
                             <span class="fw-bold text-primary">{{ $rule->category->name }}</span>
                             <span class="text-muted fs-11 d-block">{{ $rule->category->code }}</span>
                         </td>
-                        <td>{!! $rule->max_limit_per_claim ? '₹' . number_format($rule->max_limit_per_claim, 2) : '<span class="text-muted">' . __('hrms.expense_master.no_limit') . '</span>' !!}</td>
-                        <td>{!! $rule->max_daily_limit ? '₹' . number_format($rule->max_daily_limit, 2) : '<span class="text-muted">—</span>' !!}</td>
-                        <td>{!! $rule->max_monthly_limit ? '₹' . number_format($rule->max_monthly_limit, 2) : '<span class="text-muted">—</span>' !!}</td>
+                        <td>{!! $rule->max_limit_per_claim ? format_currency($rule->max_limit_per_claim) : '<span class="text-muted">' . __('hrms.expense_master.no_limit') . '</span>' !!}</td>
+                        <td>{!! $rule->max_daily_limit ? format_currency($rule->max_daily_limit) : '<span class="text-muted">—</span>' !!}</td>
+                        <td>{!! $rule->max_monthly_limit ? format_currency($rule->max_monthly_limit) : '<span class="text-muted">—</span>' !!}</td>
                         <td>
                             @if($rule->receipt_required)
                                 <x-ui.badge variant="warning" soft class="px-2 py-1 fs-11">{{ __('hrms.expense_master.receipt_always') }}</x-ui.badge>
                             @elseif($rule->receipt_required_threshold)
-                                <span class="fs-12 text-muted">{{ __('hrms.expense_master.receipt_above_amount', ['amount' => number_format($rule->receipt_required_threshold, 2)]) }}</span>
+                                <span class="fs-12 text-muted">{{ __('hrms.expense_master.receipt_above_amount', ['amount' => format_currency($rule->receipt_required_threshold, 2, false)]) }}</span>
                             @else
                                 <span class="text-muted fs-12">{{ __('hrms.expense_master.receipt_not_required') }}</span>
                             @endif

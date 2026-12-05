@@ -3,19 +3,25 @@
 namespace App\Exports;
 
 use App\Domains\Purchase\Models\PurchaseRfq;
-use Maatwebsite\Excel\Concerns\FromCollection;
+use Maatwebsite\Excel\Concerns\FromQuery;
+use Maatwebsite\Excel\Concerns\WithCustomChunkSize;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithMapping;
 use Maatwebsite\Excel\Concerns\ShouldAutoSize;
 
-class PurchaseRfqExport implements FromCollection, WithHeadings, WithMapping, ShouldAutoSize
+class PurchaseRfqExport implements FromQuery, WithCustomChunkSize, WithHeadings, WithMapping, ShouldAutoSize
 {
     public function __construct(
         private readonly int $tenantId,
         private readonly array $filters = []
     ) {}
 
-    public function collection()
+    public function chunkSize(): int
+    {
+        return 500;
+    }
+
+    public function query()
     {
         $query = PurchaseRfq::where('tenant_id', $this->tenantId)
             ->with(['requisition', 'creator', 'items.product', 'rfqVendors.vendor']);
@@ -60,7 +66,7 @@ class PurchaseRfqExport implements FromCollection, WithHeadings, WithMapping, Sh
             $query->orderBy('rfq_date', 'desc');
         }
 
-        return $query->get();
+        return $query;
     }
 
     public static function availableColumns(): array

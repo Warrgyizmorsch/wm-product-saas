@@ -43,7 +43,9 @@ class TimeLogService
         }
 
         // 2. Derive hourly rate & billability based on project billing method
-        $hourlyRate = $data['hourly_rate'] ?? null;
+        $hourlyRate = isset($data['hourly_rate']) && $data['hourly_rate'] !== ''
+            ? convert_to_base((float) $data['hourly_rate'])
+            : null;
         if ($hourlyRate === null) {
             $member = ProjectMember::query()
                 ->where('project_id', $project->id)
@@ -132,7 +134,9 @@ class TimeLogService
                 'end_time'    => array_key_exists('end_time', $data) ? $data['end_time'] : $timeLog->end_time,
                 'hours'       => $data['hours'] ?? $timeLog->hours,
                 'is_billable' => array_key_exists('is_billable', $data) ? $data['is_billable'] : $timeLog->is_billable,
-                'hourly_rate' => array_key_exists('hourly_rate', $data) ? $data['hourly_rate'] : $timeLog->hourly_rate,
+                'hourly_rate' => array_key_exists('hourly_rate', $data)
+                    ? ($data['hourly_rate'] !== null && $data['hourly_rate'] !== '' ? convert_to_base((float) $data['hourly_rate']) : null)
+                    : $timeLog->hourly_rate,
                 'description' => array_key_exists('description', $data) ? $data['description'] : $timeLog->description,
             ]);
 

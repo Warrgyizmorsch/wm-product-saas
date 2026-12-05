@@ -30,18 +30,14 @@ class TravelExpenseRepository implements TravelExpenseRepositoryInterface
 
     public static function currencySymbol(?string $code): string
     {
-        return match (strtoupper($code ?? 'USD')) {
-            'INR' => '₹',
-            'EUR' => '€',
-            'GBP' => '£',
-            'JPY' => '¥',
-            'AED' => 'AED ',
-            'SAR' => 'SAR ',
-            'AUD' => 'A$',
-            'CAD' => 'C$',
-            'SGD' => 'S$',
-            default => '$',
-        };
+        $upper = strtoupper(trim((string) $code));
+        if ($upper === '') {
+            return active_currency_symbol();
+        }
+
+        return config("currency.currencies.{$upper}.symbol")
+            ?? \App\Models\Currency::query()->where('code', $upper)->value('symbol')
+            ?? $upper;
     }
 
     public function getIndexData(array $inputs, ?User $user, ?int $tenantId): array
@@ -53,9 +49,8 @@ class TravelExpenseRepository implements TravelExpenseRepositoryInterface
                 ->first();
         }
 
-        $company = Company::first();
-        $currencyCode = $company?->currency ?? 'USD';
-        $currencySymbol = self::currencySymbol($currencyCode);
+        $currencyCode = active_currency();
+        $currencySymbol = active_currency_symbol();
 
         $employees = Employee::where('status', true)->orderBy('full_name')->get();
         $categories = ExpenseCategory::where('tenant_id', $tenantId)->where('status', true)->orderBy('name')->get();
@@ -270,8 +265,7 @@ class TravelExpenseRepository implements TravelExpenseRepositoryInterface
         $categories = ExpenseCategory::where('tenant_id', $tenantId)->where('status', true)->get();
         $isHrAdmin = $user && ($user->hasHrPermission('hr.settings.manage') || $user->hasHrPermission('hrms.travel_expenses.approve'));
         
-        $company = Company::first();
-        $currencySymbol = self::currencySymbol($company?->currency ?? 'USD');
+        $currencySymbol = active_currency_symbol();
 
         return compact('report', 'categories', 'isHrAdmin', 'currencySymbol');
     }

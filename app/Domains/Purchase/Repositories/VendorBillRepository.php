@@ -62,27 +62,23 @@ class VendorBillRepository
         $year = now()->format('Y');
         $prefix = "BILL-{$year}-";
 
-        $allNumbers = DB::table('vendor_bills')
+        $lastBill = DB::table('vendor_bills')
+            ->where('tenant_id', $tenantId)
             ->where('bill_number', 'like', "{$prefix}%")
-            ->pluck('bill_number');
+            ->orderBy('id', 'desc')
+            ->value('bill_number');
 
-        $maxNum = 0;
-        foreach ($allNumbers as $bNum) {
-            $numStr = str_replace($prefix, '', $bNum);
-            $n = (int) $numStr;
-            if ($n > $maxNum) {
-                $maxNum = $n;
-            }
+        $nextNum = 1;
+        if ($lastBill) {
+            $numStr = str_replace($prefix, '', $lastBill);
+            $nextNum = ((int) $numStr) + 1;
         }
 
-        $nextNum = $maxNum + 1;
-        do {
+        $billNumber = $prefix . str_pad($nextNum, 6, '0', STR_PAD_LEFT);
+        while (DB::table('vendor_bills')->where('tenant_id', $tenantId)->where('bill_number', $billNumber)->exists()) {
+            $nextNum++;
             $billNumber = $prefix . str_pad($nextNum, 6, '0', STR_PAD_LEFT);
-            $exists = DB::table('vendor_bills')->where('bill_number', $billNumber)->exists();
-            if ($exists) {
-                $nextNum++;
-            }
-        } while ($exists);
+        }
 
         return $billNumber;
     }

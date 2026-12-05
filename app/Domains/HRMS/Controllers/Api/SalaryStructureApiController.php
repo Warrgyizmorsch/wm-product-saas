@@ -810,8 +810,8 @@ class SalaryStructureApiController extends Controller
                 $overlapQuery->whereNull('pay_group_id');
             }
 
-            $minCtc = (float)$request->input('min_ctc');
-            $maxCtc = (float)$request->input('max_ctc');
+            $minCtc = convert_to_base((float)$request->input('min_ctc'));
+            $maxCtc = convert_to_base((float)$request->input('max_ctc'));
 
             $overlap = $overlapQuery->where(function ($query) use ($minCtc, $maxCtc) {
                 $query->where('min_ctc', '<=', $maxCtc)
@@ -839,6 +839,8 @@ class SalaryStructureApiController extends Controller
                         $value = $componentData['value'] ?? 0.00;
                         if ($calcType === 'balancing') {
                             $value = 0.00;
+                        } elseif ($calcType === 'fixed') {
+                            $value = convert_to_base((float) $value);
                         }
 
                         $realComponentId = $this->resolveComponentId($componentId, $componentData, $companyId, $payGroupId);
@@ -928,8 +930,8 @@ class SalaryStructureApiController extends Controller
                     ?? 1;
             }
 
-            $minCtc = (float)$request->input('min_ctc');
-            $maxCtc = (float)$request->input('max_ctc');
+            $minCtc = convert_to_base((float)$request->input('min_ctc'));
+            $maxCtc = convert_to_base((float)$request->input('max_ctc'));
 
             // Validation for overlapping slabs (exclude self)
             $overlapQuery = SalaryStructure::where('company_id', $companyId)
@@ -969,6 +971,8 @@ class SalaryStructureApiController extends Controller
                         $value = $componentData['value'] ?? 0.00;
                         if ($calcType === 'balancing') {
                             $value = 0.00;
+                        } elseif ($calcType === 'fixed') {
+                            $value = convert_to_base((float) $value);
                         }
 
                         $realComponentId = $this->resolveComponentId($componentId, $componentData, $companyId, $payGroupId);

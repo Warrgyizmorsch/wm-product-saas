@@ -17,7 +17,7 @@ class AssetPolicy
 
     public function viewAny(User $user): bool
     {
-        if ($this->scope->isCompanyAdmin($user)) {
+        if ($this->scopeService->isCompanyAdmin($user)) {
             return true;
         }
 
@@ -32,7 +32,7 @@ class AssetPolicy
 
     public function create(User $user): bool
     {
-        if ($this->scope->isCompanyAdmin($user)) {
+        if ($this->scopeService->isCompanyAdmin($user)) {
             return true;
         }
 
@@ -47,7 +47,7 @@ class AssetPolicy
 
     public function update(User $user, mixed $asset = null): bool
     {
-        if ($this->scope->isCompanyAdmin($user)) {
+        if ($this->scopeService->isCompanyAdmin($user)) {
             return true;
         }
 
@@ -64,7 +64,7 @@ class AssetPolicy
 
     public function delete(User $user, mixed $asset = null): bool
     {
-        if ($this->scope->isCompanyAdmin($user)) {
+        if ($this->scopeService->isCompanyAdmin($user)) {
             return true;
         }
 
@@ -81,7 +81,7 @@ class AssetPolicy
 
     public function approve(User $user, mixed $asset = null): bool
     {
-        if ($this->scope->isCompanyAdmin($user)) {
+        if ($this->scopeService->isCompanyAdmin($user)) {
             return true;
         }
 

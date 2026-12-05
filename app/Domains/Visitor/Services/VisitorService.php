@@ -103,40 +103,51 @@ class VisitorService
     {
         return DB::transaction(function () use ($data, $tenantId, $companyId, $branchId) {
             $phone = trim($data['phone']);
-            // Concurrency-safe: lock or query inside transaction
-            $visitor = Visitor::where('tenant_id', $tenantId)
-                ->where('phone', $phone)
-                ->lockForUpdate()
-                ->first();
-
-            if (!$visitor) {
-                $visitor = new Visitor([
-                    'tenant_id' => $tenantId,
-                    'phone'     => $phone,
-                ]);
+            $lockKey = 'visitor_reg_' . $tenantId . '_' . md5($phone);
+            $isMysql = DB::getDriverName() === 'mysql';
+            if ($isMysql) {
+                DB::selectOne('SELECT GET_LOCK(?, 5) AS acquired', [$lockKey]);
             }
+            try {
+                // Concurrency-safe: advisory lock + row lock inside transaction
+                $visitor = Visitor::where('tenant_id', $tenantId)
+                    ->where('phone', $phone)
+                    ->lockForUpdate()
+                    ->first();
 
-            // Security Check: Block entry if visitor is blacklisted unless manager override is authorized
-            if ($visitor->exists && $visitor->is_blacklisted && empty($data['allow_blacklisted_override'])) {
-                $reason = $visitor->blacklist_reason ?: 'Blacklisted by Security / Administration';
-                throw \Illuminate\Validation\ValidationException::withMessages([
-                    'phone' => "⛔ Entry Prohibited: Visitor {$visitor->full_name} is BLACKLISTED ({$reason}). Pass creation blocked."
-                ]);
-            }
+                if (!$visitor) {
+                    $visitor = new Visitor([
+                        'tenant_id' => $tenantId,
+                        'phone'     => $phone,
+                    ]);
+                }
 
-            $visitor->company_id = $companyId;
-            $visitor->branch_id = $branchId;
-            $visitor->full_name = trim($data['full_name']);
-            if (!empty($data['email'])) $visitor->email = trim($data['email']);
-            if (!empty($data['company_name'])) $visitor->company_name = trim($data['company_name']);
-            if (!empty($data['designation'])) $visitor->designation = trim($data['designation']);
-            if (!empty($data['visitor_type'])) $visitor->visitor_type = $data['visitor_type'];
-            if (!empty($data['id_proof_type'])) $visitor->id_proof_type = $data['id_proof_type'];
-            if (!empty($data['id_proof_number'])) $visitor->id_proof_number = trim($data['id_proof_number']);
-            if (!empty($data['photo_url'])) {
-                $visitor->photo_url = $this->storeVisitorPhotoIfBase64((string)$data['photo_url'], $tenantId);
+                // Security Check: Block entry if visitor is blacklisted unless manager override is authorized
+                if ($visitor->exists && $visitor->is_blacklisted && empty($data['allow_blacklisted_override'])) {
+                    $reason = $visitor->blacklist_reason ?: 'Blacklisted by Security / Administration';
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'phone' => "⛔ Entry Prohibited: Visitor {$visitor->full_name} is BLACKLISTED ({$reason}). Pass creation blocked."
+                    ]);
+                }
+
+                $visitor->company_id = $companyId;
+                $visitor->branch_id = $branchId;
+                $visitor->full_name = trim($data['full_name']);
+                if (!empty($data['email'])) $visitor->email = trim($data['email']);
+                if (!empty($data['company_name'])) $visitor->company_name = trim($data['company_name']);
+                if (!empty($data['designation'])) $visitor->designation = trim($data['designation']);
+                if (!empty($data['visitor_type'])) $visitor->visitor_type = $data['visitor_type'];
+                if (!empty($data['id_proof_type'])) $visitor->id_proof_type = $data['id_proof_type'];
+                if (!empty($data['id_proof_number'])) $visitor->id_proof_number = trim($data['id_proof_number']);
+                if (!empty($data['photo_url'])) {
+                    $visitor->photo_url = $this->storeVisitorPhotoIfBase64((string)$data['photo_url'], $tenantId);
+                }
+                $visitor->save();
+            } finally {
+                if ($isMysql) {
+                    DB::selectOne('SELECT RELEASE_LOCK(?) AS released', [$lockKey]);
+                }
             }
-            $visitor->save();
 
             $passNotes = $data['notes'] ?? null;
             if ($visitor->is_blacklisted && !empty($data['allow_blacklisted_override'])) {

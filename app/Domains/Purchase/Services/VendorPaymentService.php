@@ -223,4 +223,61 @@ class VendorPaymentService
 
         return $payment;
     }
+
+    /**
+     * Delete a vendor payment atomically, rolling back bill allocations/balances and reversing any active GL journal.
+     */
+    public function deletePayment(VendorPayment $payment): void
+    {
+        DB::transaction(function () use ($payment) {
+            $lockedPayment = VendorPayment::where('id', $payment->id)
+                ->lockForUpdate()
+                ->with('allocations')
+                ->first();
+
+            if (!$lockedPayment) {
+                return;
+            }
+
+            foreach ($lockedPayment->allocations as $alloc) {
+                $bill = \App\Domains\Purchase\Models\VendorBill::where('id', $alloc->vendor_bill_id)
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($bill) {
+                    $newPaid = max(0.0, round((float) ($bill->paid_amount ?? 0) - (float) $alloc->allocated_amount, 4));
+                    $newDue = method_exists($bill, 'dueAfterPaying')
+                        ? $bill->dueAfterPaying($newPaid)
+                        : max(0.0, round((float) $bill->grand_total - $newPaid, 4));
+
+                    $this->billRepo->update($bill, [
+                        'paid_amount' => $newPaid,
+                        'due_amount' => $newDue,
+                        'status' => $newPaid <= 0.0001 ? 'Unpaid' : ($newDue <= 0.0001 ? 'Paid' : 'Partially Paid'),
+                    ]);
+                }
+
+                $alloc->delete();
+            }
+
+            $journals = \App\Domains\Accounting\Models\Journal::where('tenant_id', $lockedPayment->tenant_id)
+                ->where('reference_type', 'vendor_payment')
+                ->where('reference_id', $lockedPayment->id)
+                ->where('status', \App\Domains\Accounting\Models\Journal::STATUS_POSTED)
+                ->get();
+
+            if ($journals->isNotEmpty()) {
+                $journalService = app(\App\Domains\Accounting\Services\JournalService::class);
+                foreach ($journals as $journal) {
+                    $journalService->reverse(
+                        $journal->id,
+                        "Vendor payment {$lockedPayment->payment_number} deleted",
+                        auth()->id()
+                    );
+                }
+            }
+
+            $lockedPayment->delete();
+        });
+    }
 }

@@ -3,22 +3,29 @@
 namespace App\Exports;
 
 use App\Domains\Purchase\Models\PurchaseOrder;
-use Maatwebsite\Excel\Concerns\FromCollection;
+use Maatwebsite\Excel\Concerns\FromQuery;
+use Maatwebsite\Excel\Concerns\WithCustomChunkSize;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithMapping;
 use Maatwebsite\Excel\Concerns\ShouldAutoSize;
 
-class PurchaseOrderExport implements FromCollection, WithHeadings, WithMapping, ShouldAutoSize
+class PurchaseOrderExport implements FromQuery, WithCustomChunkSize, WithHeadings, WithMapping, ShouldAutoSize
 {
     public function __construct(
         private readonly int $tenantId,
         private readonly array $filters = []
     ) {}
 
-    public function collection()
+    public function chunkSize(): int
+    {
+        return 500;
+    }
+
+    public function query()
     {
         $query = PurchaseOrder::where('tenant_id', $this->tenantId)
-            ->with(['vendor', 'creator', 'items.product', 'requisition', 'grns', 'bills']);
+            ->with(['vendor', 'creator', 'requisition'])
+            ->withCount(['grns', 'bills']);
 
         // 1. Status Filter
         if (!empty($this->filters['status']) && $this->filters['status'] !== 'all') {
@@ -64,7 +71,7 @@ class PurchaseOrderExport implements FromCollection, WithHeadings, WithMapping, 
             $query->orderBy('date', 'desc');
         }
 
-        return $query->get();
+        return $query;
     }
 
     public static function availableColumns(): array
@@ -129,8 +136,8 @@ class PurchaseOrderExport implements FromCollection, WithHeadings, WithMapping, 
             'freight_amount'  => (float)($po->freight_amount ?? 0),
             'grand_total'     => (float)($po->grand_total ?? 0),
             'status'          => ucfirst((string)$po->status),
-            'grn_count'       => $po->grns?->count() ?? 0,
-            'bills_count'     => $po->bills?->count() ?? 0,
+            'grn_count'       => (int) ($po->grns_count ?? 0),
+            'bills_count'     => (int) ($po->bills_count ?? 0),
             'creator_name'    => $po->creator?->name ?? '—',
             'notes'           => $po->notes ?? '—',
             'created_at'      => $po->created_at ? $po->created_at->format('Y-m-d H:i') : '—',

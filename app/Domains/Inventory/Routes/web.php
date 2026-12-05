@@ -35,7 +35,7 @@ Route::prefix('inventory')
         Route::post('products/import', [ProductController::class, 'import'])->name('products.import');
         Route::post('products/import/parse', [ProductController::class, 'parseImportFile'])->name('products.import.parse');
         Route::post('products/import/process', [ProductController::class, 'processMappedImport'])->name('products.import.process');
-        Route::get('products/export', [ProductController::class, 'export'])->name('products.export');
+        Route::get('products/export', [ProductController::class, 'export'])->middleware('throttle:30,1')->name('products.export');
         Route::post('products', [ProductController::class, 'store'])->name('products.store');
         Route::get('products/{product}', [ProductController::class, 'show'])->name('products.show');
         Route::get('products/{product}/edit', [ProductController::class, 'edit'])->name('products.edit');
@@ -47,11 +47,11 @@ Route::prefix('inventory')
 
         // Serial Numbers & Batches
         Route::get('serial-numbers', [SerialNumberController::class, 'index'])->name('serial-numbers.index');
-        Route::get('batches/export', [BatchController::class, 'export'])->name('batches.export');
+        Route::get('batches/export', [BatchController::class, 'export'])->middleware('throttle:30,1')->name('batches.export');
         Route::get('batches', [BatchController::class, 'index'])->name('batches.index');
 
         // Warehouses
-        Route::get('warehouses/export', [WarehouseController::class, 'export'])->name('warehouses.export');
+        Route::get('warehouses/export', [WarehouseController::class, 'export'])->middleware('throttle:30,1')->name('warehouses.export');
         Route::get('warehouses', [WarehouseController::class, 'index'])->name('warehouses.index');
         Route::post('warehouses', [WarehouseController::class, 'store'])->name('warehouses.store');
         Route::put('warehouses/{warehouse}', [WarehouseController::class, 'update'])->name('warehouses.update');
@@ -65,7 +65,7 @@ Route::prefix('inventory')
         Route::post('remnants/{remnant}/scrap', [RemnantController::class, 'scrap'])->name('remnants.scrap');
 
         // Stock Transfers
-        Route::get('transfers/export', [StockTransferController::class, 'export'])->name('transfers.export');
+        Route::get('transfers/export', [StockTransferController::class, 'export'])->middleware('throttle:30,1')->name('transfers.export');
         Route::get('transfers', [StockTransferController::class, 'index'])->name('transfers.index');
         Route::get('transfers/create', [StockTransferController::class, 'create'])->name('transfers.create');
         Route::post('transfers', [StockTransferController::class, 'store'])->name('transfers.store');
@@ -76,7 +76,7 @@ Route::prefix('inventory')
         Route::delete('transfers/{transfer}', [StockTransferController::class, 'destroy'])->name('transfers.destroy');
 
         // Stock Adjustments
-        Route::get('adjustments/export', [StockAdjustmentController::class, 'export'])->name('adjustments.export');
+        Route::get('adjustments/export', [StockAdjustmentController::class, 'export'])->middleware('throttle:30,1')->name('adjustments.export');
         Route::get('adjustments', [StockAdjustmentController::class, 'index'])->name('adjustments.index');
         Route::get('adjustments/create', [StockAdjustmentController::class, 'create'])->name('adjustments.create');
         Route::post('adjustments', [StockAdjustmentController::class, 'store'])->name('adjustments.store');
@@ -86,14 +86,14 @@ Route::prefix('inventory')
 
         // Stock Ledger / Transactions
         Route::get('transactions', [StockTransactionController::class, 'index'])->name('transactions.index');
-        Route::get('transactions/export', [StockTransactionController::class, 'export'])->name('transactions.export');
+        Route::get('transactions/export', [StockTransactionController::class, 'export'])->middleware('throttle:30,1')->name('transactions.export');
 
         // Reports
         Route::get('reports/low-stock', [InventoryReportController::class, 'lowStockReport'])->name('reports.low-stock');
         Route::post('reports/low-stock/create-pr', [InventoryReportController::class, 'createPrFromLowStock'])->name('reports.low-stock.create-pr');
         Route::get('reports/expiry', fn() => redirect()->route('inventory.batches.index'))->name('reports.expiry');
         Route::get('reports/valuation', [InventoryReportController::class, 'valuationReport'])->name('reports.valuation');
-        Route::get('reports/valuation/export', [InventoryReportController::class, 'exportValuationReport'])->name('reports.valuation.export');
+        Route::get('reports/valuation/export', [InventoryReportController::class, 'exportValuationReport'])->middleware('throttle:30,1')->name('reports.valuation.export');
 
         // Barcode Generator
         Route::get('barcodes', [BarcodeController::class, 'index'])->name('barcodes.index');
@@ -129,7 +129,7 @@ Route::prefix('inventory')
         Route::post('mrp-shortage/generate-pr', [MrpShortageController::class, 'generatePr'])->name('mrp-shortage.generate-pr');
 
         // Material Requests (Prod) Routes (/inventory/material-requests)
-        Route::get('material-requests/export', [MaterialRequestController::class, 'export'])->name('material-requests.export');
+        Route::get('material-requests/export', [MaterialRequestController::class, 'export'])->middleware('throttle:30,1')->name('material-requests.export');
         Route::get('material-requests', [MaterialRequestController::class, 'index'])->name('material-requests.index');
         Route::get('material-requests/{id}', [MaterialRequestController::class, 'show'])->name('material-requests.show');
         Route::post('material-requests/items/{id}/reserve', [MaterialRequestController::class, 'reserve'])->name('material-requests.reserve');
@@ -146,7 +146,7 @@ Route::prefix('inventory')
 
         // Dispatch Orders Routes (/inventory/dispatches)
         Route::get('dispatches', [DispatchOrderController::class, 'index'])->name('dispatches.index');
-        Route::get('dispatches/export', [DispatchOrderController::class, 'export'])->name('dispatches.export');
+        Route::get('dispatches/export', [DispatchOrderController::class, 'export'])->middleware('throttle:30,1')->name('dispatches.export');
         Route::get('dispatches/create', [DispatchOrderController::class, 'create'])->name('dispatches.create');
         Route::post('dispatches', [DispatchOrderController::class, 'store'])->name('dispatches.store');
         Route::get('dispatches/material-requirements', [DispatchOrderController::class, 'pendingMaterialRequirements'])->name('dispatches.pending-mr');

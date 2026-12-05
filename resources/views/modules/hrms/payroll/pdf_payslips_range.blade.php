@@ -269,11 +269,12 @@
                                 </thead>
                                 <tbody>
                                     @php $grossEarning = 0; @endphp
+                                    @php $pdfSym = active_currency() === 'INR' ? '&#8377;' : e(active_currency_symbol()); @endphp
                                     @foreach($earningItems as $item)
                                         @php $grossEarning += ($item['calculated_value'] ?? 0); @endphp
                                         <tr>
                                             <td>{{ $item['name'] }}</td>
-                                            <td class="amount-col">&#8377;{{ number_format($item['calculated_value'] ?? 0, 2) }}</td>
+                                            <td class="amount-col">{!! $pdfSym !!}{{ format_currency($item['calculated_value'] ?? 0, 2, false) }}</td>
                                         </tr>
                                     @endforeach
 
@@ -287,7 +288,7 @@
 
                                     <tr class="total-row">
                                         <td>Gross Earnings</td>
-                                        <td class="amount-col">&#8377;{{ number_format($calc['total_earnings'] ?? $grossEarning, 2) }}</td>
+                                        <td class="amount-col">{!! $pdfSym !!}{{ format_currency($calc['total_earnings'] ?? $grossEarning, 2, false) }}</td>
                                     </tr>
                                 </tbody>
                             </table>
@@ -309,7 +310,7 @@
                                         @php $totalDeduction += ($item['calculated_value'] ?? 0); @endphp
                                         <tr>
                                             <td>{{ $item['name'] }}</td>
-                                            <td class="amount-col">&#8377;{{ number_format($item['calculated_value'] ?? 0, 2) }}</td>
+                                            <td class="amount-col">{!! $pdfSym !!}{{ format_currency($item['calculated_value'] ?? 0, 2, false) }}</td>
                                         </tr>
                                     @endforeach
 
@@ -323,7 +324,7 @@
 
                                     <tr class="total-row">
                                         <td>Total Deductions</td>
-                                        <td class="amount-col">&#8377;{{ number_format($calc['total_deductions'] ?? $totalDeduction, 2) }}</td>
+                                        <td class="amount-col">{!! $pdfSym !!}{{ format_currency($calc['total_deductions'] ?? $totalDeduction, 2, false) }}</td>
                                     </tr>
                                 </tbody>
                             </table>
@@ -334,7 +335,7 @@
                 <!-- Net Salary Box -->
                 <div class="net-pay-box">
                     <div class="net-pay-title">NET SALARY PAYOUT</div>
-                    <div class="net-pay-amount">&#8377;{{ number_format($calc['net_payout'] ?? 0, 2) }}</div>
+                    <div class="net-pay-amount">{!! $pdfSym !!}{{ format_currency($calc['net_payout'] ?? 0, 2, false) }}</div>
                     <div class="words"><strong>Net Payable in Words:</strong> {{ $netPayoutInWords }}</div>
                 </div>
 

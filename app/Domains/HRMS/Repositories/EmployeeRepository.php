@@ -318,6 +318,10 @@ class EmployeeRepository implements EmployeeRepositoryInterface
         $userIdInput = $validated['user_id'] ?? $request->input('user_id');
         $validated['timezone'] = $validated['timezone'] ?? $request->input('timezone') ?? $request->input('time_zone') ?? null;
 
+        if (isset($validated['current_salary']) && $validated['current_salary'] !== '' && $validated['current_salary'] !== null) {
+            $validated['current_salary'] = convert_to_base((float) $validated['current_salary']);
+        }
+
         $employee = \Illuminate\Support\Facades\DB::transaction(function () use (&$validated, $request, $userIdInput) {
             if (empty($userIdInput) || $userIdInput === 'auto_create' || $userIdInput === 'new') {
                 $userEmail = !empty($validated['office_email']) ? $validated['office_email'] : (!empty($validated['personal_email']) ? $validated['personal_email'] : null);
@@ -393,6 +397,10 @@ class EmployeeRepository implements EmployeeRepositoryInterface
 
         if ($request->has('timezone') || $request->has('time_zone')) {
             $validated['timezone'] = $request->input('timezone') ?: ($request->input('time_zone') ?: null);
+        }
+
+        if (array_key_exists('current_salary', $validated) && $validated['current_salary'] !== '' && $validated['current_salary'] !== null) {
+            $validated['current_salary'] = convert_to_base((float) $validated['current_salary']);
         }
 
         $updated = $employee->update($validated);

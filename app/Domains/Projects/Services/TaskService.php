@@ -86,6 +86,9 @@ class TaskService
             $data['task_code'] = $this->getNextTaskCode($project);
             $data['position'] = $this->nextPosition($taskList);
             $data['status'] = $data['status'] ?? Task::STATUS_OPEN;
+            if (array_key_exists('billing_amount', $data) && $data['billing_amount'] !== null && $data['billing_amount'] !== '') {
+                $data['billing_amount'] = convert_to_base((float) $data['billing_amount']);
+            }
 
             $task = $this->tasks->create($data);
 
@@ -144,6 +147,10 @@ class TaskService
                     $data['milestone_id'] = $taskList->milestone_id;
                 }
                 $data['position'] = $this->nextPosition($taskList);
+            }
+
+            if (array_key_exists('billing_amount', $data) && $data['billing_amount'] !== null && $data['billing_amount'] !== '') {
+                $data['billing_amount'] = convert_to_base((float) $data['billing_amount']);
             }
 
             $task = $this->tasks->update($task->id, $data);
@@ -345,6 +352,7 @@ class TaskService
                 $data['assignee_id'] = $data['assigned_to'];
             }
             $previousAssigneeId = $task->assignee_id ?? $task->assigned_to;
+
             $task = $this->tasks->update($task->id, $data);
 
             $this->activity->record(

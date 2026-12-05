@@ -193,15 +193,28 @@ class PurchaseReturnController extends Controller
             'items.*.serial_numbers' => ['nullable', 'string'],
         ]);
 
-        $return = DB::transaction(function () use ($validated) {
-            $totalAmount = 0;
-            foreach ($validated['items'] as $item) {
-                $basePrice = convert_to_base((float) $item['unit_price']);
-                $totalAmount += floatval($item['quantity']) * $basePrice;
+        $tenantId = require_tenant_id();
+        if ($grnQtyError = PurchaseReturn::validateReturnQuantitiesAgainstGrn(
+            $tenantId,
+            !empty($validated['goods_receipt_note_id']) ? (int) $validated['goods_receipt_note_id'] : null,
+            $validated['items']
+        )) {
+            if ($request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => $grnQtyError], 422);
             }
+            return redirect()->back()->withInput()->withErrors(['items' => $grnQtyError])->with('error', $grnQtyError);
+        }
+
+        $return = DB::transaction(function () use ($validated, $tenantId) {
+            $totals = PurchaseReturn::calculateTotalsWithTax(
+                $tenantId,
+                !empty($validated['vendor_bill_id']) ? (int) $validated['vendor_bill_id'] : null,
+                $validated['items'],
+                true
+            );
 
             $purchaseReturn = PurchaseReturn::create([
-                'tenant_id'             => require_tenant_id(),
+                'tenant_id'             => $tenantId,
                 'vendor_id'             => $validated['vendor_id'],
                 'purchase_order_id'     => $validated['purchase_order_id'] ?? null,
                 'goods_receipt_note_id' => $validated['goods_receipt_note_id'] ?? null,
@@ -210,19 +223,19 @@ class PurchaseReturnController extends Controller
                 'return_date'           => $validated['return_date'],
                 'status'                => 'Pending',
                 'reason'                => $validated['reason'] ?? null,
-                'total_amount'          => $totalAmount,
-                'total_refund_amount'   => $totalAmount,
+                'total_amount'          => $totals['total_refund'],
+                'total_refund_amount'   => $totals['total_refund'],
             ]);
 
-            foreach ($validated['items'] as $item) {
-                $basePrice = convert_to_base((float) $item['unit_price']);
+            foreach ($validated['items'] as $idx => $item) {
+                $lineCalc = $totals['lines'][$idx];
                 PurchaseReturnItem::create([
                     'purchase_return_id' => $purchaseReturn->id,
                     'product_id'         => $item['product_id'],
                     'warehouse_id'       => $item['warehouse_id'],
                     'quantity'           => $item['quantity'],
-                    'unit_price'         => $basePrice,
-                    'total_amount'       => floatval($item['quantity']) * $basePrice,
+                    'unit_price'         => $lineCalc['unit_price'],
+                    'total_amount'       => $lineCalc['total_amount'],
                     'serial_numbers'     => $item['serial_numbers'] ?? null,
                 ]);
             }

@@ -341,6 +341,9 @@ class InventoryReportController extends Controller
                     $totalQty += (float)$stock->quantity;
                     $totalValuation += $val;
 
+                    $displayUnitCost = function_exists('convert_from_base') ? convert_from_base($unitCost) : $unitCost;
+                    $displayVal = function_exists('convert_from_base') ? convert_from_base($val) : $val;
+
                     fputcsv($handle, [
                         $index++,
                         $escapeFormula($stock->product->name ?? 'N/A'),
@@ -348,22 +351,24 @@ class InventoryReportController extends Controller
                         $escapeFormula($stock->warehouse->name ?? 'N/A'),
                         $method === 'FIFO' ? 'FIFO' : 'Weighted Average',
                         number_format($stock->quantity, 2, '.', ''),
-                        number_format($unitCost, 2, '.', ''),
-                        number_format($val, 2, '.', ''),
+                        number_format($displayUnitCost, 2, '.', ''),
+                        number_format($displayVal, 2, '.', ''),
                     ]);
                 }
             });
 
             // Summary Totals Footer Row
+            $displayTotalValuation = function_exists('convert_from_base') ? convert_from_base($totalValuation) : $totalValuation;
             fputcsv($handle, []);
             fputcsv($handle, [
                 '',
                 'TOTAL VALUATION SUMMARY',
                 '',
                 '',
+                '',
                 number_format($totalQty, 2, '.', ''),
                 '',
-                number_format($totalValuation, 2, '.', ''),
+                number_format($displayTotalValuation, 2, '.', ''),
             ]);
 
             fclose($handle);
@@ -375,7 +380,12 @@ class InventoryReportController extends Controller
 
     public function createPrFromLowStock(Request $request)
     {
-        $tenantId = current_tenant_id() ?? tenant_id() ?? 1;
+        $this->authorizeReport();
+
+        $tenantId = current_tenant_id() ?? tenant_id() ?? auth()->user()?->tenant_id;
+        if (!$tenantId) abort(403, 'Tenant context missing.');
+        $userId = auth()->id();
+        if (!$userId) abort(403, 'User context missing.');
 
         $itemsData = null;
         if ($request->has('items') && is_array($request->input('items'))) {
@@ -402,7 +412,7 @@ class InventoryReportController extends Controller
             return redirect()->back()->with('error', 'No valid low stock products selected.');
         }
 
-        $pr = DB::transaction(function () use ($tenantId, $products, $itemsData) {
+        $pr = DB::transaction(function () use ($tenantId, $userId, $products, $itemsData) {
             $year = now()->format('Y');
             $prefix = "PR-{$year}-";
             $lastPr = PurchaseRequisition::withoutGlobalScopes()
@@ -429,7 +439,7 @@ class InventoryReportController extends Controller
                 'status'             => 'Draft',
                 'source_type'        => 'direct',
                 'notes'              => 'Auto-generated Draft PR from Low Stock Alert Report (' . $products->count() . ' items)',
-                'requested_by'       => auth()->id() ?: 1,
+                'requested_by'       => $userId,
             ]);
 
             foreach ($products as $product) {

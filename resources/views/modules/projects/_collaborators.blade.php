@@ -56,16 +56,18 @@
             @if ($canManageMembers)
                 @if ($project->isSetupComplete())
                     <button type="button"
-                            class="avatar-text avatar-md bg-light text-muted border border-2 border-white collaborator-add-btn"
+                            class="avatar-text avatar-md bg-light text-dark border border-2 border-white collaborator-add-btn"
                             style="{{ $collaborators->isNotEmpty() ? 'margin-left: -10px;' : '' }}"
                             title="{{ __('projects.add_collaborator') }}"
+                            aria-label="{{ __('projects.add_collaborator') }}"
                             id="projectCollaboratorAddBtn">
                         <i class="feather-plus"></i>
                     </button>
 
                     <div class="collaborator-search-wrapper flex-grow-1 position-relative ms-2 d-none" id="projectCollaboratorSearchWrapper">
                         <input type="text" class="form-control form-control-sm" id="projectCollaboratorSearchInput"
-                               placeholder="{{ __('projects.collaborator_search_placeholder') }}" autocomplete="off">
+                               placeholder="{{ __('projects.collaborator_search_placeholder') }}"
+                               aria-label="{{ __('projects.collaborator_search_placeholder') }}" autocomplete="off">
                         <ul class="list-group position-absolute w-100 shadow-sm d-none"
                             id="projectCollaboratorResults"
                             style="z-index: 20; max-height: 240px; overflow-y: auto; overflow-x: hidden; top: 100%; left: 0; min-width: 240px;"></ul>
@@ -126,7 +128,7 @@
                             <div class="text-end flex-shrink-0 d-none" id="modalCollaboratorCostWrap">
                                 <span class="text-muted fs-10 text-uppercase fw-semibold d-block">Shift Cost</span>
                                 <span class="badge bg-white text-dark border shadow-sm fw-bold fs-11 py-1 px-2" id="modalCollaboratorBaselineCostBadge">
-                                    ₹0.00 / hr
+                                    {{ format_currency(0) }} / hr
                                 </span>
                             </div>
                         </div>
@@ -137,7 +139,7 @@
                                 {{ __('projects.rate_per_hour') }} ({{ $currencySymbol }}) <span class="text-danger" id="modalCollaboratorRateRequiredAsterisk">*</span>
                             </label>
                             <div class="input-group">
-                                <span class="input-group-text bg-light text-muted fw-bold px-3">{{ $currencySymbol }}</span>
+                                <span class="input-group-text bg-light text-dark fw-bold px-3">{{ $currencySymbol }}</span>
                                 <input type="number" step="0.01" min="0" max="99999999.99"
                                        class="form-control form-control-md fw-semibold fs-14"
                                        id="modalCollaboratorRateInput"
@@ -204,7 +206,7 @@
                                 <span class="fs-12 fw-semibold text-dark">{{ __('projects.quick_reassign_all_to') }}:</span>
                             </div>
                             <div style="min-width: 240px;">
-                                <select class="form-select form-select-sm" id="quickReassignAllSelect">
+                                <select class="form-select form-select-sm" id="quickReassignAllSelect" aria-label="{{ __('projects.quick_reassign_all_to') }}">
                                     <option value="">{{ __('projects.select_member_or_unassigned') }}</option>
                                     <option value="__unassigned__">— {{ __('projects.none_option') }} —</option>
                                 </select>

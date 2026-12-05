@@ -771,6 +771,7 @@ class EmployeeController extends Controller
 
         $validated['tenant_id']   = $employee->tenant_id ?? tenant_id() ?? auth()->user()?->tenant_id ?? 1;
         $validated['employee_id'] = $employee->id;
+        $validated['amount']      = convert_to_base((float) $validated['amount']);
         $validated['status']      = 'pending';
 
         \App\Domains\HRMS\Models\EmployeeAdhocComponent::create($validated);

@@ -97,7 +97,7 @@
         var amt = parseFloat(billingInput.value) || 0;
         var formatted = (window.AppCurrency && typeof window.AppCurrency.format === 'function')
             ? window.AppCurrency.format(amt)
-            : '₹' + amt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            : @json(active_currency_symbol()) + amt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         calcEl.innerHTML = '<i class="feather-info me-1"></i>Amount: ' + formatted;
     }
 

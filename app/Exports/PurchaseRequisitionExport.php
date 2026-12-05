@@ -3,19 +3,25 @@
 namespace App\Exports;
 
 use App\Domains\Purchase\Models\PurchaseRequisition;
-use Maatwebsite\Excel\Concerns\FromCollection;
+use Maatwebsite\Excel\Concerns\FromQuery;
+use Maatwebsite\Excel\Concerns\WithCustomChunkSize;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithMapping;
 use Maatwebsite\Excel\Concerns\ShouldAutoSize;
 
-class PurchaseRequisitionExport implements FromCollection, WithHeadings, WithMapping, ShouldAutoSize
+class PurchaseRequisitionExport implements FromQuery, WithCustomChunkSize, WithHeadings, WithMapping, ShouldAutoSize
 {
     public function __construct(
         private readonly int $tenantId,
         private readonly array $filters = []
     ) {}
 
-    public function collection()
+    public function chunkSize(): int
+    {
+        return 500;
+    }
+
+    public function query()
     {
         $query = PurchaseRequisition::where('tenant_id', $this->tenantId)
             ->with(['requester', 'items.product']);
@@ -57,7 +63,7 @@ class PurchaseRequisitionExport implements FromCollection, WithHeadings, WithMap
             $query->orderBy('requisition_date', 'desc');
         }
 
-        return $query->get();
+        return $query;
     }
 
     public static function availableColumns(): array

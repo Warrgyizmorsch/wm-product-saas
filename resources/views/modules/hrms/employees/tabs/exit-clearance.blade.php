@@ -218,7 +218,7 @@
                                                     @elseif($item->status === 'waived')
                                                         <x-ui.badge soft variant="info" class="fs-10 px-2 py-0.5">{{ __('hrms.exit_clearance.waived') }}</x-ui.badge>
                                                     @elseif($item->status === 'issues_found')
-                                                        <x-ui.badge soft variant="danger" class="fs-10 px-2 py-0.5">{{ __('hrms.exit_clearance.dues') }}: ₹{{ number_format((float) ($item->deduction_amount ?? 0), 2) }}</x-ui.badge>
+                                                        <x-ui.badge soft variant="danger" class="fs-10 px-2 py-0.5">{{ __('hrms.exit_clearance.dues') }}: {{ format_currency((float) ($item->deduction_amount ?? 0)) }}</x-ui.badge>
                                                     @else
                                                         <x-ui.badge soft variant="warning" class="fs-10 px-2 py-0.5">{{ __('hrms.common.pending') }}</x-ui.badge>
                                                     @endif

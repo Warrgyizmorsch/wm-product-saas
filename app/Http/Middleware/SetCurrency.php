@@ -9,14 +9,10 @@ use Symfony\Component\HttpFoundation\Response;
 /**
  * SetCurrency Middleware
  *
- * Seeds session('active_currency') from the authenticated tenant's saved currency
- * setting so that `active_currency()` and `format_currency()` automatically use
- * the currency that was chosen when the tenant was created -- without requiring the
- * user to click the header currency dropdown.
- *
- * If the tenant has no saved currency, the system falls back to the config base
- * currency (INR). The session is set once per session (not on every request) to
- * avoid unnecessary writes, and only when the session value is absent.
+ * Seeds session('active_currency') from the active company's currency (falling
+ * back to the tenant's saved currency setting, then config base 'INR') so that
+ * `active_currency()` and `format_currency()` automatically follow the active
+ * company across all modules.
  */
 class SetCurrency
 {
@@ -24,13 +20,9 @@ class SetCurrency
     {
         $tenant = tenant();
         $settings = $tenant?->settings ?? [];
-        $code = strtoupper($settings['currency'] ?? '');
+        $code = strtoupper((string) (company()?->currency ?: ($settings['currency'] ?? '')));
 
-        // Validate the tenant's currency exists in our supported list.
-        $supported = config('currency.currencies', []);
-        if ($code && isset($supported[$code])) {
-            // Always sync the session from tenant settings so that any change
-            // made in the Tenant Edit screen takes effect immediately.
+        if (currency_has_rate($code, $tenant?->id)) {
             $request->session()->put('active_currency', $code);
         } elseif (! $request->session()->has('active_currency')) {
             $request->session()->put('active_currency', config('currency.base', 'INR'));

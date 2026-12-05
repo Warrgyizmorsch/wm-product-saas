@@ -163,8 +163,7 @@ class PurchaseOrderApiController extends Controller
         $validated = $validator->validated();
 
         $order = DB::transaction(function () use ($validated, $tenantId, $companyId, $branchId) {
-            $lastId   = (PurchaseOrder::where('tenant_id', $tenantId)->max('id') ?? 0) + 1;
-            $poNumber = 'PO-' . str_pad((string)$lastId, 5, '0', STR_PAD_LEFT);
+            $poNumber = app(\App\Domains\Purchase\Repositories\PurchaseOrderRepository::class)->getNextPoNumber($tenantId);
 
             $subtotal    = 0;
             $totalTax    = 0;
@@ -313,7 +312,25 @@ class PurchaseOrderApiController extends Controller
             ], 422);
         }
 
-        $order->status = $request->input('status');
+        $newStatus = (string) $request->input('status');
+        $allowedTransitions = [
+            'Draft'              => ['Approved', 'Cancelled'],
+            'Approved'           => ['Completed', 'Cancelled'],
+            'Partially Received' => ['Completed', 'Cancelled'],
+            'Received'           => ['Completed'],
+            'Completed'          => [],
+            'Cancelled'          => [],
+        ];
+
+        $validTargets = $allowedTransitions[$order->status] ?? [];
+        if (!in_array($newStatus, $validTargets, true)) {
+            return response()->json([
+                'success' => false,
+                'message' => "Cannot transition Purchase Order from '{$order->status}' to '{$newStatus}'.",
+            ], 422);
+        }
+
+        $order->status = $newStatus;
         if ($order->status === 'Cancelled') {
             $order->rejection_reason = $request->input('rejection_reason');
         } elseif ($order->status === 'Completed') {
@@ -429,25 +446,33 @@ class PurchaseOrderApiController extends Controller
 
         $bill = DB::transaction(function () use ($order, $billNo, $tenantId, $companyId, $branchId, $request) {
             $vb = VendorBill::create([
-                'tenant_id'         => $tenantId,
-                'company_id'        => $companyId,
-                'branch_id'         => $branchId,
-                'vendor_id'         => $order->vendor_id,
-                'purchase_order_id' => $order->id,
-                'bill_number'       => $billNo,
-                'vendor_invoice_no' => $request->input('vendor_invoice_no', $order->supplier_quotation_number),
-                'bill_date'         => $request->input('bill_date', now()->toDateString()),
-                'due_date'          => $request->input('due_date', now()->addDays(30)->toDateString()),
-                'status'            => 'Draft',
-                'subtotal'          => $order->subtotal,
-                'tax_amount'        => $order->tax_amount,
-                'total_amount'      => $order->grand_total,
-                'amount_paid'       => 0,
-                'balance_due'       => $order->grand_total,
-                'notes'             => 'Generated from PO #' . $order->purchase_order_number,
+                'tenant_id'             => $tenantId,
+                'company_id'            => $companyId,
+                'branch_id'             => $branchId,
+                'vendor_id'             => $order->vendor_id,
+                'purchase_order_id'     => $order->id,
+                'bill_number'           => $billNo,
+                'vendor_invoice_number' => $request->input('vendor_invoice_no', $order->supplier_quotation_number),
+                'bill_date'             => $request->input('bill_date', now()->toDateString()),
+                'due_date'              => $request->input('due_date', now()->addDays(30)->toDateString()),
+                'status'                => 'Draft',
+                'subtotal'              => $order->subtotal ?? 0,
+                'tax_amount'            => $order->tax_amount ?? 0,
+                'cgst_amount'           => $order->cgst_amount ?? 0,
+                'sgst_amount'           => $order->sgst_amount ?? 0,
+                'igst_amount'           => $order->igst_amount ?? 0,
+                'discount_amount'       => $order->discount_amount ?? 0,
+                'grand_total'           => $order->grand_total ?? 0,
+                'paid_amount'           => 0,
+                'due_amount'            => $order->grand_total ?? 0,
+                'notes'                 => $request->input('notes', 'Generated from PO #' . $order->purchase_order_number),
             ]);
 
             foreach ($order->items as $item) {
+                $unitRate = (float) ($item->rate ?? $item->unit_price ?? 0);
+                $taxPct = (float) ($item->tax_percent ?? $item->tax_rate ?? 0);
+                $lineTotal = (float) ($item->total ?? $item->total_amount ?? (($item->quantity * $unitRate) + ($item->tax_amount ?? 0) - ($item->discount_amount ?? 0)));
+
                 VendorBillItem::create([
                     'tenant_id'      => $tenantId,
                     'company_id'     => $companyId,
@@ -455,11 +480,9 @@ class PurchaseOrderApiController extends Controller
                     'vendor_bill_id' => $vb->id,
                     'product_id'     => $item->product_id,
                     'quantity'       => $item->quantity,
-                    'unit_price'     => $item->unit_price,
-                    'tax_rate'       => $item->tax_rate,
-                    'tax_amount'     => $item->tax_amount,
-                    'subtotal'       => $item->subtotal,
-                    'total_amount'   => $item->total_amount,
+                    'unit_rate'      => $unitRate,
+                    'tax_percentage' => $taxPct,
+                    'total_amount'   => $lineTotal,
                 ]);
             }
 
@@ -491,6 +514,13 @@ class PurchaseOrderApiController extends Controller
         }
 
         $this->authorize('delete', $order);
+
+        if ($order->goodsReceiptNotes()->exists() || $order->vendorBills()->exists()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Cannot delete Purchase Order because it has linked Goods Receipt Notes or Vendor Bills.',
+            ], 422);
+        }
 
         $order->delete();
 

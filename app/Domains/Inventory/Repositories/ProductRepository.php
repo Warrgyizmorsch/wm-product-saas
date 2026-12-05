@@ -55,13 +55,19 @@ class ProductRepository
         $product->load([
             'uom', 
             'vendor', 
+            'images',
+            'primaryImage',
+            'detailImages',
             'warehouseStocks.warehouse', 
+            'variants.images',
+            'variants.primaryImage',
             'variants.warehouseStocks.warehouse',
             'stockTransactions.warehouse',
             'serialNumbers.warehouse',
             'serialNumbers.batch',
             'serialNumbers.transactionIn',
             'serialNumbers.transactionOut',
+            'batches.warehouse',
             'batches.stockTransactions',
             'stockReservations.warehouse'
         ]);

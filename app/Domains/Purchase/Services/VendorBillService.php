@@ -30,6 +30,9 @@ class VendorBillService
 
     public function storeBill(array $validated, int $tenantId): VendorBill
     {
+        app(\App\Domains\Accounting\Services\FiscalPeriodService::class)
+            ->assertOpenPeriodForDate(\Carbon\Carbon::parse($validated['bill_date']));
+
         $po = !empty($validated['purchase_order_id']) ? PurchaseOrder::find($validated['purchase_order_id']) : null;
         $grn = !empty($validated['goods_receipt_note_id']) ? GoodsReceiptNote::find($validated['goods_receipt_note_id']) : null;
 

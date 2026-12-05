@@ -55,7 +55,7 @@ class ProductExport implements FromQuery, WithHeadings, WithMapping, ShouldAutoS
             $query->orderBy('name', 'asc');
         }
 
-        return $query->get();
+        return $query;
     }
 
     public static function availableColumns(): array

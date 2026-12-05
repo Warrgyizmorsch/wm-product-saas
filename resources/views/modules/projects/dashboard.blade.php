@@ -112,6 +112,7 @@
                 <div class="progress" style="height: 6px;">
                     <div class="progress-bar {{ ($kpis->cost_consumption_percent ?? 0) > 100 ? 'bg-danger' : (($kpis->cost_consumption_percent ?? 0) > 85 ? 'bg-warning' : 'bg-success') }}"
                          role="progressbar"
+                         aria-label="{{ __('projects.budget_consumption', ['default' => 'Budget consumption']) }}"
                          style="width: {{ min($kpis->cost_consumption_percent ?? 0, 100) }}%"></div>
                 </div>
             </x-ui.card>
@@ -131,6 +132,7 @@
                 <div class="progress" style="height: 6px;">
                     <div class="progress-bar {{ ($kpis->hours_consumption_percent ?? 0) > 100 ? 'bg-danger' : (($kpis->hours_consumption_percent ?? 0) > 85 ? 'bg-warning' : 'bg-info') }}"
                          role="progressbar"
+                         aria-label="{{ __('projects.hours_consumption', ['default' => 'Hours consumption']) }}"
                          style="width: {{ min($kpis->hours_consumption_percent ?? 0, 100) }}%"></div>
                 </div>
             </x-ui.card>
@@ -203,7 +205,7 @@
                                 <td class="text-center" style="width: 140px;">
                                     <div class="d-flex align-items-center gap-2">
                                         <div class="progress flex-grow-1" style="height: 5px;">
-                                            <div class="progress-bar bg-primary" role="progressbar" style="width: {{ $proj['progress'] }}%"></div>
+                                            <div class="progress-bar bg-primary" role="progressbar" aria-label="{{ $proj['name'] }} {{ __('projects.progress') }}" style="width: {{ $proj['progress'] }}%"></div>
                                         </div>
                                         <span class="fs-11 text-muted">{{ $proj['progress'] }}%</span>
                                     </div>

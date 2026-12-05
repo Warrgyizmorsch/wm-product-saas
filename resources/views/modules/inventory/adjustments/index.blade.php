@@ -105,7 +105,7 @@
                     <thead class="table-light bg-light">
                         <tr>
                             <th style="width: 3%" class="text-center">
-                                <input type="checkbox" class="form-check-input">
+                                <input type="checkbox" class="form-check-input" aria-label="Select all adjustments">
                             </th>
                             <th>{{ __('inventory.adjustment_number') }}</th>
                             <th>{{ __('inventory.warehouse') }}</th>
@@ -120,7 +120,7 @@
                         @forelse ($adjustments as $adjustment)
                             <tr>
                                 <td class="text-center">
-                                    <input type="checkbox" class="form-check-input">
+                                    <input type="checkbox" class="form-check-input" aria-label="Select adjustment {{ $adjustment->adjustment_number }}">
                                 </td>
                                 <td>
                                     <a href="{{ route('inventory.adjustments.show', $adjustment->id) }}" class="fw-bold text-primary text-decoration-none">

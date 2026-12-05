@@ -28,6 +28,7 @@ class PurchaseRfqService
             $year = now()->format('Y');
             $prefix = "RFQ-{$year}-";
             $latest = PurchaseRfq::withoutGlobalScopes()
+                ->withTrashed()
                 ->where('tenant_id', $tenantId)
                 ->where('rfq_number', 'like', "{$prefix}%")
                 ->orderBy('id', 'desc')
@@ -38,7 +39,7 @@ class PurchaseRfqService
                 $nextNum = intval($lastNumStr) + 1;
             }
             $rfqNumber = $prefix . str_pad($nextNum, 4, '0', STR_PAD_LEFT);
-            while (PurchaseRfq::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('rfq_number', $rfqNumber)->exists()) {
+            while (PurchaseRfq::withoutGlobalScopes()->withTrashed()->where('tenant_id', $tenantId)->where('rfq_number', $rfqNumber)->exists()) {
                 $nextNum++;
                 $rfqNumber = $prefix . str_pad($nextNum, 4, '0', STR_PAD_LEFT);
             }
@@ -94,55 +95,59 @@ class PurchaseRfqService
     {
         return DB::transaction(function () use ($validated, $rfq, $tenantId) {
             $rfq->update([
-                'purchase_requisition_id' => $validated['purchase_requisition_id'] ?? null,
-                'rfq_date' => $validated['rfq_date'],
-                'notes' => $validated['notes'] ?? null,
+                'purchase_requisition_id' => array_key_exists('purchase_requisition_id', $validated)
+                    ? $validated['purchase_requisition_id']
+                    : $rfq->purchase_requisition_id,
+                'rfq_date' => $validated['rfq_date'] ?? $rfq->rfq_date,
+                'notes' => array_key_exists('notes', $validated) ? $validated['notes'] : $rfq->notes,
             ]);
 
-            $rfq->items()->delete();
+            if (isset($validated['items'])) {
+                $rfq->items()->delete();
 
-            $uniqueVendorIds = [];
-            foreach ($validated['items'] as $itemData) {
-                $rfqItem = PurchaseRfqItem::create([
-                    'purchase_rfq_id' => $rfq->id,
-                    'product_id' => $itemData['product_id'],
-                    'quantity' => $itemData['quantity'],
-                    'estimated_cost' => !empty($itemData['estimated_cost']) ? convert_to_base((float)$itemData['estimated_cost']) : 0.00,
-                ]);
+                $uniqueVendorIds = [];
+                foreach ($validated['items'] as $itemData) {
+                    $rfqItem = PurchaseRfqItem::create([
+                        'purchase_rfq_id' => $rfq->id,
+                        'product_id' => $itemData['product_id'],
+                        'quantity' => $itemData['quantity'],
+                        'estimated_cost' => !empty($itemData['estimated_cost']) ? convert_to_base((float)$itemData['estimated_cost']) : 0.00,
+                    ]);
 
-                if (isset($itemData['vendor_ids']) && is_array($itemData['vendor_ids'])) {
-                    foreach ($itemData['vendor_ids'] as $vendorId) {
-                        $uniqueVendorIds[$vendorId] = $vendorId;
-                        DB::table('purchase_rfq_item_vendors')->insert([
-                            'tenant_id' => $tenantId,
-                            'purchase_rfq_item_id' => $rfqItem->id,
-                            'vendor_id' => $vendorId,
-                            'created_at' => now(),
-                            'updated_at' => now(),
-                        ]);
+                    if (isset($itemData['vendor_ids']) && is_array($itemData['vendor_ids'])) {
+                        foreach ($itemData['vendor_ids'] as $vendorId) {
+                            $uniqueVendorIds[$vendorId] = $vendorId;
+                            DB::table('purchase_rfq_item_vendors')->insert([
+                                'tenant_id' => $tenantId,
+                                'purchase_rfq_item_id' => $rfqItem->id,
+                                'vendor_id' => $vendorId,
+                                'created_at' => now(),
+                                'updated_at' => now(),
+                            ]);
+                        }
                     }
                 }
-            }
 
-            $existingVendors = $rfq->rfqVendors;
-            $newVendorIds = array_values($uniqueVendorIds);
+                $existingVendors = $rfq->rfqVendors;
+                $newVendorIds = array_values($uniqueVendorIds);
 
-            foreach ($existingVendors as $ev) {
-                if (!in_array($ev->vendor_id, $newVendorIds)) {
-                    $ev->delete();
+                foreach ($existingVendors as $ev) {
+                    if (!in_array($ev->vendor_id, $newVendorIds)) {
+                        $ev->delete();
+                    }
                 }
-            }
 
-            $existingVendorIds = $existingVendors->pluck('vendor_id')->toArray();
-            foreach ($newVendorIds as $vendorId) {
-                if (!in_array($vendorId, $existingVendorIds)) {
-                    PurchaseRfqVendor::create([
-                        'tenant_id' => $tenantId,
-                        'purchase_rfq_id' => $rfq->id,
-                        'vendor_id' => $vendorId,
-                        'token' => Str::random(40),
-                        'status' => 'Sent',
-                    ]);
+                $existingVendorIds = $existingVendors->pluck('vendor_id')->toArray();
+                foreach ($newVendorIds as $vendorId) {
+                    if (!in_array($vendorId, $existingVendorIds)) {
+                        PurchaseRfqVendor::create([
+                            'tenant_id' => $tenantId,
+                            'purchase_rfq_id' => $rfq->id,
+                            'vendor_id' => $vendorId,
+                            'token' => Str::random(40),
+                            'status' => 'Sent',
+                        ]);
+                    }
                 }
             }
 
@@ -169,20 +174,20 @@ class PurchaseRfqService
                 'purchase_requisition_id' => $rfq->purchase_requisition_id,
                 'source_type' => 'rfq',
                 'vendor_id' => $validated['vendor_id'],
-                'location' => $validated['location'],
+                'location' => $validated['location'] ?? null,
                 'reference' => $validated['reference'] ?? $rfq->rfq_number,
                 'supplier_quotation_number' => $quoteNo,
                 'date' => $validated['date'],
                 'delivery_date' => $validated['delivery_date'] ?? null,
-                'discount_type' => $validated['discount_type'],
-                'tax_type' => $validated['tax_type'],
-                'gst_type' => $validated['gst_type'],
+                'discount_type' => $validated['discount_type'] ?? 'without_discount',
+                'tax_type' => $validated['tax_type'] ?? 'item_wise_tax',
+                'gst_type' => $validated['gst_type'] ?? null,
                 'subtotal' => convert_to_base((float)$validated['subtotal']),
-                'discount_amount' => convert_to_base((float)$validated['discount_amount']),
-                'cgst_amount' => convert_to_base((float)$validated['cgst_amount']),
-                'sgst_amount' => convert_to_base((float)$validated['sgst_amount']),
-                'igst_amount' => convert_to_base((float)$validated['igst_amount']),
-                'tax_amount' => convert_to_base((float)$validated['tax_amount']),
+                'discount_amount' => convert_to_base((float)($validated['discount_amount'] ?? 0.00)),
+                'cgst_amount' => convert_to_base((float)($validated['cgst_amount'] ?? 0.00)),
+                'sgst_amount' => convert_to_base((float)($validated['sgst_amount'] ?? 0.00)),
+                'igst_amount' => convert_to_base((float)($validated['igst_amount'] ?? 0.00)),
+                'tax_amount' => convert_to_base((float)($validated['tax_amount'] ?? 0.00)),
                 'grand_total' => convert_to_base((float)$validated['grand_total']),
                 'status' => 'Draft',
                 'notes' => $validated['notes'] ?? null,

@@ -9,7 +9,7 @@
         <span class="badge bg-soft-info text-info px-2 py-0.5 fs-10 fw-bold">{{ $newHiresThisMonth ?? 0 }} New Hires</span>
     </div>
 
-    <div class="card-body p-4 text-center d-flex flex-column align-items-center justify-content-center">
+    <div class="card-body p-4 overflow-auto" style="max-height: 280px;">
         @if(!empty($newHiresList) && count($newHiresList) > 0)
             <div class="row g-3 w-100 text-start">
                 @foreach($newHiresList as $nh)
@@ -22,8 +22,10 @@
                 @endforeach
             </div>
         @else
-            <div class="text-info fs-1 mb-1"><i class="feather-user-check"></i></div>
-            <span class="fs-12 text-muted">No new employees joined in the last 30 days.</span>
+            <div class="text-center d-flex flex-column align-items-center justify-content-center h-100 py-3">
+                <div class="text-info fs-1 mb-1"><i class="feather-user-check"></i></div>
+                <span class="fs-12 text-muted">No new employees joined in the last 30 days.</span>
+            </div>
         @endif
     </div>
 </div>

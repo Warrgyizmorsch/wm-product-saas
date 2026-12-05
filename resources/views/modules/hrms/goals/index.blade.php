@@ -1214,7 +1214,7 @@
         if (selectElem.value === 'percentage') {
             unitInput.value = '%';
         } else if (selectElem.value === 'currency') {
-            unitInput.value = '$';
+            unitInput.value = @json(active_currency_symbol());
         } else if (selectElem.value === 'numeric') {
             unitInput.value = 'Units';
         } else if (selectElem.value === 'boolean_milestone') {

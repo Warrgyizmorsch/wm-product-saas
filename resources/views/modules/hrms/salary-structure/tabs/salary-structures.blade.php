@@ -114,7 +114,7 @@
                                 <td style="word-break: break-word; overflow-wrap: anywhere; white-space: normal;">
                                     <div class="fw-bold text-dark structure-name fs-14">{{ $structure->name }}</div>
                                     <div class="fs-12 text-muted mt-1">
-                                        ₹{{ number_format($structure->min_ctc, 2) }} - ₹{{ number_format($structure->max_ctc, 2) }}
+                                        {{ format_currency($structure->min_ctc) }} - {{ format_currency($structure->max_ctc) }}
                                     </div>
                                     <div class="mt-1">
                                         <span class="badge bg-soft-info text-info rounded-pill px-2 fs-11">
@@ -186,7 +186,7 @@
                                                         </td>
                                                         <td class="pe-3 py-2 text-end fw-bold text-dark" style="white-space: nowrap;">
                                                             @if($item->calculation_type == 'fixed')
-                                                                ₹{{ number_format($item->value, 2) }} <span class="text-muted fw-normal fs-11">({{ __('hrms.salary.fixed_amount') }})</span>
+                                                                {{ format_currency($item->value) }} <span class="text-muted fw-normal fs-11">({{ __('hrms.salary.fixed_amount') }})</span>
                                                             @elseif(in_array($item->calculation_type, ['percentage_of_ctc', 'percentage_of_basic']))
                                                                 {{ number_format($item->value, 2) }}% <span class="text-muted fw-normal fs-11">{{ $calcTypeLabel }}</span>
                                                             @else
@@ -913,10 +913,14 @@
 
         let matched = null;
 
+        const currRate = {{ active_currency_rate() }};
+        const currSym = @json(active_currency_symbol());
+        const currLocale = @json(active_currency() === 'INR' ? 'en-IN' : 'en-US');
+
         // Loop through structures and check matching min_ctc <= CTC <= max_ctc
         for (let s of structures) {
-            let min = parseFloat(s.min_ctc) || 0;
-            let max = parseFloat(s.max_ctc) || 0;
+            let min = (parseFloat(s.min_ctc) || 0) * currRate;
+            let max = (parseFloat(s.max_ctc) || 0) * currRate;
             let isActive = s.status == 1 || s.status === true || s.status === '1';
             if (ctc >= min && ctc <= max && isActive) {
                 matched = s;
@@ -925,7 +929,7 @@
         }
 
         if (!matched) {
-            $('#sim-error-msg').html(`<i class="feather-alert-triangle me-2"></i>{{ __('hrms.salary.no_slab_match') }} <strong>₹${ctc.toLocaleString('en-IN')}</strong>.`).show();
+            $('#sim-error-msg').html(`<i class="feather-alert-triangle me-2"></i>{{ __('hrms.salary.no_slab_match') }} <strong>${currSym}${ctc.toLocaleString(currLocale)}</strong>.`).show();
             $('#sim-results-card').hide();
             return;
         }
@@ -947,7 +951,7 @@
             if (code === 'basic' || name === 'basic' || name === 'basic salary') {
                 let itemVal = parseFloat(item.value) || 0;
                 if (item.calculation_type === 'fixed') {
-                    basicYearly = itemVal;
+                    basicYearly = itemVal * currRate;
                 } else if (item.calculation_type === 'percentage_of_ctc') {
                     basicYearly = (itemVal / 100) * ctc;
                 }
@@ -964,8 +968,8 @@
             let itemVal = parseFloat(item.value) || 0;
 
             if (item.calculation_type === 'fixed') {
-                valYearly = itemVal;
-                ruleText = `{{ __('hrms.salary.fixed_amount') }}: ₹${valYearly.toLocaleString('en-IN')}`;
+                valYearly = itemVal * currRate;
+                ruleText = `{{ __('hrms.salary.fixed_amount') }}: ${currSym}${valYearly.toLocaleString(currLocale)}`;
             } else if (item.calculation_type === 'percentage_of_ctc') {
                 valYearly = (itemVal / 100) * ctc;
                 ruleText = `${itemVal}% {{ __('hrms.salary.of_ctc') }}`;
@@ -1030,8 +1034,8 @@
                         ${r.code ? `<code style="font-size: 11px;">${r.code}</code>` : ''}
                     </td>
                     <td class="py-2">${typeBadge}</td>
-                    <td class="py-2 text-end fw-semibold text-dark">₹${(r.monthly).toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
-                    <td class="pe-3 py-2 text-end fw-semibold text-dark">₹${(r.yearly).toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
+                    <td class="py-2 text-end fw-semibold text-dark">${currSym}${(r.monthly).toLocaleString(currLocale, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
+                    <td class="pe-3 py-2 text-end fw-semibold text-dark">${currSym}${(r.yearly).toLocaleString(currLocale, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
                 </tr>
             `);
         });
@@ -1058,18 +1062,18 @@
         tbody.append(`
             <tr class="table-light fw-bold border-top">
                 <td colspan="2" class="ps-3 py-2 text-dark">{{ __('hrms.salary.gross_salary_ctc') }}</td>
-                <td class="py-2 text-end text-success">₹${grossMonthly.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
-                <td class="pe-3 py-2 text-end text-success">₹${grossYearly.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
+                <td class="py-2 text-end text-success">${currSym}${grossMonthly.toLocaleString(currLocale, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
+                <td class="pe-3 py-2 text-end text-success">${currSym}${grossYearly.toLocaleString(currLocale, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
             </tr>
             <tr class="table-light fw-bold">
                 <td colspan="2" class="ps-3 py-2 text-dark">{{ __('hrms.salary.total_deductions') }}</td>
-                <td class="py-2 text-end text-danger">₹${deductionsMonthly.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
-                <td class="pe-3 py-2 text-end text-danger">₹${deductionsYearly.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
+                <td class="py-2 text-end text-danger">${currSym}${deductionsMonthly.toLocaleString(currLocale, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
+                <td class="pe-3 py-2 text-end text-danger">${currSym}${deductionsYearly.toLocaleString(currLocale, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
             </tr>
             <tr class="fw-bold border-top border-bottom" style="background-color: rgba(30, 64, 175, 0.08) !important;">
                 <td colspan="2" class="ps-3 py-2"><span class="text-primary">{{ __('hrms.salary.net_salary') }}</span></td>
-                <td class="py-2 text-end text-primary">₹${netMonthly.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
-                <td class="pe-3 py-2 text-end text-primary">₹${netYearly.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
+                <td class="py-2 text-end text-primary">${currSym}${netMonthly.toLocaleString(currLocale, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
+                <td class="pe-3 py-2 text-end text-primary">${currSym}${netYearly.toLocaleString(currLocale, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
             </tr>
         `);
 
@@ -1119,8 +1123,13 @@
                 if (pgId && s.pay_group_id && s.pay_group_id != pgId) continue;
 
                 // Overlap condition: min_ctc <= existing.max_ctc and max_ctc >= existing.min_ctc
-                if (minVal <= s.max_ctc && maxVal >= s.min_ctc) {
-                    const msg = `Salary structure range (₹${minVal.toLocaleString('en-IN')} - ₹${maxVal.toLocaleString('en-IN')}) overlaps with existing structure "${s.name}" (₹${s.min_ctc.toLocaleString('en-IN')} - ₹${s.max_ctc.toLocaleString('en-IN')}).\n\nSlabs within the same pay group cannot have overlapping CTC ranges.`;
+                const ovRate = {{ active_currency_rate() }};
+                const ovSym = @json(active_currency_symbol());
+                const ovLocale = @json(active_currency() === 'INR' ? 'en-IN' : 'en-US');
+                const sMin = (parseFloat(s.min_ctc) || 0) * ovRate;
+                const sMax = (parseFloat(s.max_ctc) || 0) * ovRate;
+                if (minVal <= sMax && maxVal >= sMin) {
+                    const msg = `Salary structure range (${ovSym}${minVal.toLocaleString(ovLocale)} - ${ovSym}${maxVal.toLocaleString(ovLocale)}) overlaps with existing structure "${s.name}" (${ovSym}${sMin.toLocaleString(ovLocale)} - ${ovSym}${sMax.toLocaleString(ovLocale)}).\n\nSlabs within the same pay group cannot have overlapping CTC ranges.`;
                     alert(msg);
                     minInput.focus();
                     return false;
