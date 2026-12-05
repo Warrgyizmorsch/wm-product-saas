@@ -100,6 +100,7 @@
             });
         }
 
+        window.fetchSystemNotifications = fetchSystemNotifications;
         window.markNotificationRead = function(id, event) {
             if (event) event.stopPropagation();
             $.ajax({

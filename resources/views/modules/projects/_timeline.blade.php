@@ -154,7 +154,7 @@
                 {{-- Left Pane: Task Details Grid --}}
                 <div class="border-end bg-white flex-shrink-0" style="width: 380px; z-index: 10;">
                     {{-- Header --}}
-                    <div class="d-flex align-items-center px-3 border-bottom bg-light text-muted fw-bold fs-11 text-uppercase" style="height: 48px;">
+                    <div class="d-flex align-items-center px-3 border-bottom bg-light text-secondary fw-bold fs-11 text-uppercase" style="height: 48px;">
                         <div style="width: 85px;">{{ __('projects.code') }}</div>
                         <div class="flex-grow-1">{{ __('projects.task_name') }}</div>
                         <div style="width: 60px;" class="text-center">{{ __('projects.duration') }}</div>
@@ -196,8 +196,8 @@
                         {{-- Date Scale Header --}}
                         <div class="d-flex border-bottom bg-light position-sticky top-0" style="height: 48px; z-index: 8;">
                             <template x-for="(col, cIdx) in timeColumns" :key="cIdx">
-                                <div class="border-end d-flex flex-column align-items-center justify-content-center text-muted fs-11"
-                                    :class="col.isToday ? 'bg-soft-primary fw-bold text-primary' : (col.isWeekend ? 'bg-light text-muted' : '')"
+                                <div class="border-end d-flex flex-column align-items-center justify-content-center text-secondary fs-11"
+                                    :class="col.isToday ? 'bg-soft-primary fw-bold text-primary' : (col.isWeekend ? 'bg-light text-secondary' : '')"
                                     :style="'width: ' + columnWidth + 'px; flex-shrink: 0;'">
                                     <span class="text-uppercase" style="font-size: 10px;" x-text="col.topLabel"></span>
                                     <span class="fw-semibold text-dark" x-text="col.bottomLabel"></span>

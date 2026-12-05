@@ -115,16 +115,23 @@
         @error('locale')<div class="invalid-feedback d-block">{{ $message }}</div>@enderror
     </div>
     <div class="col-md-4">
-        <x-ui.odoo-form-ui type="select" label="Currency" name="currency" :searchable="false" class="@error('currency') is-invalid @enderror">
-            @php $currentCurrency = old('currency', $settings['currency'] ?? 'INR'); @endphp
+        @php
+            $currentCurrency = strtoupper((string) old('currency', $settings['currency'] ?? 'INR'));
+            $tenantOriginalCurrency = $tenant?->exists ? strtoupper((string) ($settings['currency'] ?? '')) : '';
+        @endphp
+        <x-ui.odoo-form-ui type="select" label="Currency" name="currency" :searchable="false" class="tenant-currency-select @error('currency') is-invalid @enderror" data-original-currency="{{ $tenantOriginalCurrency }}">
             @foreach ($currencies as $value => $label)
-                <option value="{{ $value }}" @selected($currentCurrency === $value)>{{ $label }}</option>
+                <option value="{{ $value }}" data-has-rate="{{ currency_has_rate($value, $tenant?->id) ? '1' : '0' }}" @selected($currentCurrency === $value)>{{ $label }}</option>
             @endforeach
             @if (! isset($currencies[$currentCurrency]))
-                <option value="{{ $currentCurrency }}" selected>{{ $currentCurrency }}</option>
+                <option value="{{ $currentCurrency }}" data-has-rate="{{ currency_has_rate($currentCurrency, $tenant?->id) ? '1' : '0' }}" selected>{{ $currentCurrency }}</option>
             @endif
         </x-ui.odoo-form-ui>
         @error('currency')<div class="invalid-feedback d-block">{{ $message }}</div>@enderror
+        <div class="alert alert-warning py-2 px-3 fs-12 mt-2 mb-0 d-none tenant-currency-rate-warning" role="alert">
+            <i class="feather-alert-triangle me-1"></i>
+            {{ __('ui.currency_rate_missing_ui') }}
+        </div>
     </div>
 
     <div class="col-12">
@@ -307,6 +314,50 @@
                     if (!e.target.id || e.target.id.indexOf('advancedOptions-') !== 0) return;
                     var btn = document.querySelector('[data-bs-target="#' + e.target.id + '"]');
                     if (btn) btn.setAttribute('aria-expanded', 'false');
+                });
+
+                function syncTenantCurrencyWarning(selectEl) {
+                    if (!selectEl) return;
+                    var form = selectEl.closest('form');
+                    var wrapper = selectEl.closest('.col-md-4') || (form || document);
+                    var warningEl = wrapper.querySelector('.tenant-currency-rate-warning');
+                    var submitBtn = form ? form.querySelector('button[type="submit"]') : null;
+                    var selectedOpt = selectEl.options[selectEl.selectedIndex];
+                    var hasRate = selectedOpt ? selectedOpt.getAttribute('data-has-rate') === '1' : true;
+                    var origCode = (selectEl.getAttribute('data-original-currency') || '').toUpperCase();
+                    var selectedCode = (selectEl.value || '').toUpperCase();
+                    var isUnchangedEdit = origCode !== '' && selectedCode === origCode;
+
+                    if (warningEl) {
+                        warningEl.classList.toggle('d-none', hasRate);
+                    }
+                    if (submitBtn) {
+                        submitBtn.disabled = !hasRate && !isUnchangedEdit;
+                    }
+                }
+
+                function handleTenantCurrencySelect(el) {
+                    if (!el || !el.matches('select[name="currency"]')) return;
+                    var col = el.closest('.col-md-4');
+                    if (col && col.querySelector('.tenant-currency-rate-warning')) {
+                        syncTenantCurrencyWarning(el);
+                    }
+                }
+
+                document.addEventListener('change', function (e) {
+                    handleTenantCurrencySelect(e.target);
+                });
+
+                if (typeof jQuery !== 'undefined') {
+                    jQuery(document).on('change', 'select[name="currency"]', function () {
+                        handleTenantCurrencySelect(this);
+                    });
+                }
+
+                document.querySelectorAll('.tenant-currency-rate-warning').forEach(function (warnEl) {
+                    var col = warnEl.closest('.col-md-4');
+                    var sel = col ? col.querySelector('select[name="currency"]') : null;
+                    if (sel) syncTenantCurrencyWarning(sel);
                 });
             })();
         </script>

@@ -3,6 +3,7 @@
 namespace App\Domains\HRMS\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Currency;
 use App\Domains\HRMS\Models\Company;
 use App\Domains\HRMS\Models\BusinessUnit;
 use App\Domains\HRMS\Models\Branch;
@@ -16,6 +17,25 @@ use Illuminate\Http\JsonResponse;
 
 class OrgApiController extends Controller
 {
+    private function resolveValidatedCurrency(?string $rawCurrency, ?string $existingCurrency = null): array
+    {
+        $parts = explode('-', (string) $rawCurrency);
+        $code = strtoupper(substr(trim($parts[0]), 0, 10));
+
+        if ($code === '' || ! Currency::query()->where('code', $code)->where('is_active', true)->exists()) {
+            $msg = __('ui.currency_invalid_or_inactive');
+            return [null, response()->json(['success' => false, 'message' => $msg, 'errors' => ['currency' => [$msg]]], 422)];
+        }
+
+        $existingCode = strtoupper((string) ($existingCurrency ?? ''));
+        if ($code !== $existingCode && ! currency_has_rate($code, current_tenant_id())) {
+            $msg = __('ui.currency_rate_missing_validation', ['code' => $code]);
+            return [null, response()->json(['success' => false, 'message' => $msg, 'errors' => ['currency' => [$msg]]], 422)];
+        }
+
+        return [$code, null];
+    }
+
     /**
      * Helper for standardized success JSON response.
      */
@@ -188,16 +208,14 @@ class OrgApiController extends Controller
             'logo'                => 'nullable|image|mimes:jpg,jpeg,png|max:2048',
         ]);
 
+        [$currency, $currencyError] = $this->resolveValidatedCurrency($request->currency);
+        if ($currencyError !== null) {
+            return $currencyError;
+        }
+
         $logo = null;
         if ($request->hasFile('logo')) {
             $logo = $request->file('logo')->storeTenantFile('legal_entities', 'public');
-        }
-
-        $currency = null;
-        if ($request->currency) {
-            $parts = explode('-', $request->currency);
-            $currency = trim($parts[0]);
-            $currency = substr($currency, 0, 10);
         }
 
         $status = ($request->status === 'success' || $request->status === '1' || $request->status === 'active' || $request->status === true);
@@ -262,16 +280,14 @@ class OrgApiController extends Controller
             'logo'                => 'nullable|image|mimes:jpg,jpeg,png|max:2048',
         ]);
 
+        [$currency, $currencyError] = $this->resolveValidatedCurrency($request->currency, $company->currency);
+        if ($currencyError !== null) {
+            return $currencyError;
+        }
+
         $logo = $company->logo;
         if ($request->hasFile('logo')) {
             $logo = $request->file('logo')->storeTenantFile('legal_entities', 'public');
-        }
-
-        $currency = null;
-        if ($request->currency) {
-            $parts = explode('-', $request->currency);
-            $currency = trim($parts[0]);
-            $currency = substr($currency, 0, 10);
         }
 
         $status = ($request->status === 'success' || $request->status === '1' || $request->status === 'active' || $request->status === true);

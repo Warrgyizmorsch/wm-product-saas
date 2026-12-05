@@ -416,7 +416,7 @@
                                         <div class="d-flex justify-content-between">
                                             <span class="text-muted fs-11">{{ __('hrms.expense_master.tbl_threshold_amount') }}:</span>
                                             <span class="fw-bold text-warning fs-12">
-                                                > ₹{{ number_format($wf->amount_threshold_for_2_level, 2) }}
+                                                > {{ format_currency($wf->amount_threshold_for_2_level) }}
                                             </span>
                                         </div>
                                     @endif

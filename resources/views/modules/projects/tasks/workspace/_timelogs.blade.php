@@ -52,14 +52,14 @@
                             <td><span class="fw-bold text-dark font-monospace">{{ number_format((float) $log->hours, 2) }}</span> hrs</td>
                             <td>
                                 @if ($log->hourly_rate !== null && (float) $log->hourly_rate > 0)
-                                    <span class="font-monospace text-dark">{{ active_currency_symbol() }}{{ number_format((float) $log->hourly_rate, 2) }}</span>/hr
+                                    <span class="font-monospace text-dark">{{ format_currency($log->hourly_rate) }}</span>/hr
                                 @else
                                     <span class="text-muted">—</span>
                                 @endif
                             </td>
                             <td>
                                 @if ($log->hourly_rate !== null && (float) $log->hourly_rate > 0 && (float) $log->hours > 0)
-                                    <span class="fw-bold font-monospace text-primary">{{ active_currency_symbol() }}{{ number_format((float) $log->hourly_rate * (float) $log->hours, 2) }}</span>
+                                    <span class="fw-bold font-monospace text-primary">{{ format_currency((float) $log->hourly_rate * (float) $log->hours) }}</span>
                                 @else
                                     <span class="text-muted">—</span>
                                 @endif

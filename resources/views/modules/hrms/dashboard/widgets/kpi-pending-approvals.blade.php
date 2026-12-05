@@ -23,6 +23,10 @@
                 <span class="d-block text-uppercase text-muted fs-9 fw-bold">Punches</span>
                 <span class="fw-bold text-warning">{{ isset($pendingCorrections) ? count($pendingCorrections) : 0 }}</span>
             </div>
+            <div class="text-center">
+                <span class="d-block text-uppercase text-muted fs-9 fw-bold">Expenses</span>
+                <span class="fw-bold text-success">{{ isset($pendingExpenses) ? count($pendingExpenses) : 0 }}</span>
+            </div>
         </div>
     </div>
 </div>

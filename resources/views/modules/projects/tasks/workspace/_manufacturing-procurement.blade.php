@@ -122,11 +122,11 @@
                 </x-ui.odoo-form-ui>
             </div>
         @else
-            <div class="text-muted fs-12 py-2 text-center bg-light rounded border border-dashed">
+            <div class="text-secondary fs-12 py-2 text-center bg-light rounded border border-dashed">
                 @if (isset($isTradeItem) && $isTradeItem)
                     <i class="feather-info me-1 text-primary"></i>{{ __('projects.trade_item_procurement_hint', ['product' => $linkedProduct?->name ?? 'item']) }}
                 @else
-                    <i class="feather-package me-1 text-muted"></i>{{ __('projects.no_production_orders_linked') }}
+                    <i class="feather-package me-1 text-secondary"></i>{{ __('projects.no_production_orders_linked') }}
                 @endif
             </div>
         @endif
@@ -212,9 +212,9 @@
                 </x-ui.odoo-form-ui>
             </div>
         @else
-            <div class="text-muted fs-12 py-2 text-center bg-light rounded border border-dashed">
-                <i class="feather-shopping-cart me-1 text-muted"></i>{{ __('projects.no_purchase_requisitions_linked') }}
-                <div class="fs-11 text-muted mt-1">
+            <div class="text-secondary fs-12 py-2 text-center bg-light rounded border border-dashed">
+                <i class="feather-shopping-cart me-1 text-secondary"></i>{{ __('projects.no_purchase_requisitions_linked') }}
+                <div class="fs-11 text-secondary mt-1">
                     {{ __('projects.pr_link_help') ?: 'Purchase Requisitions allow procurement to source raw materials or traded products for this task.' }}
                 </div>
             </div>

@@ -33,16 +33,7 @@ class TravelExpenseAccountingService
             return $existingJournal;
         }
 
-        $advancesAccount = ChartOfAccount::where('tenant_id', $tenantId)->where('code', '1420')->first()
-            ?? ChartOfAccount::create([
-                'tenant_id'      => $tenantId,
-                'code'           => '1420',
-                'name'           => 'Advance to Employees',
-                'type'           => ChartOfAccount::TYPE_ASSET,
-                'subtype'        => ChartOfAccount::SUBTYPE_LOANS_ADVANCES,
-                'normal_balance' => ChartOfAccount::BALANCE_DEBIT,
-                'is_active'      => true,
-            ]);
+        $advancesAccount = $this->resolveAdvancesAccount($tenantId);
 
         $bankAccount = $this->payingLedger($tenantId, $bankAccountId);
 
@@ -107,30 +98,8 @@ class TravelExpenseAccountingService
             return $existingJournal;
         }
 
-        $expenseAccount = ChartOfAccount::where('tenant_id', $tenantId)->where('code', '5300')->first()
-            ?? ChartOfAccount::where('tenant_id', $tenantId)->where('code', '5900')->first()
-            ?? ChartOfAccount::where('tenant_id', $tenantId)->where('code', '5100')->first()
-            ?? ChartOfAccount::create([
-                'tenant_id'      => $tenantId,
-                'code'           => '5300',
-                'name'           => 'Travel & Expenses',
-                'type'           => ChartOfAccount::TYPE_EXPENSE,
-                'subtype'        => ChartOfAccount::SUBTYPE_INDIRECT_EXPENSE,
-                'normal_balance' => ChartOfAccount::BALANCE_DEBIT,
-                'is_active'      => true,
-            ]);
-
-        $advancesAccount = ChartOfAccount::where('tenant_id', $tenantId)->where('code', '1420')->first()
-            ?? ChartOfAccount::where('tenant_id', $tenantId)->where('code', '1400')->first()
-            ?? ChartOfAccount::create([
-                'tenant_id'      => $tenantId,
-                'code'           => '1420',
-                'name'           => 'Advance to Employees',
-                'type'           => ChartOfAccount::TYPE_ASSET,
-                'subtype'        => ChartOfAccount::SUBTYPE_LOANS_ADVANCES,
-                'normal_balance' => ChartOfAccount::BALANCE_DEBIT,
-                'is_active'      => true,
-            ]);
+        $expenseAccount = $this->resolveExpenseAccount($tenantId);
+        $advancesAccount = $this->resolveAdvancesAccount($tenantId);
 
         $bankAccount = $this->payingLedger($tenantId, $bankAccountId);
 
@@ -238,6 +207,119 @@ class TravelExpenseAccountingService
             ]);
             throw $e;
         }
+    }
+
+    /**
+     * Post journal entry for the advance-offset portion of an approved payroll-channel expense report.
+     */
+    public function postExpenseReportPayrollOffsetJournal(ExpenseReport $expenseReport, float $spentAmount): ?Journal
+    {
+        $tenantId = (int) ($expenseReport->tenant_id ?? current_tenant_id() ?? require_tenant_id());
+        $amount = round($spentAmount, 2);
+        if ($amount <= 0) {
+            return null;
+        }
+
+        $existingJournal = $this->journalService->activePosting($tenantId, 'ExpenseReport', $expenseReport->id);
+        if ($existingJournal) {
+            return $existingJournal;
+        }
+
+        $expenseAccount = $this->resolveExpenseAccount($tenantId);
+        $advancesAccount = $this->resolveAdvancesAccount($tenantId);
+
+        $lines = [
+            [
+                'chart_of_account_id' => $expenseAccount->id,
+                'debit'               => $amount,
+                'credit'              => 0.00,
+                'description'         => "Expense Claim (Payroll offset): " . $expenseReport->title,
+            ],
+            [
+                'chart_of_account_id' => $advancesAccount->id,
+                'debit'               => 0.00,
+                'credit'              => $amount,
+                'party_type'          => \App\Domains\Accounting\Models\JournalEntry::PARTY_EMPLOYEE,
+                'party_id'            => $expenseReport->employee_id,
+                'description'         => "Advance offset for Claim: " . $expenseReport->title,
+            ],
+        ];
+
+        $billHints = $this->buildAdvanceBillHints($tenantId, $expenseReport, $advancesAccount->id);
+
+        return $this->journalService->postOnce($lines, [
+            'tenant_id'        => $tenantId,
+            'journal_date'     => now()->toDateString(),
+            'source'           => 'expense',
+            'reference_type'   => 'ExpenseReport',
+            'reference_id'     => $expenseReport->id,
+            'memo'             => "Approved Expense Claim (Payroll offset): " . $expenseReport->title,
+            'posted_by'        => auth()->id(),
+            'bill_allocations' => $billHints,
+        ]);
+    }
+
+    private function resolveExpenseAccount(int $tenantId): ChartOfAccount
+    {
+        return ChartOfAccount::where('tenant_id', $tenantId)->where('code', '5300')->first()
+            ?? ChartOfAccount::where('tenant_id', $tenantId)->where('code', '5900')->first()
+            ?? ChartOfAccount::where('tenant_id', $tenantId)->where('code', '5100')->first()
+            ?? ChartOfAccount::create([
+                'tenant_id'      => $tenantId,
+                'code'           => '5300',
+                'name'           => 'Travel & Expenses',
+                'type'           => ChartOfAccount::TYPE_EXPENSE,
+                'subtype'        => ChartOfAccount::SUBTYPE_INDIRECT_EXPENSE,
+                'normal_balance' => ChartOfAccount::BALANCE_DEBIT,
+                'is_active'      => true,
+            ]);
+    }
+
+    private function resolveAdvancesAccount(int $tenantId): ChartOfAccount
+    {
+        return ChartOfAccount::where('tenant_id', $tenantId)->where('code', '1420')->first()
+            ?? ChartOfAccount::where('tenant_id', $tenantId)->where('code', '1400')->first()
+            ?? ChartOfAccount::create([
+                'tenant_id'      => $tenantId,
+                'code'           => '1420',
+                'name'           => 'Advance to Employees',
+                'type'           => ChartOfAccount::TYPE_ASSET,
+                'subtype'        => ChartOfAccount::SUBTYPE_LOANS_ADVANCES,
+                'normal_balance' => ChartOfAccount::BALANCE_DEBIT,
+                'is_active'      => true,
+            ]);
+    }
+
+    private function buildAdvanceBillHints(int $tenantId, ExpenseReport $expenseReport, int $advancesAccountId): array
+    {
+        if (!$expenseReport->employee_id) {
+            return [];
+        }
+
+        $employeeHint = [
+            'party_type' => \App\Domains\Accounting\Models\JournalEntry::PARTY_EMPLOYEE,
+            'party_id'   => (int) $expenseReport->employee_id,
+            'account_id' => $advancesAccountId,
+        ];
+
+        $tripAdvanceIds = CashAdvance::where('tenant_id', $tenantId)
+            ->where('employee_id', $expenseReport->employee_id)
+            ->where(function ($q) use ($expenseReport) {
+                $q->where('expense_report_id', $expenseReport->id);
+                if ($expenseReport->travel_request_id) {
+                    $q->orWhere('travel_request_id', $expenseReport->travel_request_id);
+                }
+            })
+            ->orderBy('id')
+            ->pluck('id');
+
+        $billHints = [];
+        foreach ($tripAdvanceIds as $advanceId) {
+            $billHints[] = BillAllocationService::againstRef('receivable', 'CashAdvance', (int) $advanceId) + $employeeHint;
+        }
+        $billHints[] = BillAllocationService::againstOldest('receivable') + $employeeHint;
+
+        return $billHints;
     }
 
     /**

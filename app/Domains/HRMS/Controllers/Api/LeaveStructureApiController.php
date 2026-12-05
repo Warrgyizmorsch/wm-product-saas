@@ -642,6 +642,10 @@ class LeaveStructureApiController extends Controller
             return $authError;
         }
 
+        if (!$this->isHrAdmin()) {
+            return $this->sendError('Unauthorized action. Admin permissions required to renew leave plan balances.', 403);
+        }
+
         $validated = $request->validate([
             'leave_plan_id' => 'required|exists:leave_plans,id',
             'yearend_rules' => 'nullable|array',

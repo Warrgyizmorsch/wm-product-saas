@@ -380,7 +380,7 @@ class MilestoneController extends Controller
                             'value' => 'Cannot modify billing amount because this milestone has already been invoiced.',
                         ]);
                     }
-                    $amt = $value !== null && $value !== '' ? (float) $value : 0;
+                    $amt = $value !== null && $value !== '' ? convert_to_base((float) $value) : 0;
                     $updated = $this->milestones->updateField($milestone, 'billing_amount', $amt);
                     return $updated instanceof Milestone ? (float) $updated->billing_amount : $amt;
                 },

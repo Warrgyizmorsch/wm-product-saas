@@ -84,6 +84,25 @@ class HrmsScopeService
         return $this->isCompanyAdminCache[$user->id] = $this->checkIsCompanyAdmin($actor, $user);
     }
 
+    /**
+     * Determine whether the actor has company-wide scope specifically for attendance
+     * (without elevating them to full company admin across unrelated HRMS modules).
+     */
+    public function hasAttendanceCompanyScope(User|Employee|null $actor): bool
+    {
+        if ($this->isCompanyAdmin($actor)) {
+            return true;
+        }
+
+        $user = $this->resolveUser($actor);
+        if (!$user || !method_exists($user, 'hasHrPermission')) {
+            return false;
+        }
+
+        return $user->hasHrPermission('hrms.attendance.manage')
+            || $user->hasHrPermission('hrms.attendance.view_all');
+    }
+
     private function checkIsCompanyAdmin(User|Employee|null $actor, User $user): bool
     {
         // Superadmin or root administrative roles
@@ -112,9 +131,7 @@ class HrmsScopeService
             $user->hasHrPermission('hr.settings.manage') || 
             $user->hasHrPermission('hrms.employees.manage') || 
             $user->hasHrPermission('hrms.org.manage') ||
-            $user->hasHrPermission('hr.organization_settings.manage') ||
-            $user->hasHrPermission('hrms.attendance.manage') ||
-            $user->hasHrPermission('hrms.attendance.view_all')
+            $user->hasHrPermission('hr.organization_settings.manage')
         )) {
             return true;
         }

@@ -133,4 +133,7 @@ return [
     'light' => 'Light',
     'dark' => 'Dark',
     'brand_color' => 'Brand colour',
+    'currency_rate_missing_ui' => 'This currency does not have a conversion rate configured. Please select another currency or contact the admin.',
+    'currency_rate_missing_validation' => 'This currency (:code) does not have a conversion rate configured. Please select another currency or contact the admin.',
+    'currency_invalid_or_inactive' => 'The selected currency is invalid or inactive.',
 ];

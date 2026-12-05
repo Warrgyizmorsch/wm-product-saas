@@ -61,6 +61,8 @@ class MilestoneService
             if (isset($data['billing_percentage']) && $data['billing_percentage'] !== '' && (!isset($data['billing_amount']) || (float)$data['billing_amount'] <= 0)) {
                 $budget = (float) ($project->budget_amount ?? 0);
                 $data['billing_amount'] = $budget > 0 ? round(((float)$data['billing_percentage'] / 100) * $budget, 2) : 0;
+            } elseif (isset($data['billing_amount']) && $data['billing_amount'] !== '' && (float) $data['billing_amount'] > 0) {
+                $data['billing_amount'] = convert_to_base((float) $data['billing_amount']);
             }
             unset($data['billing_percentage']);
 
@@ -99,6 +101,8 @@ class MilestoneService
             if (isset($data['billing_percentage']) && $data['billing_percentage'] !== '' && (!isset($data['billing_amount']) || (float)$data['billing_amount'] <= 0)) {
                 $budget = (float) ($project->budget_amount ?? 0);
                 $data['billing_amount'] = $budget > 0 ? round(((float)$data['billing_percentage'] / 100) * $budget, 2) : 0;
+            } elseif (isset($data['billing_amount']) && $data['billing_amount'] !== '' && (float) $data['billing_amount'] > 0) {
+                $data['billing_amount'] = convert_to_base((float) $data['billing_amount']);
             }
             unset($data['billing_percentage']);
 

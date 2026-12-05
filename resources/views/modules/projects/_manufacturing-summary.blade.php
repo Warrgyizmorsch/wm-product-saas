@@ -69,7 +69,7 @@
         {{-- Orders table --}}
         <div class="table-responsive">
             <table class="table table-sm table-hover align-middle mb-0 fs-12">
-                <thead class="bg-light text-uppercase fs-11 text-muted">
+                <thead class="bg-light text-uppercase fs-11 text-secondary">
                     <tr>
                         <th style="width: 18%">{{ __('production.order_number') ?: 'Order #' }}</th>
                         <th style="width: 28%">{{ __('production.finished_product') ?: 'Product' }}</th>

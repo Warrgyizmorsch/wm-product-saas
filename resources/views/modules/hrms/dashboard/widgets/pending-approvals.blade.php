@@ -3,6 +3,10 @@
     $wfhList = !empty($pendingWfh) && count($pendingWfh) > 0 ? $pendingWfh : [];
     $correctionsList = !empty($pendingCorrections) && count($pendingCorrections) > 0 ? $pendingCorrections : [];
     $expensesList = !empty($pendingExpenses) && count($pendingExpenses) > 0 ? $pendingExpenses : [];
+    $leavesBadgeCount = $pendingLeavesCount ?? count($leavesList);
+    $wfhBadgeCount = $pendingWfhCount ?? count($wfhList);
+    $correctionsBadgeCount = $pendingCorrectionsCount ?? count($correctionsList);
+    $expensesBadgeCount = $pendingExpensesCount ?? count($expensesList);
 @endphp
 
 <style>
@@ -123,22 +127,22 @@
         <ul class="nav nav-pills border-0 p-1 rounded-3 pending-approval-pills d-inline-flex align-items-center gap-1" id="pills-approval-tab" role="tablist" style="background: #f1f5f9; border-radius: 10px;">
             <li class="nav-item" role="presentation">
                 <button class="nav-link active d-inline-flex align-items-center gap-1" id="pills-leaves-tab" data-bs-toggle="pill" data-bs-target="#pills-leaves" type="button" role="tab" aria-controls="pills-leaves" aria-selected="true">
-                    Leaves <span class="badge rounded-pill px-1.5 py-0.5 fs-10 fw-bold ms-1" style="background: rgba(var(--bs-primary-rgb, 99, 55, 250), 0.1); color: var(--bs-primary, #6337fa);">{{ count($leavesList) }}</span>
+                    Leaves <span class="badge rounded-pill px-1.5 py-0.5 fs-10 fw-bold ms-1" style="background: rgba(var(--bs-primary-rgb, 99, 55, 250), 0.1); color: var(--bs-primary, #6337fa);">{{ $leavesBadgeCount }}</span>
                 </button>
             </li>
             <li class="nav-item" role="presentation">
                 <button class="nav-link d-inline-flex align-items-center gap-1" id="pills-wfh-tab" data-bs-toggle="pill" data-bs-target="#pills-wfh" type="button" role="tab" aria-controls="pills-wfh" aria-selected="false">
-                    WFH <span class="badge rounded-pill px-1.5 py-0.5 fs-10 fw-bold ms-1" style="background: #ccfbf1; color: #0d9488;">{{ count($wfhList) }}</span>
+                    WFH <span class="badge rounded-pill px-1.5 py-0.5 fs-10 fw-bold ms-1" style="background: #ccfbf1; color: #0d9488;">{{ $wfhBadgeCount }}</span>
                 </button>
             </li>
             <li class="nav-item" role="presentation">
                 <button class="nav-link d-inline-flex align-items-center gap-1" id="pills-punches-tab" data-bs-toggle="pill" data-bs-target="#pills-punches" type="button" role="tab" aria-controls="pills-punches" aria-selected="false">
-                    Punches <span class="badge rounded-pill px-1.5 py-0.5 fs-10 fw-bold ms-1" style="background: #fef3c7; color: #d97706;">{{ count($correctionsList) }}</span>
+                    Punches <span class="badge rounded-pill px-1.5 py-0.5 fs-10 fw-bold ms-1" style="background: #fef3c7; color: #d97706;">{{ $correctionsBadgeCount }}</span>
                 </button>
             </li>
             <li class="nav-item" role="presentation">
                 <button class="nav-link d-inline-flex align-items-center gap-1" id="pills-expenses-tab" data-bs-toggle="pill" data-bs-target="#pills-expenses" type="button" role="tab" aria-controls="pills-expenses" aria-selected="false">
-                    Expenses <span class="badge rounded-pill px-1.5 py-0.5 fs-10 fw-bold ms-1" style="background: #dcfce7; color: #16a34a;">{{ count($expensesList) }}</span>
+                    Expenses <span class="badge rounded-pill px-1.5 py-0.5 fs-10 fw-bold ms-1" style="background: #dcfce7; color: #16a34a;">{{ $expensesBadgeCount }}</span>
                 </button>
             </li>
         </ul>
@@ -538,8 +542,20 @@
                                     $corrDate = isset($corr->date) ? \Carbon\Carbon::parse($corr->date) : \Carbon\Carbon::today();
                                     $empName = is_object($corr->employee) ? ($corr->employee->full_name ?? 'Employee') : 'Employee';
                                     $empCode = is_object($corr->employee) ? ($corr->employee->employee_id ?? 'DT-0001') : 'DT-0001';
-                                    $corrTypeName = $corr->type ?? 'Punch Correction';
-                                    $corrTime = $corr->time ?? '09:30 AM';
+                                    $hasCheckIn = !empty($corr->requested_check_in);
+                                    $hasCheckOut = !empty($corr->requested_check_out);
+                                    $corrTypeName = match (true) {
+                                        $hasCheckIn && $hasCheckOut => 'In & Out Correction',
+                                        $hasCheckIn => 'Check-in Correction',
+                                        $hasCheckOut => 'Check-out Correction',
+                                        default => $corr->type ?? 'Punch Correction',
+                                    };
+                                    $corrTime = match (true) {
+                                        $hasCheckIn && $hasCheckOut => \Carbon\Carbon::parse($corr->requested_check_in)->format('h:i A') . ' - ' . \Carbon\Carbon::parse($corr->requested_check_out)->format('h:i A'),
+                                        $hasCheckIn => \Carbon\Carbon::parse($corr->requested_check_in)->format('h:i A'),
+                                        $hasCheckOut => \Carbon\Carbon::parse($corr->requested_check_out)->format('h:i A'),
+                                        default => $corr->time ?? '—',
+                                    };
                                     $corrId = is_object($corr) && isset($corr->id) ? $corr->id : null;
                                     $corrStatus = strtolower(is_object($corr) && isset($corr->status) ? $corr->status : 'pending');
                                 @endphp
@@ -665,10 +681,13 @@
                                 @php
                                     $empName = is_object($exp->employee) ? ($exp->employee->full_name ?? 'Employee') : 'Employee';
                                     $empCode = is_object($exp->employee) ? ($exp->employee->employee_id ?? 'DT-0001') : 'DT-0001';
-                                    $expCategory = $exp->category ?? 'Travel Expense';
-                                    $expAmount = number_format($exp->total_amount ?? 0, 2);
+                                    $expCategory = $exp->title ?? ($exp->category ?? 'Travel Expense');
+                                    $expSubtitle = $exp->travel_request_id
+                                        ? 'Travel Expense Report'
+                                        : ($exp->created_at ? 'Submitted ' . \Carbon\Carbon::parse($exp->created_at)->format('d M Y') : ($exp->reason ?? 'Claim request'));
+                                    $expAmount = format_currency($exp->total_amount ?? 0);
                                     $expId = is_object($exp) && isset($exp->id) ? $exp->id : null;
-                                    $expStatus = strtolower(is_object($exp) && isset($exp->status) ? $exp->status : 'pending');
+                                    $expStatus = strtolower(is_object($exp) && isset($exp->status) ? $exp->status : 'submitted');
                                 @endphp
                                 <tr>
                                     <!-- EMPLOYEE -->
@@ -683,13 +702,13 @@
                                             <span class="d-inline-block rounded-circle me-1 flex-shrink-0" style="width: 6px; height: 6px; background-color: #10b981;"></span>
                                             <span class="fw-bold text-dark fs-13 text-truncate">{{ $expCategory }}</span>
                                         </div>
-                                        <div class="fs-11 text-muted text-truncate mt-0.5 ps-2.5" title="{{ $exp->reason ?? '' }}">{{ $exp->reason ?? 'Claim request' }}</div>
+                                        <div class="fs-11 text-muted text-truncate mt-0.5 ps-2.5" title="{{ $expSubtitle }}">{{ $expSubtitle }}</div>
                                     </td>
 
                                     <!-- CLAIM AMOUNT -->
                                     <td class="py-2.5 align-middle border-bottom text-nowrap" style="border-color: #f1f5f9;">
                                         <span class="fw-bold text-dark fs-13 text-nowrap">
-                                            ₹{{ $expAmount }}
+                                            {{ $expAmount }}
                                         </span>
                                     </td>
 
@@ -701,8 +720,10 @@
                                             <span class="badge bg-soft-danger text-danger px-2.5 py-1 rounded-pill fs-11 text-capitalize">Rejected</span>
                                         @elseif($expStatus === 'paid')
                                             <span class="badge bg-soft-primary text-primary px-2.5 py-1 rounded-pill fs-11 text-capitalize">Paid</span>
+                                        @elseif($expStatus === 'l1_approved')
+                                            <span class="badge bg-soft-info text-info px-2.5 py-1 rounded-pill fs-11">L1 Approved</span>
                                         @else
-                                            <span class="badge bg-soft-warning text-warning px-2.5 py-1 rounded-pill fs-11 text-capitalize">Pending</span>
+                                            <span class="badge bg-soft-warning text-warning px-2.5 py-1 rounded-pill fs-11 text-capitalize">{{ str_replace('_', ' ', $expStatus) }}</span>
                                         @endif
                                     </td>
 
@@ -718,7 +739,7 @@
 
                                             <div class="dropdown d-inline-block position-relative">
                                                 <button class="btn btn-sm dropdown-toggle py-1 px-2.5 d-inline-flex align-items-center justify-content-between text-capitalize fw-semibold shadow-sm btn-status-dropdown text-white" type="button" data-bs-toggle="dropdown" aria-expanded="false" title="Change Status">
-                                                    <span>{{ ucfirst($expStatus) }}</span>
+                                                    <span>{{ $expStatus === 'l1_approved' ? 'L1 Approved' : ucfirst(str_replace('_', ' ', $expStatus)) }}</span>
                                                 </button>
                                                 <ul class="dropdown-menu dropdown-menu-end status-dropdown-menu shadow" style="z-index: 1060;">
                                                     <li>
@@ -753,23 +774,25 @@
                                                             </a>
                                                         @endif
                                                     </li>
-                                                    <li><hr class="dropdown-divider my-1"></li>
-                                                    <li>
-                                                        @if($expId && \Illuminate\Support\Facades\Route::has('hrms.travel-expense.report.pay'))
-                                                            <form action="{{ route('hrms.travel-expense.report.pay', $expId) }}" method="POST" class="m-0">
-                                                                @csrf
-                                                                <button type="submit" class="dropdown-item text-primary {{ $expStatus === 'paid' ? 'active-status' : '' }}">
+                                                    @if($expStatus === 'approved')
+                                                        <li><hr class="dropdown-divider my-1"></li>
+                                                        <li>
+                                                            @if($expId && \Illuminate\Support\Facades\Route::has('hrms.travel-expense.report.pay'))
+                                                                <form action="{{ route('hrms.travel-expense.report.pay', $expId) }}" method="POST" class="m-0">
+                                                                    @csrf
+                                                                    <button type="submit" class="dropdown-item text-primary {{ $expStatus === 'paid' ? 'active-status' : '' }}">
+                                                                        <i class="feather-dollar-sign fs-12 text-primary"></i>
+                                                                        <span>Process Payout</span>
+                                                                    </button>
+                                                                </form>
+                                                            @else
+                                                                <a class="dropdown-item text-primary" href="javascript:void(0)" onclick="alert('Expense payout processed!')">
                                                                     <i class="feather-dollar-sign fs-12 text-primary"></i>
                                                                     <span>Process Payout</span>
-                                                                </button>
-                                                            </form>
-                                                        @else
-                                                            <a class="dropdown-item text-primary" href="javascript:void(0)" onclick="alert('Expense payout processed!')">
-                                                                <i class="feather-dollar-sign fs-12 text-primary"></i>
-                                                                <span>Process Payout</span>
-                                                            </a>
-                                                        @endif
-                                                    </li>
+                                                                </a>
+                                                            @endif
+                                                        </li>
+                                                    @endif
                                                 </ul>
                                             </div>
                                         </div>

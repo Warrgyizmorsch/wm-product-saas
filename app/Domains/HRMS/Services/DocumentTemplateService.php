@@ -454,10 +454,10 @@ class DocumentTemplateService
 
             // Salary and Compensation Calculations
             $salary = (float)($employee->current_salary ?? 0);
-            $annualCtc = $salary > 0 ? ('₹' . number_format($salary, 2)) : 'N/A';
-            $monthlyGross = $salary > 0 ? ('₹' . number_format($salary / 12, 2)) : 'N/A';
-            $basicSalary = $salary > 0 ? ('₹' . number_format(($salary / 12) * 0.5, 2)) : 'N/A';
-            $salaryInWords = $salary > 0 ? ($this->numberToWords($salary) . ' Only') : 'N/A';
+            $annualCtc = $salary > 0 ? format_currency($salary) : 'N/A';
+            $monthlyGross = $salary > 0 ? format_currency($salary / 12) : 'N/A';
+            $basicSalary = $salary > 0 ? format_currency(($salary / 12) * 0.5) : 'N/A';
+            $salaryInWords = $salary > 0 ? ($this->numberToWords(convert_from_base($salary)) . ' Only') : 'N/A';
 
             // Tenure & Conduct calculations
             $doj = $employee->date_of_joining ? Carbon::parse($employee->date_of_joining) : Carbon::today();
@@ -507,9 +507,9 @@ class DocumentTemplateService
                 '{{basic_salary}}'          => $basicSalary,
                 '{{salary_in_words}}'       => $salaryInWords,
                 '{{gross_earnings}}'        => $monthlyGross,
-                '{{total_deductions}}'      => $salary > 0 ? ('₹' . number_format(($salary / 12) * 0.1, 2)) : 'N/A',
-                '{{net_pay}}'               => $salary > 0 ? ('₹' . number_format(($salary / 12) * 0.9, 2)) : 'N/A',
-                '{{net_pay_in_words}}'      => $salary > 0 ? ($this->numberToWords(($salary / 12) * 0.9) . ' Only') : 'N/A',
+                '{{total_deductions}}'      => $salary > 0 ? format_currency(($salary / 12) * 0.1) : 'N/A',
+                '{{net_pay}}'               => $salary > 0 ? format_currency(($salary / 12) * 0.9) : 'N/A',
+                '{{net_pay_in_words}}'      => $salary > 0 ? ($this->numberToWords(convert_from_base(($salary / 12) * 0.9)) . ' Only') : 'N/A',
                 '{{payslip_month}}'         => Carbon::today()->format('F Y'),
                 '{{pay_period}}'            => Carbon::today()->format('F Y'),
                 '{{working_days}}'          => '30',
@@ -558,12 +558,12 @@ class DocumentTemplateService
             $monthlySpecial = ($salary / 12) * 0.2;
             $monthlyGrossVal = $salary / 12;
             $dictionary['{{salary_breakdown_table}}'] = '<table border="1" cellpadding="6" cellspacing="0" style="width:100%; border-collapse:collapse; border:1px solid #cbd5e1; font-size:12px; margin:10px 0;">' .
-                '<thead style="background-color:#f8fafc; font-weight:bold;"><tr><th style="text-align:left; padding:6px 8px;">Salary Component</th><th style="text-align:right; width:120px; padding:6px 8px;">Monthly (₹)</th><th style="text-align:right; width:120px; padding:6px 8px;">Annual (₹)</th></tr></thead>' .
+                '<thead style="background-color:#f8fafc; font-weight:bold;"><tr><th style="text-align:left; padding:6px 8px;">Salary Component</th><th style="text-align:right; width:120px; padding:6px 8px;">Monthly (' . e(active_currency_symbol()) . ')</th><th style="text-align:right; width:120px; padding:6px 8px;">Annual (' . e(active_currency_symbol()) . ')</th></tr></thead>' .
                 '<tbody>' .
-                '<tr><td style="padding:5px 8px;">Basic Salary (50%)</td><td style="text-align:right; padding:5px 8px;">₹' . number_format($monthlyBasic, 2) . '</td><td style="text-align:right; padding:5px 8px;">₹' . number_format($monthlyBasic * 12, 2) . '</td></tr>' .
-                '<tr><td style="padding:5px 8px;">House Rent Allowance (HRA 30%)</td><td style="text-align:right; padding:5px 8px;">₹' . number_format($monthlyHra, 2) . '</td><td style="text-align:right; padding:5px 8px;">₹' . number_format($monthlyHra * 12, 2) . '</td></tr>' .
-                '<tr><td style="padding:5px 8px;">Special Allowance (20%)</td><td style="text-align:right; padding:5px 8px;">₹' . number_format($monthlySpecial, 2) . '</td><td style="text-align:right; padding:5px 8px;">₹' . number_format($monthlySpecial * 12, 2) . '</td></tr>' .
-                '<tr style="font-weight:bold; background-color:#f8fafc;"><td style="padding:6px 8px;">Total Cost to Company (CTC)</td><td style="text-align:right; padding:6px 8px;">₹' . number_format($monthlyGrossVal, 2) . '</td><td style="text-align:right; padding:6px 8px;">₹' . number_format($salary, 2) . '</td></tr>' .
+                '<tr><td style="padding:5px 8px;">Basic Salary (50%)</td><td style="text-align:right; padding:5px 8px;">' . format_currency($monthlyBasic) . '</td><td style="text-align:right; padding:5px 8px;">' . format_currency($monthlyBasic * 12) . '</td></tr>' .
+                '<tr><td style="padding:5px 8px;">House Rent Allowance (HRA 30%)</td><td style="text-align:right; padding:5px 8px;">' . format_currency($monthlyHra) . '</td><td style="text-align:right; padding:5px 8px;">' . format_currency($monthlyHra * 12) . '</td></tr>' .
+                '<tr><td style="padding:5px 8px;">Special Allowance (20%)</td><td style="text-align:right; padding:5px 8px;">' . format_currency($monthlySpecial) . '</td><td style="text-align:right; padding:5px 8px;">' . format_currency($monthlySpecial * 12) . '</td></tr>' .
+                '<tr style="font-weight:bold; background-color:#f8fafc;"><td style="padding:6px 8px;">Total Cost to Company (CTC)</td><td style="text-align:right; padding:6px 8px;">' . format_currency($monthlyGrossVal) . '</td><td style="text-align:right; padding:6px 8px;">' . format_currency($salary) . '</td></tr>' .
                 '</tbody></table>';
 
             $dictionary['{{earnings_table}}'] = $dictionary['{{salary_breakdown_table}}'];
@@ -721,9 +721,9 @@ class DocumentTemplateService
             '{{lop_days}}'              => e((string)$lopDays),
             '{{salary_mode}}'           => e($data['salary_mode'] ?? 'Bank Transfer'),
 
-            '{{gross_earnings}}'        => '₹' . number_format($grossEarning, 2),
-            '{{total_deductions}}'      => '₹' . number_format($totalDeduction, 2),
-            '{{net_pay}}'               => '₹' . number_format((float)$netPayout, 2),
+            '{{gross_earnings}}'        => format_currency($grossEarning),
+            '{{total_deductions}}'      => format_currency($totalDeduction),
+            '{{net_pay}}'               => format_currency((float)$netPayout),
             '{{net_pay_in_words}}'      => e($netPayoutInWords),
 
             '{{company_name}}'          => e($company?->company_name ?? 'Company Name'),
@@ -828,13 +828,13 @@ class DocumentTemplateService
             '{{conduct_statement}}'     => 'During their tenure, we found their character, dedication, and professional conduct to be exemplary.',
             '{{clearance_status}}'      => 'All company assets, dues, files, and accounts have been fully cleared across IT, Finance, HR, Admin, and Operations departments.',
 
-            '{{fnf_net_payable}}'       => '₹' . number_format((float)$fnfNetPayable, 2),
+            '{{fnf_net_payable}}'       => format_currency((float)$fnfNetPayable),
             '{{fnf_net_payable_words}}' => e($fnfNetPayableWords),
-            '{{fnf_earnings_total}}'    => '₹' . number_format((float)($settlement?->total_earnings ?? 0), 2),
-            '{{fnf_deductions_total}}'  => '₹' . number_format((float)($settlement?->total_deductions ?? 0), 2),
-            '{{gratuity_amount}}'       => '₹' . number_format((float)($settlement?->gratuity_amount ?? 0), 2),
-            '{{leave_encashment_amount}}'=> '₹' . number_format((float)($settlement?->leave_encashment_amount ?? 0), 2),
-            '{{notice_pay_amount}}'     => '₹' . number_format((float)($settlement?->notice_shortfall_recovery ?? 0), 2),
+            '{{fnf_earnings_total}}'    => format_currency((float)($settlement?->total_earnings ?? 0)),
+            '{{fnf_deductions_total}}'  => format_currency((float)($settlement?->total_deductions ?? 0)),
+            '{{gratuity_amount}}'       => format_currency((float)($settlement?->gratuity_amount ?? 0)),
+            '{{leave_encashment_amount}}'=> format_currency((float)($settlement?->leave_encashment_amount ?? 0)),
+            '{{notice_pay_amount}}'     => format_currency((float)($settlement?->notice_shortfall_recovery ?? 0)),
 
             '{{company_name}}'          => e($company?->company_name ?? 'Company Name'),
             '{{company_logo}}'          => $company?->logo ? asset('storage/' . $company->logo) : '',
@@ -901,21 +901,21 @@ class DocumentTemplateService
             if (($item['type'] ?? '') === 'earning') {
                 $val = (float)($item['calculated_value'] ?? 0);
                 $gross += $val;
-                $html .= '<tr><td style="padding:5px 8px;">' . e($item['name']) . '</td><td style="text-align:right; padding:5px 8px;">₹' . number_format($val, 2) . '</td></tr>';
+                $html .= '<tr><td style="padding:5px 8px;">' . e($item['name']) . '</td><td style="text-align:right; padding:5px 8px;">' . format_currency($val) . '</td></tr>';
             }
         }
 
         if (!empty($calc['adhoc_earnings']) && $calc['adhoc_earnings'] > 0) {
             $gross += (float)$calc['adhoc_earnings'];
-            $html .= '<tr><td style="padding:5px 8px;">Ad-hoc Earnings / Bonus</td><td style="text-align:right; padding:5px 8px;">₹' . number_format($calc['adhoc_earnings'], 2) . '</td></tr>';
+            $html .= '<tr><td style="padding:5px 8px;">Ad-hoc Earnings / Bonus</td><td style="text-align:right; padding:5px 8px;">' . format_currency($calc['adhoc_earnings']) . '</td></tr>';
         }
 
         if (!empty($calc['retro_lop_reversals']) && $calc['retro_lop_reversals'] > 0) {
             $gross += (float)$calc['retro_lop_reversals'];
-            $html .= '<tr><td style="padding:5px 8px;">Retroactive LOP Refunds</td><td style="text-align:right; padding:5px 8px;">₹' . number_format($calc['retro_lop_reversals'], 2) . '</td></tr>';
+            $html .= '<tr><td style="padding:5px 8px;">Retroactive LOP Refunds</td><td style="text-align:right; padding:5px 8px;">' . format_currency($calc['retro_lop_reversals']) . '</td></tr>';
         }
 
-        $html .= '<tr style="font-weight:bold; background-color:#f8fafc;"><td style="padding:6px 8px;">Gross Earnings</td><td style="text-align:right; padding:6px 8px;">₹' . number_format($gross, 2) . '</td></tr>';
+        $html .= '<tr style="font-weight:bold; background-color:#f8fafc;"><td style="padding:6px 8px;">Gross Earnings</td><td style="text-align:right; padding:6px 8px;">' . format_currency($gross) . '</td></tr>';
         $html .= '</tbody></table>';
 
         return $html;
@@ -934,16 +934,16 @@ class DocumentTemplateService
             if (($item['type'] ?? '') === 'deduction') {
                 $val = (float)($item['calculated_value'] ?? 0);
                 $total += $val;
-                $html .= '<tr><td style="padding:5px 8px;">' . e($item['name']) . '</td><td style="text-align:right; padding:5px 8px;">₹' . number_format($val, 2) . '</td></tr>';
+                $html .= '<tr><td style="padding:5px 8px;">' . e($item['name']) . '</td><td style="text-align:right; padding:5px 8px;">' . format_currency($val) . '</td></tr>';
             }
         }
 
         if (!empty($calc['adhoc_deductions']) && $calc['adhoc_deductions'] > 0) {
             $total += (float)$calc['adhoc_deductions'];
-            $html .= '<tr><td style="padding:5px 8px;">Ad-hoc Deductions</td><td style="text-align:right; padding:5px 8px;">₹' . number_format($calc['adhoc_deductions'], 2) . '</td></tr>';
+            $html .= '<tr><td style="padding:5px 8px;">Ad-hoc Deductions</td><td style="text-align:right; padding:5px 8px;">' . format_currency($calc['adhoc_deductions']) . '</td></tr>';
         }
 
-        $html .= '<tr style="font-weight:bold; background-color:#f8fafc;"><td style="padding:6px 8px;">Total Deductions</td><td style="text-align:right; padding:6px 8px;">₹' . number_format($total, 2) . '</td></tr>';
+        $html .= '<tr style="font-weight:bold; background-color:#f8fafc;"><td style="padding:6px 8px;">Total Deductions</td><td style="text-align:right; padding:6px 8px;">' . format_currency($total) . '</td></tr>';
         $html .= '</tbody></table>';
 
         return $html;
@@ -970,42 +970,42 @@ class DocumentTemplateService
 
         $html .= '<tr>';
         $html .= '<td>Unpaid Salary (' . ($settlement->unpaid_salary_days ?? 0) . ' days)</td>';
-        $html .= '<td style="text-align:right;">₹' . number_format((float)($settlement->unpaid_salary_amount ?? 0), 2) . '</td>';
+        $html .= '<td style="text-align:right;">' . format_currency((float)($settlement->unpaid_salary_amount ?? 0)) . '</td>';
         $html .= '<td>Notice Period Shortfall</td>';
-        $html .= '<td style="text-align:right;">₹' . number_format((float)($settlement->notice_shortfall_recovery ?? 0), 2) . '</td>';
+        $html .= '<td style="text-align:right;">' . format_currency((float)($settlement->notice_shortfall_recovery ?? 0)) . '</td>';
         $html .= '</tr>';
 
         $html .= '<tr>';
         $html .= '<td>Leave Encashment (' . ($settlement->leave_encashment_days ?? 0) . ' days)</td>';
-        $html .= '<td style="text-align:right;">₹' . number_format((float)($settlement->leave_encashment_amount ?? 0), 2) . '</td>';
+        $html .= '<td style="text-align:right;">' . format_currency((float)($settlement->leave_encashment_amount ?? 0)) . '</td>';
         $html .= '<td>Unsettled Advances / Loans</td>';
-        $html .= '<td style="text-align:right;">₹' . number_format((float)($settlement->unsettled_advances_recovery ?? 0), 2) . '</td>';
+        $html .= '<td style="text-align:right;">' . format_currency((float)($settlement->unsettled_advances_recovery ?? 0)) . '</td>';
         $html .= '</tr>';
 
         $html .= '<tr>';
         $html .= '<td>Gratuity Amount</td>';
-        $html .= '<td style="text-align:right;">₹' . number_format((float)($settlement->gratuity_amount ?? 0), 2) . '</td>';
+        $html .= '<td style="text-align:right;">' . format_currency((float)($settlement->gratuity_amount ?? 0)) . '</td>';
         $html .= '<td>Asset Damage / Non-Return</td>';
-        $html .= '<td style="text-align:right;">₹' . number_format((float)($settlement->asset_damage_recovery ?? 0), 2) . '</td>';
+        $html .= '<td style="text-align:right;">' . format_currency((float)($settlement->asset_damage_recovery ?? 0)) . '</td>';
         $html .= '</tr>';
 
         $html .= '<tr>';
         $html .= '<td>Performance Bonus / Other</td>';
-        $html .= '<td style="text-align:right;">₹' . number_format((float)(($settlement->bonus_amount ?? 0) + ($settlement->other_earnings ?? 0)), 2) . '</td>';
+        $html .= '<td style="text-align:right;">' . format_currency((float)(($settlement->bonus_amount ?? 0) + ($settlement->other_earnings ?? 0))) . '</td>';
         $html .= '<td>Other Deductions / Tax</td>';
-        $html .= '<td style="text-align:right;">₹' . number_format((float)($settlement->other_deductions ?? 0), 2) . '</td>';
+        $html .= '<td style="text-align:right;">' . format_currency((float)($settlement->other_deductions ?? 0)) . '</td>';
         $html .= '</tr>';
 
         $html .= '<tr style="font-weight:bold; background-color:#f8fafc;">';
         $html .= '<td>Total Payable Earnings (A)</td>';
-        $html .= '<td style="text-align:right; color:#16a34a;">₹' . number_format((float)($settlement->total_earnings ?? 0), 2) . '</td>';
+        $html .= '<td style="text-align:right; color:#16a34a;">' . format_currency((float)($settlement->total_earnings ?? 0)) . '</td>';
         $html .= '<td>Total Deductions (B)</td>';
-        $html .= '<td style="text-align:right; color:#dc2626;">₹' . number_format((float)($settlement->total_deductions ?? 0), 2) . '</td>';
+        $html .= '<td style="text-align:right; color:#dc2626;">' . format_currency((float)($settlement->total_deductions ?? 0)) . '</td>';
         $html .= '</tr>';
 
         $html .= '<tr style="font-weight:bold; background-color:#ecfdf5; font-size:13px;">';
         $html .= '<td colspan="3" style="text-align:right; color:#065f46;">Net Payable Settlement Amount (A - B):</td>';
-        $html .= '<td style="text-align:right; color:#059669;">₹' . number_format((float)($settlement->net_payable_amount ?? 0), 2) . '</td>';
+        $html .= '<td style="text-align:right; color:#059669;">' . format_currency((float)($settlement->net_payable_amount ?? 0)) . '</td>';
         $html .= '</tr>';
 
         $html .= '</tbody></table>';

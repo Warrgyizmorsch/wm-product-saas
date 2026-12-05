@@ -58,7 +58,7 @@ class ShellContext
                 ->map(fn (Branch $b) => ['id' => $b->id, 'name' => $b->name, 'active' => $branch?->is($b) ?? false])
             : collect();
 
-        $currency = $company ? company_currency() : ['code' => $settings['currency'] ?? 'INR', 'symbol' => '₹'];
+        $currency = company_currency();
         $seatLimit = (int) ($tenant?->max_users ?? 0);
 
         $nav = $this->menu->navigation(auth()->user(), request()->route()?->getName());
