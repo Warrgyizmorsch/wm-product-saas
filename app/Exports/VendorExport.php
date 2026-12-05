@@ -8,9 +8,12 @@ use Maatwebsite\Excel\Concerns\WithCustomChunkSize;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithMapping;
 use Maatwebsite\Excel\Concerns\ShouldAutoSize;
+use App\Exports\Concerns\NeutralizesFormulas;
 
 class VendorExport implements FromQuery, WithCustomChunkSize, WithHeadings, WithMapping, ShouldAutoSize
 {
+    use NeutralizesFormulas;
+
     public function __construct(
         private readonly int $tenantId,
         private readonly array $filters = []
@@ -128,13 +131,5 @@ class VendorExport implements FromQuery, WithCustomChunkSize, WithHeadings, With
         }
 
         return $output;
-    }
-
-    /** Prefix a quote so Excel/Calc read text starting with = + - @ tab CR as text, not a formula. */
-    private static function neutralizeFormula(mixed $value): mixed
-    {
-        return is_string($value) && $value !== '' && strpbrk($value[0], "=+-@\t\r") !== false
-            ? "'" . $value
-            : $value;
     }
 }

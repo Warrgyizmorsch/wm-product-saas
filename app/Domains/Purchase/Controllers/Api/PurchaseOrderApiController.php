@@ -17,6 +17,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 
 class PurchaseOrderApiController extends Controller
 {
@@ -46,10 +47,10 @@ class PurchaseOrderApiController extends Controller
             'success' => true,
             'data'    => [
                 'statuses'       => ['Draft', 'Approved', 'Completed', 'Cancelled'],
-                'discount_types' => ['fixed', 'percentage'],
-                'tax_types'      => ['order_wise_tax', 'item_wise_tax', 'exclusive', 'inclusive'],
-                'gst_types'      => ['cgst_sgst', 'igst', 'none'],
-                'freight_terms'  => ['Prepaid', 'To Pay', 'Free on Board (FOB)', 'Cost & Freight (CFR)', 'Ex-Works'],
+                'discount_types' => ['without_discount', 'order_wise', 'item_wise'],
+                'tax_types'      => ['without_tax', 'item_wise_tax', 'order_wise_tax'],
+                'gst_types'      => ['cgst_sgst', 'igst'],
+                'freight_terms'  => ['to_pay', 'to_be_billed', 'prepaid', 'customer_pickup'],
                 'vendors'        => $vendors,
                 'products'       => $products,
                 'warehouses'     => $warehouses,
@@ -128,27 +129,50 @@ class PurchaseOrderApiController extends Controller
     {
         $this->authorize('create', PurchaseOrder::class);
 
+        [$tenantId, $companyId, $branchId] = $this->resolveTenantContext();
+
+        // Same field names and enums as the web form (PurchaseOrderController::store),
+        // so one payload works on both and PurchaseOrderService does the maths.
+        $own = fn (string $table) => Rule::exists($table, 'id')->where('tenant_id', $tenantId);
+        $max = 'max:99999999999.9999';
+
         $validator = Validator::make($request->all(), [
-            'vendor_id'                  => ['required', 'integer'],
-            'date'                       => ['required', 'date'],
+            'vendor_id'                  => ['required', 'integer', $own('vendors')],
+            'date'                       => ['nullable', 'date'],
+            'po_date'                    => ['nullable', 'date'],
             'delivery_date'              => ['nullable', 'date'],
-            'status'                     => ['nullable', 'in:Draft,Approved,Completed,Cancelled'],
+            'expected_delivery_date'     => ['nullable', 'date'],
+            'location'                   => ['nullable', 'string'],
             'reference'                  => ['nullable', 'string', 'max:100'],
             'supplier_quotation_number'  => ['nullable', 'string', 'max:100'],
-            'discount_type'              => ['nullable', 'in:fixed,percentage'],
-            'tax_type'                   => ['nullable', 'in:exclusive,inclusive'],
-            'gst_type'                   => ['nullable', 'in:cgst_sgst,igst,none'],
-            'freight_terms'              => ['nullable', 'string'],
-            'freight_amount'             => ['nullable', 'numeric'],
+            'purchase_requisition_id'    => ['nullable', 'integer', $own('purchase_requisitions')],
+            'discount_type'              => ['nullable', 'in:without_discount,order_wise,item_wise'],
+            'tax_type'                   => ['nullable', 'in:without_tax,item_wise_tax,order_wise_tax'],
+            'gst_type'                   => ['nullable', 'in:cgst_sgst,igst'],
+            'freight_terms'              => ['nullable', 'in:to_pay,to_be_billed,prepaid,customer_pickup'],
+            'freight_amount'             => ['nullable', 'numeric', 'min:0', $max],
+            'discount_amount'            => ['nullable', 'numeric', 'min:0', $max],
+            'tax_amount'                 => ['nullable', 'numeric', 'min:0', $max],
+            'cgst_amount'                => ['nullable', 'numeric', 'min:0', $max],
+            'sgst_amount'                => ['nullable', 'numeric', 'min:0', $max],
+            'igst_amount'                => ['nullable', 'numeric', 'min:0', $max],
             'notes'                      => ['nullable', 'string'],
             'items'                      => ['required', 'array', 'min:1'],
-            'items.*.product_id'         => ['required', 'integer'],
-            'items.*.warehouse_id'       => ['nullable', 'integer'],
-            'items.*.quantity'           => ['required', 'numeric', 'min:0.01'],
-            'items.*.unit_price'         => ['required', 'numeric', 'min:0'],
-            'items.*.tax_rate'           => ['nullable', 'numeric', 'min:0'],
-            'items.*.discount'           => ['nullable', 'numeric', 'min:0'],
-            'items.*.description'        => ['nullable', 'string'],
+            'items.*.line_type'          => ['nullable', 'in:stock,asset,expense'],
+            'items.*.product_id'         => ['required_unless:items.*.line_type,asset,expense', 'nullable', 'integer', $own('products')],
+            'items.*.description'        => ['required_without:items.*.product_id', 'nullable', 'string', 'max:255'],
+            'items.*.asset_category_id'  => ['required_if:items.*.line_type,asset', 'nullable', 'integer',
+                Rule::exists('asset_categories', 'id')->where('company_id', $companyId)],
+            'items.*.chart_of_account_id' => ['required_if:items.*.line_type,expense', 'nullable', 'integer', $own('chart_of_accounts')],
+            'items.*.warehouse_id'       => ['nullable', 'integer', $own('warehouses')],
+            'items.*.quantity'           => ['required', 'numeric', 'min:0.0001', $max],
+            'items.*.unit_price'         => ['required_without:items.*.rate', 'nullable', 'numeric', 'min:0', $max],
+            'items.*.rate'               => ['required_without:items.*.unit_price', 'nullable', 'numeric', 'min:0', $max],
+            'items.*.discount'           => ['nullable', 'numeric', 'min:0', $max],
+            'items.*.discount_percent'   => ['nullable', 'numeric', 'min:0', 'max:100'],
+            'items.*.discount_amount'    => ['nullable', 'numeric', 'min:0', $max],
+            'items.*.tax_rate'           => ['nullable', 'numeric', 'min:0', 'max:100'],
+            'items.*.tax_percent'        => ['nullable', 'numeric', 'min:0', 'max:100'],
         ]);
 
         if ($validator->fails()) {
@@ -159,80 +183,24 @@ class PurchaseOrderApiController extends Controller
             ], 422);
         }
 
-        [$tenantId, $companyId, $branchId] = $this->resolveTenantContext();
         $validated = $validator->validated();
 
-        $order = DB::transaction(function () use ($validated, $tenantId, $companyId, $branchId) {
-            $poNumber = app(\App\Domains\Purchase\Repositories\PurchaseOrderRepository::class)->getNextPoNumber($tenantId);
-
-            $subtotal    = 0;
-            $totalTax    = 0;
-            $itemRecords = [];
-
-            foreach ($validated['items'] as $row) {
-                $qty       = (float)$row['quantity'];
-                $price     = (float)$row['unit_price'];
-                $discount  = (float)($row['discount'] ?? 0);
-                $taxType   = $validated['tax_type'] ?? 'exclusive';
-                $taxRate   = ($taxType === 'without_tax') ? 0 : (float)($row['tax_rate'] ?? 0);
-
-                $lineSubtotal = max(0, ($qty * $price) - $discount);
-                $lineTax      = ($taxType === 'without_tax') ? 0 : ($lineSubtotal * ($taxRate / 100));
-                $lineTotal    = $lineSubtotal + $lineTax;
-
-                $subtotal += $lineSubtotal;
-                $totalTax += $lineTax;
-
-                $itemRecords[] = [
-                    'tenant_id'    => $tenantId,
-                    'company_id'   => $companyId,
-                    'branch_id'    => $branchId,
-                    'product_id'   => $row['product_id'],
-                    'warehouse_id' => $row['warehouse_id'] ?? null,
-                    'description'  => $row['description'] ?? null,
-                    'line_type'    => 'stock',
-                    'quantity'     => $qty,
-                    'rate'         => $price,
-                    'amount'       => $lineSubtotal,
-                    'tax_percent'  => $taxRate,
-                    'tax_amount'   => $lineTax,
-                    'total_amount' => $lineTotal,
-                ];
+        $runningSubtotal = 0.0;
+        foreach ($validated['items'] as $row) {
+            $lineTotal = (float) $row['quantity'] * (float) ($row['unit_price'] ?? $row['rate'] ?? 0);
+            $runningSubtotal += $lineTotal;
+            if ($lineTotal > 99999999999.9999 || $runningSubtotal > 99999999999.9999) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Line or order total exceeds maximum allowed amount (99,999,999,999.9999).',
+                ], 422);
             }
+        }
 
-            $freight    = (float)($validated['freight_amount'] ?? 0);
-            $grandTotal = $subtotal + $totalTax + $freight;
-
-            $po = PurchaseOrder::create([
-                'tenant_id'                 => $tenantId,
-                'company_id'                => $companyId,
-                'branch_id'                 => $branchId,
-                'vendor_id'                 => $validated['vendor_id'],
-                'purchase_order_number'     => $poNumber,
-                'date'                      => $validated['date'],
-                'delivery_date'             => $validated['delivery_date'] ?? null,
-                'status'                    => $validated['status'] ?? 'Draft',
-                'reference'                 => $validated['reference'] ?? null,
-                'supplier_quotation_number' => $validated['supplier_quotation_number'] ?? null,
-                'discount_type'             => $validated['discount_type'] ?? 'fixed',
-                'tax_type'                  => $validated['tax_type'] ?? 'exclusive',
-                'gst_type'                  => (!empty($validated['gst_type'])) ? $validated['gst_type'] : ((($validated['tax_type'] ?? '') !== 'without_tax' && !empty($validated['vendor_id'])) ? app(\App\Domains\Purchase\Services\PurchaseOrderService::class)->resolveGstType((int)$validated['vendor_id'], $companyId, $tenantId) : 'cgst_sgst'),
-                'subtotal'                  => $subtotal,
-                'tax_amount'                => $totalTax,
-                'freight_terms'             => $validated['freight_terms'] ?? null,
-                'freight_amount'            => $freight,
-                'grand_total'               => $grandTotal,
-                'notes'                     => $validated['notes'] ?? null,
-                'created_by'                => auth()->id() ?? 1,
-            ]);
-
-            foreach ($itemRecords as $itemData) {
-                $itemData['purchase_order_id'] = $po->id;
-                PurchaseOrderItem::create($itemData);
-            }
-
-            return $po->load(['items.product', 'vendor']);
-        });
+        // storeOrder() always creates the PO as Draft; approval goes through the approve endpoint.
+        $order = app(\App\Domains\Purchase\Services\PurchaseOrderService::class)
+            ->storeOrder($validated + ['company_id' => $companyId, 'branch_id' => $branchId], $tenantId)
+            ->load(['items.product', 'vendor']);
 
         return response()->json([
             'success' => true,
@@ -661,6 +629,14 @@ class PurchaseOrderApiController extends Controller
             ], 422);
         }
 
+        // Same 15-minute cooldown as the web remind().
+        if ($order->last_reminded_at && $order->last_reminded_at->diffInSeconds(now()) < 900) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Reminder already sent recently. Please wait before sending another reminder.',
+            ], 429);
+        }
+
         \App\Domains\Purchase\Models\ApprovalReminder::create([
             'tenant_id'       => $tenantId,
             'remindable_type' => get_class($order),
@@ -671,6 +647,8 @@ class PurchaseOrderApiController extends Controller
 
         $order->increment('reminder_count');
         $order->update(['last_reminded_at' => now()]);
+
+        \App\Domains\Purchase\Services\PurchaseNotificationService::notifyOrderReminder($order);
 
         return response()->json([
             'success' => true,

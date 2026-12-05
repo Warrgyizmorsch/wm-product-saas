@@ -730,6 +730,8 @@ class PurchaseOrderController extends Controller
         $order->increment('reminder_count');
         $order->update(['last_reminded_at' => now()]);
 
+        \App\Domains\Purchase\Services\PurchaseNotificationService::notifyOrderReminder($order);
+
         return redirect()->back()->with('success', "Quick reminder successfully sent to approvers for PO #{$order->purchase_order_number}!");
     }
 }

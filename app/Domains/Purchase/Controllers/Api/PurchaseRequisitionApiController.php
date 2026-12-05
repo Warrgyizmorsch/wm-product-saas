@@ -379,6 +379,14 @@ class PurchaseRequisitionApiController extends Controller
             ], 422);
         }
 
+        // Same 15-minute cooldown as the web remind().
+        if ($requisition->last_reminded_at && $requisition->last_reminded_at->diffInSeconds(now()) < 900) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Reminder already sent recently. Please wait before sending another reminder.',
+            ], 429);
+        }
+
         ApprovalReminder::create([
             'tenant_id'       => $tenantId,
             'remindable_type' => get_class($requisition),
@@ -389,6 +397,8 @@ class PurchaseRequisitionApiController extends Controller
 
         $requisition->increment('reminder_count');
         $requisition->update(['last_reminded_at' => now()]);
+
+        \App\Domains\Purchase\Services\PurchaseNotificationService::notifyRequisitionReminder($requisition);
 
         return response()->json([
             'success' => true,

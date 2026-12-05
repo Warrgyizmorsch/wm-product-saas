@@ -327,6 +327,8 @@ class PurchaseRequisitionController extends Controller
         $requisition->increment('reminder_count');
         $requisition->update(['last_reminded_at' => now()]);
 
+        \App\Domains\Purchase\Services\PurchaseNotificationService::notifyRequisitionReminder($requisition);
+
         return redirect()->back()->with('success', "Quick reminder successfully sent to approvers for PR #{$requisition->requisition_number}!");
     }
 }

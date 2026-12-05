@@ -47,6 +47,52 @@ class PurchaseNotificationService
     }
 
     /**
+     * Trigger when a buyer sends an approval reminder for a pending Purchase Requisition.
+     */
+    public static function notifyRequisitionReminder(PurchaseRequisition $requisition): void
+    {
+        try {
+            NotificationRuleService::trigger(
+                eventKey: 'purchase.requisition.reminder',
+                data: [
+                    'pr_no'          => $requisition->requisition_number ?: "PR-{$requisition->id}",
+                    'reminded_by'    => auth()->user()?->name ?: 'Requester',
+                    'reminder_count' => (int) $requisition->reminder_count,
+                ],
+                actionUrl: route('purchase.requisitions.show', $requisition->id),
+                subjectModel: $requisition
+            );
+        } catch (\Throwable $e) {
+            Log::warning("Purchase Notification failed (purchase.requisition.reminder): " . $e->getMessage());
+        }
+    }
+
+    /**
+     * Trigger when a buyer sends an approval reminder for a pending Purchase Order.
+     */
+    public static function notifyOrderReminder(PurchaseOrder $order): void
+    {
+        try {
+            $order->loadMissing(['vendor']);
+
+            NotificationRuleService::trigger(
+                eventKey: 'purchase.order.reminder',
+                data: [
+                    'po_no'          => $order->purchase_order_number ?: "PO-{$order->id}",
+                    'vendor_name'    => $order->vendor?->name ?: 'Vendor',
+                    'amount'         => number_format((float) ($order->grand_total ?? 0), 2),
+                    'reminded_by'    => auth()->user()?->name ?: 'Purchase Officer',
+                    'reminder_count' => (int) $order->reminder_count,
+                ],
+                actionUrl: route('purchase.orders.show', $order->id),
+                subjectModel: $order
+            );
+        } catch (\Throwable $e) {
+            Log::warning("Purchase Notification failed (purchase.order.reminder): " . $e->getMessage());
+        }
+    }
+
+    /**
      * 2. Trigger when a Purchase Requisition is approved.
      */
     public static function notifyRequisitionApproved(PurchaseRequisition $requisition): void
