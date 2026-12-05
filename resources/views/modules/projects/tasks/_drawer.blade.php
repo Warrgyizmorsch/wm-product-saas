@@ -25,7 +25,7 @@
             <span id="taskProgressSummary" class="fs-12 text-muted"></span>
         </div>
         <div class="progress" style="height: 8px;">
-            <div id="taskProgressBar" class="progress-bar bg-success" role="progressbar" style="width: 0%"></div>
+            <div id="taskProgressBar" class="progress-bar bg-success" role="progressbar" aria-label="{{ __('projects.progress') }}" style="width: 0%"></div>
         </div>
     </div>
 
@@ -104,10 +104,10 @@
                     <div id="taskDependenciesList" class="mb-2"></div>
                     <form id="taskDependencyAddForm" method="POST" action="" class="d-flex gap-2">
                         @csrf
-                        <select name="depends_on_task_id" id="taskDependencyOptions" class="form-select form-select-sm" required>
+                        <select name="depends_on_task_id" id="taskDependencyOptions" class="form-select form-select-sm" aria-label="{{ __('projects.select_option') }}" required>
                             <option value="">{{ __('projects.select_option') }}</option>
                         </select>
-                        <select name="dependency_type" id="taskDependencyType" class="form-select form-select-sm" style="max-width: 140px;">
+                        <select name="dependency_type" id="taskDependencyType" class="form-select form-select-sm" aria-label="{{ __('projects.dependency_type', ['default' => 'Dependency type']) }}" style="max-width: 140px;">
                             <option value="Finish-to-Start">Finish-to-Start</option>
                             <option value="Start-to-Start">Start-to-Start</option>
                             <option value="Finish-to-Finish">Finish-to-Finish</option>

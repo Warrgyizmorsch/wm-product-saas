@@ -368,6 +368,9 @@ class ProjectService
             }
 
             $data['project_code'] = $data['project_code'] ?? $this->getNextProjectCode($tenantId, $data['branch_id'] ?? null);
+            if (array_key_exists('budget_amount', $data) && $data['budget_amount'] !== null && $data['budget_amount'] !== '') {
+                $data['budget_amount'] = convert_to_base((float) $data['budget_amount']);
+            }
 
             $project = $this->projects->create($data);
 
@@ -396,6 +399,10 @@ class ProjectService
         $this->assertTransitionAllowed($oldStatus, $newStatus);
 
         return DB::transaction(function () use ($project, $data, $oldStatus, $newStatus) {
+            if (array_key_exists('budget_amount', $data) && $data['budget_amount'] !== null && $data['budget_amount'] !== '') {
+                $data['budget_amount'] = convert_to_base((float) $data['budget_amount']);
+            }
+
             if ($newStatus !== $oldStatus) {
                 $otherData = collect($data)->except('status')->all();
 

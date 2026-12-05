@@ -25,7 +25,36 @@ class OrgController extends Controller
 
         $data = $this->orgRepository->getIndexData($request->all());
         // ISO reference data (global, not tenant-owned) shared with the Accounting ledger.
-        $data['currencies'] = Currency::query()->where('is_active', true)->orderBy('code')->get(['code', 'name', 'symbol']);
+        $currencies = Currency::query()->where('is_active', true)->orderBy('code')->get(['code', 'name', 'symbol']);
+        $tenantId = current_tenant_id();
+        $baseCode = strtoupper((string) config('currency.base', 'INR'));
+        $ratedCodes = array_merge([$baseCode], array_keys(config('currency.currencies', [])));
+
+        if ($tenantId !== null && \Illuminate\Support\Facades\Schema::hasTable('exchange_rates')) {
+            $pairs = \Illuminate\Support\Facades\DB::table('exchange_rates')
+                ->where('tenant_id', (int) $tenantId)
+                ->whereDate('effective_date', '<=', now()->toDateString())
+                ->where('rate', '>', 0)
+                ->where(function ($q) use ($baseCode): void {
+                    $q->where('from_currency', $baseCode)
+                        ->orWhere('to_currency', $baseCode);
+                })
+                ->get(['from_currency', 'to_currency']);
+
+            foreach ($pairs as $pair) {
+                $ratedCodes[] = strtoupper((string) $pair->from_currency);
+                $ratedCodes[] = strtoupper((string) $pair->to_currency);
+            }
+        }
+
+        $ratedLookup = array_flip($ratedCodes);
+        $data['currencies'] = $currencies;
+        $data['currenciesWithRate'] = $currencies
+            ->pluck('code')
+            ->map(fn (string $c) => strtoupper($c))
+            ->filter(fn (string $c) => isset($ratedLookup[$c]))
+            ->values()
+            ->all();
 
         return view('modules.hrms.org-structure.org', $data);
     }
@@ -69,7 +98,16 @@ class OrgController extends Controller
             'pan_number' => 'nullable|max:255',
             'cin_number' => 'nullable|max:255',
             'registration_number' => 'nullable|max:255',
-            'currency' => ['required', Rule::exists('currencies', 'code')->where('is_active', true)],
+            'currency' => [
+                'required',
+                Rule::exists('currencies', 'code')->where('is_active', true),
+                function (string $attribute, mixed $value, \Closure $fail): void {
+                    $code = strtoupper(trim((string) $value));
+                    if ($code !== '' && ! currency_has_rate($code, current_tenant_id())) {
+                        $fail(__('ui.currency_rate_missing_validation', ['code' => $code]));
+                    }
+                },
+            ],
             'time_zone' => 'required|max:50',
             'address' => 'nullable|max:500',
             'city' => 'nullable|max:100',
@@ -107,7 +145,17 @@ class OrgController extends Controller
             'pan_number' => 'nullable|max:255',
             'cin_number' => 'nullable|max:255',
             'registration_number' => 'nullable|max:255',
-            'currency' => ['required', Rule::exists('currencies', 'code')->where('is_active', true)],
+            'currency' => [
+                'required',
+                Rule::exists('currencies', 'code')->where('is_active', true),
+                function (string $attribute, mixed $value, \Closure $fail) use ($company): void {
+                    $code = strtoupper(trim((string) $value));
+                    $existingCode = strtoupper((string) ($company->currency ?? ''));
+                    if ($code !== '' && $code !== $existingCode && ! currency_has_rate($code, current_tenant_id())) {
+                        $fail(__('ui.currency_rate_missing_validation', ['code' => $code]));
+                    }
+                },
+            ],
             'time_zone' => 'required|max:50',
             'address' => 'nullable|max:500',
             'city' => 'nullable|max:100',

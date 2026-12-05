@@ -358,6 +358,14 @@ class DocumentMasterApiController extends Controller
      */
     public function parseTemplateFile(Request $request): JsonResponse
     {
+        if ($authError = $this->authorizeUser()) {
+            return $authError;
+        }
+
+        if (!$this->isHrAdmin()) {
+            return $this->sendError('Unauthorized action. Only HR Admins can manage document templates.', 403);
+        }
+
         $request->validate([
             'template_file' => 'required|file|mimes:html,htm,txt,docx|max:10240',
         ]);

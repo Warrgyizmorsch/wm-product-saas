@@ -151,7 +151,24 @@ class TenantController extends Controller
             'logo_full' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,svg', 'max:2048'],
             'logo_abbr' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,svg', 'max:2048'],
             'branch' => ['nullable', 'string', 'max:255'],
-            'currency' => ['nullable', 'string', 'max:10'],
+            'currency' => [
+                'nullable',
+                'string',
+                'max:10',
+                function (string $attribute, mixed $value, \Closure $fail) use ($tenant, $tenantId): void {
+                    $code = strtoupper(trim((string) $value));
+                    if ($code === '') {
+                        return;
+                    }
+                    $existingCode = strtoupper((string) ($tenant?->settings['currency'] ?? ''));
+                    if ($tenant !== null && $code === $existingCode) {
+                        return;
+                    }
+                    if (! currency_has_rate($code, $tenantId)) {
+                        $fail(__('ui.currency_rate_missing_validation', ['code' => $code]));
+                    }
+                },
+            ],
             'financial_year' => ['nullable', 'string', 'max:50'],
             'owner_name' => [$tenant ? 'nullable' : 'required_with:owner_email', 'nullable', 'string', 'max:255'],
             'owner_email' => [$tenant ? 'nullable' : 'required_with:owner_name', 'nullable', 'email', 'max:255'],

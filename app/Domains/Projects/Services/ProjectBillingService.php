@@ -421,7 +421,8 @@ class ProjectBillingService
                 $taskName = $log->task?->title ?? $log->task?->name ?? 'Task Work';
                 $userName = $log->user?->name ?? 'Team Member';
                 $hrs = number_format((float) $log->hours, 2);
-                $rate = number_format((float) ($log->hourly_rate ?? 0), 2);
+                $rateVal = round(convert_from_base((float) ($log->hourly_rate ?? 0)), 2);
+                $rate = number_format($rateVal, 2);
 
                 $desc = "Time log: {$userName} on {$logDateStr} ({$hrs} hrs @ {$rate}/hr)";
                 if (!empty($log->description)) {
@@ -433,7 +434,7 @@ class ProjectBillingService
                     'item_name'   => "Project Time: {$taskName}",
                     'description' => $desc,
                     'quantity'    => (float) $log->hours,
-                    'unit_price'  => (float) ($log->hourly_rate ?? 0),
+                    'unit_price'  => $rateVal,
                     'discount'    => 0,
                 ];
             }
@@ -449,7 +450,7 @@ class ProjectBillingService
                     'item_name'   => "Milestone: {$milestone->name}",
                     'description' => $desc,
                     'quantity'    => 1,
-                    'unit_price'  => (float) $milestone->billing_amount,
+                    'unit_price'  => round(convert_from_base((float) $milestone->billing_amount), 2),
                     'discount'    => 0,
                 ];
             }
@@ -466,7 +467,7 @@ class ProjectBillingService
                     'item_name'   => "Task: {$taskTitle}",
                     'description' => $desc,
                     'quantity'    => 1,
-                    'unit_price'  => (float) $task->billing_amount,
+                    'unit_price'  => round(convert_from_base((float) $task->billing_amount), 2),
                     'discount'    => 0,
                 ];
             }

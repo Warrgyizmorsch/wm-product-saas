@@ -319,6 +319,7 @@
             
             let currEl = document.getElementById('edit_currency');
             if (currEl) {
+                currEl.dataset.originalCurrency = (company.currency || '').toUpperCase();
                 currEl.value = company.currency || '';
                 $(currEl).trigger('change');
             }
@@ -488,3 +489,41 @@
         </div>
     </div>
 </div>
+
+@push('scripts')
+<script>
+    (function () {
+        function syncCompanyCurrencyWarning(selectEl) {
+            if (!selectEl) return;
+            var prefix = selectEl.id === 'edit_currency' ? 'edit' : 'add';
+            var warningEl = document.getElementById(prefix + '_currency_rate_warning');
+            var form = selectEl.closest('form');
+            var submitBtn = form ? form.querySelector('button[type="submit"]') : null;
+            var selectedOpt = selectEl.options[selectEl.selectedIndex];
+            var selectedCode = (selectEl.value || '').toUpperCase();
+            var hasRate = !selectedCode || (selectedOpt ? selectedOpt.getAttribute('data-has-rate') === '1' : true);
+            var origCode = (selectEl.dataset.originalCurrency || '').toUpperCase();
+            var isUnchangedEdit = prefix === 'edit' && origCode !== '' && selectedCode === origCode;
+
+            if (warningEl) {
+                warningEl.classList.toggle('d-none', hasRate);
+            }
+            if (submitBtn) {
+                submitBtn.disabled = !hasRate && !isUnchangedEdit;
+            }
+        }
+
+        if (typeof jQuery !== 'undefined') {
+            jQuery(document).on('change', '#add_currency, #edit_currency', function () {
+                syncCompanyCurrencyWarning(this);
+            });
+            jQuery('#addCompanyModal').on('shown.bs.modal', function () {
+                syncCompanyCurrencyWarning(document.getElementById('add_currency'));
+            });
+        }
+        document.addEventListener('DOMContentLoaded', function () {
+            syncCompanyCurrencyWarning(document.getElementById('add_currency'));
+        });
+    })();
+</script>
+@endpush

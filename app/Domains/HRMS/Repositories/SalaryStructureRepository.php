@@ -3,6 +3,7 @@
 namespace App\Domains\HRMS\Repositories;
 
 use App\Domains\HRMS\Models\Company;
+use App\Domains\HRMS\Models\Employee;
 use App\Domains\HRMS\Models\PayGroup;
 use App\Domains\HRMS\Models\SalaryComponent;
 use App\Domains\HRMS\Models\SalaryStructure;
@@ -257,7 +258,11 @@ class SalaryStructureRepository implements SalaryStructureRepositoryInterface
                                 'salary_structure_id' => $salaryStructure->id,
                                 'salary_component_id' => $realComponentId,
                                 'calculation_type' => $itemData['calculation_type'],
-                                'value' => ($itemData['calculation_type'] === 'balancing') ? 0 : ($itemData['value'] ?? 0),
+                                'value' => match ($itemData['calculation_type']) {
+                                    'balancing' => 0,
+                                    'fixed' => convert_to_base((float) ($itemData['value'] ?? 0)),
+                                    default => ($itemData['value'] ?? 0),
+                                },
                             ]);
                         }
                     }
@@ -291,7 +296,11 @@ class SalaryStructureRepository implements SalaryStructureRepositoryInterface
                                 'salary_structure_id' => $salaryStructure->id,
                                 'salary_component_id' => $realComponentId,
                                 'calculation_type' => $itemData['calculation_type'],
-                                'value' => ($itemData['calculation_type'] === 'balancing') ? 0 : ($itemData['value'] ?? 0),
+                                'value' => match ($itemData['calculation_type']) {
+                                    'balancing' => 0,
+                                    'fixed' => convert_to_base((float) ($itemData['value'] ?? 0)),
+                                    default => ($itemData['value'] ?? 0),
+                                },
                             ]);
                         }
                     }
@@ -392,6 +401,10 @@ class SalaryStructureRepository implements SalaryStructureRepositoryInterface
 
     public function destroyPayGroup(PayGroup $payGroup): bool
     {
+        if (Employee::where('pay_group_id', $payGroup->id)->exists()) {
+            return false;
+        }
+
         return $payGroup->delete();
     }
 

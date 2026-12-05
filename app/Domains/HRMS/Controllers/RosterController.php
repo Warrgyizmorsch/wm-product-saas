@@ -123,7 +123,10 @@ class RosterController extends Controller
     {
         $this->authorize('delete', \App\Domains\HRMS\Models\Roster::class);
 
-        $this->rosterRepository->deleteShift($shift);
+        if (!$this->rosterRepository->deleteShift($shift)) {
+            return redirect()->route('hrms.roster.index', ['tab' => 'shifts'])
+                ->with('error', 'Cannot delete shift because employees are still assigned to it. Please reassign them first.');
+        }
 
         return redirect()->route('hrms.roster.index', ['tab' => 'shifts'])
             ->with('success', __('hrms.roster.shift_deleted'));

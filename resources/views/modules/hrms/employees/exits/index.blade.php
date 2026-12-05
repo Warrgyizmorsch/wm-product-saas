@@ -876,7 +876,7 @@
                             <th class="ps-3 py-2" style="width: 18%;">Department</th>
                             <th class="py-2" style="width: 32%;">Checklist Point</th>
                             <th class="py-2" style="width: 20%;">Sign-off Status</th>
-                            <th class="py-2" style="width: 13%;">Recovery / Penalty (₹)</th>
+                            <th class="py-2" style="width: 13%;">Recovery / Penalty ({{ active_currency_symbol() }})</th>
                             <th class="pe-3 py-2" style="width: 17%;">Remarks</th>
                         </tr>
                     </thead>
@@ -1479,7 +1479,9 @@
         var $bankSelect = $('#bank_account_id_' + exitId);
         var $selectedOption = $bankSelect.find('option:selected');
         var balance = parseFloat($selectedOption.data('balance') || 0);
-        var formatted = '$' + balance.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        var fnfLedgerSym = @json(company_currency()['symbol']);
+        var fnfLedgerLocale = @json(company_currency()['code'] === 'INR' ? 'en-IN' : 'en-US');
+        var formatted = fnfLedgerSym + balance.toLocaleString(fnfLedgerLocale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         $('#ledger_bal_display_' + exitId).text(formatted);
     }
 

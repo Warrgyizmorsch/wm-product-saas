@@ -521,6 +521,23 @@ class AppServiceProvider extends ServiceProvider
         }
         \Illuminate\Support\Facades\Event::listen(\Illuminate\Foundation\Http\Events\RequestHandled::class, $flushAccess);
 
+
+        // Flush per-request currency memoization between requests, queue jobs,
+        // and when currencies or exchange rates change.
+        $flushCurrency = function (): void {
+            $this->app->forgetInstance('currency.supported_cache');
+            $this->app->forgetInstance('currency.info_cache');
+        };
+        foreach ([
+            \App\Models\Currency::class,
+            \App\Domains\Accounting\Models\ExchangeRate::class,
+        ] as $currencyModel) {
+            $currencyModel::saved($flushCurrency);
+            $currencyModel::deleted($flushCurrency);
+        }
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Foundation\Http\Events\RequestHandled::class, $flushCurrency);
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Queue\Events\JobProcessing::class, $flushCurrency);
+
         // Some hosts (older MySQL/MariaDB, or MyISAM as the effective engine) cap
         // index keys at 1000 bytes; utf8mb4 string(255) unique columns (e.g.
         // users.email) exceed that. 191 chars * 4 bytes = 764 bytes, safely under it.

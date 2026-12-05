@@ -1226,7 +1226,11 @@ class AttendanceRepository implements AttendanceRepositoryInterface
                 $q->where('tenant_id', $tenantId)->orWhereNull('tenant_id');
             });
         }
-        if ($user) {
+        $hasAttendanceCompanyScope = $user
+            ? app(\App\Domains\HRMS\Services\HrmsScopeService::class)->hasAttendanceCompanyScope($user)
+            : false;
+
+        if ($user && !$hasAttendanceCompanyScope) {
             $empQuery->forUserScope($user);
         }
         if (!empty($filters['search'])) {
@@ -1252,7 +1256,7 @@ class AttendanceRepository implements AttendanceRepositoryInterface
                 $q->where('tenant_id', $tenantId)->orWhereNull('tenant_id');
             });
         }
-        if ($user) {
+        if ($user && !$hasAttendanceCompanyScope) {
             $attQuery->forUserScope($user);
         }
         $attendances = $attQuery->get();
@@ -1503,7 +1507,9 @@ class AttendanceRepository implements AttendanceRepositoryInterface
         }
         if ($user) {
             $scopeService = app(\App\Domains\HRMS\Services\HrmsScopeService::class);
-            $scopeService->applyRelatedScope($query, $user);
+            if (!$scopeService->hasAttendanceCompanyScope($user)) {
+                $scopeService->applyRelatedScope($query, $user);
+            }
         }
 
         if (!empty($filters['corrections_status'])) {

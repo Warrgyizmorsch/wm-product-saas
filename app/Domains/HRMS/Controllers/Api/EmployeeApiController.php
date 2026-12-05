@@ -485,6 +485,10 @@ class EmployeeApiController extends Controller
                     }
                 }
 
+                if (isset($validated['current_salary']) && $validated['current_salary'] !== '' && $validated['current_salary'] !== null) {
+                    $validated['current_salary'] = convert_to_base((float) $validated['current_salary']);
+                }
+
                 $employee = Employee::create($validated);
 
                 if ($request->filled('role_id') && $employee->user) {
@@ -549,6 +553,10 @@ class EmployeeApiController extends Controller
                 $validated['photo'] = $request->file('photo')->storeTenantFile('employees', 'public');
             } else {
                 unset($validated['photo']);
+            }
+
+            if (array_key_exists('current_salary', $validated) && $validated['current_salary'] !== '' && $validated['current_salary'] !== null) {
+                $validated['current_salary'] = convert_to_base((float) $validated['current_salary']);
             }
 
             $employee->update($validated);
@@ -632,6 +640,7 @@ class EmployeeApiController extends Controller
         }
 
         $validated['employee_id'] = $employee->id;
+        $validated['amount']      = convert_to_base((float) $validated['amount']);
         $validated['status']      = 'pending';
 
         $adhoc = EmployeeAdhocComponent::create($validated);

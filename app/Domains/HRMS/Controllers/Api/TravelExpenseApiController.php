@@ -195,9 +195,8 @@ class TravelExpenseApiController extends Controller
             $reportQuery->where('employee_id', $employee->id);
         }
 
-        $company = \App\Domains\HRMS\Models\Company::first();
-        $currencyCode = $company?->currency ?? 'USD';
-        $currencySymbol = self::currencySymbol($currencyCode);
+        $currencyCode = active_currency();
+        $currencySymbol = active_currency_symbol();
 
         $data = [
             'currency_code'   => $currencyCode,
@@ -237,7 +236,7 @@ class TravelExpenseApiController extends Controller
                     'name'             => $acc->name,
                     'system_key'       => $acc->system_key,
                     'balance'          => (float) $balance,
-                    'balance_formatted'=> '$' . number_format($balance, 2),
+                    'balance_formatted'=> company_currency()['symbol'] . number_format($balance, 2),
                     'is_default'       => $acc->system_key === \App\Domains\Accounting\Support\SystemAccount::BANK,
                 ];
             })->values()->all();
@@ -766,19 +765,7 @@ class TravelExpenseApiController extends Controller
      */
     public static function currencySymbol(string $code): string
     {
-        $map = [
-            'USD' => '$',   'EUR' => '€',   'GBP' => '£',   'INR' => '₹',
-            'JPY' => '¥',   'CNY' => '¥',   'AUD' => 'A$',  'CAD' => 'CA$',
-            'CHF' => 'Fr',  'SGD' => 'S$',  'AED' => 'د.إ', 'SAR' => '﷼',
-            'MYR' => 'RM',  'IDR' => 'Rp',  'THB' => '฿',   'PHP' => '₱',
-            'BDT' => '৳',   'PKR' => '₨',   'LKR' => '₨',   'NPR' => '₨',
-            'BRL' => 'R$',  'MXN' => '$',   'ZAR' => 'R',   'NGN' => '₦',
-            'KES' => 'KSh', 'GHS' => '₵',   'EGP' => '£',   'QAR' => '﷼',
-            'KWD' => 'KD',  'BHD' => '.د.ب','OMR' => '﷼',   'HKD' => 'HK$',
-            'NZD' => 'NZ$', 'SEK' => 'kr',  'NOK' => 'kr',  'DKK' => 'kr',
-        ];
-
-        return $map[strtoupper($code)] ?? strtoupper($code);
+        return \App\Domains\HRMS\Repositories\TravelExpenseRepository::currencySymbol($code);
     }
 
     /**
@@ -1175,14 +1162,14 @@ class TravelExpenseApiController extends Controller
         }
 
         $approvedAmount = floatval($cashAdvance->approved_amount ?? $cashAdvance->amount);
-        $disbursedAmount = $request->filled('disbursed_amount') ? floatval($request->disbursed_amount) : $approvedAmount;
+        $disbursedAmount = $request->filled('disbursed_amount') ? convert_to_base(floatval($request->disbursed_amount)) : $approvedAmount;
 
         if ($disbursedAmount <= 0) {
             return $this->sendError('Disbursed amount must be greater than zero.', 422);
         }
 
         if ($disbursedAmount > $approvedAmount) {
-            return $this->sendError("Disbursed amount (₹" . number_format($disbursedAmount, 2) . ") cannot exceed approved amount (₹" . number_format($approvedAmount, 2) . ").", 422);
+            return $this->sendError("Disbursed amount (" . format_currency($disbursedAmount) . ") cannot exceed approved amount (" . format_currency($approvedAmount) . ").", 422);
         }
 
         $bankAccountId = !empty($validated['bank_account_id']) ? (int) $validated['bank_account_id'] : null;
@@ -1357,21 +1344,21 @@ class TravelExpenseApiController extends Controller
                 foreach ($validated['claims'] as $index => $c) {
                     $rule = $policy->rules()->where('expense_category_id', $c['category_id'])->first();
                     if ($rule) {
-                        if ($rule->max_limit_per_claim && floatval($c['amount']) > floatval($rule->max_limit_per_claim)) {
-                            $errorMessages["claims.{$index}.amount"] = "This claim amount exceeds the policy limit of ₹" . number_format($rule->max_limit_per_claim, 2) . " for category " . $rule->category->name . ".";
+                        if ($rule->max_limit_per_claim && convert_to_base(floatval($c['amount'])) > floatval($rule->max_limit_per_claim)) {
+                            $errorMessages["claims.{$index}.amount"] = "This claim amount exceeds the policy limit of " . format_currency($rule->max_limit_per_claim) . " for category " . $rule->category->name . ".";
                         }
                         
                         $needsReceipt = false;
                         if ($rule->receipt_required) {
                             $needsReceipt = true;
-                        } elseif ($rule->receipt_required_threshold && floatval($c['amount']) > floatval($rule->receipt_required_threshold)) {
+                        } elseif ($rule->receipt_required_threshold && convert_to_base(floatval($c['amount'])) > floatval($rule->receipt_required_threshold)) {
                             $needsReceipt = true;
                         }
                         
                         $fileKeySingle = "claims.{$index}.receipt";
                         $fileKeyMulti = "claims.{$index}.receipts";
                         if ($needsReceipt && !$request->hasFile($fileKeySingle) && !$request->hasFile($fileKeyMulti)) {
-                            $errorMessages[$fileKeySingle] = "A receipt attachment is required for " . $rule->category->name . " claims above ₹" . number_format($rule->receipt_required_threshold ?: 0, 2) . ".";
+                            $errorMessages[$fileKeySingle] = "A receipt attachment is required for " . $rule->category->name . " claims above " . format_currency($rule->receipt_required_threshold ?: 0) . ".";
                         }
                     }
                 }
@@ -1604,14 +1591,14 @@ class TravelExpenseApiController extends Controller
                 foreach ($validated['claims'] as $index => $c) {
                     $rule = $policy->rules()->where('expense_category_id', $c['category_id'])->first();
                     if ($rule) {
-                        if ($rule->max_limit_per_claim && floatval($c['amount']) > floatval($rule->max_limit_per_claim)) {
-                            $errorMessages["claims.{$index}.amount"] = "This claim amount exceeds the policy limit of ₹" . number_format($rule->max_limit_per_claim, 2) . " for category " . $rule->category->name . ".";
+                        if ($rule->max_limit_per_claim && convert_to_base(floatval($c['amount'])) > floatval($rule->max_limit_per_claim)) {
+                            $errorMessages["claims.{$index}.amount"] = "This claim amount exceeds the policy limit of " . format_currency($rule->max_limit_per_claim) . " for category " . $rule->category->name . ".";
                         }
                         
                         $needsReceipt = false;
                         if ($rule->receipt_required) {
                             $needsReceipt = true;
-                        } elseif ($rule->receipt_required_threshold && floatval($c['amount']) > floatval($rule->receipt_required_threshold)) {
+                        } elseif ($rule->receipt_required_threshold && convert_to_base(floatval($c['amount'])) > floatval($rule->receipt_required_threshold)) {
                             $needsReceipt = true;
                         }
                         
@@ -1826,6 +1813,10 @@ class TravelExpenseApiController extends Controller
         }
 
         $tenantId = tenant_id() ?? app(\App\Core\Tenant\TenantContext::class)->id();
+
+        if (!in_array($expenseReport->status, ['submitted', 'pending', 'l1_approved', 'partially_approved'], true)) {
+            return $this->sendError('Only submitted or pending expense reports can be approved.', 422);
+        }
 
         $levels = $expenseReport->approval_levels ?: 1;
         $currentLevel = $expenseReport->current_approval_level ?: 1;
@@ -2045,6 +2036,10 @@ class TravelExpenseApiController extends Controller
         $expenseReport = ExpenseReport::where('tenant_id', $tenantId)->find($id);
         if (!$expenseReport) {
             return $this->sendError("Expense report with ID '{$id}' not found.", 404);
+        }
+
+        if (!in_array($expenseReport->status, ['approved', 'partially_approved'], true)) {
+            return $this->sendError('Only approved expense reports can be marked as paid.', 422);
         }
 
         $validated = $request->validate([
@@ -2426,7 +2421,7 @@ class TravelExpenseApiController extends Controller
                     'name'              => $acc->name,
                     'system_key'        => $acc->system_key,
                     'balance'           => (float) $balance,
-                    'balance_formatted' => '$' . number_format($balance, 2),
+                    'balance_formatted' => company_currency()['symbol'] . number_format($balance, 2),
                     'is_default'        => $acc->system_key === \App\Domains\Accounting\Support\SystemAccount::BANK,
                 ];
             });

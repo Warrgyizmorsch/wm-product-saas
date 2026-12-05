@@ -36,13 +36,18 @@
                 <x-ui.odoo-form-ui type="input" label="{{ __('hrms.org.legal_name') }}" name="legal_name" id="{{ $prefix }}_legal_name" :required="true" :errorText="$errors->first('legal_name')" />
             </div>
             <div class="col-md-6">
+                @php $tenantDefaultCurrency = tenant()?->settings['currency'] ?? 'INR'; @endphp
                 <x-ui.odoo-form-ui type="select" label="{{ __('hrms.org.currency') }}" name="currency" id="{{ $prefix }}_currency" select2-selector="default" :required="true" :errorText="$errors->first('currency')">
                     <option value="">{{ __('hrms.org.select_currency') }}</option>
                     @foreach($currencies ?? [] as $currencyOption)
                         {{-- Edit mode is filled in by the edit-modal script, so only preselect on Add. --}}
-                        <option value="{{ $currencyOption->code }}" @selected(! $isEdit && old('currency', 'INR') === $currencyOption->code)>{{ $currencyOption->code }} — {{ $currencyOption->name }} ({{ $currencyOption->symbol }})</option>
+                        <option value="{{ $currencyOption->code }}" data-has-rate="{{ in_array($currencyOption->code, $currenciesWithRate ?? [], true) ? '1' : '0' }}" @selected(! $isEdit && old('currency', $tenantDefaultCurrency) === $currencyOption->code)>{{ $currencyOption->code }} — {{ $currencyOption->name }} ({{ $currencyOption->symbol }})</option>
                     @endforeach
                 </x-ui.odoo-form-ui>
+                <div id="{{ $prefix }}_currency_rate_warning" class="alert alert-warning py-2 px-3 fs-12 mt-2 mb-0 d-none" role="alert">
+                    <i class="feather-alert-triangle me-1"></i>
+                    {{ __('ui.currency_rate_missing_ui') }}
+                </div>
             </div>
             <div class="col-md-6">
                 <x-ui.odoo-form-ui type="select" label="{{ __('hrms.org.timezone') }}" name="time_zone" id="{{ $prefix }}_timezone" select2-selector="tzone" class="geo-timezone" :required="true" :errorText="$errors->first('time_zone')" data-initial-value="{{ $isEdit ? '' : old('time_zone', 'Asia/Kolkata') }}">

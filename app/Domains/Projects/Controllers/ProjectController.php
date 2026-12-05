@@ -340,10 +340,12 @@ class ProjectController extends Controller
 
         $issues = $canViewIssues
             ? $project->issues()->with(['reporter', 'assignee', 'task'])->latest()->get()
+                ->each(fn (Issue $issue) => $issue->setRelation('project', $project))
             : collect();
 
         $documents = $canViewDocuments
             ? $project->documents()->with(['uploader', 'attachable'])->latest()->get()
+                ->each(fn (ProjectDocument $document) => $document->setRelation('project', $project))
             : collect();
 
         $reviews = $canViewReviews
@@ -690,7 +692,11 @@ class ProjectController extends Controller
             ],
             'budget_amount' => [
                 'rules' => ['nullable', 'numeric', 'min:0'],
-                'handler' => fn(Project $project, $value) => $this->projects->updateField($project, 'budget_amount', $value),
+                'handler' => fn(Project $project, $value) => $this->projects->updateField(
+                    $project,
+                    'budget_amount',
+                    $value !== null && $value !== '' ? convert_to_base((float) $value) : null
+                ),
             ],
             'budget_hours' => [
                 'rules' => ['nullable', 'numeric', 'min:0'],

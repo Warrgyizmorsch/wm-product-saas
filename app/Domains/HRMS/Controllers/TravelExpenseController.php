@@ -34,10 +34,9 @@ class TravelExpenseController extends Controller
                 ->first();
         }
 
-        // Resolve company currency symbol
-        $company = \App\Domains\HRMS\Models\Company::first();
-        $currencyCode = $company?->currency ?? 'USD';
-        $currencySymbol = self::currencySymbol($currencyCode);
+        // Resolve active currency symbol
+        $currencyCode = active_currency();
+        $currencySymbol = active_currency_symbol();
 
         // 2. Fetch lists for dropdowns
         $employees = Employee::where('status', true)->orderBy('full_name')->get();
@@ -192,19 +191,7 @@ class TravelExpenseController extends Controller
      */
     public static function currencySymbol(string $code): string
     {
-        $map = [
-            'USD' => '$',   'EUR' => '€',   'GBP' => '£',   'INR' => '₹',
-            'JPY' => '¥',   'CNY' => '¥',   'AUD' => 'A$',  'CAD' => 'CA$',
-            'CHF' => 'Fr',  'SGD' => 'S$',  'AED' => 'د.إ', 'SAR' => '﷼',
-            'MYR' => 'RM',  'IDR' => 'Rp',  'THB' => '฿',   'PHP' => '₱',
-            'BDT' => '৳',   'PKR' => '₨',   'LKR' => '₨',   'NPR' => '₨',
-            'BRL' => 'R$',  'MXN' => '$',   'ZAR' => 'R',   'NGN' => '₦',
-            'KES' => 'KSh', 'GHS' => '₵',   'EGP' => '£',   'QAR' => '﷼',
-            'KWD' => 'KD',  'BHD' => '.د.ب','OMR' => '﷼',   'HKD' => 'HK$',
-            'NZD' => 'NZ$', 'SEK' => 'kr',  'NOK' => 'kr',  'DKK' => 'kr',
-        ];
-
-        return $map[strtoupper($code)] ?? strtoupper($code);
+        return \App\Domains\HRMS\Repositories\TravelExpenseRepository::currencySymbol($code);
     }
 
     // ── TRAVEL REQUESTS ───────────────────────────────────────────────────────
@@ -247,14 +234,14 @@ class TravelExpenseController extends Controller
                 'destination'            => $validated['destination'],
                 'start_date'             => $validated['start_date'],
                 'end_date'               => $validated['end_date'],
-                'estimated_budget'       => $validated['estimated_budget'],
+                'estimated_budget'       => convert_to_base((float) $validated['estimated_budget']),
                 'status'                 => $validated['status'],
                 'approval_levels'        => $appRes['approval_levels'],
                 'current_approval_level' => 1,
             ]);
 
             if ($request->boolean('request_advance')) {
-                $advAmt = floatval($validated['advance_amount']);
+                $advAmt = convert_to_base(floatval($validated['advance_amount']));
                 $advRes = $this->resolveApprovalLevels($emp, $advAmt, $tenantId);
                 CashAdvance::create([
                     'tenant_id'              => $validated['tenant_id'],
@@ -297,7 +284,9 @@ class TravelExpenseController extends Controller
             }
         }
 
-        $approvedBudget = $request->input('approved_budget', $travelRequest->estimated_budget);
+        $approvedBudget = $request->filled('approved_budget')
+            ? convert_to_base((float) $request->input('approved_budget'))
+            : $travelRequest->estimated_budget;
         
         $levels = $travelRequest->approval_levels ?: 1;
         $currentLevel = $travelRequest->current_approval_level ?: 1;
@@ -336,7 +325,9 @@ class TravelExpenseController extends Controller
         if ($request->boolean('approve_cash_advance')) {
             $linkedAdvance = $travelRequest->cashAdvances()->whereIn('status', ['pending', 'l1_approved'])->first();
             if ($linkedAdvance) {
-                $approvedAdvanceAmt = $request->input('approved_advance_amount', $linkedAdvance->amount);
+                $approvedAdvanceAmt = $request->filled('approved_advance_amount')
+                    ? convert_to_base((float) $request->input('approved_advance_amount'))
+                    : $linkedAdvance->amount;
                 $linkedAdvance->update([
                     'status'                 => 'approved',
                     'current_approval_level' => 2,
@@ -442,6 +433,7 @@ class TravelExpenseController extends Controller
         $validated['tenant_id'] = $tenantId;
         $validated['status'] = 'pending';
 
+        $validated['amount'] = convert_to_base((float) $validated['amount']);
         $emp = Employee::find($validated['employee_id']);
         $advRes = $this->resolveApprovalLevels($emp, floatval($validated['amount']), $tenantId);
         $validated['approval_levels']        = $advRes['approval_levels'];
@@ -451,7 +443,7 @@ class TravelExpenseController extends Controller
 
         \App\Services\Notification\NotificationService::sendToHrAdmins(
             title: 'New Cash Advance Request',
-            message: ($emp ? $emp->full_name : 'Employee') . " requested a cash advance of $" . number_format($validated['amount'], 2) . ".",
+            message: ($emp ? $emp->full_name : 'Employee') . " requested a cash advance of " . format_currency((float) $validated['amount']) . ".",
             actionUrl: route('hrms.travel-expense.index', ['tab' => 'advance']),
             type: 'cash_advance_request',
             iconClass: 'feather-dollar-sign'
@@ -474,7 +466,9 @@ class TravelExpenseController extends Controller
             }
         }
 
-        $approvedAmount = $request->input('approved_amount', $cashAdvance->amount);
+        $approvedAmount = $request->filled('approved_amount')
+            ? convert_to_base((float) $request->input('approved_amount'))
+            : $cashAdvance->amount;
 
         $levels = $cashAdvance->approval_levels ?: 1;
         $currentLevel = $cashAdvance->current_approval_level ?: 1;
@@ -513,16 +507,14 @@ class TravelExpenseController extends Controller
             \App\Services\Notification\NotificationService::sendToEmployee(
                 employeeId: $cashAdvance->employee_id,
                 title: 'Cash Advance Approved',
-                message: "Your cash advance request of $" . number_format($approvedAmount, 2) . " has received final approval.",
+                message: "Your cash advance request of " . format_currency($approvedAmount) . " has received final approval.",
                 actionUrl: route('hrms.travel-expense.index', ['tab' => 'advance']),
                 type: 'cash_advance_approved',
                 iconClass: 'feather-check-circle'
             );
         }
 
-        $company = \App\Domains\HRMS\Models\Company::first();
-        $currencySymbol = self::currencySymbol($company?->currency ?? 'USD');
-        return redirect()->back()->with('success', __('hrms.travel_expense.msg_advance_approved', ['amount' => $currencySymbol . number_format($approvedAmount, 2)]));
+        return redirect()->back()->with('success', __('hrms.travel_expense.msg_advance_approved', ['amount' => format_currency($approvedAmount)]));
     }
 
     public function disburseCashAdvance(Request $request, CashAdvance $cashAdvance): RedirectResponse
@@ -655,15 +647,15 @@ class TravelExpenseController extends Controller
                     $rule = $policy->rules()->where('expense_category_id', $c['category_id'])->first();
                     if ($rule) {
                         // 1. Max Limit per Claim Check
-                        if ($rule->max_limit_per_claim && floatval($c['amount']) > floatval($rule->max_limit_per_claim)) {
-                            $errorMessages["claims.{$index}.amount"] = "This claim amount exceeds the policy limit of ₹" . number_format($rule->max_limit_per_claim, 2) . " for category " . $rule->category->name . ".";
+                        if ($rule->max_limit_per_claim && convert_to_base(floatval($c['amount'])) > floatval($rule->max_limit_per_claim)) {
+                            $errorMessages["claims.{$index}.amount"] = "This claim amount exceeds the policy limit of " . format_currency($rule->max_limit_per_claim) . " for category " . $rule->category->name . ".";
                         }
                         
                         // 2. Receipt Requirement Check
                         $needsReceipt = false;
                         if ($rule->receipt_required) {
                             $needsReceipt = true;
-                        } elseif ($rule->receipt_required_threshold && floatval($c['amount']) > floatval($rule->receipt_required_threshold)) {
+                        } elseif ($rule->receipt_required_threshold && convert_to_base(floatval($c['amount'])) > floatval($rule->receipt_required_threshold)) {
                             $needsReceipt = true;
                         }
                         
@@ -672,7 +664,7 @@ class TravelExpenseController extends Controller
                         $hasFile = $request->hasFile($fileKeySingle) || $request->hasFile($fileKeyArray);
 
                         if ($needsReceipt && !$hasFile) {
-                            $errorMessages[$fileKeyArray] = "A receipt attachment is required for " . $rule->category->name . " claims above ₹" . number_format($rule->receipt_required_threshold ?: 0, 2) . ".";
+                            $errorMessages[$fileKeyArray] = "A receipt attachment is required for " . $rule->category->name . " claims above " . format_currency($rule->receipt_required_threshold ?: 0) . ".";
                         }
                     }
                 }
@@ -724,9 +716,12 @@ class TravelExpenseController extends Controller
         DB::transaction(function () use ($validated, $request, $tenantId) {
             // 1. Calculate totals
             $totalAmount = 0.00;
-            foreach ($validated['claims'] as $c) {
-                $totalAmount += floatval($c['amount']);
+            foreach ($validated['claims'] as &$cRef) {
+                $cRef['amount'] = convert_to_base(floatval($cRef['amount']));
+                $cRef['tax'] = convert_to_base(floatval($cRef['tax'] ?? 0.00));
+                $totalAmount += $cRef['amount'];
             }
+            unset($cRef);
 
             // Calculate advance adjustment
             $adjData = $this->calculateAdvanceAdjustment(
@@ -869,14 +864,14 @@ class TravelExpenseController extends Controller
                 foreach ($validated['claims'] as $index => $c) {
                     $rule = $policy->rules()->where('expense_category_id', $c['category_id'])->first();
                     if ($rule) {
-                        if ($rule->max_limit_per_claim && floatval($c['amount']) > floatval($rule->max_limit_per_claim)) {
-                            $errorMessages["claims.{$index}.amount"] = "This claim amount exceeds the policy limit of ₹" . number_format($rule->max_limit_per_claim, 2) . " for category " . $rule->category->name . ".";
+                        if ($rule->max_limit_per_claim && convert_to_base(floatval($c['amount'])) > floatval($rule->max_limit_per_claim)) {
+                            $errorMessages["claims.{$index}.amount"] = "This claim amount exceeds the policy limit of " . format_currency($rule->max_limit_per_claim) . " for category " . $rule->category->name . ".";
                         }
                         
                         $needsReceipt = false;
                         if ($rule->receipt_required) {
                             $needsReceipt = true;
-                        } elseif ($rule->receipt_required_threshold && floatval($c['amount']) > floatval($rule->receipt_required_threshold)) {
+                        } elseif ($rule->receipt_required_threshold && convert_to_base(floatval($c['amount'])) > floatval($rule->receipt_required_threshold)) {
                             $needsReceipt = true;
                         }
                         
@@ -928,9 +923,12 @@ class TravelExpenseController extends Controller
         DB::transaction(function () use ($validated, $request, $tenantId, $expenseReport) {
             // 1. Calculate totals
             $totalAmount = 0.00;
-            foreach ($validated['claims'] as $c) {
-                $totalAmount += floatval($c['amount']);
+            foreach ($validated['claims'] as &$cRef) {
+                $cRef['amount'] = convert_to_base(floatval($cRef['amount']));
+                $cRef['tax'] = convert_to_base(floatval($cRef['tax'] ?? 0.00));
+                $totalAmount += $cRef['amount'];
             }
+            unset($cRef);
 
             // Calculate advance adjustment
             $adjData = $this->calculateAdvanceAdjustment(
@@ -1116,12 +1114,18 @@ class TravelExpenseController extends Controller
 
         $tenantId = tenant_id() ?? app(\App\Core\Tenant\TenantContext::class)->id();
 
+        if (!in_array($expenseReport->status, ['submitted', 'pending', 'l1_approved', 'partially_approved'], true)) {
+            return redirect()->back()->with('error', 'Only submitted or pending expense reports can be approved.');
+        }
+
         $levels = $expenseReport->approval_levels ?: 1;
         $currentLevel = $expenseReport->current_approval_level ?: 1;
         $isFirstStage = ($levels == 2 && (int) $currentLevel === 1 && $expenseReport->status !== 'l1_approved');
 
         if ($isFirstStage) {
-            $approvedAmount = floatval($request->input('approved_amount', $expenseReport->total_amount));
+            $approvedAmount = $request->filled('approved_amount')
+                ? convert_to_base(floatval($request->input('approved_amount')))
+                : floatval($expenseReport->total_amount);
             $expenseReport->update([
                 'status'                 => 'l1_approved',
                 'current_approval_level' => 2,
@@ -1158,7 +1162,7 @@ class TravelExpenseController extends Controller
 
                     if ($itemDecision === 'approved') {
                         $itemApprovedVal = isset($itemData['approved_amount']) && $itemData['approved_amount'] !== '' 
-                            ? floatval($itemData['approved_amount']) 
+                            ? convert_to_base(floatval($itemData['approved_amount'])) 
                             : floatval($claim->amount);
 
                         $claim->update([
@@ -1189,7 +1193,9 @@ class TravelExpenseController extends Controller
 
             $approvedAmount = $totalApproved;
         } else {
-            $approvedAmount = floatval($request->input('approved_amount', $expenseReport->total_amount));
+            $approvedAmount = $request->filled('approved_amount')
+                ? convert_to_base(floatval($request->input('approved_amount')))
+                : floatval($expenseReport->total_amount);
             $status = 'approved';
 
             foreach ($expenseReport->claims as $c) {
@@ -1227,37 +1233,13 @@ class TravelExpenseController extends Controller
             // Do not post to accounting on approval. Accounting entry is posted only on actual payout.
         } else {
             // Payout channel is Payroll:
-            // 1. Post the spent offset to Accounting (DR Expense 5900, CR Advances 1400)
-            $lines = [];
+            // 1. Post the spent offset to Accounting via centralized service
             $spentAmount = min($adjusted, $approvedAmount);
             if ($spentAmount > 0) {
-                $expenseAccount = $this->getOrCreateAccount($tenantId, '5900', 'Other Expense', 'expense', 'debit', 'operating_expense');
-                $advancesAccount = $this->getOrCreateAccount($tenantId, '1400', 'Loans & Advances', 'asset', 'debit', 'loans_advances');
-                $lines[] = [
-                    'chart_of_account_id' => $expenseAccount->id,
-                    'debit' => $spentAmount,
-                    'credit' => 0.00,
-                    'description' => "Expense Claim (Payroll offset): " . $expenseReport->title
-                ];
-                $lines[] = [
-                    'chart_of_account_id' => $advancesAccount->id,
-                    'debit' => 0.00,
-                    'credit' => $spentAmount,
-                    'description' => "Advance offset for Claim: " . $expenseReport->title
-                ];
-
                 try {
-                    $journalService = app(\App\Domains\Accounting\Services\JournalService::class);
-                    $journalService->postOnce($lines, [
-                        'tenant_id' => $tenantId,
-                        'journal_date' => now(),
-                        'source' => 'expense',
-                        'reference_type' => 'ExpenseReport',
-                        'reference_id' => $expenseReport->id,
-                        'memo' => "Approved Expense Claim (Payroll offset): " . $expenseReport->title,
-                        'posted_by' => auth()->id(),
-                    ]);
-                } catch (\Exception $e) {
+                    app(\App\Domains\Accounting\Services\TravelExpenseAccountingService::class)
+                        ->postExpenseReportPayrollOffsetJournal($expenseReport, (float) $spentAmount);
+                } catch (\Throwable $e) {
                     \Illuminate\Support\Facades\Log::error("Payroll Claim Journal Posting Failed: " . $e->getMessage());
                 }
             }
@@ -1380,9 +1362,7 @@ class TravelExpenseController extends Controller
             }
         }
 
-        $company = \App\Domains\HRMS\Models\Company::first();
-        $currencySymbol = self::currencySymbol($company?->currency ?? 'USD');
-        return redirect()->back()->with('success', __('hrms.travel_expense.msg_report_approved', ['amount' => $currencySymbol . number_format($approvedAmount, 2)]));
+        return redirect()->back()->with('success', __('hrms.travel_expense.msg_report_approved', ['amount' => format_currency($approvedAmount)]));
     }
 
     public function rejectExpenseReport(ExpenseReport $expenseReport): RedirectResponse
@@ -1408,6 +1388,10 @@ class TravelExpenseController extends Controller
     public function payExpenseReport(Request $request, ExpenseReport $expenseReport): RedirectResponse
     {
         $this->authorizeHrms('hrms.travel_expenses.approve');
+
+        if (!in_array($expenseReport->status, ['approved', 'partially_approved'], true)) {
+            return redirect()->back()->with('error', 'Only approved expense reports can be marked as paid.');
+        }
 
         $validated = $request->validate([
             'bank_account_id' => ['nullable', 'integer'],
@@ -1593,25 +1577,6 @@ class TravelExpenseController extends Controller
             'policy_name' => $policy ? $policy->name : null,
             'rules' => $rules
         ]);
-    }
-
-    /**
-     * Resolve account via centralized accounting service (deprecated - use TravelExpenseAccountingService directly).
-     */
-    private function getOrCreateAccount(int $tenantId, string $code, string $name, string $type, string $normalBalance, ?string $subtype = null)
-    {
-        return \App\Domains\Accounting\Models\ChartOfAccount::where('tenant_id', $tenantId)
-            ->where('code', $code)
-            ->first()
-            ?? \App\Domains\Accounting\Models\ChartOfAccount::create([
-                'tenant_id'      => $tenantId,
-                'code'           => $code,
-                'name'           => $name,
-                'type'           => $type,
-                'subtype'        => $subtype ?? \App\Domains\Accounting\Models\ChartOfAccount::SUBTYPE_CURRENT_ASSET,
-                'normal_balance' => $normalBalance,
-                'is_active'      => true,
-            ]);
     }
 
     /**

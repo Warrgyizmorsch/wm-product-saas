@@ -163,6 +163,8 @@ class ExpensePolicyRepository implements ExpensePolicyRepositoryInterface
 
     public function storePolicy(array $data): ExpensePolicy
     {
+        $data = $this->convertPolicyMoneyFields($data);
+
         return DB::transaction(function () use ($data) {
             return ExpensePolicy::create($data);
         });
@@ -170,6 +172,8 @@ class ExpensePolicyRepository implements ExpensePolicyRepositoryInterface
 
     public function updatePolicy(ExpensePolicy $policy, array $data): bool
     {
+        $data = $this->convertPolicyMoneyFields($data);
+
         return DB::transaction(function () use ($policy, $data) {
             return $policy->update($data);
         });
@@ -185,6 +189,8 @@ class ExpensePolicyRepository implements ExpensePolicyRepositoryInterface
 
     public function storeRule(ExpensePolicy $policy, array $data): ExpensePolicyRule
     {
+        $data = $this->convertPolicyMoneyFields($data);
+
         return DB::transaction(function () use ($policy, $data) {
             return ExpensePolicyRule::updateOrCreate(
                 [
@@ -272,6 +278,7 @@ class ExpensePolicyRepository implements ExpensePolicyRepositoryInterface
 
     public function storeWorkflow(array $data): ExpenseApprovalWorkflow
     {
+        $data = $this->convertPolicyMoneyFields($data);
         $tenantId = tenant_id() ?? app(\App\Core\Tenant\TenantContext::class)->id();
 
         return DB::transaction(function () use ($tenantId, $data) {
@@ -285,6 +292,7 @@ class ExpensePolicyRepository implements ExpensePolicyRepositoryInterface
 
     public function updateWorkflow(ExpenseApprovalWorkflow $workflow, array $data): bool
     {
+        $data = $this->convertPolicyMoneyFields($data);
         $tenantId = tenant_id() ?? app(\App\Core\Tenant\TenantContext::class)->id();
 
         return DB::transaction(function () use ($tenantId, $workflow, $data) {
@@ -294,6 +302,23 @@ class ExpensePolicyRepository implements ExpensePolicyRepositoryInterface
 
             return $workflow->update($data);
         });
+    }
+
+    private function convertPolicyMoneyFields(array $data): array
+    {
+        foreach ([
+            'amount_threshold_for_2_level',
+            'max_limit_per_claim',
+            'max_daily_limit',
+            'max_monthly_limit',
+            'receipt_required_threshold',
+        ] as $field) {
+            if (isset($data[$field]) && $data[$field] !== '' && $data[$field] !== null) {
+                $data[$field] = convert_to_base((float) $data[$field]);
+            }
+        }
+
+        return $data;
     }
 
     public function deleteWorkflow(ExpenseApprovalWorkflow $workflow): bool

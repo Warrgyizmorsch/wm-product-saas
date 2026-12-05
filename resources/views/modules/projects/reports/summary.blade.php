@@ -134,7 +134,7 @@
                     <td class="text-center pe-3">
                         <div class="d-flex align-items-center justify-content-center gap-1">
                             <div class="progress" style="width: 60px; height: 5px;">
-                                <div class="progress-bar bg-success" role="progressbar" style="width: {{ $progress }}%"></div>
+                                <div class="progress-bar bg-success" role="progressbar" aria-label="{{ $p->name }} {{ __('projects.progress') }}" style="width: {{ $progress }}%"></div>
                             </div>
                             <span class="fs-11 text-muted">{{ $progress }}%</span>
                         </div>

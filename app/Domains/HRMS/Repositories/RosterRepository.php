@@ -203,7 +203,11 @@ class RosterRepository implements RosterRepositoryInterface
 
     public function deleteShift(ProductionShift $shift): bool
     {
-        Employee::where('shift_id', $shift->id)->update(['shift_id' => null]);
+        if (Employee::where('shift_id', $shift->id)->exists()) {
+            return false;
+        }
+
+        Employee::onlyTrashed()->where('shift_id', $shift->id)->update(['shift_id' => null]);
         ShiftRoster::where('shift_id', $shift->id)->delete();
 
         return $shift->delete();
