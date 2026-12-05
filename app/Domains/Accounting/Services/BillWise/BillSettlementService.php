@@ -172,6 +172,14 @@ class BillSettlementService
         }
 
         return DB::transaction(function () use ($partyType, $partyId, $billAmounts, $pieceAmounts, $note, $date, $userId) {
+            // Both openBills() and unmatched() are derived by aggregating this
+            // party's allocation rows, so the open balance each request validates
+            // against is only trustworthy while those rows are held. Without the
+            // lock two concurrent settlements read the same balance, both pass
+            // validation, and both insert allocations — double-settling the bill
+            // and flipping its remaining balance to the wrong sign.
+            $this->lockParty($partyType, $partyId);
+
             $openBills = $this->openBills($partyType, $partyId)->keyBy(fn ($b) => $b->bill->id);
             $pieces = $this->unmatched($partyType, $partyId)->keyBy('key');
             $settledOn = Carbon::parse($date ?? now())->toDateString();
@@ -357,5 +365,20 @@ class BillSettlementService
     private function ledgerIds(): array
     {
         return array_keys($this->bills->controlAccounts((int) tenant_id()));
+    }
+
+    /**
+     * Hold every bill-wise allocation row of a party for the rest of the
+     * transaction, so concurrent settlements of the same party serialize and
+     * the second one re-reads committed balances before validating.
+     */
+    private function lockParty(string $partyType, int $partyId): void
+    {
+        BillAllocation::query()
+            ->where('party_type', $partyType)
+            ->where('party_id', $partyId)
+            ->whereIn('control_account_id', $this->ledgerIds())
+            ->lockForUpdate()
+            ->pluck('id');
     }
 }

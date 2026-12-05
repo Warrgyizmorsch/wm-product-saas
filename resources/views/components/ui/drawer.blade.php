@@ -45,15 +45,54 @@
 
             // Track last mouse down element to detect click outside
             var lastClickTarget = null;
+            var escapePressed = false;
+
             document.addEventListener('mousedown', function (e) {
                 lastClickTarget = e.target;
             }, true);
 
-            // Prevent closing when clicking outside the drawer
+            // Capture phase, so the flag is set before Bootstrap's own Escape
+            // handler calls hide() and reaches the listener below.
+            document.addEventListener('keydown', function (e) {
+                if (e.key === 'Escape' || e.key === 'Esc') {
+                    escapePressed = true;
+                }
+            }, true);
+
+            drawerEl.addEventListener('shown.bs.offcanvas', function () {
+                // The click that opened the drawer was recorded as an outside
+                // mousedown; left in place it would veto the next hide, which is
+                // what stopped Escape from ever closing the drawer.
+                lastClickTarget = null;
+                escapePressed = false;
+
+                // Bootstrap focuses the offcanvas root, but this element is
+                // re-parented to <body> above, so keyboard users were left on the
+                // background trigger. Move focus to the first real control.
+                var focusTarget = drawerEl.querySelector('[autofocus]')
+                    || drawerEl.querySelector('input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])')
+                    || drawerEl;
+
+                try {
+                    focusTarget.focus({ preventScroll: true });
+                } catch (err) {
+                    focusTarget.focus();
+                }
+            });
+
+            // Prevent closing when clicking outside the drawer, so a half-filled
+            // form isn't lost to a stray click. Escape is always honoured.
             drawerEl.addEventListener('hide.bs.offcanvas', function (e) {
+                if (escapePressed) {
+                    escapePressed = false;
+
+                    return;
+                }
+
                 if (lastClickTarget) {
                     var clickedInside = drawerEl.contains(lastClickTarget);
-                    var isCloseBtn = lastClickTarget.closest('[data-bs-dismiss="offcanvas"]');
+                    var isCloseBtn = typeof lastClickTarget.closest === 'function'
+                        && lastClickTarget.closest('[data-bs-dismiss="offcanvas"]');
                     if (!clickedInside && !isCloseBtn) {
                         e.preventDefault();
                     }
@@ -62,6 +101,8 @@
 
             // Clean up backdrop on hide if it gets stuck
             drawerEl.addEventListener('hidden.bs.offcanvas', function () {
+                lastClickTarget = null;
+                escapePressed = false;
                 document.querySelectorAll('.offcanvas-backdrop').forEach(function (backdrop) {
                     backdrop.remove();
                 });

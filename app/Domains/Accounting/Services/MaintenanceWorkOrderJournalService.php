@@ -67,10 +67,15 @@ class MaintenanceWorkOrderJournalService
             return null;
         }
 
-        // 1. Idempotency guard: prevent duplicate journal creation on retries
-        $existingJournals = $this->journalService->findByReference('maintenance_work_order', $workOrder->id);
-        if ($existingJournals->isNotEmpty()) {
-            return $existingJournals->first();
+        // 1. Idempotency guard: prevent duplicate journal creation on retries.
+        // Scoped to $workOrder->tenant_id, not the ambient TenantContext:
+        // findByReference() reads Journal::query() under whatever tenant the
+        // queue/CLI context happens to hold, so a work order whose id collides
+        // with another tenant's would match that tenant's journal and silently
+        // skip posting this one.
+        $existing = $this->journalService->activePosting($tenantId, 'maintenance_work_order', (int) $workOrder->id);
+        if ($existing !== null) {
+            return $existing;
         }
 
         // 2. Resolve currency symbol for narration

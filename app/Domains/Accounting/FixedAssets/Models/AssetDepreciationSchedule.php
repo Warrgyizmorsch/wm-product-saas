@@ -20,6 +20,10 @@ class AssetDepreciationSchedule extends BaseModel
     public const STATUS_POSTED = 'posted';
 
     protected $fillable = [
+        // Needed so schedules generated outside a request (Artisan, queue) can be
+        // given the asset's tenant explicitly — BelongsToTenant's auto-fill only
+        // resolves tenant_id() and leaves it null there.
+        'tenant_id',
         'company_id',
         'branch_id',
         'asset_id',

@@ -11,7 +11,7 @@ class AssetPolicy
 {
     public function __construct(
         private readonly AccessService $access,
-        private readonly HrmsScopeService $scopeService,
+        private readonly HrmsScopeService $scope,
     ) {
     }
 

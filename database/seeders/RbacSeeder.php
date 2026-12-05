@@ -973,6 +973,7 @@ class RbacSeeder extends Seeder
             ['name' => 'accounting.exchange_rates.create', 'module' => 'accounting', 'entity' => 'exchange_rates', 'action' => 'create'],
             ['name' => 'accounting.exchange_rates.update', 'module' => 'accounting', 'entity' => 'exchange_rates', 'action' => 'update'],
             ['name' => 'accounting.exchange_rates.delete', 'module' => 'accounting', 'entity' => 'exchange_rates', 'action' => 'delete'],
+            ['name' => 'accounting.exchange_rates.sync', 'module' => 'accounting', 'entity' => 'exchange_rates', 'action' => 'sync'],
             ['name' => 'hrms.recruitment.view', 'module' => 'hrms', 'entity' => 'recruitment', 'action' => 'view'],
             ['name' => 'hrms.recruitment.create', 'module' => 'hrms', 'entity' => 'recruitment', 'action' => 'create'],
             ['name' => 'hrms.recruitment.update', 'module' => 'hrms', 'entity' => 'recruitment', 'action' => 'update'],

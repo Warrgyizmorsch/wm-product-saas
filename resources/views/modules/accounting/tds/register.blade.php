@@ -62,7 +62,7 @@
             <x-ui.table hoverable>
                 <thead class="table-light fs-11 text-uppercase fw-semibold text-muted">
                     <tr>
-                        @if ($canDeposit)<th class="ps-3"><input type="checkbox" class="form-check-input" id="tdsCheckAll"></th>@endif
+                        @if ($canDeposit)<th class="ps-3"><input type="checkbox" class="form-check-input" id="tdsCheckAll" aria-label="Select all deductions on this page"></th>@endif
                         <th>Date</th>
                         <th>Document</th>
                         <th>Party</th>
@@ -81,7 +81,7 @@
                             @if ($canDeposit)
                                 <td class="ps-3">
                                     @if ($open)
-                                        <input type="checkbox" class="form-check-input tds-pick" name="deduction_ids[]" value="{{ $d->id }}" data-amount="{{ $d->tds_amount }}" @checked(in_array($d->id, old('deduction_ids', [])))>
+                                        <input type="checkbox" class="form-check-input tds-pick" name="deduction_ids[]" value="{{ $d->id }}" data-amount="{{ $d->tds_amount }}" aria-label="Select TDS deduction for {{ $d->party_name }} on {{ $d->deduction_date?->format('d M Y') }}" @checked(in_array($d->id, old('deduction_ids', [])))>
                                     @endif
                                 </td>
                             @endif
@@ -94,7 +94,7 @@
                                 @endif
                             </td>
                             <td>{{ $d->party_name }}</td>
-                            <td>{!! $d->pan ?: '<span class="text-danger">None</span>' !!}</td>
+                            <td>@if ($d->pan){{ $d->pan }}@else<span class="text-danger">None</span>@endif</td>
                             <td>{{ $d->section?->code }}</td>
                             <td class="text-end">
                                 {{ format_currency($d->base_amount) }}

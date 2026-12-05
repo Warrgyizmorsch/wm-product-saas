@@ -48,8 +48,17 @@ class PartyDirectory
         return self::LABELS[$type] ?? ucfirst($type);
     }
 
+    /** @var array<string, string> names already resolved this request, keyed "type:id" */
+    private array $names = [];
+
     public function name(string $type, int $id): string
     {
+        $key = "{$type}:{$id}";
+
+        if (isset($this->names[$key])) {
+            return $this->names[$key];
+        }
+
         $name = match ($type) {
             JournalEntry::PARTY_CUSTOMER => Customer::query()->whereKey($id)->value('name'),
             JournalEntry::PARTY_VENDOR => Vendor::query()->whereKey($id)->value('name'),
@@ -58,7 +67,44 @@ class PartyDirectory
             default => null,
         };
 
-        return $name ?? self::label($type) . " #{$id}";
+        return $this->names[$key] = $name ?? self::label($type) . " #{$id}";
+    }
+
+    /**
+     * Resolve many party names up front — one query per party type instead of
+     * one per party. Reports that list a row per party (AR/AP ageing) called
+     * name() inside their loop, which is where the per-party N+1 came from.
+     *
+     * Deliberately uses the same queries as name(), so a party the caller cannot
+     * see resolves to the same "Customer #12" placeholder either way.
+     *
+     * @param iterable<array{0: string, 1: int}> $pairs  [party type, party id]
+     */
+    public function preload(iterable $pairs): void
+    {
+        $idsByType = [];
+
+        foreach ($pairs as [$type, $id]) {
+            $id = (int) $id;
+
+            if ($id > 0 && isset(self::LABELS[$type]) && ! isset($this->names["{$type}:{$id}"])) {
+                $idsByType[$type][$id] = $id;
+            }
+        }
+
+        foreach ($idsByType as $type => $ids) {
+            $found = match ($type) {
+                JournalEntry::PARTY_CUSTOMER => Customer::query()->whereIn('id', $ids)->pluck('name', 'id'),
+                JournalEntry::PARTY_VENDOR => Vendor::query()->whereIn('id', $ids)->pluck('name', 'id'),
+                JournalEntry::PARTY_EMPLOYEE => Employee::query()->whereIn('id', $ids)->pluck('full_name', 'id'),
+                JournalEntry::PARTY_TRANSPORTER => self::transporters()->whereIn('id', $ids)->pluck('name', 'id'),
+                default => collect(),
+            };
+
+            foreach ($ids as $id) {
+                $this->names["{$type}:{$id}"] = $found->get($id) ?? self::label($type) . " #{$id}";
+            }
+        }
     }
 
     public function exists(string $type, int $id): bool

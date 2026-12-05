@@ -9,17 +9,46 @@ use App\Domains\Accounting\Services\JournalService;
 use App\Domains\Accounting\Support\DashboardPeriod;
 use Illuminate\Support\Carbon;
 
+// Within one request the Accounting page draws a dozen widgets off the same
+// figures. Both of these are memoised for the request (the registry, and with
+// it these closures, is built per request), because without it each widget
+// re-queried accounting_periods + accounting_fiscal_years for the fiscal-year
+// start and re-read the cache store for an identical summary — the bulk of the
+// dashboard's query count.
+$fiscalStarts = [];
+$summaries = [];
+
 // Same cached summary the Accounting dashboard uses, so the numbers always agree with it.
-$summary = function (WidgetContext $c): array {
+$summary = function (WidgetContext $c) use (&$fiscalStarts, &$summaries): array {
     $service = app(AccountingDashboardService::class);
     $today = Carbon::today();
     // Keep the preset (not just its dates) so the comparison lines up the same
     // way as on the page header: MTD vs same days last month, and so on.
-    $period = array_key_exists($c->period->preset, DashboardPeriod::PRESETS) && $c->period->preset !== 'custom'
-        ? DashboardPeriod::resolve(['preset' => $c->period->preset], $today, $service->fiscalYearStart($today))
-        : DashboardPeriod::resolve(['preset' => 'custom', 'from' => $c->period->from->toDateString(), 'to' => $c->period->to->toDateString()], $today);
+    $usePreset = array_key_exists($c->period->preset, DashboardPeriod::PRESETS) && $c->period->preset !== 'custom';
 
-    return $service->cachedSummary($c->tenantId, $period, $c->consolidated, $c->costCenterId, $today);
+    if ($usePreset) {
+        // Wrapped in an array: the fiscal-year start is legitimately null when
+        // the tenant has no period covering today, and that answer caches too.
+        $fiscalKey = implode('|', [$c->tenantId, company_id() ?? 0, $today->toDateString()]);
+        $fiscalStarts[$fiscalKey] ??= [$service->fiscalYearStart($today)];
+
+        $period = DashboardPeriod::resolve(['preset' => $c->period->preset], $today, $fiscalStarts[$fiscalKey][0]);
+    } else {
+        $period = DashboardPeriod::resolve(['preset' => 'custom', 'from' => $c->period->from->toDateString(), 'to' => $c->period->to->toDateString()], $today);
+    }
+
+    // Same inputs cachedSummary() keys its own cache entry on.
+    $summaryKey = implode('|', [
+        $c->tenantId,
+        $c->consolidated ? 'all' : (company_id() ?? 0),
+        $c->consolidated ? 'all' : (branch_id() ?? 0),
+        $c->costCenterId ?? 0,
+        $period->from->toDateString(),
+        $period->to->toDateString(),
+        $today->toDateString(),
+    ]);
+
+    return $summaries[$summaryKey] ??= $service->cachedSummary($c->tenantId, $period, $c->consolidated, $c->costCenterId, $today);
 };
 $money = fn ($value): string => number_format((float) $value, 2);
 

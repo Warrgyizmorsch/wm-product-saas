@@ -37,22 +37,28 @@
 @endonce
 
 <div {{ $attributes->class(['hstack gap-2 justify-content-center']) }}>
+    {{--
+        aria-label, not title alone: Bootstrap's tooltip moves title into
+        data-bs-original-title and empties it, leaving these icon-only controls
+        with no accessible name at all (axe-core "link-name").
+        aria-hidden on the glyph keeps the icon font out of the name.
+    --}}
     @if($viewUrl)
-        <a href="{{ $viewUrl }}" class="erp-row-action-btn" title="View" data-bs-toggle="tooltip">
-            <i class="feather feather-eye"></i>
+        <a href="{{ $viewUrl }}" class="erp-row-action-btn" title="View" aria-label="View" data-bs-toggle="tooltip">
+            <i class="feather feather-eye" aria-hidden="true"></i>
         </a>
     @endif
     @if($editUrl)
-        <a href="{{ $editUrl }}" class="erp-row-action-btn" title="Edit" data-bs-toggle="tooltip">
-            <i class="feather feather-edit-2"></i>
+        <a href="{{ $editUrl }}" class="erp-row-action-btn" title="Edit" aria-label="Edit" data-bs-toggle="tooltip">
+            <i class="feather feather-edit-2" aria-hidden="true"></i>
         </a>
     @endif
     @if($deleteUrl)
         <form action="{{ $deleteUrl }}" method="POST" class="d-inline" onsubmit="return confirm('{{ $deleteConfirm }}');">
             @csrf
             @method('DELETE')
-            <button type="submit" class="erp-row-action-btn erp-row-action-btn--danger border-0" title="Delete" data-bs-toggle="tooltip">
-                <i class="feather feather-trash-2"></i>
+            <button type="submit" class="erp-row-action-btn erp-row-action-btn--danger border-0" title="Delete" aria-label="Delete" data-bs-toggle="tooltip">
+                <i class="feather feather-trash-2" aria-hidden="true"></i>
             </button>
         </form>
     @endif

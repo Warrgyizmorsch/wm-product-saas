@@ -30,11 +30,22 @@ class PostPurchaseReturnJournal
     {
         $return = $event->purchaseReturn;
 
-        if ($this->journals->activePosting((int) ($return->tenant_id ?: tenant_id()), 'purchase_return', $return->id) !== null) {
+        // Resolved before the idempotency check so both use the same tenant. There is
+        // deliberately no fallback: a missing tenant identity used to default to 1,
+        // which posted this return onto Tenant 1's general ledger.
+        $tenantId = (int) ($return->tenant_id ?: tenant_id());
+
+        if ($tenantId <= 0) {
+            Log::error('PostPurchaseReturnJournal: no tenant context resolved; refusing to post', [
+                'purchase_return_id' => $return->id,
+            ]);
+
             return;
         }
 
-        $tenantId = $return->tenant_id ?: (tenant_id() ?? 1);
+        if ($this->journals->activePosting($tenantId, 'purchase_return', $return->id) !== null) {
+            return;
+        }
 
         try {
             $return->loadMissing('items.product');

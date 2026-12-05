@@ -16,7 +16,8 @@ class ResetTenantTransactionalData extends Command
     protected $signature = 'tenant:reset-transactions
         {tenantId : Tenant ID to scope the wipe to}
         {companyId : Company ID to scope the wipe to}
-        {--dry-run : Only show row counts that would be deleted, no changes made}';
+        {--dry-run : Only show row counts that would be deleted, no changes made}
+        {--force : Allow the wipe to run even when APP_ENV=production}';
 
     protected $description = 'Delete Sales/Purchase/Accounting transactional data (and related stock movements) for one tenant+company';
 
@@ -25,6 +26,16 @@ class ResetTenantTransactionalData extends Command
         $tenantId = (int) $this->argument('tenantId');
         $companyId = (int) $this->argument('companyId');
         $dryRun = (bool) $this->option('dry-run');
+
+        // The interactive confirm() below is not a safety net on its own: piped
+        // input (yes | php artisan …) or any automated deploy step answers it.
+        // A dry run only counts rows, so it stays allowed in every environment.
+        if (! $dryRun && app()->isProduction() && ! $this->option('force')) {
+            $this->error('tenant:reset-transactions permanently deletes transactional data and is blocked in production.');
+            $this->line('Re-run with --force if this is genuinely intended.');
+
+            return self::FAILURE;
+        }
 
         $company = DB::table('companies')->where('id', $companyId)->where('tenant_id', $tenantId)->first();
         if (! $company) {

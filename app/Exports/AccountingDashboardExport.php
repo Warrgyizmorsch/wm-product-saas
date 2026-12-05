@@ -5,9 +5,15 @@ namespace App\Exports;
 use App\Domains\Accounting\Support\DashboardReport;
 use Maatwebsite\Excel\Concerns\FromArray;
 use Maatwebsite\Excel\Concerns\ShouldAutoSize;
+use Maatwebsite\Excel\Concerns\WithStrictNullComparison;
 use Maatwebsite\Excel\Concerns\WithTitle;
 
-class AccountingDashboardExport implements FromArray, ShouldAutoSize, WithTitle
+/**
+ * WithStrictNullComparison: without it Laravel Excel treats 0 as empty, so
+ * zero KPI figures and aging buckets came out as blank cells — the dashboard
+ * PDF renders them as 0.00, so the two exports disagreed.
+ */
+class AccountingDashboardExport implements FromArray, ShouldAutoSize, WithStrictNullComparison, WithTitle
 {
     public function __construct(
         private readonly array $data,
@@ -25,16 +31,16 @@ class AccountingDashboardExport implements FromArray, ShouldAutoSize, WithTitle
         $rows = [['Accounting Dashboard']];
 
         foreach ($report['meta'] as $line) {
-            $rows[] = $line;
+            $rows[] = array_map('spreadsheet_safe', $line);
         }
 
         foreach ($report['sections'] as $section) {
             $rows[] = [];
-            $rows[] = [$section['title']];
+            $rows[] = [spreadsheet_safe($section['title'])];
             $rows[] = $section['header'];
 
             foreach ($section['rows'] as $row) {
-                $rows[] = $row;
+                $rows[] = array_map('spreadsheet_safe', $row);
             }
         }
 

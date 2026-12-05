@@ -13,6 +13,9 @@ use Illuminate\Support\Facades\Route;
 | Routes/api.php, and this API has its own middleware stack.
 */
 
+// Responses here are always JSON, whatever the client sends in Accept: that is
+// enforced by ForceJsonResponse, registered as a global middleware in
+// bootstrap/app.php because it must run ahead of the auth middleware.
 Route::middleware([
     'tenant',
     'auth:sanctum',

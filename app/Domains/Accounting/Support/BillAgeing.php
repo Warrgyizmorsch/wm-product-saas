@@ -63,7 +63,14 @@ class BillAgeing
             return $key;
         };
 
-        foreach ($this->bills->openBills($ledger, $asOf->toDateString(), null, null, $ledgerId) as $row) {
+        $openBills = $this->bills->openBills($ledger, $asOf->toDateString(), null, null, $ledgerId);
+
+        // Resolve every party name in one query per type before the loop; $party()
+        // below used to issue a SELECT per party, so query count grew with the
+        // number of active customers/suppliers.
+        $this->parties->preload($openBills->map(fn ($row) => [$row->bill->party_type, (int) $row->bill->party_id]));
+
+        foreach ($openBills as $row) {
             $bill = $row->bill;
             if ($onlyPartyType && $bill->party_type !== $onlyPartyType) {
                 continue;

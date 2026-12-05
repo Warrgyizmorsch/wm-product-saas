@@ -2624,3 +2624,101 @@ body.app-skin-dark .select2-container .select2-selection--single .select2-select
     border-color: #ef4444 !important;
 }
 
+
+/* ==========================================
+   DARK MODE: DATA TABLES AND ROW ACTIONS
+   ==========================================
+   Bootstrap builds a table's backgrounds from --bs-table-* variables that the
+   light theme sets, so under the dark skin a .table-striped kept white strips
+   and .table-light table heads stayed light grey with light-grey text. Set the
+   variables instead of the final colours, so striping, hover and borders all
+   follow. Palette matches .erp-single-panel above (#0f172a / #1b2436). */
+html.app-skin-dark .table,
+body.app-skin-dark .table,
+[data-bs-theme="dark"] .table {
+    --bs-table-bg: transparent;
+    --bs-table-color: #b1b4c0;
+    --bs-table-border-color: #1b2436;
+    --bs-table-striped-bg: rgba(255, 255, 255, 0.035);
+    --bs-table-striped-color: #b1b4c0;
+    --bs-table-hover-bg: rgba(255, 255, 255, 0.06);
+    --bs-table-hover-color: #ffffff;
+    --bs-table-active-bg: rgba(255, 255, 255, 0.08);
+    --bs-table-active-color: #ffffff;
+    color: #b1b4c0;
+}
+
+/* The head strip: .table-light sets its own --bs-table-* on the element. */
+html.app-skin-dark .table > thead.table-light,
+body.app-skin-dark .table > thead.table-light,
+[data-bs-theme="dark"] .table > thead.table-light,
+html.app-skin-dark .table thead.table-light th,
+body.app-skin-dark .table thead.table-light th,
+[data-bs-theme="dark"] .table thead.table-light th,
+html.app-skin-dark .table .table-light,
+body.app-skin-dark .table .table-light,
+[data-bs-theme="dark"] .table .table-light {
+    --bs-table-bg: #141c2e;
+    --bs-table-color: #cbd5e1;
+    --bs-table-border-color: #1b2436;
+    background-color: #141c2e !important;
+    color: #cbd5e1 !important;
+    border-color: #1b2436 !important;
+}
+
+html.app-skin-dark .table > :not(caption) > * > *,
+body.app-skin-dark .table > :not(caption) > * > *,
+[data-bs-theme="dark"] .table > :not(caption) > * > * {
+    border-color: #1b2436;
+}
+
+/* <x-ui.row-actions> hardcodes a white button with a slate icon, which in dark
+   mode rendered a white icon on white (invisible). */
+html.app-skin-dark .erp-row-action-btn,
+body.app-skin-dark .erp-row-action-btn,
+[data-bs-theme="dark"] .erp-row-action-btn {
+    background-color: #1b2436 !important;
+    border-color: #2b3a55 !important;
+    color: #cbd5e1 !important;
+}
+
+html.app-skin-dark .erp-row-action-btn:hover,
+body.app-skin-dark .erp-row-action-btn:hover,
+[data-bs-theme="dark"] .erp-row-action-btn:hover {
+    background-color: color-mix(in srgb, var(--bs-primary) 28%, #1b2436) !important;
+    border-color: var(--bs-primary) !important;
+    color: #ffffff !important;
+}
+
+html.app-skin-dark .erp-row-action-btn--danger:hover,
+body.app-skin-dark .erp-row-action-btn--danger:hover,
+[data-bs-theme="dark"] .erp-row-action-btn--danger:hover {
+    background-color: color-mix(in srgb, var(--bs-danger) 28%, #1b2436) !important;
+    border-color: var(--bs-danger) !important;
+    color: #ffffff !important;
+}
+
+/* The filter panel's Apply button is .btn-dark, which the dark skin leaves on
+   its light-theme colours (white-ish fill, pale label) against the dark panel. */
+html.app-skin-dark .ax-filter-panel .btn-dark,
+body.app-skin-dark .ax-filter-panel .btn-dark,
+[data-bs-theme="dark"] .ax-filter-panel .btn-dark {
+    background-color: var(--bs-primary) !important;
+    border-color: var(--bs-primary) !important;
+    color: #ffffff !important;
+}
+
+html.app-skin-dark .ax-filter-panel .btn-dark:hover,
+body.app-skin-dark .ax-filter-panel .btn-dark:hover,
+[data-bs-theme="dark"] .ax-filter-panel .btn-dark:hover {
+    background-color: color-mix(in srgb, var(--bs-primary) 85%, #000) !important;
+    border-color: color-mix(in srgb, var(--bs-primary) 85%, #000) !important;
+    color: #ffffff !important;
+}
+
+html.app-skin-dark .ax-filter-panel .btn-light,
+body.app-skin-dark .ax-filter-panel .btn-light,
+[data-bs-theme="dark"] .ax-filter-panel .btn-light {
+    color: #cbd5e1 !important;
+    border-color: #2b3a55 !important;
+}

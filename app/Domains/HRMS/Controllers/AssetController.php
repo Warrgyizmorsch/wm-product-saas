@@ -478,8 +478,8 @@ class AssetController extends Controller
         $employee    = \App\Domains\HRMS\Models\Employee::findOrFail($validated['employee_id']);
         $user        = auth()->user();
         $isOwner     = $user && (int) $employee->user_id === (int) $user->id;
-        $isScopedManager = $user && \App\Domains\HRMS\Services\HrmsScopeService::canAccessEmployee($user, $employee->id);
-        $isAdmin     = $user && \App\Domains\HRMS\Services\HrmsScopeService::isCompanyAdmin($user);
+        $isScopedManager = $user && app(\App\Domains\HRMS\Services\HrmsScopeService::class)->canAccessEmployee($user, $employee->id);
+        $isAdmin     = $user && app(\App\Domains\HRMS\Services\HrmsScopeService::class)->isCompanyAdmin($user);
         $canManage   = $user && (
             $user->hasHrPermission('hrms.assets.manage') ||
             $user->hasHrPermission('hrms.assets.create') ||

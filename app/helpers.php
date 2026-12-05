@@ -16,6 +16,31 @@ if (! function_exists('clean_html')) {
     }
 }
 
+if (! function_exists('spreadsheet_safe')) {
+    /**
+     * Stop a spreadsheet app from evaluating a cell as a formula (CSV/XLSX
+     * injection) by prefixing a single quote.
+     *
+     * Numeric strings are returned untouched on purpose: report cells arrive
+     * already formatted (number_format gives "-1,234.00"), and quoting those
+     * would turn every negative figure into text and corrupt the export.
+     */
+    function spreadsheet_safe(mixed $value): mixed
+    {
+        if (! is_string($value) || $value === '') {
+            return $value;
+        }
+
+        if (is_numeric(str_replace([',', ' '], '', $value))) {
+            return $value;
+        }
+
+        return in_array($value[0], ['=', '+', '-', '@', "\t", "\r"], true)
+            ? "'".$value
+            : $value;
+    }
+}
+
 if (! function_exists('tenant')) {
     function tenant(): ?Tenant
     {

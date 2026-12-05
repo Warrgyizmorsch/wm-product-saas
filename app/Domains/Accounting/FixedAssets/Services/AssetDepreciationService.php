@@ -161,6 +161,10 @@ class AssetDepreciationService
         $closingBookValue = round($openingBookValue - $depreciationAmount, 2);
 
         return AssetDepreciationSchedule::create([
+            // Taken from the asset rather than left to BaseModel's auto-fill: that
+            // resolves tenant_id(), which is null under Artisan/queue contexts and
+            // made the insert fail with "Field 'tenant_id' doesn't have a default value".
+            'tenant_id' => $asset->tenant_id,
             'company_id' => $asset->company_id,
             'branch_id' => $asset->branch_id,
             'asset_id' => $asset->id,
