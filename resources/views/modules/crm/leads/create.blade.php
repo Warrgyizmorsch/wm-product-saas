@@ -188,7 +188,7 @@
 
                             <x-ui.odoo-form-ui type="select" :label="__('crm.source')" name="source">
                                 <option value="">{{ __('crm.select_option') }}</option>
-                                @foreach (['Direct Inquiry', 'Website Form', 'Web Search', 'Meta Ads', 'IndiaMART', 'TradeIndia', 'Justdial', 'Cold Call', 'Referral', 'Employee Referral', 'Partner', 'Advertisement', 'Trade Show', 'WhatsApp Bot', 'WhatsApp', 'Email', 'Phone Call', 'Walk In', 'LinkedIn', 'Google Ads', 'Other'] as $srcOption)
+                                @foreach (\App\Domains\CRM\Models\Lead::SOURCES as $srcOption)
                                     <option value="{{ $srcOption }}" @selected(old('source', $lead->source) === $srcOption)>{{ \Illuminate\Support\Facades\Lang::has('crm.sources.' . $srcOption) ? __('crm.sources.' . $srcOption) : $srcOption }}</option>
                                 @endforeach
                             </x-ui.odoo-form-ui>

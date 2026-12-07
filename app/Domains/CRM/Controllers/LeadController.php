@@ -657,9 +657,18 @@ class LeadController extends Controller
         }
         $dbStatuses = \App\Domains\CRM\Models\LeadStatus::getOrderedStatuses()->pluck('name')->toArray();
         $allowedStatuses = implode(',', array_unique(array_merge(['New', 'Qualified', 'Dealing', 'Won', 'Lost', 'Converted'], $dbStatuses)));
-        $validated = $request->validate(['status' => 'required|string|in:' . $allowedStatuses]);
+        $validated = $request->validate([
+            'status'      => 'required|string|in:' . $allowedStatuses,
+            'lost_reason' => ['nullable', 'string', \Illuminate\Validation\Rule::in(Lead::LOST_REASONS)],
+            'lost_notes'  => 'nullable|string|max:1000',
+        ]);
 
-        $res = $this->leadService->updateLeadStatus($lead, $validated['status']);
+        $res = $this->leadService->updateLeadStatus(
+            $lead,
+            $validated['status'],
+            false,
+            ['lost_reason' => $validated['lost_reason'] ?? null, 'lost_notes' => $validated['lost_notes'] ?? null]
+        );
 
         if ($request->wantsJson() || $request->ajax() || $request->header('Accept') === 'application/json') {
             if (!$res['success']) {

@@ -90,6 +90,9 @@ class Product extends BaseModel
         'track_serial_number',
         'track_batch',
         'inventory_valuation_method',
+        'density_d20',
+        'density_k',
+        'operating_temperature',
         'image_path',
     ];
 

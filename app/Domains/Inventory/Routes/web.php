@@ -4,6 +4,7 @@ use Illuminate\Support\Facades\Route;
 use App\Domains\Inventory\Controllers\ProductController;
 use App\Domains\Inventory\Controllers\UomController;
 use App\Domains\Inventory\Controllers\WarehouseController;
+use App\Domains\Inventory\Controllers\TankController;
 use App\Domains\Inventory\Controllers\SerialNumberController;
 use App\Domains\Inventory\Controllers\BatchController;
 use App\Domains\Inventory\Controllers\StockTransferController;
@@ -56,6 +57,13 @@ Route::prefix('inventory')
         Route::post('warehouses', [WarehouseController::class, 'store'])->name('warehouses.store');
         Route::put('warehouses/{warehouse}', [WarehouseController::class, 'update'])->name('warehouses.update');
         Route::delete('warehouses/{warehouse}', [WarehouseController::class, 'destroy'])->name('warehouses.destroy');
+
+        // Tanks (inside warehouses)
+        Route::get('tanks', [TankController::class, 'index'])->name('tanks.index');
+        Route::post('tanks', [TankController::class, 'store'])->name('tanks.store');
+        Route::get('tanks/{tank}', [TankController::class, 'show'])->name('tanks.show');
+        Route::put('tanks/{tank}', [TankController::class, 'update'])->name('tanks.update');
+        Route::delete('tanks/{tank}', [TankController::class, 'destroy'])->name('tanks.destroy');
 
         // Remnants / Offcuts
         Route::get('remnants', [RemnantController::class, 'index'])->name('remnants.index');

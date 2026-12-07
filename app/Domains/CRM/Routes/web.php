@@ -84,6 +84,9 @@ Route::prefix('crm')
         Route::patch('deals/{deal}/requirement', [CrmDealController::class, 'updateRequirement'])->name('deals.updateRequirement');
         Route::delete('deals/{deal}', [CrmDealController::class, 'destroy'])->name('deals.destroy');
         Route::post('deals/{deal}/documents', [CrmDealController::class, 'uploadDocuments'])->name('deals.documents.upload');
+        Route::post('deals/{deal}/samples', [\App\Domains\CRM\Controllers\DealSampleController::class, 'store'])->name('deals.samples.store');
+        Route::patch('deals/{deal}/samples/{sample}/status', [\App\Domains\CRM\Controllers\DealSampleController::class, 'updateStatus'])->name('deals.samples.status');
+        Route::delete('deals/{deal}/samples/{sample}', [\App\Domains\CRM\Controllers\DealSampleController::class, 'destroy'])->name('deals.samples.destroy');
         Route::post('deals/{deal}/followups', [LeadFollowupController::class, 'storeDealFollowup'])->name('deals.followups.store');
         Route::post('deals/bulk-assign', [CrmDealController::class, 'bulkAssign'])->name('deals.bulkAssign');
         Route::patch('deals/{deal}/owner', [CrmDealController::class, 'updateOwner'])->name('deals.updateOwner');

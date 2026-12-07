@@ -23,6 +23,7 @@ class StockTransaction extends BaseModel
         'branch_id',
         'product_id',
         'warehouse_id',
+        'tank_id',
         'batch_id',
         'type', // IN, OUT
         'reference_type', // Opening Stock, GRN, Invoice, Stock Adjustment, Transfer, Manufacturing
@@ -48,6 +49,11 @@ class StockTransaction extends BaseModel
     public function warehouse(): BelongsTo
     {
         return $this->belongsTo(Warehouse::class, 'warehouse_id')->withoutGlobalScopes();
+    }
+
+    public function tank(): BelongsTo
+    {
+        return $this->belongsTo(Tank::class, 'tank_id')->withoutGlobalScopes();
     }
 
     public function batch(): BelongsTo

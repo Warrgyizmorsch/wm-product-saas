@@ -5,6 +5,7 @@ namespace App\Domains\Inventory\Services;
 use App\Domains\Inventory\Models\Product;
 use App\Domains\Inventory\Models\ProductWarehouseStock;
 use App\Domains\Inventory\Models\StockTransaction;
+use App\Domains\Inventory\Models\Tank;
 use App\Domains\Inventory\Models\SerialNumber;
 use App\Domains\Inventory\Models\Batch;
 use App\Domains\Inventory\Models\StockReservation;
@@ -13,6 +14,25 @@ use Illuminate\Support\Facades\DB;
 
 class StockService
 {
+    /**
+     * Lock the tank row and confirm it belongs to the warehouse. Null tank = warehouse-level stock.
+     */
+    private static function lockTank(?int $tankId, int $warehouseId): ?Tank
+    {
+        if (!$tankId) {
+            return null;
+        }
+
+        $tank = Tank::withoutGlobalScopes()->lockForUpdate()->find($tankId);
+        if (!$tank || (int) $tank->warehouse_id !== $warehouseId) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'tank_id' => 'Selected tank does not belong to the selected warehouse.',
+            ]);
+        }
+
+        return $tank;
+    }
+
     /**
      * Get the net available stock for a product in a warehouse (quantity - reserved_qty).
      */
@@ -298,7 +318,8 @@ class StockService
         ?string $batchNumber = null,
         array $serialNumbers = [],
         ?string $mfgDate = null,
-        ?string $expiryDate = null
+        ?string $expiryDate = null,
+        ?int $tankId = null
     ): StockTransaction {
         return DB::transaction(function () use (
             $tenantId,
@@ -311,9 +332,22 @@ class StockService
             $batchNumber,
             $serialNumbers,
             $mfgDate,
-            $expiryDate
+            $expiryDate,
+            $tankId
         ) {
             $product = Product::withoutGlobalScopes()->findOrFail($productId);
+
+            // Tank rules: tank must sit in this warehouse and hold one product at a time.
+            if ($tank = self::lockTank($tankId, $warehouseId)) {
+                if ($tank->product_id && (int) $tank->product_id !== $productId && $tank->stockQty() > 0.0001) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'tank_id' => "Tank {$tank->code} already holds another product. A tank holds one product at a time.",
+                    ]);
+                }
+                if ((int) $tank->product_id !== $productId) {
+                    $tank->update(['product_id' => $productId]);
+                }
+            }
 
             // 1. Manage batch details if batch tracking is active
             $batchId = null;
@@ -351,6 +385,7 @@ class StockService
                 'tenant_id' => $tenantId,
                 'product_id' => $productId,
                 'warehouse_id' => $warehouseId,
+                'tank_id' => $tankId,
                 'batch_id' => $batchId,
                 'type' => 'IN',
                 'reference_type' => $referenceType,
@@ -559,7 +594,8 @@ class StockService
         ?int $referenceId = null,
         array $serialNumbers = [],
         ?int $batchId = null,
-        ?int $referenceItemId = null
+        ?int $referenceItemId = null,
+        ?int $tankId = null
     ): StockTransaction {
         return DB::transaction(function () use (
             $tenantId,
@@ -570,9 +606,21 @@ class StockService
             $referenceId,
             $serialNumbers,
             $batchId,
-            $referenceItemId
+            $referenceItemId,
+            $tankId
         ) {
             $product = Product::withoutGlobalScopes()->findOrFail($productId);
+
+            // Tank rules: tank must sit in this warehouse and cannot go below its own stock of this product.
+            $tank = self::lockTank($tankId, $warehouseId);
+            if ($tank) {
+                $tankQty = $tank->stockQty($productId);
+                if (round($quantity, 4) > round($tankQty, 4)) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'tank_id' => "Tank {$tank->code} has only {$tankQty} of '{$product->name}'. Requested: {$quantity}.",
+                    ]);
+                }
+            }
 
             // 1. Consume reservation if one existed for this document
             if ($referenceId) {
@@ -784,6 +832,7 @@ class StockService
                 'tenant_id' => $tenantId,
                 'product_id' => $productId,
                 'warehouse_id' => $warehouseId,
+                'tank_id' => $tankId,
                 'batch_id' => $outflowBatchId,
                 'type' => 'OUT',
                 'reference_type' => $referenceType,
@@ -793,6 +842,11 @@ class StockService
                 'total_value' => $totalCostValue,
                 'balance_qty' => 0,
             ]);
+
+            // Empty tank has no product.
+            if ($tank && $tank->stockQty() <= 0.0001) {
+                $tank->update(['product_id' => null]);
+            }
 
             // 4. Update Serial Number Status
             $serialIds = [];

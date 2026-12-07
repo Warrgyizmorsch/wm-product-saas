@@ -503,6 +503,20 @@ class CrmDashboardController extends Controller
             ->pluck('count', 'close_reason')
             ->toArray();
 
+        // Leads lost before they became a deal have no deal close reason: count their own loss reason too (a lead whose deal was lost is already counted above).
+        $leadLossReasons = (clone $periodLeadsQuery)
+            ->where('status', 'Lost')
+            ->whereNull('crm_deal_id')
+            ->whereNotNull('lost_reason')
+            ->where('lost_reason', '!=', '')
+            ->select('lost_reason', DB::raw('COUNT(*) as count'))
+            ->groupBy('lost_reason')
+            ->pluck('count', 'lost_reason')
+            ->toArray();
+        foreach ($leadLossReasons as $reason => $count) {
+            $winLossReasons[$reason] = ($winLossReasons[$reason] ?? 0) + $count;
+        }
+
         // 8. Sales Leaderboard (Reps Performance)
         $salesLeaderboard = $this->getSalesLeaderboard($tenantId, $startDate, $endDate, $companyScope, $leadType, $campaign, $adset, $adName);
 

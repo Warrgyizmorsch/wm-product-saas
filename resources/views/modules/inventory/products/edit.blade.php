@@ -457,6 +457,12 @@
                                     <option value="FIFO" {{ ($product->inventory_valuation_method ?? 'FIFO') === 'FIFO' ? 'selected' : '' }}>{{ __('inventory.fifo_method') }}</option>
                                     <option value="Weighted Average" {{ ($product->inventory_valuation_method ?? '') === 'Weighted Average' ? 'selected' : '' }}>{{ __('inventory.weighted_average') }}</option>
                                 </x-ui.odoo-form-ui>
+
+                                <x-ui.odoo-form-ui type="input" label="Density at 20 °C (d20)" name="density_d20" value="{{ old('density_d20', $product->density_d20) }}" inputType="number" step="any" placeholder="e.g. 1.185 (liquids stored in tanks)" :errorText="$errors->first('density_d20')" />
+
+                                <x-ui.odoo-form-ui type="input" label="Density factor k (per °C)" name="density_k" value="{{ old('density_k', $product->density_k) }}" inputType="number" step="any" placeholder="e.g. 0.00046" :errorText="$errors->first('density_k')" />
+
+                                <x-ui.odoo-form-ui type="input" label="Operating temperature (°C)" name="operating_temperature" value="{{ old('operating_temperature', $product->operating_temperature) }}" inputType="number" step="any" placeholder="e.g. 70" :errorText="$errors->first('operating_temperature')" />
                             </div>
 
                             <div class="col-lg-6">

@@ -61,11 +61,17 @@ class CrmDeal extends BaseModel
         static::updated(function ($deal) {
             if ($deal->isDirty('stage')) {
                 $stage = strtolower((string)$deal->stage);
+                // Deal won (sales order made): its samples that are still Requested or Sent are accepted.
+                if (in_array($stage, ['won', 'closed won'], true)) {
+                    app(\App\Domains\CRM\Services\DealSampleService::class)->acceptForWonDeal($deal);
+                }
                 if (in_array($stage, ['lost', 'closed lost'], true)) {
                     $linkedLeads = Lead::where('crm_deal_id', $deal->id)->get();
                     foreach ($linkedLeads as $lead) {
                         $oldStatus = $lead->status;
-                        $lead->update(['status' => 'Lost']);
+                        // The deal's close reason becomes the lead's loss reason (kept if the lead already had its own).
+                        $lostFields = $oldStatus === 'Lost' ? [] : Lead::lostFieldsFromDealReason($deal->close_reason);
+                        $lead->update(['status' => 'Lost'] + $lostFields + ($oldStatus === 'Lost' ? [] : ['lost_at' => now()]));
                         if ($oldStatus !== 'Lost') {
                             LeadHistory::logEvent(
                                 $lead,
@@ -137,6 +143,11 @@ class CrmDeal extends BaseModel
     public function salesOrders(): HasMany
     {
         return $this->hasMany(SalesOrder::class, 'crm_deal_id');
+    }
+
+    public function samples(): HasMany
+    {
+        return $this->hasMany(DealSample::class, 'crm_deal_id')->orderByDesc('requested_on')->orderByDesc('id');
     }
 
     public function followups(): HasMany

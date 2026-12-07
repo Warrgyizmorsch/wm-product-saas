@@ -20,6 +20,7 @@ class StockAdjustmentItem extends Model
         'unit_cost',
         'total_amount',
         'batch_id',
+        'tank_id',
         'serial_numbers',
     ];
 
@@ -49,6 +50,11 @@ class StockAdjustmentItem extends Model
     public function product(): BelongsTo
     {
         return $this->belongsTo(Product::class, 'product_id');
+    }
+
+    public function tank(): BelongsTo
+    {
+        return $this->belongsTo(Tank::class, 'tank_id')->withoutGlobalScopes();
     }
 
     public function batch(): BelongsTo

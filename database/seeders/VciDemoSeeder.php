@@ -1,0 +1,1222 @@
+<?php
+
+namespace Database\Seeders;
+
+use App\Core\Tenant\TenantRunner;
+use App\Domains\Accounting\Models\Journal;
+use App\Domains\HRMS\Models\Branch;
+use App\Domains\HRMS\Models\Company;
+use App\Domains\Production\Services\QualityPlanService;
+use App\Domains\Sales\Events\CustomerPaymentReceived;
+use App\Domains\Sales\Models\CustomerPayment;
+use App\Models\Access\Permission;
+use App\Models\Access\Role;
+use App\Models\Access\RolePermission;
+use App\Models\Access\UserRole;
+use App\Models\Tenant;
+use App\Models\User;
+use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+
+/**
+ * VciDemoSeeder: the VCI Chemicals demo (scenario S1, run CT-2610-01, Oct 2026).
+ *
+ * WIPES THE WHOLE DATABASE (every table except `migrations`) and rebuilds it for one tenant:
+ *
+ *   Part 1 (this file)  permission names, tenant, company, branch, tenant_owner + 12 VCI roles, 13 users. Nothing else.
+ *   Next parts          are added below as new private methods and called from run().
+ *
+ * Run:  php artisan db:seed --class=VciDemoSeeder
+ * Local / testing only. Take a mysqldump first if anything in the DB matters.
+ *
+ * Logins: every user's password is `password`.
+ */
+class VciDemoSeeder extends Seeder
+{
+    private const TENANT_SLUG = 'vci';
+    private const PASSWORD = 'password';
+
+    /**
+     * Permission names this demo uses (CRM, Sales, Purchase, GRN, Inventory, Production, Accounting, audit, access, tenant, dashboard).
+     * Written here on purpose: no old seeder runs. module = first segment, action = last, entity = the middle segments
+     * joined by `_` (or the module when there are none).
+     */
+    private const PERMISSIONS = [
+        'access.permissions.manage', 'access.roles.manage', 'access.users.manage', 'accounting.approvals.configure',
+        'accounting.bank_reconciliation.complete', 'accounting.bank_reconciliation.create',
+        'accounting.bank_reconciliation.view', 'accounting.budgets.approve', 'accounting.budgets.create',
+        'accounting.budgets.delete', 'accounting.budgets.update', 'accounting.budgets.view',
+        'accounting.chart_of_accounts.create', 'accounting.chart_of_accounts.delete',
+        'accounting.chart_of_accounts.update', 'accounting.chart_of_accounts.view', 'accounting.cost_centers.create',
+        'accounting.cost_centers.delete', 'accounting.cost_centers.update', 'accounting.cost_centers.view',
+        'accounting.exchange_rates.create', 'accounting.exchange_rates.delete', 'accounting.exchange_rates.update',
+        'accounting.exchange_rates.view', 'accounting.fiscal_years.close', 'accounting.fiscal_years.create',
+        'accounting.fiscal_years.reopen', 'accounting.fiscal_years.view', 'accounting.gst_returns.file',
+        'accounting.gst_returns.view', 'accounting.integrations.manage', 'accounting.integrations.resolve',
+        'accounting.integrations.sync', 'accounting.integrations.view', 'accounting.journals.approve',
+        'accounting.journals.post', 'accounting.journals.reverse', 'accounting.journals.view',
+        'accounting.ledger_groups.create', 'accounting.ledger_groups.delete', 'accounting.ledger_groups.update',
+        'accounting.ledger_groups.view', 'accounting.periods.manage', 'accounting.periods.reopen',
+        'accounting.periods.view', 'accounting.reports.view', 'accounting.tax_rates.create',
+        'accounting.tax_rates.delete', 'accounting.tax_rates.update', 'accounting.tax_rates.view',
+        'accounting.tds.challans.create', 'accounting.tds.configure', 'accounting.tds.returns.export',
+        'accounting.tds.returns.view', 'accounting.tds.view', 'accounting.vouchers.contra.post',
+        'accounting.vouchers.contra.reverse', 'accounting.vouchers.contra.view',
+        'accounting.vouchers.credit_note.post', 'accounting.vouchers.credit_note.reverse',
+        'accounting.vouchers.credit_note.view', 'accounting.vouchers.debit_note.post',
+        'accounting.vouchers.debit_note.reverse', 'accounting.vouchers.debit_note.view',
+        'accounting.vouchers.payment.post', 'accounting.vouchers.payment.reverse',
+        'accounting.vouchers.payment.view', 'accounting.vouchers.purchase.post',
+        'accounting.vouchers.purchase.reverse', 'accounting.vouchers.purchase.view',
+        'accounting.vouchers.receipt.post', 'accounting.vouchers.receipt.reverse',
+        'accounting.vouchers.receipt.view', 'accounting.vouchers.sales.post', 'accounting.vouchers.sales.reverse',
+        'accounting.vouchers.sales.view', 'audit.logs.view', 'crm.customers.create', 'crm.customers.delete',
+        'crm.customers.update', 'crm.customers.view', 'crm.deals.create', 'crm.deals.delete', 'crm.deals.update',
+        'crm.deals.view', 'crm.leads.create', 'crm.leads.delete', 'crm.leads.update', 'crm.leads.view',
+        'crm.masters.manage', 'crm.quotations.approve', 'crm.quotations.create', 'crm.quotations.delete',
+        'crm.quotations.update', 'crm.quotations.view', 'crm.settings.manage', 'crm.webforms.manage',
+        'dashboard.tenant.manage', 'grns.approve', 'grns.create', 'grns.delete', 'grns.update', 'grns.view',
+        'inventory.adjustments.create', 'inventory.adjustments.manage', 'inventory.adjustments.view',
+        'inventory.barcodes.manage', 'inventory.batches.manage', 'inventory.batches.view',
+        'inventory.dispatches.create', 'inventory.dispatches.view', 'inventory.material_requirements.cancel',
+        'inventory.material_requirements.create', 'inventory.material_requirements.ship',
+        'inventory.material_requirements.view', 'inventory.products.create', 'inventory.products.delete',
+        'inventory.products.update', 'inventory.products.view', 'inventory.reports.view',
+        'inventory.reservations.manage', 'inventory.reservations.view', 'inventory.serials.manage',
+        'inventory.serials.view', 'inventory.transactions.view', 'inventory.transfers.create',
+        'inventory.transfers.manage', 'inventory.transfers.view', 'inventory.uoms.manage',
+        'inventory.warehouses.manage', 'production.bom.approve', 'production.bom.create', 'production.bom.update',
+        'production.cost_adjustment.create', 'production.cost_adjustment.update', 'production.intelligence.view',
+        'production.machine.manage', 'production.mes.execute', 'production.mes.override_readiness',
+        'production.order.cancel', 'production.order.create', 'production.order.update',
+        'production.planning.approve', 'production.planning.cancel', 'production.planning.create',
+        'production.planning.update', 'production.quality.approve', 'production.quality.manage',
+        'production.routing.approve', 'production.routing.cancel', 'production.routing.create',
+        'production.routing.update', 'production.schedule.manage', 'production.work_center.manage',
+        'purchase.advances.create', 'purchase.advances.view', 'purchase.approvals.manage', 'purchase.bills.create',
+        'purchase.bills.edit', 'purchase.bills.match_configure', 'purchase.bills.release_hold',
+        'purchase.bills.view', 'purchase.landed_costs.create', 'purchase.landed_costs.delete',
+        'purchase.landed_costs.post', 'purchase.landed_costs.view', 'purchase.orders.approve',
+        'purchase.orders.create', 'purchase.orders.delete', 'purchase.orders.edit', 'purchase.orders.view',
+        'purchase.payments.create', 'purchase.payments.delete', 'purchase.payments.edit', 'purchase.payments.view',
+        'purchase.requisitions.approve', 'purchase.requisitions.create', 'purchase.requisitions.delete',
+        'purchase.requisitions.edit', 'purchase.requisitions.view', 'purchase.returns.approve',
+        'purchase.returns.create', 'purchase.returns.view', 'purchase.rfqs.create', 'purchase.rfqs.delete',
+        'purchase.rfqs.edit', 'purchase.rfqs.view', 'purchase.vendors.create', 'purchase.vendors.edit',
+        'purchase.vendors.view', 'sales.dispatches.create', 'sales.dispatches.view', 'sales.invoices.create',
+        'sales.invoices.send', 'sales.invoices.view', 'sales.material_requirements.cancel',
+        'sales.material_requirements.create', 'sales.material_requirements.ship', 'sales.material_requirements.view',
+        'sales.orders.cancel', 'sales.orders.confirm', 'sales.orders.create', 'sales.orders.delete',
+        'sales.orders.update', 'sales.orders.view', 'sales.payments.create', 'sales.payments.view',
+        'sales.returns.complete', 'sales.returns.create', 'sales.returns.view', 'tenant.settings.manage',
+        'tenant.subscription.manage',
+    ];
+
+    /**
+     * The 12 roles of PDF section 3.8. Permissions are glob patterns over permission names (fnmatch), granted at tenant scope.
+     * "Must not" items are simply not granted. Approval amount limits (25 lakh / 1 Cr) are NOT here: handled in code later.
+     *
+     * @return array<string, array{name: string, email: string, user: string, permissions: list<string>}>
+     */
+    private function roleDefinitions(): array
+    {
+        return [
+            'vci_weighbridge_operator' => [
+                'name' => 'Weighbridge Operator', 'email' => 'weighbridge@example.com', 'user' => 'Weighbridge Operator',
+                // no weighbridge module yet; placeholder so the module shows. Must not: edit saved ticket, post GRN.
+                'permissions' => ['inventory.transactions.view'],
+            ],
+            'vci_receipt_clerk' => [
+                'name' => 'Receipt Clerk', 'email' => 'receipt.clerk@example.com', 'user' => 'Receipt Clerk',
+                // Can post GRN. Must not: create PO, approve invoice.
+                'permissions' => ['grns.create', 'grns.view', 'purchase.orders.view', 'inventory.products.view'],
+            ],
+            'vci_purchase_head' => [
+                'name' => 'Purchase Head', 'email' => 'purchase.head@example.com', 'user' => 'Purchase Head',
+                // Can PR, PO. Must not: post GRN, release payment.
+                'permissions' => [
+                    'purchase.requisitions.create', 'purchase.requisitions.edit', 'purchase.requisitions.approve', 'purchase.requisitions.view',
+                    'purchase.orders.create', 'purchase.orders.edit', 'purchase.orders.approve', 'purchase.orders.view',
+                    'purchase.rfqs.*', 'purchase.vendors.view', 'grns.view', 'inventory.products.view',
+                ],
+            ],
+            'vci_qc_analyst' => [
+                'name' => 'QC Analyst', 'email' => 'qc.analyst@example.com', 'user' => 'QC Analyst',
+                // Can enter results. Must not: release stock / usage decision.
+                'permissions' => ['production.quality.manage', 'inventory.batches.view'],
+            ],
+            'vci_qc_head' => [
+                'name' => 'QC Head', 'email' => 'qc.head@example.com', 'user' => 'QC Head',
+                // Can usage decision, release. Must not: change specification master (BOM / routing).
+                'permissions' => ['production.quality.manage', 'production.quality.approve', 'inventory.batches.view', 'inventory.batches.manage'],
+            ],
+            'vci_production_supervisor' => [
+                'name' => 'Production Supervisor', 'email' => 'prod.supervisor@example.com', 'user' => 'Production Supervisor',
+                // Can confirm production. Must not: release stock, change standards (BOM / routing).
+                'permissions' => ['production.mes.execute', 'production.order.update', 'production.schedule.manage', 'inventory.reservations.view', 'inventory.products.view'],
+            ],
+            'vci_sales_executive' => [
+                'name' => 'Sales Executive', 'email' => 'sales.exec@example.com', 'user' => 'Sales Executive',
+                // Can enquiry, quotation, SO. Must not: change credit limit (customer update).
+                'permissions' => [
+                    'crm.leads.*', 'crm.quotations.create', 'crm.quotations.update', 'crm.quotations.view',
+                    'crm.customers.create', 'crm.customers.view',
+                    'sales.orders.create', 'sales.orders.update', 'sales.orders.view', 'inventory.products.view',
+                ],
+            ],
+            'vci_credit_controller' => [
+                'name' => 'Credit Controller', 'email' => 'credit.controller@example.com', 'user' => 'Credit Controller',
+                // Can set limit, release block. Must not: create SO.
+                'permissions' => ['crm.customers.update', 'crm.customers.view', 'sales.orders.view', 'sales.invoices.view'],
+            ],
+            'vci_accountant' => [
+                'name' => 'Accountant', 'email' => 'accountant@example.com', 'user' => 'Accountant',
+                // Can invoices, payments. Must not: create vendor master.
+                'permissions' => [
+                    'sales.invoices.*', 'sales.payments.*', 'sales.orders.view',
+                    'purchase.bills.*', 'purchase.payments.create', 'purchase.payments.view', 'purchase.vendors.view',
+                    'accounting.vouchers.*.post', 'accounting.vouchers.*.view', 'accounting.journals.post', 'accounting.journals.view',
+                    'accounting.reports.view', 'accounting.chart_of_accounts.view', 'inventory.products.view',
+                ],
+            ],
+            'vci_master_data_admin' => [
+                'name' => 'Master Data Admin', 'email' => 'master.data@example.com', 'user' => 'Master Data Admin',
+                // Can vendor master. Must not: approve own bank-detail change (dual approval not built yet).
+                'permissions' => [
+                    'purchase.vendors.create', 'purchase.vendors.edit', 'purchase.vendors.view',
+                    'inventory.products.*', 'inventory.uoms.manage', 'inventory.warehouses.manage', 'crm.customers.view',
+                ],
+            ],
+            'vci_plant_head' => [
+                'name' => 'Plant Head', 'email' => 'plant.head@example.com', 'user' => 'Plant Head',
+                // Can approvals (up to 1 Cr: limit handled in code). Must not: close period.
+                'permissions' => [
+                    '*.approve', 'purchase.*.view', 'sales.*.view', 'crm.*.view', 'inventory.*.view',
+                    'accounting.reports.view', 'accounting.periods.view',
+                ],
+            ],
+            'vci_cfo' => [
+                'name' => 'CFO', 'email' => 'cfo@example.com', 'user' => 'CFO',
+                // Can approvals above 1 Cr, period close. Must not: create vendor master.
+                'permissions' => [
+                    '*.approve', 'purchase.*.view', 'sales.*.view', 'crm.*.view', 'inventory.*.view',
+                    'accounting.reports.view', 'accounting.periods.*', 'accounting.fiscal_years.*', 'audit.logs.view',
+                ],
+            ],
+        ];
+    }
+
+    public function run(): void
+    {
+        if (! app()->environment(['local', 'testing'])) {
+            $this->command?->error('VciDemoSeeder wipes the whole database and only runs in the local / testing environment.');
+
+            return;
+        }
+
+        // No old seeder and no TenantProvisioner runs: only what is written in this file exists afterwards.
+        $this->wipeEverything();
+        $this->createPermissions();
+        $this->createCurrencies();
+
+        $tenant = $this->createTenant();
+
+        app(TenantRunner::class)->run($tenant, function () use ($tenant): void {
+            [$company, $branch] = $this->createOrganisation($tenant);
+            $this->createUsersAndRoles($tenant, $company, $branch);
+            $this->createBaseMasters($tenant, $company, $branch);
+            $this->createCostCentresAndGl($tenant, $company, $branch);
+            $this->createPartners($tenant, $company, $branch);
+            $this->createShifts($tenant, $company);
+            $this->createUoms($tenant, $company, $branch);
+            $this->createItems($tenant, $company, $branch);
+            $this->createWarehouses($tenant, $company, $branch);
+            $this->createTanks($tenant, $company, $branch);
+            $this->createLeads($tenant, $company, $branch);
+            $this->createEnquiryDealAndQuotation($tenant, $company, $branch);
+            $this->createSampleRequestDeal($tenant, $company, $branch);
+            $this->createSalesOrdersAndAdvances($tenant, $company, $branch);
+            $this->createDealsForConvertedLeads($tenant, $company, $branch);
+            $this->createDealSamples($tenant, $company, $branch);
+            $this->createPurchaseOrders($tenant, $company, $branch);
+            $this->createQualityPlans($tenant);
+            $this->createMachines($tenant);
+        });
+
+        $this->command?->info('VciDemoSeeder done. Login: admin@example.com / password (13 users, all password "password").');
+    }
+
+    /**
+     * `currencies` is global ISO reference data (a migration fills it, the wipe empties it). PDF 3.1: INR base, USD for export.
+     * The base currency itself is companies.currency (set in createOrganisation). Exchange rates: none yet (see exchange_rates).
+     */
+    private function createCurrencies(): void
+    {
+        $now = now();
+        foreach ([['INR', 'Indian Rupee', '₹'], ['USD', 'US Dollar', '$']] as [$code, $name, $symbol]) {
+            DB::table('currencies')->insert([
+                'code' => $code, 'name' => $name, 'symbol' => $symbol, 'decimals' => 2,
+                'is_active' => true, 'created_at' => $now, 'updated_at' => $now,
+            ]);
+        }
+    }
+
+    /**
+     * Base masters the app needs to work, written out here (migrations used to seed them and the wipe removed them):
+     * CRM statuses, TDS 194C + 194Q, GST 5% / 18%, fiscal year Apr 2026 - Mar 2027 with 12 periods, forex and fixed-asset
+     * accounts, and one USD->INR rate. Ledger links of tax rates / TDS sections stay empty until the GL part loads the accounts.
+     */
+    private function createBaseMasters(Tenant $tenant, Company $company, Branch $branch): void
+    {
+        $now = now();
+        $scope = ['tenant_id' => $tenant->id, 'company_id' => $company->id, 'branch_id' => $branch->id];
+        $stamp = ['created_at' => $now, 'updated_at' => $now];
+
+        // CRM statuses
+        // The app's 5 protected statuses (LeadStatus::PROTECTED_STATUSES) + the 2 words of the PDF 4.1 the app has no status for (Converted, Open).
+        // No "Duplicate" status: the app already has its own Duplicates tab (leads sharing GSTIN, email or phone), LD-008 is flagged by that.
+        $leadStatuses = [
+            ['New', 'bg-primary', true], ['Open', 'bg-secondary', false], ['Qualified', 'bg-teal', true], ['Dealing', 'bg-info', true],
+            ['Converted', 'bg-success', false], ['Won', 'bg-success', true], ['Lost', 'bg-danger', true],
+        ];
+        foreach ($leadStatuses as $i => [$name, $color, $protected]) {
+            DB::table('lead_statuses')->insert($scope + $stamp + ['name' => $name, 'sort_order' => $i + 1, 'color' => $color, 'is_protected' => $protected, 'is_active' => true]);
+        }
+        $dealStatuses = [
+            ['Qualification', 'bg-primary', 10, false], ['Needs Analysis', 'bg-info', 30, false], ['Proposal', 'bg-warning', 60, false],
+            ['Negotiation', 'bg-dark', 80, false], ['Won', 'bg-success', 100, true], ['Lost', 'bg-danger', 0, true],
+        ];
+        foreach ($dealStatuses as $i => [$name, $color, $probability, $protected]) {
+            DB::table('deal_statuses')->insert($scope + $stamp + ['name' => $name, 'sort_order' => $i + 1, 'color' => $color, 'probability' => $probability, 'is_protected' => $protected, 'is_active' => true]);
+        }
+
+        // TDS sections (PDF 3.7: 194Q goods 0.1%, 194C freight 1%)
+        DB::table('tds_sections')->insert([
+            ['tenant_id' => $tenant->id, 'code' => '194C', 'name' => 'Contractors', 'nature_of_payment' => 'Payment to contractors / sub-contractors (freight)',
+                'rate_individual' => 1, 'rate_other' => 2, 'rate_no_pan' => 20, 'single_threshold' => 30000, 'aggregate_threshold' => 100000,
+                'threshold_period' => 'annual', 'deduct_on_excess_only' => false, 'is_active' => true] + $stamp,
+            ['tenant_id' => $tenant->id, 'code' => '194Q', 'name' => 'Purchase of goods', 'nature_of_payment' => 'Purchase of goods above Rs 50 lakh a year',
+                'rate_individual' => 0.1, 'rate_other' => 0.1, 'rate_no_pan' => 20, 'single_threshold' => null, 'aggregate_threshold' => 5000000,
+                'threshold_period' => 'annual', 'deduct_on_excess_only' => true, 'is_active' => true] + $stamp,
+        ]);
+
+        // GST rates (PDF 3.7: 18% goods, 5% freight reverse charge)
+        foreach ([5, 18] as $rate) {
+            DB::table('accounting_tax_rates')->insert($scope + $stamp + ['name' => "GST {$rate}%", 'type' => 'gst', 'rate' => $rate, 'is_compound' => false, 'is_active' => true]);
+        }
+
+        // Fiscal year (India: 1 Apr - 31 Mar) + monthly periods
+        $fyId = DB::table('accounting_fiscal_years')->insertGetId($scope + $stamp + [
+            'name' => 'FY 2026-2027', 'start_date' => '2026-04-01', 'end_date' => '2027-03-31', 'status' => 'open',
+        ]);
+        for ($m = 0; $m < 12; $m++) {
+            $start = \Illuminate\Support\Carbon::create(2026, 4, 1)->addMonthsNoOverflow($m);
+            DB::table('accounting_periods')->insert($scope + $stamp + [
+                'fiscal_year_id' => $fyId, 'name' => $start->format('F Y'),
+                'start_date' => $start->toDateString(), 'end_date' => $start->copy()->endOfMonth()->toDateString(), 'status' => 'open',
+            ]);
+        }
+
+        // Forex + fixed-asset accounts (code, system_key, name, type, subtype, normal balance)
+        $accounts = [
+            ['1500', 'fixed_assets', 'Fixed Assets', 'asset', 'fixed_asset', 'debit'],
+            ['1510', 'accumulated_depreciation', 'Accumulated Depreciation', 'asset', 'fixed_asset', 'credit'],
+            ['3200', 'revaluation_reserve', 'Revaluation Reserve', 'equity', 'reserves_surplus', 'credit'],
+            ['4930', 'foreign_exchange_gain', 'Foreign Exchange Gain', 'income', 'indirect_income', 'credit'],
+            ['4940', 'gain_on_sale_of_fixed_assets', 'Gain on Sale of Fixed Assets', 'income', 'indirect_income', 'credit'],
+            ['5400', 'depreciation_expense', 'Depreciation Expense', 'expense', 'indirect_expense', 'debit'],
+            ['5740', 'foreign_exchange_loss', 'Foreign Exchange Loss', 'expense', 'indirect_expense', 'debit'],
+            ['5910', 'loss_on_sale_of_fixed_assets', 'Loss on Sale of Fixed Assets', 'expense', 'indirect_expense', 'debit'],
+            ['5920', 'impairment_loss', 'Impairment Loss', 'expense', 'indirect_expense', 'debit'],
+        ];
+        $headers = $this->createAccountHeaders($scope + $stamp);
+        foreach ($accounts as [$code, $key, $name, $type, $subtype, $balance]) {
+            DB::table('chart_of_accounts')->insert($scope + $stamp + [
+                'parent_id' => $headers[$type],
+                'code' => $code, 'system_key' => $key, 'name' => $name, 'type' => $type, 'subtype' => $subtype,
+                'normal_balance' => $balance, 'is_system' => true, 'is_active' => true,
+            ]);
+        }
+
+        // Exchange rate kept as an option only: 1 USD = 100 INR (tenant-wide, effective from the fiscal year start)
+        DB::table('exchange_rates')->insert($stamp + [
+            'tenant_id' => $tenant->id, 'from_currency' => 'USD', 'to_currency' => 'INR', 'rate' => 100,
+            'effective_date' => '2026-04-01', 'source' => 'manual',
+        ]);
+    }
+
+    /**
+     * PDF 3.1: 8 cost centres and the key GL accounts. GL codes are the PDF's 6 digits cut to 4: first two digits + last two
+     * (110010 -> 1110, 130020 -> 1320, 520070 -> 5270), which keeps every code unique. Ranges in the PDF are spelled out
+     * (140010-30 = CGST/SGST/IGST, 520010-70 = the 7 named expense heads).
+     * System keys are set on the accounts the app posts to by key; the tax rates and TDS sections are linked to their ledgers.
+     */
+    private function createCostCentresAndGl(Tenant $tenant, Company $company, Branch $branch): void
+    {
+        $now = now();
+        $scope = ['tenant_id' => $tenant->id, 'company_id' => $company->id, 'branch_id' => $branch->id];
+        $stamp = ['created_at' => $now, 'updated_at' => $now];
+
+        $costCentres = [
+            'CC-100' => 'Receiving and tank farm', 'CC-200' => 'Distillation', 'CC-300' => 'Utilities (steam, power, cooling)',
+            'CC-400' => 'QC laboratory', 'CC-500' => 'Maintenance', 'CC-600' => 'Dispatch and weighbridge',
+            'CC-700' => 'Administration', 'CC-800' => 'Head Office',
+        ];
+        foreach ($costCentres as $code => $name) {
+            DB::table('cost_centers')->insert($scope + $stamp + ['code' => $code, 'name' => $name, 'is_active' => true]);
+        }
+
+        // code, name, type, subtype, normal balance, system_key, flags (bank / bill-wise)
+        $A = ['asset', 'current_asset', 'debit'];
+        $TAXA = ['asset', 'duties_taxes', 'debit'];
+        $L = ['liability', 'current_liability', 'credit'];
+        $TAXL = ['liability', 'duties_taxes', 'credit'];
+        $I = ['income', 'direct_income', 'credit'];
+        $X = ['expense', 'operating_expense', 'debit'];
+        $accounts = [
+            ['1110', 'Bank, main account', $A, 'bank_account', 'bank'],
+            ['1210', 'Trade receivables', $A, 'accounts_receivable', 'bill'],
+            ['1310', 'Inventory, raw material', $A, 'inventory'],
+            ['1320', 'Inventory, WIP', $A, 'work_in_progress'],
+            ['1330', 'Inventory, finished goods', $A],
+            ['1340', 'Stores and spares', $A],
+            ['1410', 'GST input CGST', $TAXA, 'input_cgst'],
+            ['1420', 'GST input SGST', $TAXA, 'input_sgst'],
+            ['1430', 'GST input IGST', $TAXA, 'input_igst'],
+            ['2110', 'Trade payables', $L, 'accounts_payable', 'bill'],
+            ['2120', 'GR/IR clearing', $L],
+            ['2130', 'Freight payable', $L],
+            ['2140', 'Customer advances', $L, 'advance_from_customers', 'bill'],
+            ['2210', 'GST output CGST', $TAXL, 'output_cgst'],
+            ['2220', 'GST output SGST', $TAXL, 'output_sgst'],
+            ['2230', 'GST output IGST', $TAXL, 'output_igst'],
+            ['2240', 'TDS payable', $TAXL, 'tds_payable'],
+            ['2250', 'GST reverse-charge payable', $TAXL],
+            ['4110', 'Sales, domestic', $I, 'sales_revenue'],
+            ['4120', 'Sales, export', $I],
+            ['4130', 'Job-work income', $I],
+            ['5110', 'Cost of goods sold', ['expense', 'cogs', 'debit'], 'cost_of_goods_sold'],
+            ['5120', 'Abnormal process loss', $X],
+            ['5130', 'Conversion cost absorbed (credit)', ['expense', 'operating_expense', 'credit']],
+            ['5210', 'Fuel', $X],
+            ['5220', 'Power', $X],
+            ['5230', 'Labour', $X],
+            ['5240', 'Chemicals', $X],
+            ['5250', 'Repairs and maintenance', $X],
+            ['5260', 'Depreciation', $X],
+            ['5270', 'Lab and miscellaneous', $X],
+            ['5310', 'Inventory adjustment (tank variance)', $X],
+            ['5320', 'Forex gain/loss', $X],
+            ['5330', 'Purchase price variance', $X],
+        ];
+
+        $headers = DB::table('chart_of_accounts')->where('tenant_id', $tenant->id)->whereIn('system_key', ['assets', 'liabilities', 'equity', 'income', 'expenses'])
+            ->pluck('id', 'type')->all();
+        $ids = [];
+        foreach ($accounts as $row) {
+            [$code, $name, [$type, $subtype, $balance]] = $row;
+            $ids[$code] = DB::table('chart_of_accounts')->insertGetId($scope + $stamp + [
+                'parent_id' => $headers[$type],
+                'code' => $code, 'name' => $name, 'type' => $type, 'subtype' => $subtype, 'normal_balance' => $balance,
+                'system_key' => $row[3] ?? null,
+                'is_cash_or_bank' => ($row[4] ?? null) === 'bank',
+                'bill_wise' => ($row[4] ?? null) === 'bill',
+                'is_system' => isset($row[3]), 'is_active' => true,
+            ]);
+        }
+
+        // Ledger links left empty in createBaseMasters.
+        DB::table('accounting_tax_rates')->where('tenant_id', $tenant->id)->update(['tax_payable_account_id' => $ids['2230']]);
+        DB::table('tds_sections')->where('tenant_id', $tenant->id)->update(['payable_account_id' => $ids['2240']]);
+    }
+
+    /**
+     * PDF 3.4 business partners, S1 only: vendors V-01..V-03 and customers C-01..C-05 (overlay partners C-06..C-08 are left out).
+     * From the PDF: name, role, terms, state, the 1.5 Cr limit of C-01, TDS 194Q on crude tar (3.7), 194C 1% on freight (3.7).
+     * NOT in the PDF, generated here as dummy values: GSTIN (state code from the PDF state + a valid check digit), PAN, city and
+     * address, phone, email, vendor bank details. The customers table has no code column, so the code C-xx is the CRM account number.
+     * MSME (V-01) has no field on these tables, so it is not stored; customer terms (C-01..C-05) have none either and go on their sales orders.
+     */
+    private function createPartners(Tenant $tenant, Company $company, Branch $branch): void
+    {
+        $now = now();
+        $scope = ['tenant_id' => $tenant->id, 'company_id' => $company->id, 'branch_id' => $branch->id];
+        $stamp = ['created_at' => $now, 'updated_at' => $now];
+        $tds = DB::table('tds_sections')->where('tenant_id', $tenant->id)->pluck('id', 'code');
+        $stateCode = ['Odisha' => '21', 'Madhya Pradesh' => '23', 'Gujarat' => '24', 'Maharashtra' => '27'];
+
+        // [code, name, email domain, PAN, state, city, PIN, phone, terms, TDS section, deductee type, bank, IFSC, account number]
+        $vendors = [
+            ['V-01', 'Gangetic Coke & Chemicals', 'gangeticcoke.example', 'AABCG1234F', 'Odisha', 'Angul', '759122', '9437000101', 'Net 30 Days', '194Q', 'company', 'State Bank of India', 'SBIN0004321', '30112233441'],
+            ['V-02', 'Vindhya Steel By-Products', 'vindhyasteel.example', 'AABCV2345K', 'Madhya Pradesh', 'Katni', '483501', '9425000102', 'Net 30 Days', '194Q', 'company', 'HDFC Bank', 'HDFC0001234', '50100234567890'],
+            ['V-03', 'Sri Balaji Roadways', 'sribalajiroadways.example', 'ABCPS3456L', 'Odisha', 'Jajpur', '755001', '9861000103', 'Net 15 Days', '194C', 'individual', 'ICICI Bank', 'ICIC0002345', '234501000345'],
+        ];
+        foreach ($vendors as [$code, $name, $domain, $pan, $state, $city, $pin, $phone, $terms, $section, $deductee, $bank, $ifsc, $account]) {
+            $address = "{$city}, {$state} {$pin}";
+            DB::table('vendors')->insert($scope + $stamp + [
+                'name' => $name, 'company_name' => $name, 'code' => $code,
+                'gstin' => $this->dummyGstin($stateCode[$state], $pan), 'pan' => $pan,
+                'email' => "accounts@{$domain}", 'phone' => $phone,
+                'address' => $address, 'billing_address' => $address, 'shipping_address' => $address,
+                'bank_name' => $bank, 'account_number' => $account, 'ifsc_code' => $ifsc,
+                'payment_terms' => $terms, 'opening_balance' => 0, 'opening_balance_type' => 'credit', 'status' => 'active',
+                'tds_applicable' => true, 'tds_section_id' => $tds[$section], 'deductee_type' => $deductee,
+            ]);
+        }
+
+        // [code, name, email domain, PAN, state, city, PIN, phone, credit limit]
+        $customers = [
+            ['C-01', 'Eastern Carbon Products', 'easterncarbon.example', 'AAACE4567M', 'Odisha', 'Rourkela', '769001', '9437000201', 15000000],
+            ['C-02', 'Northern Phthalates', 'northernphthalates.example', 'AABCN5678Q', 'Gujarat', 'Ankleshwar', '393002', '9825000202', 0],
+            ['C-03', 'Deccan Carbon Black', 'deccancarbon.example', 'AABCD6789R', 'Maharashtra', 'Pune', '411019', '9822000203', 0],
+            ['C-04', 'Shakti Industrial Oils', 'shaktioils.example', 'AAAFS7890T', 'Odisha', 'Cuttack', '753001', '9861000204', 0],
+            ['C-05', 'Mehta Solvents', 'mehtasolvents.example', 'ABCPM8901U', 'Odisha', 'Bhubaneswar', '751010', '9437000205', 0],
+        ];
+        foreach ($customers as [$code, $name, $domain, $pan, $state, $city, $pin, $phone, $limit]) {
+            $gstin = $this->dummyGstin($stateCode[$state], $pan);
+            $address = "{$city}, {$state} {$pin}";
+            $customerId = DB::table('customers')->insertGetId($scope + $stamp + [
+                'name' => $name, 'company_name' => $name, 'email' => "accounts@{$domain}", 'phone' => $phone, 'gstin' => $gstin,
+                'billing_address' => $address, 'shipping_address' => $address,
+                'status' => 'active', 'opening_balance' => 0, 'opening_balance_type' => 'debit',
+            ]);
+            DB::table('crm_accounts')->insert($scope + $stamp + [
+                'customer_id' => $customerId, 'account_number' => $code, 'name' => $name, 'gstin' => $gstin,
+                'email' => "accounts@{$domain}", 'phone' => $phone, 'industry_type' => 'Chemicals',
+                'credit_limit' => $limit, 'city' => $city, 'state' => $state, 'country' => 'India', 'zip_code' => $pin,
+                'status' => 'active',
+            ]);
+        }
+    }
+
+    /**
+     * PDF section 1: a production day is split into three 8-hour shifts, C 00:00-08:00, A 08:00-16:00, B 16:00-24:00.
+     * Shift B ends at 24:00, stored as 00:00:00 (SchedulingService adds a day when the end is not after the start).
+     * The PDF gives no break time or overtime rule, so 0 break and no overtime.
+     */
+    private function createShifts(Tenant $tenant, Company $company): void
+    {
+        $now = now();
+        foreach ([['C', 'Shift C', '00:00:00', '08:00:00'], ['A', 'Shift A', '08:00:00', '16:00:00'], ['B', 'Shift B', '16:00:00', '00:00:00']] as [$code, $name, $start, $end]) {
+            DB::table('production_shifts')->insert([
+                'tenant_id' => $tenant->id, 'company_id' => $company->id, 'code' => $code, 'name' => $name,
+                'start_time' => $start, 'end_time' => $end, 'break_minutes' => 0, 'overtime_allowed' => false, 'active' => true,
+                'created_at' => $now, 'updated_at' => $now,
+            ]);
+        }
+    }
+
+    /**
+     * Units the PDF uses for items: MT (every product, PDF 3.2), kg (weighbridge gross, tare and net kg, 2 kg sample), set (furnace tube
+     * gasket set), nos (P-101 seal kit, nozzles). Drum (SO-105: 15 drums of 200 kg) is left out on the user's decision. Fuel (CBM or furnace
+     * oil), power (kWh) and tank volume (m3) are NOT created: the PDF leaves the fuel unit open and gives no power or water quantities.
+     */
+    private function createUoms(Tenant $tenant, Company $company, Branch $branch): void
+    {
+        $now = now();
+        foreach ([['Metric Ton', 'MT'], ['Kilogram', 'KG'], ['Set', 'SET'], ['Numbers', 'NOS']] as [$name, $code]) {
+            DB::table('uoms')->insert([
+                'tenant_id' => $tenant->id, 'company_id' => $company->id, 'branch_id' => $branch->id,
+                'name' => $name, 'code' => $code, 'category' => 'Goods', 'created_at' => $now, 'updated_at' => $now,
+            ]);
+        }
+    }
+
+    /**
+     * Items from PDF 3.2 (the list the user pasted on 2026-12-05). type: raw_material exists; joint_product and normal_loss are NOT in the
+     * app's type dropdown yet (code change later, tracker 3.13). supplier_method: trade = bought (RM-001), manufacture = made.
+     * Standard yield goes into the internal notes (products.description) for now. No accounts. RM-001 market price = cost price,
+     * joint products' market price = selling price. HSN and 18% GST come from PDF 3.7 (loss items have none). Valuation method left at the
+     * table default (FIFO), no opening stock, no warehouse link.
+     */
+    private function createItems(Tenant $tenant, Company $company, Branch $branch): void
+    {
+        $now = now();
+        $mt = DB::table('uoms')->where('tenant_id', $tenant->id)->where('code', 'MT')->value('id');
+
+        // [sku, name, type, supplier_method, batch, hsn, gst, selling, cost, notes, density d20, density k per C, operating C]
+        // Density, k and operating temperature are the PDF 3.3 table (liquids only; the loss items have none).
+        $items = [
+            ['RM-001', 'Crude Coal Tar', 'raw_material', 'trade', 1, '270600', 18, 0, 28000, 'Standard yield: 100% (input).', 1.185, 0.00046, 70],
+            ['FG-LO', 'Light Oil', 'joint_product', 'manufacture', 1, '270700', 18, 58000, 0, 'Standard yield: 0.6% of crude coal tar input.', 0.880, 0.0011, 30],
+            ['FG-NO', 'Naphthalene Oil', 'joint_product', 'manufacture', 1, '270700', 18, 45000, 0, 'Standard yield: 11.5% of crude coal tar input.', 1.030, 0.0007, 85],
+            ['FG-WO', 'Wash Oil', 'joint_product', 'manufacture', 1, '270700', 18, 38000, 0, 'Standard yield: 7.0% of crude coal tar input.', 1.040, 0.0007, 40],
+            ['FG-AO', 'Anthracene Oil', 'joint_product', 'manufacture', 1, '270700', 18, 35000, 0, 'Standard yield: 17.0% of crude coal tar input.', 1.118, 0.0007, 80],
+            ['FG-CTP', 'Coal Tar Pitch (medium-temp)', 'joint_product', 'manufacture', 1, '270800', 18, 36000, 0, 'Standard yield: 59.9% of crude coal tar input.', 1.250, 0.0005, 190],
+            ['BP-H2O', 'Process water', 'normal_loss', 'manufacture', 0, null, null, 0, 0, 'Normal loss, non-valued. Standard: 2.5% of crude coal tar input.', null, null, null],
+            ['PROC-LOSS', 'Process loss', 'normal_loss', 'manufacture', 0, null, null, 0, 0, 'Normal loss. Standard: 1.5% of crude coal tar input. (Code chosen by the seeder: the PDF gives none.)', null, null, null],
+        ];
+
+        foreach ($items as [$sku, $name, $type, $method, $batch, $hsn, $gst, $selling, $cost, $notes, $d20, $k, $opTemp]) {
+            DB::table('products')->insert([
+                'tenant_id' => $tenant->id, 'company_id' => $company->id, 'branch_id' => $branch->id,
+                'sku' => $sku, 'name' => $name, 'type' => $type, 'item_type' => 'Goods', 'supplier_method' => $method,
+                'uom_id' => $mt, 'status' => 'active', 'track_batch' => $batch,
+                'hsn_sac' => $hsn, 'gst_rate' => $gst, 'selling_price' => $selling, 'cost_price' => $cost,
+                'density_d20' => $d20, 'density_k' => $k, 'operating_temperature' => $opTemp,
+                'description' => $notes, 'created_at' => $now, 'updated_at' => $now,
+            ]);
+        }
+    }
+
+    /**
+     * PDF 3.3: two warehouses, Raw Material Yard and Tank Farm. Codes RM-1 and TF-1 are the ones the user created by hand (read from the
+     * database on 2026-12-07); Raw Material Yard is the default. No address (the PDF gives none).
+     */
+    private function createWarehouses(Tenant $tenant, Company $company, Branch $branch): void
+    {
+        $now = now();
+        foreach ([['Raw Material Yard', 'RM-1', 1], ['Tank Farm', 'TF-1', 0]] as [$name, $code, $default]) {
+            DB::table('warehouses')->insert([
+                'tenant_id' => $tenant->id, 'company_id' => $company->id, 'branch_id' => $branch->id,
+                'name' => $name, 'code' => $code, 'type' => 'standard', 'status' => 'active', 'is_default' => $default,
+                'created_at' => $now, 'updated_at' => $now,
+            ]);
+        }
+    }
+
+    /**
+     * PDF 3.3 tanks. The PDF does not say which warehouse holds them; all eight go in Tank Farm (the name says so, change if wrong).
+     * Name = code. Content, licence limit and the PDF's notes go in `notes`. Tanks start empty (product_id null: the first receipt sets it).
+     * Temperatures are the PDF's typical temperatures, T-201 is "Ambient". Strapping 0.083133 m3/mm, min dip 518 mm and high-level alarm
+     * 6,230 mm exist only for T-101 and T-102 (PDF + client reply); T-103 levels come later, the finished-product tanks need none now.
+     * Which note belongs to which tank was read from a garbled PDF table: check T-101 / T-102 notes.
+     */
+    private function createTanks(Tenant $tenant, Company $company, Branch $branch): void
+    {
+        $now = now();
+        $farm = DB::table('warehouses')->where('tenant_id', $tenant->id)->where('code', 'TF-1')->value('id');
+
+        $incoming = ' Incoming raw material tank: minimum level 50 MT buffer = 518 mm dip; high-level alarm 6,230 mm.';
+        // [code, capacity MT, typical temperature, strapping m3/mm, min dip mm, max dip mm, notes]
+        $tanks = [
+            ['T-101', 600, '70', 0.083133, 518, 6230, 'Content: Crude tar (Vendor A). Dip + strapping chart.' . $incoming],
+            ['T-102', 600, '70', 0.083133, 518, 6230, 'Content: Crude tar (Vendor B). Quarantine-capable.' . $incoming],
+            ['T-103', 100, '95', null, null, null, 'Content: Dehydrated tar day tank. Feed to furnace. Receives input feed from T-101. Levels to be set at a later stage.'],
+            ['T-201', 20, 'Ambient', null, null, null, 'Content: Light oil. Flammable, drum filling. Licensed 20 MT, alert at 90% (18 MT).'],
+            ['T-202', 150, '85', null, null, null, 'Content: Naphthalene oil. Heated, solidifies if cold.'],
+            ['T-203', 100, '40', null, null, null, 'Content: Wash oil.'],
+            ['T-204', 200, '80', null, null, null, 'Content: Anthracene oil.'],
+            ['PT-301', 400, '190', null, null, null, 'Content: Hot pitch tank. Composite batch tank.'],
+        ];
+
+        foreach ($tanks as [$code, $capacity, $temp, $factor, $min, $max, $notes]) {
+            DB::table('tanks')->insert([
+                'tenant_id' => $tenant->id, 'company_id' => $company->id, 'branch_id' => $branch->id, 'warehouse_id' => $farm,
+                'code' => $code, 'name' => $code, 'capacity_mt' => $capacity, 'typical_temperature' => $temp,
+                'strapping_factor' => $factor, 'min_dip_mm' => $min, 'max_dip_mm' => $max, 'product_id' => null, 'notes' => $notes,
+                'created_at' => $now, 'updated_at' => $now,
+            ]);
+        }
+    }
+
+    /**
+     * Leads LD-001..LD-008 from PDF 4.1 (all created 1 Oct 2026). Lead number = the PDF code. Source and notes keep the PDF's exact wording
+     * (Trade fair, Web enquiry, Trade portal, Web form were added to the app's source dropdown, Lead::SOURCES; "Cold call" is written as the
+     * app's existing option "Cold Call", only the capital letter differs).
+     * Status is the PDF word (Converted is a hand-set status, see the lead status list). Converted leads are linked to the CRM account of
+     * their customer, with is_customer on and converted_at = 9 Oct (sales order date). Contact, owner, phone, email, address and expected
+     * amount are not in the PDF and stay empty. LD-006's loss goes to the lead's own loss fields (reason "Lost to Competitor", the competitor's
+     * 35,200 in the note; the PDF gives no date, so lost_at stays empty). User decision 2026-12-07: leads are never merged, a duplicate is only
+     * flagged: LD-008 is a plain New lead, and the app's own Duplicates tab picks it up because it shares LD-001's company email. That email
+     * is NOT in the PDF, it is a made-up placeholder on the reserved .example domain, set only so the duplicate check has something to match.
+     * Sample note stays in custom_fields. LD-001 also gets its enquiry, deal and quotation in createEnquiryDealAndQuotation(); LD-007 is
+     * converted to a deal in createSampleRequestDeal() (so its final status is Dealing, not the PDF's Open).
+     */
+    private function createLeads(Tenant $tenant, Company $company, Branch $branch): void
+    {
+        $created = '2026-10-01 00:00:00';
+        $converted = '2026-10-09 00:00:00';
+        $product = fn (string $sku) => (int) DB::table('products')->where('tenant_id', $tenant->id)->where('sku', $sku)->value('id');
+        $account = fn (string $code) => (int) DB::table('crm_accounts')->where('tenant_id', $tenant->id)->where('account_number', $code)->value('id');
+
+        // [number, company, source, requirement, status, [sku, qty] or null, customer code or null, custom fields, extra lead columns]
+        $sharedEmail = ['company_email' => 'purchase@easterncarbon.example']; // placeholder, see the docblock
+        $leads = [
+            ['LD-001', 'Eastern Carbon Products', 'Trade fair', 'Pitch 250 MT/month', 'Converted', ['FG-CTP', 250], 'C-01', [], $sharedEmail],
+            ['LD-002', 'Northern Phthalates', 'Referral', 'Naphthalene oil 60 MT', 'Converted', ['FG-NO', 60], 'C-02', ['note' => 'Converted, SO-102 after sample pass'], []],
+            ['LD-003', 'Deccan Carbon Black', 'Web enquiry', 'Anthracene oil 90 MT', 'Converted', ['FG-AO', 90], 'C-03', [], []],
+            ['LD-004', 'Shakti Industrial Oils', 'Cold Call', 'Wash oil 40 MT', 'Converted', ['FG-WO', 40], 'C-04', [], []],
+            ['LD-005', 'Mehta Solvents', 'Trade portal', 'Light oil 3 MT', 'Converted', ['FG-LO', 3], 'C-05', [], []],
+            ['LD-006', 'Bharat Refractories', 'Trade fair', 'Pitch 100 MT', 'Lost', ['FG-CTP', 100], null, [],
+                ['lost_reason' => 'Lost to Competitor', 'lost_notes' => 'Lost to competitor at 35,200']],
+            ['LD-007', 'Himalaya Anodes', 'Email', 'Pitch 300 MT/month', 'Open', ['FG-CTP', 300], null, ['note' => 'Open, sample requested'], []],
+            ['LD-008', 'Eastern Carbon Products', 'Web form', null, 'New', null, null, [], $sharedEmail],
+        ];
+
+        foreach ($leads as [$number, $name, $source, $requirement, $status, $item, $customer, $custom, $extra]) {
+            $isCustomer = $customer !== null;
+            DB::table('leads')->insert($extra + [
+                'tenant_id' => $tenant->id, 'company_id' => $company->id, 'branch_id' => $branch->id,
+                'lead_number' => $number, 'lead_type' => 'b2b', 'company_name' => $name, 'source' => $source,
+                'requirement' => $requirement, 'status' => $status, 'call_date' => $created,
+                'crm_account_id' => $isCustomer ? $account($customer) : null,
+                'is_customer' => $isCustomer ? 1 : 0, 'converted_at' => $isCustomer ? $converted : null,
+                'product_ids' => $item ? json_encode([$product($item[0])]) : null,
+                'product_items' => $item ? json_encode([['product_id' => $product($item[0]), 'quantity' => $item[1]]]) : null,
+                'custom_fields' => $custom ? json_encode($custom) : null,
+                'created_at' => $created, 'updated_at' => $isCustomer ? $converted : $created,
+            ]);
+        }
+
+        // Raw inserts bypass the model events that clear these, so a re-run would keep showing the old status tabs and duplicate marks.
+        foreach (["tenant_{$tenant->id}_dup_graph_v2", "lead_ordered_statuses_{$tenant->id}", 'lead_ordered_statuses_0'] as $cacheKey) {
+            \Illuminate\Support\Facades\Cache::forget($cacheKey);
+        }
+    }
+
+    /**
+     * PDF 2.1 / 4.1, 3-5 Oct: enquiry ENQ-101, the deal and quotation QT-101 (v1, v2) of lead LD-001 (C-01).
+     * User decision 2026-12-07: the enquiry IS the lead (every enquiry is for a lead), so there is no separate enquiry record: the
+     * ENQ-101 text goes into LD-001's custom_fields. The lead is converted into a deal (leads.crm_deal_id); both quotation versions
+     * belong to that lead, deal and account. Final state as the app leaves it once SO-101 is made from QT-101 v2 (SalesOrderService):
+     * quotation Converted, deal Won / 100% / value = SO total, lead Converted. v1 is Sent and no longer current.
+     * Numbers are stored the way the app stores them: quotation 101 / 101-R1 (shown QT-101 / QT-101-R1), deal DL-2026-00001.
+     * From the PDF: 5 Oct, 250 MT at 36,500 (v1) then 36,000 (v2), 18% GST, 30-day credit, validity 7 days, discount 1.37%.
+     * User decision 2026-12-08: v2 must carry the customer discount. Both versions quote 36,500 per MT; v2 has an order discount of
+     * 125,000 (1.37% of 9,125,000, so 9,000,000 = 36,000 per MT), GST 18% on the amount after discount: total 10,620,000 (PDF C-01 invoice).
+     * Not in the PDF (set here): C-01 is in Odisha like the company, so CGST + SGST; v2 has no approval record (the PDF says the sales
+     * head approves it; the approval part comes later, user decision 2026-12-08).
+     * Owner / sales person stay empty, like the leads.
+     */
+    private function createEnquiryDealAndQuotation(Tenant $tenant, Company $company, Branch $branch): void
+    {
+        $scope = ['tenant_id' => $tenant->id, 'company_id' => $company->id, 'branch_id' => $branch->id];
+        $lead = DB::table('leads')->where('tenant_id', $tenant->id)->where('lead_number', 'LD-001')->first();
+        $account = DB::table('crm_accounts')->where('tenant_id', $tenant->id)->where('account_number', 'C-01')->first();
+        $pitch = DB::table('products')->where('tenant_id', $tenant->id)->where('sku', 'FG-CTP')->first();
+
+        $enquiredOn = '2026-10-03 00:00:00';
+        $quotedOn = '2026-10-05 00:00:00';
+        $wonOn = '2026-10-09 00:00:00';
+
+        // Lead -> deal. Value = SO-101 total (what the app writes when the order is made).
+        $dealId = DB::table('crm_deals')->insertGetId($scope + [
+            'crm_account_id' => $account->id, 'deal_number' => 'DL-2026-00001', 'title' => $lead->requirement,
+            'estimated_value' => 10620000, 'stage' => 'Won', 'probability' => 100, 'closing_date' => '2026-10-09',
+            'lead_source' => $lead->source,
+            'product_ids' => json_encode([$pitch->id]), 'product_items' => json_encode([['product_id' => $pitch->id, 'quantity' => 250]]),
+            'created_at' => $enquiredOn, 'updated_at' => $wonOn,
+        ]);
+        DB::table('leads')->where('id', $lead->id)->update([
+            'crm_deal_id' => $dealId,
+            'custom_fields' => json_encode(['enquiry' => 'ENQ-101, 3 Oct 2026: 250 MT medium-temp pitch, SP 105-110 °C, monthly for 3 months.']),
+        ]);
+
+        // v1 and v2: [number, parent, revision, current, status, rate, order discount, notes]. Both quote 36,500 per MT; v2 carries the
+        // customer's discount of 125,000 (1.37% of 9,125,000), which brings it to 9,000,000 = 36,000 per MT.
+        $versions = [
+            ['101', null, 0, false, 'Sent', 36500, 0, null],
+            ['101-R1', 'v1', 1, true, 'Converted', 36500, 125000, 'Revised after the customer asked for a discount: 125,000 off the 9,125,000 order (1.37%), i.e. 36,500 becomes 36,000 per MT. Sales head approval needed (above 1% up to 3%).'],
+        ];
+        $firstId = null;
+        foreach ($versions as [$number, $parent, $revision, $current, $status, $rate, $discount, $notes]) {
+            $subtotal = 250 * $rate;
+            $tax = round(($subtotal - $discount) * 0.18, 2); // GST is on the amount after the discount, as the quotation screen does
+            $quotationId = DB::table('quotations')->insertGetId($scope + [
+                'lead_id' => $lead->id, 'crm_account_id' => $account->id, 'crm_deal_id' => $dealId,
+                'parent_id' => $parent ? $firstId : null, 'revision_number' => $revision, 'is_current' => $current,
+                'quotation_number' => $number, 'quotation_date' => '2026-10-05', 'expiry_date' => '2026-10-12', 'status' => $status,
+                'tax_mode' => 'exclusive', 'tax_type' => 'intra_state', 'discount_type' => 'order_wise',
+                'subtotal' => $subtotal, 'tax' => $tax, 'cgst' => $tax / 2, 'sgst' => $tax / 2, 'igst' => 0, 'discount' => $discount,
+                'total_amount' => $subtotal - $discount + $tax,
+                'terms_conditions' => 'Payment: 30 days credit. Quotation valid for 7 days.', 'notes' => $notes,
+                'created_at' => $quotedOn, 'updated_at' => $current ? $wonOn : $quotedOn,
+            ]);
+            $firstId ??= $quotationId;
+
+            DB::table('quotation_items')->insert([
+                'tenant_id' => $tenant->id, 'quotation_id' => $quotationId, 'product_id' => $pitch->id, 'item_name' => $pitch->name,
+                'quantity' => 250, 'unit_price' => $rate, 'tax_rate' => 18, 'discount' => $discount, 'amount' => $subtotal,
+                'created_at' => $quotedOn, 'updated_at' => $quotedOn,
+            ]);
+        }
+    }
+
+    /**
+     * PDF 4.1: LD-007 Himalaya Anodes is "Open, sample requested". User decision 2026-12-08: a lead that asks for a sample is converted
+     * to a deal first (samples live on the deal), so LD-007 gets a deal as the Convert to Deal button (LeadRepository::qualifyLead)
+     * leaves it: lead status Dealing (the PDF says Open, the app's own conversion changes it), deal at stage Qualification, title =
+     * requirement, items copied from the lead, closing date = conversion date + 30 days. Deal number follows the lead number
+     * (user decision 2026-12-08): LD-007 -> DL-2026-00007. Probability is the Qualification value of the deal status master (10; the
+     * button itself writes 40 but the deal screens show the master's value). The PDF gives no date for the request, so the conversion
+     * is dated 1 Oct (the lead's creation date). The customer is not one of C-01..C-05, so the deal has no CRM account. Owner empty.
+     * Its sample is added in createDealSamples().
+     */
+    private function createSampleRequestDeal(Tenant $tenant, Company $company, Branch $branch): void
+    {
+        $scope = ['tenant_id' => $tenant->id, 'company_id' => $company->id, 'branch_id' => $branch->id];
+        $lead = DB::table('leads')->where('tenant_id', $tenant->id)->where('lead_number', 'LD-007')->first();
+        $convertedOn = '2026-10-01 00:00:00';
+
+        $dealId = DB::table('crm_deals')->insertGetId($scope + [
+            'crm_account_id' => null, 'deal_number' => 'DL-2026-00007', 'title' => $lead->requirement,
+            'estimated_value' => 0, 'stage' => 'Qualification', 'probability' => 10, 'closing_date' => '2026-10-31',
+            'lead_source' => $lead->source, 'product_ids' => $lead->product_ids, 'product_items' => $lead->product_items,
+            'created_at' => $convertedOn, 'updated_at' => $convertedOn,
+        ]);
+        DB::table('leads')->where('id', $lead->id)->update([
+            'status' => 'Dealing', 'crm_deal_id' => $dealId, 'updated_at' => $convertedOn,
+        ]);
+    }
+
+    /**
+     * PDF 4.2, 9 Oct: sales orders SO-101..SO-105 (GST 18% on every line) and the two advances of 8.2.
+     * Numbers are stored without the prefix (101, shown SO-101). Status Confirmed. SO-101 is made from QT-101 v2 and the deal; the other
+     * four have no quotation (only LD-001 has one in the PDF) but get their deal in createDealsForConvertedLeads(). GST split as in PDF 8.2: Odisha parties (C-01, C-04,
+     * C-05) CGST + SGST, Gujarat and Maharashtra (C-02, C-03) IGST. Payment terms are the PDF 3.4 customer terms; the dispatch plan
+     * (PDF 4.2 last column) goes into the order notes. Freight terms stay at the table default ("To Pay"), no warehouse on the lines,
+     * no sales person.
+     * Advances (PDF 8.2): C-03 pays 20% of SO-103 incl. GST = 743,400, C-05 pays 100% of SO-105 = 205,320. Recorded the way the Payments
+     * screen does "Sales order advance": a Posted receipt (bank ledger 1110, Bank Transfer) plus an allocation to the order with no
+     * invoice, then CustomerPaymentReceived is fired so Accounting posts Dr Bank / Cr Customer advances. The PDF gives no payment date
+     * for C-05 (9 Oct taken from the timeline), no payment method and no bank reference.
+     */
+    private function createSalesOrdersAndAdvances(Tenant $tenant, Company $company, Branch $branch): void
+    {
+        $scope = ['tenant_id' => $tenant->id, 'company_id' => $company->id, 'branch_id' => $branch->id];
+        $orderedOn = '2026-10-09 00:00:00';
+        $stamp = ['created_at' => $orderedOn, 'updated_at' => $orderedOn];
+
+        $quotation = DB::table('quotations')->where('tenant_id', $tenant->id)->where('quotation_number', '101-R1')->first();
+
+        // [number, customer code, sku, qty MT, rate per MT, payment terms, dispatch plan]
+        $orders = [
+            ['101', 'C-01', 'FG-CTP', 250, 36000, '30 days', '10 tankers x 25 MT'],
+            ['102', 'C-02', 'FG-NO', 60, 45000, '20 days', '3 x 20 MT'],
+            ['103', 'C-03', 'FG-AO', 90, 35000, '20% advance, balance 15 days', '5 x 18 MT'],
+            ['104', 'C-04', 'FG-WO', 40, 38000, '30 days', '2 x 20 MT'],
+            ['105', 'C-05', 'FG-LO', 3, 58000, 'Advance, 100% before dispatch', '15 drums of 200 kg'],
+        ];
+
+        $placed = [];
+        foreach ($orders as [$number, $code, $sku, $qty, $rate, $terms, $dispatch]) {
+            $account = DB::table('crm_accounts')->where('tenant_id', $tenant->id)->where('account_number', $code)->first();
+            $customer = DB::table('customers')->where('id', $account->customer_id)->first();
+            $product = DB::table('products')->where('tenant_id', $tenant->id)->where('sku', $sku)->first();
+            $subtotal = $qty * $rate;
+            $tax = round($subtotal * 0.18, 2);
+            $fromQuotation = $number === '101';
+
+            $orderId = DB::table('sales_orders')->insertGetId($scope + $stamp + [
+                'customer_id' => $customer->id,
+                'quotation_id' => $fromQuotation ? $quotation->id : null, 'crm_deal_id' => $fromQuotation ? $quotation->crm_deal_id : null,
+                'sales_order_number' => $number, 'order_date' => '2026-10-09', 'status' => 'Confirmed',
+                'billing_address' => $customer->billing_address, 'shipping_address' => $customer->shipping_address,
+                'payment_terms' => $terms,
+                'discount_type' => 'without_discount', 'tax_mode' => 'exclusive', 'tax_type' => 'item_wise_tax',
+                'gst_type' => $account->state === 'Odisha' ? 'cgst_sgst' : 'igst',
+                'subtotal' => $subtotal, 'tax' => $tax, 'discount' => 0, 'total_amount' => $subtotal + $tax,
+                'notes' => "Dispatch plan: {$dispatch}.",
+            ]);
+            DB::table('sales_order_items')->insert($scope + $stamp + [
+                'sales_order_id' => $orderId, 'product_id' => $product->id, 'item_name' => $product->name,
+                'quantity' => $qty, 'unit_price' => $rate, 'tax_rate' => 18, 'discount' => 0, 'amount' => $subtotal, 'status' => 'Pending',
+            ]);
+
+            $placed[$number] = ['id' => $orderId, 'customer_id' => $customer->id, 'total' => $subtotal + $tax];
+        }
+
+        // Advances. [order number, payment number, share of the order total incl. GST, note]
+        $bank = DB::table('chart_of_accounts')->where('tenant_id', $tenant->id)->where('code', '1110')->value('id');
+        $advances = [
+            ['103', 'PAY-0001', 0.20, 'Advance against SO-103: 20% of 3,717,000 incl. GST.'],
+            ['105', 'PAY-0002', 1.00, 'Advance against SO-105: 100% of 205,320 incl. GST, paid before dispatch.'],
+        ];
+        foreach ($advances as [$number, $paymentNumber, $share, $note]) {
+            $order = $placed[$number];
+            $amount = round($order['total'] * $share, 2);
+
+            $paymentId = DB::table('customer_payments')->insertGetId($scope + $stamp + [
+                'customer_id' => $order['customer_id'], 'payment_number' => $paymentNumber, 'payment_date' => '2026-10-09',
+                'amount' => $amount, 'payment_method' => 'Bank Transfer', 'bank_account_id' => $bank, 'status' => 'Posted', 'notes' => $note,
+            ]);
+            DB::table('payment_allocations')->insert($scope + $stamp + [
+                'customer_payment_id' => $paymentId, 'sales_order_id' => $order['id'], 'invoice_id' => null, 'allocated_amount' => $amount,
+            ]);
+
+            // Same event the Payments screen fires; Accounting posts Dr Bank / Cr Customer advances. The listener swallows its own errors, so check.
+            event(new CustomerPaymentReceived(CustomerPayment::findOrFail($paymentId)));
+            if (! Journal::withoutGlobalScopes()->where('reference_type', 'customer_payment')->where('reference_id', $paymentId)->exists()) {
+                $this->command?->warn("No journal was posted for {$paymentNumber} (advance on SO-{$number}): see the posting failures log.");
+            }
+        }
+    }
+
+    /**
+     * User decision 2026-12-08: a lead cannot become a sales order without a deal, so every converted lead has one, and the deal number
+     * follows the lead number (LD-002 -> DL-2026-00002 ... LD-005 -> DL-2026-00005; LD-001 is DL-2026-00001, LD-007 is DL-2026-00007;
+     * LD-006 is lost on the lead and LD-008 is a duplicate, so neither has a deal and 00006 / 00008 stay unused).
+     * Each deal is left as the app leaves it once its sales order is made: stage Won, 100%, value = the sales order total (incl. GST),
+     * account of the customer, items of the lead, sales order linked to the deal. The PDF has no quotation for these four, so none is made.
+     * Dates (not in the PDF): deal created 1 Oct with the lead, won 9 Oct (the sales order date). Owner empty, like the leads.
+     */
+    private function createDealsForConvertedLeads(Tenant $tenant, Company $company, Branch $branch): void
+    {
+        $scope = ['tenant_id' => $tenant->id, 'company_id' => $company->id, 'branch_id' => $branch->id];
+
+        // [lead, deal number, sales order number]
+        foreach ([['LD-002', 'DL-2026-00002', '102'], ['LD-003', 'DL-2026-00003', '103'], ['LD-004', 'DL-2026-00004', '104'], ['LD-005', 'DL-2026-00005', '105']] as [$leadNumber, $dealNumber, $orderNumber]) {
+            $lead = DB::table('leads')->where('tenant_id', $tenant->id)->where('lead_number', $leadNumber)->first();
+            $order = DB::table('sales_orders')->where('tenant_id', $tenant->id)->where('sales_order_number', $orderNumber)->first();
+
+            $dealId = DB::table('crm_deals')->insertGetId($scope + [
+                'crm_account_id' => $lead->crm_account_id, 'deal_number' => $dealNumber, 'title' => $lead->requirement,
+                'estimated_value' => $order->total_amount, 'stage' => 'Won', 'probability' => 100, 'closing_date' => '2026-10-09',
+                'lead_source' => $lead->source, 'product_ids' => $lead->product_ids, 'product_items' => $lead->product_items,
+                'created_at' => '2026-10-01 00:00:00', 'updated_at' => '2026-10-09 00:00:00',
+            ]);
+            DB::table('leads')->where('id', $lead->id)->update(['crm_deal_id' => $dealId]);
+            DB::table('sales_orders')->where('id', $order->id)->update(['crm_deal_id' => $dealId]);
+        }
+    }
+
+    /**
+     * Samples of PDF 4.1, recorded on the deal (user decision 2026-12-08: flow Requested -> Sent -> Accepted / Rejected, and a won deal
+     * accepts its samples by itself). Raw inserts do not fire that rule, so the status is set here the way the app would leave it:
+     * - DL-2026-00001 (LD-001, C-01): "free 2 kg pitch sample with a CoA", Accepted (deal Won, SO-101). No date in the PDF: 5 Oct, the quotation date.
+     * - DL-2026-00002 (LD-002, C-02): "Converted, SO-102 after sample pass", naphthalene oil, Accepted (the sample passed, deal Won).
+     * - DL-2026-00007 (LD-007): "Open, sample requested", pitch, Requested.
+     * The PDF gives no quantity, unit, CoA or date for the LD-002 and LD-007 samples, so quantity and unit stay empty (shown as a dash),
+     * CoA is off, and the date is 1 Oct (the lead's creation date). Sent date is empty everywhere (the PDF has none).
+     */
+    private function createDealSamples(Tenant $tenant, Company $company, Branch $branch): void
+    {
+        $scope = ['tenant_id' => $tenant->id, 'company_id' => $company->id, 'branch_id' => $branch->id];
+        $deal = fn (string $number) => (int) DB::table('crm_deals')->where('tenant_id', $tenant->id)->where('deal_number', $number)->value('id');
+        $product = fn (string $sku) => (int) DB::table('products')->where('tenant_id', $tenant->id)->where('sku', $sku)->value('id');
+        $kg = DB::table('uoms')->where('tenant_id', $tenant->id)->where('code', 'KG')->value('id');
+
+        // [deal number, sku, quantity, unit, CoA, status, requested on, notes]
+        $samples = [
+            ['DL-2026-00001', 'FG-CTP', 2, $kg, 1, 'Accepted', '2026-10-05', 'Free pitch sample with a CoA (PDF 4.1). Accepted when the deal was won (SO-101).'],
+            ['DL-2026-00002', 'FG-NO', null, null, 0, 'Accepted', '2026-10-01', 'Converted after the sample passed (PDF 4.1, SO-102). Quantity not in the PDF.'],
+            ['DL-2026-00007', 'FG-CTP', null, null, 0, 'Requested', '2026-10-01', 'Sample requested (PDF 4.1: "Open, sample requested"). Quantity not in the PDF.'],
+        ];
+
+        foreach ($samples as [$dealNumber, $sku, $quantity, $uom, $coa, $status, $requestedOn, $notes]) {
+            DB::table('deal_samples')->insert($scope + [
+                'crm_deal_id' => $deal($dealNumber), 'product_id' => $product($sku), 'quantity' => $quantity, 'uom_id' => $uom,
+                'requires_coa' => $coa, 'status' => $status, 'requested_on' => $requestedOn, 'notes' => $notes,
+                'created_at' => "{$requestedOn} 00:00:00", 'updated_at' => "{$requestedOn} 00:00:00",
+            ]);
+        }
+    }
+
+    /**
+     * PDF 2.1 and 5.1: the 11 Oct MRP run buys 700 MT of crude tar (600 MT run + 50 buffer + 50 reject allowance) as PO-A (V-01, 400 MT,
+     * to T-101) and PO-B (V-02, 300 MT, to T-102), both 28,000/MT, GST 18%: V-01 is Odisha (CGST + SGST), V-02 is Madhya Pradesh (IGST).
+     * Number = the PDF label (the PO screens show the stored number as it is). Status Approved: the app has one approval step (Draft to Approved)
+     * and no approver column, so the PDF's approver (PO-A CFO, PO-B plant head; the 25 lakh / 1 Cr matrix is not built) goes in the notes.
+     * Freight 800/MT is paid to V-03, not billed by the vendor, so terms are to_pay: the amount is stored on the PO but not added to its total.
+     * created_by = the Purchase Head user (PDF 3.8: PR, PO). Nothing is received yet: the 13-17 Oct GRNs come later. NOT in the PDF, left
+     * empty: delivery date. No requisition (the PDF says the PR flow is still "to be incorporated"). The PO has no payment terms column, so
+     * the 30 days of the vendor master is repeated in the notes.
+     */
+    private function createPurchaseOrders(Tenant $tenant, Company $company, Branch $branch): void
+    {
+        $scope = ['tenant_id' => $tenant->id, 'company_id' => $company->id, 'branch_id' => $branch->id];
+        $stamp = ['created_at' => '2026-10-11 00:00:00', 'updated_at' => '2026-10-11 00:00:00'];
+
+        $product = DB::table('products')->where('tenant_id', $tenant->id)->where('sku', 'RM-001')->first();
+        $buyer = DB::table('users')->where('tenant_id', $tenant->id)->where('email', 'purchase.head@example.com')->value('id');
+
+        // [number, vendor code, GST type, qty MT, rate per MT, tank, approver]
+        $orders = [
+            ['PO-A', 'V-01', 'cgst_sgst', 400, 28000, 'T-101', 'CFO (above 1 Cr)'],
+            ['PO-B', 'V-02', 'igst', 300, 28000, 'T-102', 'Plant Head (25 lakh to 1 Cr)'],
+        ];
+
+        foreach ($orders as [$number, $vendorCode, $gstType, $qty, $rate, $tank, $approver]) {
+            $vendor = DB::table('vendors')->where('tenant_id', $tenant->id)->where('code', $vendorCode)->first();
+            $subtotal = $qty * $rate;
+            $tax = round($subtotal * 0.18, 2);
+            $intra = $gstType === 'cgst_sgst';
+
+            $orderId = DB::table('purchase_orders')->insertGetId($scope + $stamp + [
+                'purchase_order_number' => $number, 'vendor_id' => $vendor->id, 'location' => 'Tank Farm', 'date' => '2026-10-11',
+                'source_type' => 'direct', 'discount_type' => 'without_discount', 'tax_type' => 'item_wise_tax', 'gst_type' => $gstType,
+                'freight_terms' => 'to_pay', 'freight_amount' => $qty * 800,
+                'subtotal' => $subtotal, 'discount_amount' => 0,
+                'cgst_amount' => $intra ? $tax / 2 : 0, 'sgst_amount' => $intra ? $tax / 2 : 0, 'igst_amount' => $intra ? 0 : $tax,
+                'tax_amount' => $tax, 'grand_total' => $subtotal + $tax,
+                'status' => 'Approved', 'created_by' => $buyer,
+                'notes' => "Crude tar PO of 700 MT in total: 600 MT run + 50 MT buffer + 50 MT reject allowance. {$qty} MT goes to {$tank}. "
+                    . "Freight 800/MT paid to V-03 Sri Balaji Roadways (landed cost 28,800/MT). Terms: 30 days. Approval needed: {$approver}.",
+            ]);
+
+            DB::table('purchase_order_items')->insert($scope + $stamp + [
+                'purchase_order_id' => $orderId, 'product_id' => $product->id, 'line_type' => 'stock',
+                'quantity' => $qty, 'received_qty' => 0, 'rate' => $rate, 'amount' => $subtotal,
+                'discount_percent' => 0, 'discount_amount' => 0, 'tax_percent' => 18,
+                'cgst_percent' => $intra ? 9 : 0, 'sgst_percent' => $intra ? 9 : 0, 'igst_percent' => $intra ? 0 : 18,
+                'cgst_amount' => $intra ? $tax / 2 : 0, 'sgst_amount' => $intra ? $tax / 2 : 0, 'igst_amount' => $intra ? 0 : $tax,
+                'tax_amount' => $tax, 'total_amount' => $subtotal + $tax,
+            ]);
+        }
+    }
+
+    /**
+     * PDF 3.6 QC specifications: one quality plan per product (scope "product"; the app lets a product hold only one plan). Crude tar, pitch,
+     * naphthalene oil, wash oil, anthracene oil and light oil are items in this seeder. Soft pitch (S3, softening point 95-100) is NOT an item
+     * here, so it gets no plan: create the item first, then its plan. Plans for S2+ items are fine even though S1 does not use them.
+     * Parameter names keep the PDF wording with the unit in the name ("Water %"); no unit master row is linked (the UoM list has no % or °C).
+     * Limits: a range is min and max. For water, toluene insolubles, ash, coking value, naphthalene % and light-oil water the PDF prints ONE
+     * number and not which side; read from the PDF's own results (water 3.1-3.8 accepted and 6.8 rejected, ash 0.21 released, coking 58.2
+     * and naphthalene 52.0 released, light-oil water 0.2 released) they are a maximum, except coking value and naphthalene % (a minimum).
+     * Built through the app's QualityPlanService (create, submit, approve) so QP numbers, approval log and version family are the real ones.
+     * Admin creates and approves (the PDF names no owner for plans); status Approved, so the plans can be used for inspections.
+     */
+    private function createQualityPlans(Tenant $tenant): void
+    {
+        $service = app(QualityPlanService::class);
+        $admin = (int) DB::table('users')->where('tenant_id', $tenant->id)->where('email', 'admin@example.com')->value('id');
+
+        // [item SKU, plan name, [[parameter, min, max], ...]]
+        $plans = [
+            ['RM-001', 'Crude tar QC plan', [['Water %', null, 4.0], ['Density @ 20°C', 1.17, 1.20], ['Toluene insolubles %', null, 6.0], ['Ash %', null, 0.3]]],
+            ['FG-CTP', 'Pitch QC plan', [['Softening point °C', 105, 115], ['Quinoline insolubles %', 6, 12], ['Coking value %', 56, null], ['Ash %', null, 0.3]]],
+            ['FG-NO', 'Naphthalene oil QC plan', [['Naphthalene %', 45, null]]],
+            ['FG-WO', 'Wash oil QC plan', [['Distillation range °C', 230, 300]]],
+            ['FG-AO', 'Anthracene oil QC plan', [['Density @ 20°C', 1.10, 1.13]]],
+            ['FG-LO', 'Light oil QC plan', [['Water %', null, 0.5]]],
+        ];
+
+        foreach ($plans as [$sku, $name, $parameters]) {
+            $plan = $service->create($tenant->id, [
+                'name' => $name, 'type' => 'product',
+                'product_id' => DB::table('products')->where('tenant_id', $tenant->id)->where('sku', $sku)->value('id'),
+                'parameters' => array_map(fn (array $p) => ['name' => $p[0], 'type' => 'numeric', 'min_value' => $p[1], 'max_value' => $p[2], 'is_mandatory' => true], $parameters),
+            ], $admin);
+            $service->approve($service->submit($plan, $admin), $admin, 'Seeded from PDF 3.6 QC specifications.');
+        }
+    }
+
+    /**
+     * PDF 3.5 equipment list, loaded as machines (user decision 2026-12-07). The PDF table text puts its "Asset" header one row below the
+     * "Description" header, so codes and descriptions are read in order (F-101 tubular furnace ... LT-xxx tank level transmitters).
+     * One machine per physical unit named in the list: P-101A/B is two pumps, "FT-101, FT-201 to FT-205" is six flow meters. LT-xxx is kept as
+     * the PDF writes it (one row, the number of transmitters is not given). Name = the PDF description (plus the code where one description
+     * covers several machines); machine type = the PDF description. Status active. NOT in the PDF, left at the table defaults or empty:
+     * capacity (the PDF gives plant capacity 130 MT/day, not per machine), energy source (table default electricity, the furnace fuel is
+     * still open), cost per hour (0), manufacturer, model, installation date, section (no work centers or sections exist yet), asset link,
+     * maintenance dates (the PDF's work orders come with the maintenance part).
+     */
+    private function createMachines(Tenant $tenant): void
+    {
+        $now = now();
+
+        // [code, name, machine type]
+        $machines = [
+            ['F-101', 'Tubular furnace', 'Tubular furnace'],
+            ['C-101', 'Distillation column', 'Distillation column'],
+            ['P-101A', 'Feed pump P-101A', 'Feed pumps (running/standby)'],
+            ['P-101B', 'Feed pump P-101B', 'Feed pumps (running/standby)'],
+            ['P-301', 'Hot pitch pump', 'Hot pitch pump'],
+            ['E-101', 'Heat exchangers', 'Heat exchangers'],
+            ['WB-1', '80 MT weighbridge', '80 MT weighbridge'],
+            ['FT-101', 'Flow meter FT-101', 'Flow meters'],
+            ['FT-201', 'Flow meter FT-201', 'Flow meters'],
+            ['FT-202', 'Flow meter FT-202', 'Flow meters'],
+            ['FT-203', 'Flow meter FT-203', 'Flow meters'],
+            ['FT-204', 'Flow meter FT-204', 'Flow meters'],
+            ['FT-205', 'Flow meter FT-205', 'Flow meters'],
+            ['LT-xxx', 'Tank level transmitters', 'Tank level transmitters'],
+        ];
+
+        foreach ($machines as [$code, $name, $type]) {
+            DB::table('production_machines')->insert([
+                'tenant_id' => $tenant->id, 'code' => $code, 'name' => $name, 'machine_type' => $type, 'status' => 'active',
+                'created_at' => $now, 'updated_at' => $now,
+            ]);
+        }
+    }
+
+    /** 15-character GSTIN: state code + PAN + entity 1 + Z + the standard mod-36 check character (dummy party, valid format). */
+    private function dummyGstin(string $stateCode, string $pan): string
+    {
+        $body = $stateCode . $pan . '1Z';
+        $chars = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+        $sum = 0;
+        foreach (str_split($body) as $i => $char) {
+            $value = strpos($chars, $char) * ($i % 2 === 0 ? 1 : 2);
+            $sum += intdiv($value, 36) + $value % 36;
+        }
+
+        return $body . $chars[(36 - $sum % 36) % 36];
+    }
+
+    /** The 5 top groups of the chart (Assets, Liabilities, Equity, Income, Expenses). Every account sits under one. @return array<string,int> type => id */
+    private function createAccountHeaders(array $base): array
+    {
+        $ids = [];
+        foreach ([
+            ['1000', 'assets', 'Assets', 'asset', 'debit'], ['2000', 'liabilities', 'Liabilities', 'liability', 'credit'],
+            ['3000', 'equity', 'Equity', 'equity', 'credit'], ['4000', 'income', 'Income', 'income', 'credit'],
+            ['5000', 'expenses', 'Expenses', 'expense', 'debit'],
+        ] as [$code, $key, $name, $type, $balance]) {
+            $ids[$type] = DB::table('chart_of_accounts')->insertGetId($base + [
+                'code' => $code, 'system_key' => $key, 'name' => $name, 'type' => $type, 'normal_balance' => $balance,
+                'is_system' => true, 'is_active' => true,
+            ]);
+        }
+
+        return $ids;
+    }
+
+    private function createPermissions(): void
+    {
+        foreach (self::PERMISSIONS as $name) {
+            $parts = explode('.', $name);
+            $module = array_shift($parts);
+            $action = array_pop($parts);
+
+            Permission::query()->create([
+                'name' => $name,
+                'module' => $module,
+                'entity' => $parts ? implode('_', $parts) : $module,
+                'action' => $action,
+                'is_system' => true,
+            ]);
+        }
+    }
+
+    /** Empty every table except `migrations`. */
+    private function wipeEverything(): void
+    {
+        Schema::disableForeignKeyConstraints();
+        try {
+            $database = DB::connection()->getDatabaseName();
+
+            foreach (Schema::getTables() as $table) {
+                // getTables() can list tables of other schemas on the same server (e.g. an `admin` table); only touch ours.
+                if ($table['name'] === 'migrations' || (isset($table['schema']) && $table['schema'] !== null && $table['schema'] !== $database)) {
+                    continue;
+                }
+                DB::table($table['name'])->truncate();
+            }
+        } finally {
+            Schema::enableForeignKeyConstraints();
+        }
+    }
+
+    private function createTenant(): Tenant
+    {
+        $name = 'VCI Chemicals Industries Limited';
+
+        $tenant = new Tenant([
+            'name' => $name,
+            'slug' => self::TENANT_SLUG,
+            'domain' => null,
+            'status' => Tenant::STATUS_ACTIVE,
+            'plan' => Tenant::PLAN_ENTERPRISE,
+            'subscription_status' => Tenant::SUBSCRIPTION_ACTIVE,
+            'max_users' => 100,
+            'max_storage_mb' => 10240,
+            'plan_started_at' => now(),
+            'timezone' => 'Asia/Kolkata',
+            'locale' => 'en',
+            'settings' => [
+                'display_name' => $name,
+                'branch' => 'Jakhpura Odisha Works',
+                'currency' => 'INR',
+                'financial_year' => 'FY 2026',
+            ],
+        ]);
+        $tenant->save(); // no plans table rows: a tenant without plan_id has every module allowed
+
+        return $tenant;
+    }
+
+    /** Company = VCI; branch = Jakhpura Odisha Works (plant 1010, profit centre PC-TAR). No business unit. */
+    private function createOrganisation(Tenant $tenant): array
+    {
+        $company = new Company([
+            'company_name' => 'VCI Chemicals Industries Limited',
+            'legal_name' => 'VCI Chemicals Industries Limited',
+            'currency' => 'INR',
+            'timezone' => 'Asia/Kolkata',
+            'country' => 'India',
+            'status' => true,
+        ]);
+        $company->forceFill(['tenant_id' => $tenant->id, 'is_default' => true])->save();
+
+        $branch = new Branch([
+            'company_id' => $company->id,
+            'business_unit_id' => null,
+            'name' => 'Jakhpura Odisha Works',
+            'code' => '1010',
+            'city' => 'Jakhpura',
+            'state' => 'Odisha',
+            'country' => 'India',
+            'timezone' => 'Asia/Kolkata',
+            'status' => true,
+        ]);
+        $branch->forceFill(['tenant_id' => $tenant->id, 'is_default' => true])->save();
+
+        return [$company, $branch];
+    }
+
+    private function createUsersAndRoles(Tenant $tenant, Company $company, Branch $branch): void
+    {
+        $allPermissions = Permission::query()->pluck('id', 'name')->all();
+
+        // Admin = super_admin only: AccessService lets a global, system super_admin role pass every check and open the /admin console.
+        $super = Role::query()->create([
+            'tenant_id' => null, 'slug' => 'super_admin', 'name' => 'Super Admin', 'level' => 1, 'is_system' => true,
+        ]);
+        $admin = $this->makeUser($tenant, $company, $branch, 'Admin', 'admin@example.com', $super, 'super_admin');
+        $tenant->forceFill(['owner_user_id' => $admin->id])->save();
+
+        foreach ($this->roleDefinitions() as $slug => $def) {
+            $role = Role::query()->create([
+                'tenant_id' => $tenant->id,
+                'slug' => $slug,
+                'name' => $def['name'],
+                'level' => 50,
+                'is_system' => false,
+                'description' => 'VCI demo role (PDF section 3.8)',
+            ]);
+
+            $granted = [];
+            foreach ($def['permissions'] as $pattern) {
+                $matches = array_filter(array_keys($allPermissions), fn (string $name) => fnmatch($pattern, $name));
+                if ($matches === []) {
+                    $this->command?->warn("[{$slug}] no permission matches '{$pattern}'");
+                }
+                foreach ($matches as $name) {
+                    $granted[$allPermissions[$name]] = true;
+                }
+            }
+            foreach (array_keys($granted) as $permissionId) {
+                RolePermission::query()->create([
+                    'role_id' => $role->id,
+                    'permission_id' => $permissionId,
+                    'scope' => RolePermission::SCOPE_TENANT,
+                ]);
+            }
+
+            $this->makeUser($tenant, $company, $branch, $def['user'], $def['email'], $role, null);
+            $this->command?->line(sprintf('  %-26s %-32s %d permissions', $def['name'], $def['email'], count($granted)));
+        }
+    }
+
+    private function makeUser(Tenant $tenant, Company $company, Branch $branch, string $name, string $email, Role $role, ?string $roleText): User
+    {
+        $user = new User([
+            'name' => $name,
+            'email' => $email,
+            'password' => self::PASSWORD,
+            'role' => $roleText,
+            'role_id' => $role->id,
+            'company_id' => $company->id,
+            'branch_id' => $branch->id,
+        ]);
+        $user->forceFill(['tenant_id' => $tenant->id, 'email_verified_at' => now()])->save();
+
+        UserRole::query()->create(['user_id' => $user->id, 'role_id' => $role->id, 'tenant_id' => $tenant->id]);
+
+        return $user;
+    }
+}

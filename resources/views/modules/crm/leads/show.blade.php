@@ -817,6 +817,8 @@
         @method('PATCH')
         <input type="hidden" name="status" id="statusChangeInput">
     </form>
+    {{-- Loss reason prompt, opened when the Lost stage is clicked --}}
+    @include('modules.crm.leads.partials.lost-reason-modal')
     <script>
         window.handleLeadStageChange = function(targetStatus) {
             const currentStatus = @json($lead->status ?: 'New');
@@ -878,6 +880,15 @@
 
             const input = document.getElementById('statusChangeInput');
             const form = document.getElementById('statusChangeForm');
+
+            // Lost needs a reason: ask first, the modal sends the status change itself.
+            if (targetStatus.toLowerCase() === 'lost') {
+                if (currentStatus.toLowerCase() !== 'lost' && form) {
+                    openLeadLostModal(form.getAttribute('action'));
+                }
+                return false;
+            }
+
             if (input && form) {
                 input.value = targetStatus;
                 form.submit();

@@ -123,6 +123,9 @@
                                                 @if($item->product->sku)
                                                     <span class="fs-11 text-muted font-monospace">SKU: {{ $item->product->sku }}</span>
                                                 @endif
+                                                @if($item->tank)
+                                                    <span class="fs-11 text-muted d-block"><i class="feather-database me-1"></i>Tank: {{ $item->tank->code }}</span>
+                                                @endif
                                             @else
                                                 <strong class="text-dark">N/A</strong>
                                             @endif

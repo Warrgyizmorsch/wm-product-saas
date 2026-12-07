@@ -154,6 +154,9 @@ class Lead extends Model
         'product_ids',
         'product_items',
         'status',
+        'lost_reason',
+        'lost_notes',
+        'lost_at',
         'next_followup_date',
         'is_customer',
         'documents',
@@ -161,7 +164,54 @@ class Lead extends Model
         'custom_fields',
     ];
 
+    /**
+     * Lead source dropdown (create form and the lead sheet). The last five are the VCI PDF 4.1 words the app had no option for
+     * (user rule 2026-12-05: where the PDF's wording has no matching option, add the option).
+     */
+    public const SOURCES = [
+        'Direct Inquiry', 'Website Form', 'Web Search', 'Meta Ads', 'IndiaMART', 'TradeIndia', 'Justdial', 'Cold Call', 'Referral',
+        'Employee Referral', 'Partner', 'Advertisement', 'Trade Show', 'WhatsApp Bot', 'WhatsApp', 'Email', 'Phone Call', 'Walk In',
+        'LinkedIn', 'Google Ads', 'Other',
+        'Trade fair', 'Web enquiry', 'Trade portal', 'Web form',
+    ];
+
+    /**
+     * Reasons offered when a lead is marked Lost. Same wording as the deal board's "mark deal as lost" list, so lead and
+     * deal loss reasons can be read together; "Other" needs the note.
+     */
+    public const LOST_REASONS = [
+        'Lost to Competitor',
+        'Price Too High',
+        'No Budget / Project Cancelled',
+        'No Response / Unresponsive',
+        'Other',
+    ];
+
+    /**
+     * A deal's close_reason is one string: "<reason>" or "<reason> - <notes>". Split it back into the lead's two fields,
+     * anything that is not one of the listed reasons becomes "Other" with the whole text as the note.
+     */
+    public static function lostFieldsFromDealReason(?string $closeReason): array
+    {
+        $text = trim((string) $closeReason);
+        if ($text === '') {
+            return [];
+        }
+
+        foreach (self::LOST_REASONS as $reason) {
+            if ($text === $reason) {
+                return ['lost_reason' => $reason, 'lost_notes' => null];
+            }
+            if (str_starts_with($text, $reason . ' - ')) {
+                return ['lost_reason' => $reason, 'lost_notes' => trim(substr($text, strlen($reason) + 3))];
+            }
+        }
+
+        return ['lost_reason' => 'Other', 'lost_notes' => $text];
+    }
+
     protected $casts = [
+        'lost_at' => 'datetime',
         'call_date' => 'datetime',
         'expected_sale_date' => 'date',
         'expected_amount' => 'decimal:2',

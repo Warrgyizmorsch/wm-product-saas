@@ -103,8 +103,8 @@
 
                             <x-ui.odoo-form-ui type="select" :label="__('crm.lead_source')" name="source">
                                 <option value="">{{ __('crm.select_an_option') }}</option>
-                                @foreach (['Website', 'Referral', 'Cold Call', 'Expo', 'Other'] as $srcOption)
-                                    <option value="{{ $srcOption }}" @selected(old('source', $lead->source) === $srcOption)>{{ __('crm.sources.' . $srcOption) ?? $srcOption }}</option>
+                                @foreach (\App\Domains\CRM\Models\Lead::SOURCES as $srcOption)
+                                    <option value="{{ $srcOption }}" @selected(old('source', $lead->source) === $srcOption)>{{ \Illuminate\Support\Facades\Lang::has('crm.sources.' . $srcOption) ? __('crm.sources.' . $srcOption) : $srcOption }}</option>
                                 @endforeach
                             </x-ui.odoo-form-ui>
 
@@ -506,6 +506,20 @@
                             </span>
                         </div>
                     </div>
+                    @if(strtolower($statusVal) === 'lost' && $lead->lost_reason)
+                        <div class="zoho-field-row">
+                            <div class="zoho-field-label">Loss reason</div>
+                            <div class="zoho-field-value text-dark">
+                                <span class="fw-bold">{{ $lead->lost_reason }}</span>
+                                @if($lead->lost_notes)
+                                    <div class="text-muted fs-12 mt-1" style="white-space: pre-line;">{{ $lead->lost_notes }}</div>
+                                @endif
+                                @if($lead->lost_at)
+                                    <div class="text-muted fs-11 mt-1">Marked lost on {{ $lead->lost_at->format('d M Y') }}</div>
+                                @endif
+                            </div>
+                        </div>
+                    @endif
                     <div class="zoho-field-row">
                         <div class="zoho-field-label">{{ __('crm.call_date') }}</div>
                         <div class="zoho-field-value text-dark">{{ $lead->call_date ? $lead->call_date->format('d/m/Y h:i A') : '—' }}</div>

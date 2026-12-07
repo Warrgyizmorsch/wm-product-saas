@@ -919,8 +919,10 @@ class LeadApiController extends Controller
         $this->authorize('update', $lead);
 
         $validator = Validator::make($request->all(), [
-            'status_id' => ['nullable', 'integer'],
-            'status'    => ['nullable', 'string'],
+            'status_id'   => ['nullable', 'integer'],
+            'status'      => ['nullable', 'string'],
+            'lost_reason' => ['nullable', 'string', \Illuminate\Validation\Rule::in(Lead::LOST_REASONS)],
+            'lost_notes'  => ['nullable', 'string', 'max:1000'],
         ]);
 
         if ($validator->fails()) {
@@ -963,7 +965,10 @@ class LeadApiController extends Controller
         }
 
         $leadService = app(\App\Domains\CRM\Services\LeadService::class);
-        $result = $leadService->updateLeadStatus($lead, $newStatus);
+        $result = $leadService->updateLeadStatus($lead, $newStatus, false, [
+            'lost_reason' => $request->input('lost_reason'),
+            'lost_notes'  => $request->input('lost_notes'),
+        ]);
 
         if (!$result['success']) {
             return response()->json([

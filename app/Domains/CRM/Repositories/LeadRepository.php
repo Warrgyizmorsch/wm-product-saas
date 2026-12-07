@@ -43,6 +43,8 @@ class LeadRepository
                 'priority',
                 'segment',
                 'status',
+                'lost_reason',
+                'lost_notes',
                 'is_customer',
                 'lead_owner_id',
                 'crm_deal_id',

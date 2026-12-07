@@ -64,6 +64,9 @@ class ProductService
                 'track_serial_number' => $isService ? false : !empty($validated['track_serial_number']),
                 'track_batch' => $isService ? false : !empty($validated['track_batch']),
                 'inventory_valuation_method' => $validated['inventory_valuation_method'] ?? 'FIFO',
+                'density_d20' => $validated['density_d20'] ?? null,
+                'density_k' => $validated['density_k'] ?? null,
+                'operating_temperature' => $validated['operating_temperature'] ?? null,
                 'attributes_config' => !empty($validated['attributes'])
                     ? array_values(array_filter(array_map(function($attr) {
                         $name = trim($attr['name'] ?? '');
@@ -214,6 +217,10 @@ class ProductService
                 'track_serial_number' => $isService ? false : !empty($validated['track_serial_number']),
                 'track_batch' => $isService ? false : !empty($validated['track_batch']),
                 'inventory_valuation_method' => $validated['inventory_valuation_method'] ?? 'FIFO',
+                // Keep stored density values when a caller does not send them.
+                'density_d20' => array_key_exists('density_d20', $validated) ? $validated['density_d20'] : $product->density_d20,
+                'density_k' => array_key_exists('density_k', $validated) ? $validated['density_k'] : $product->density_k,
+                'operating_temperature' => array_key_exists('operating_temperature', $validated) ? $validated['operating_temperature'] : $product->operating_temperature,
                 'supplier_method' => ($validated['supplier_method'] ?? 'trade') === 'buy' ? 'trade' : ($validated['supplier_method'] ?? 'trade'),
             ]);
 

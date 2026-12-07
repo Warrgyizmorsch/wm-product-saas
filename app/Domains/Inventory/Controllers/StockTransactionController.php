@@ -19,7 +19,7 @@ class StockTransactionController extends Controller
         $tenantId = current_tenant_id() ?? tenant_id() ?? 1;
 
         $query = StockTransaction::query()
-            ->with(['product', 'warehouse', 'batch', 'incomingSerials', 'outgoingSerials'])
+            ->with(['product', 'warehouse', 'tank', 'batch', 'incomingSerials', 'outgoingSerials'])
             ->where('tenant_id', $tenantId);
 
         if ($request->filled('product_id')) {

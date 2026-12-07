@@ -332,6 +332,9 @@
                             </td>
                             <td>
                                 <span class="fw-semibold text-dark">{{ $trx->warehouse->name ?? 'N/A' }}</span>
+                                @if($trx->tank)
+                                    <small class="text-muted d-block"><i class="feather-database me-1"></i>Tank: {{ $trx->tank->code }}</small>
+                                @endif
                             </td>
                             <td>
                                 @if($trx->type === 'IN')

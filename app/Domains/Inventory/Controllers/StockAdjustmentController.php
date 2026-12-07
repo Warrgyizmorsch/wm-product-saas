@@ -80,8 +80,9 @@ class StockAdjustmentController extends Controller
         $tenantId = current_tenant_id() ?? tenant_id() ?? 1;
         $warehouses = Warehouse::where('tenant_id', $tenantId)->get();
         $products = Product::where('tenant_id', $tenantId)->sellable()->get();
+        $tanks = \App\Domains\Inventory\Models\Tank::where('tenant_id', $tenantId)->orderBy('code')->get(['id', 'code', 'warehouse_id']);
 
-        return view('modules.inventory.adjustments.create', compact('warehouses', 'products'));
+        return view('modules.inventory.adjustments.create', compact('warehouses', 'products', 'tanks'));
     }
 
     public function store(Request $request)
@@ -107,6 +108,10 @@ class StockAdjustmentController extends Controller
             'items.*.quantity' => 'required|numeric|gt:0',
             'items.*.unit_cost' => 'nullable|numeric|min:0',
             'items.*.batch_id' => 'nullable',
+            'items.*.tank_id' => [
+                'nullable',
+                Rule::exists('tanks', 'id')->where('tenant_id', $tenantId)->where('warehouse_id', $request->input('warehouse_id')),
+            ],
             'items.*.batch_number' => 'nullable|string',
             'items.*.expiry_date' => 'nullable|date',
             'items.*.serial_numbers' => 'nullable',
@@ -124,6 +129,14 @@ class StockAdjustmentController extends Controller
                     $product = Product::where('tenant_id', $tenantId)->find($item['product_id']);
                     $prodName = $product ? $product->name : 'Product #' . $item['product_id'];
                     return back()->withInput()->with('error', "Cannot deduct {$item['quantity']} units of '{$prodName}'. Only {$availQty} units available in selected warehouse.");
+                }
+
+                if (!empty($item['tank_id'])) {
+                    $tank = \App\Domains\Inventory\Models\Tank::find($item['tank_id']);
+                    $tankQty = $tank ? $tank->stockQty((int) $item['product_id']) : 0.0;
+                    if ((float)$item['quantity'] > ($tankQty + 0.0001)) {
+                        return back()->withInput()->with('error', "Cannot deduct {$item['quantity']} from tank {$tank?->code}. Only {$tankQty} of this product is in the tank.");
+                    }
                 }
             }
         }
@@ -188,6 +201,7 @@ class StockAdjustmentController extends Controller
                     'unit_cost' => $unitCost,
                     'total_amount' => $total,
                     'batch_id' => $batchId,
+                    'tank_id' => $item['tank_id'] ?? null,
                     'serial_numbers' => $serialNumbers,
                 ]);
             }
@@ -204,7 +218,7 @@ class StockAdjustmentController extends Controller
     {
         $this->authorize('view', $adjustment);
 
-        $adjustment->load(['warehouse', 'creator', 'approver', 'items.product', 'items.batch']);
+        $adjustment->load(['warehouse', 'creator', 'approver', 'items.product', 'items.batch', 'items.tank']);
         return view('modules.inventory.adjustments.show', compact('adjustment'));
     }
 
@@ -238,7 +252,8 @@ class StockAdjustmentController extends Controller
                         batchNumber: $batchNumber,
                         serialNumbers: $item->serial_numbers ?? [],
                         mfgDate: $mfgDate,
-                        expiryDate: $expiryDate
+                        expiryDate: $expiryDate,
+                        tankId: $item->tank_id
                     );
                 } else {
                     StockService::recordOutflow(
@@ -249,7 +264,8 @@ class StockAdjustmentController extends Controller
                         referenceType: 'StockAdjustment',
                         referenceId: $lockedAdj->id,
                         serialNumbers: $item->serial_numbers ?? [],
-                        batchId: $item->batch_id
+                        batchId: $item->batch_id,
+                        tankId: $item->tank_id
                     );
                 }
             }

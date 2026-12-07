@@ -260,11 +260,12 @@
                     <table class="table" id="items-table">
                         <thead>
                             <tr>
-                                <th style="width: 30%;" class="ps-3">{{ __('inventory.product') }} <span class="text-danger">*</span></th>
-                                <th style="width: 17%;">{{ __('inventory.type') }} <span class="text-danger">*</span></th>
-                                <th style="width: 11%;" class="text-center">{{ __('inventory.quantity') }} <span class="text-danger">*</span></th>
+                                <th style="width: 26%;" class="ps-3">{{ __('inventory.product') }} <span class="text-danger">*</span></th>
+                                <th style="width: 14%;">{{ __('inventory.type') }} <span class="text-danger">*</span></th>
+                                <th style="width: 10%;" class="text-center">{{ __('inventory.quantity') }} <span class="text-danger">*</span></th>
                                 <th style="width: 10%;" class="text-center">{{ __('inventory.unit_cost') }} ({{ active_currency_symbol() }})</th>
-                                <th style="width: 28%;">Tracking (Batch / Serial Numbers)</th>
+                                <th style="width: 12%;">Tank</th>
+                                <th style="width: 24%;">Tracking (Batch / Serial Numbers)</th>
                                 <th style="width: 4%;" class="text-center"></th>
                             </tr>
                         </thead>
@@ -301,6 +302,11 @@
                                 </td>
                                 <td class="text-center">
                                     <input type="number" name="items[0][unit_cost]" class="odoo-table-input text-center cost-input mx-auto" step="0.01" min="0" placeholder="0.00" style="width: 85px;">
+                                </td>
+                                <td>
+                                    <select name="items[0][tank_id]" class="form-select odoo-table-select tank-select">
+                                        <option value="">—</option>
+                                    </select>
                                 </td>
                                 <td>
                                     <div class="tracking-cell" id="tracking_cell_0">
@@ -423,6 +429,7 @@
         $('#warehouse_id').on('change', function() {
             $('.adjustment-row').each(function() {
                 checkRowStock($(this));
+                refreshTankOptions($(this));
             });
         });
 
@@ -537,6 +544,11 @@
                     <input type="number" name="items[${idx}][unit_cost]" class="odoo-table-input text-center cost-input mx-auto" step="0.01" min="0" placeholder="0.00" style="width: 85px;">
                 </td>
                 <td>
+                    <select name="items[${idx}][tank_id]" class="form-select odoo-table-select tank-select">
+                        <option value="">—</option>
+                    </select>
+                </td>
+                <td>
                     <div class="tracking-cell" id="tracking_cell_${idx}">
                         <div class="text-muted fs-11 py-1">
                             <i class="feather-info me-1"></i>Select Product to view tracking options
@@ -552,6 +564,18 @@
         $('#items-table tbody').append(rowHtml);
         const $newRow = $('#items-table tbody tr.adjustment-row:last');
         initProductSelect2($newRow.find('.product-select'));
+        refreshTankOptions($newRow);
+    }
+
+    // Tanks of the chosen warehouse (empty list = warehouse-level stock, no tank)
+    const tanksByWarehouse = @json($tanks->groupBy('warehouse_id')->map(fn ($g) => $g->map(fn ($t) => ['id' => $t->id, 'code' => $t->code])->values()));
+
+    function refreshTankOptions($row) {
+        const list = tanksByWarehouse[$('#warehouse_id').val()] || [];
+        const $sel = $row.find('.tank-select');
+        const current = $sel.val();
+        $sel.html('<option value="">—</option>' + list.map(t => `<option value="${t.id}">${t.code}</option>`).join(''));
+        if (list.some(t => String(t.id) === current)) $sel.val(current);
     }
 
     // Row deletion

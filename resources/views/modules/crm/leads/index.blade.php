@@ -824,7 +824,7 @@
                                             @csrf
                                             @method('PATCH')
                                             <select name="status" class="form-control status-select" data-select2-selector="status"
-                                                onchange="this.form.submit()" style="width: 150px;">
+                                                data-prev="{{ $lead->status ?: 'New' }}" style="width: 150px;">
                                                 @foreach($leadStatuses as $ls)
                                                     @php
                                                         $statusOption = $ls->name;
@@ -844,6 +844,9 @@
                                                 @endforeach
                                             </select>
                                         </form>
+                                        @if (strcasecmp((string) $lead->status, 'Lost') === 0 && $lead->lost_reason)
+                                            <small class="text-muted fs-11 text-truncate" style="max-width: 150px;" title="{{ $lead->lost_reason }}{{ $lead->lost_notes ? ': ' . $lead->lost_notes : '' }}"><i class="feather-x-circle me-1 text-danger"></i>{{ $lead->lost_reason }}</small>
+                                        @endif
                                     </div>
                                 @endif
                             </td>
@@ -992,6 +995,26 @@
 
     {{-- Smart Visual Column Mapping Import Modal (IndiaMart / Tally / Excel) --}}
     @include('modules.crm.leads.partials.smart-import-modal')
+
+    {{-- Loss reason prompt, opened when a lead is set to Lost from the status dropdown --}}
+    @include('modules.crm.leads.partials.lost-reason-modal')
+    <script>
+        // Lost needs a reason first; every other status goes straight through. Backing out puts the dropdown back.
+        window.leadStatusSelectChanged = function (select) {
+            if (select.dataset.reverting === '1' || select.value === select.dataset.prev) return;
+
+            if (String(select.value).toLowerCase() === 'lost') {
+                openLeadLostModal(select.form.getAttribute('action'), function () {
+                    select.dataset.reverting = '1';
+                    select.value = select.dataset.prev;
+                    window.jQuery(select).trigger('change.select2');
+                    select.dataset.reverting = '0';
+                });
+                return;
+            }
+            select.form.submit();
+        };
+    </script>
 @endsection
 
 @push('styles')
@@ -1276,11 +1299,6 @@
         };
 
         $(function () {
-            // Auto submit status forms when changed in Select2
-            $('.status-select').on('change', function () {
-                $(this).closest('form').submit();
-            });
-
             // Initialize Bootstrap tooltips for duplicate indicators
             var tooltipTriggerList = [].slice.call(document.querySelectorAll('[data-bs-toggle="tooltip"]'));
             tooltipTriggerList.map(function (el) {
@@ -1333,12 +1351,9 @@
                 }
             });
 
-            // Auto submit form when status is changed from dropdown
+            // Status dropdown: Lost asks for a reason first (see leadStatusSelectChanged), any other status submits straight away
             $(document).on('change change.select2', '.status-select', function () {
-                var form = $(this).closest('form');
-                if (form.length) {
-                    form[0].submit();
-                }
+                leadStatusSelectChanged(this);
             });
 
             // Toggle Offcanvas Mode (Log Activity & Next Followup vs Schedule Direct Activity)

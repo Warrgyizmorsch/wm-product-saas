@@ -299,6 +299,12 @@
                                             <td class="text-muted">{{ __('inventory.valuation_method') }}</td>
                                             <td class="fw-semibold">{{ $product->inventory_valuation_method ?: 'FIFO' }}</td>
                                         </tr>
+                                        @if($product->density_d20 !== null || $product->density_k !== null || $product->operating_temperature !== null)
+                                            <tr>
+                                                <td class="text-muted">Density (d20 / k / operating °C)</td>
+                                                <td class="fw-semibold">{{ $product->density_d20 !== null ? (float) $product->density_d20 : '—' }} / {{ $product->density_k !== null ? (float) $product->density_k : '—' }} / {{ $product->operating_temperature !== null ? (float) $product->operating_temperature : '—' }}</td>
+                                            </tr>
+                                        @endif
                                         <tr>
                                             <td class="text-muted">{{ __('inventory.reorder_point') }}</td>
                                             <td class="fw-semibold">

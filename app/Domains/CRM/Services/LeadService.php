@@ -244,8 +244,11 @@ class LeadService
 
     /**
      * Update lead status and handle customer conversion logic.
+     *
+     * Marking a lead Lost by hand needs a loss reason: $lostDetails = ['lost_reason' => one of Lead::LOST_REASONS,
+     * 'lost_notes' => optional text]. Leaving Lost clears them again. System-triggered changes (a lost deal) bring their own.
      */
-    public function updateLeadStatus(Lead $lead, string $newStatus, bool $isSystemTriggered = false): array
+    public function updateLeadStatus(Lead $lead, string $newStatus, bool $isSystemTriggered = false, array $lostDetails = []): array
     {
         $oldStatus = $lead->status ?: 'New';
 
@@ -279,6 +282,24 @@ class LeadService
 
         $updateData = ['status' => $newStatus];
         $message = "Lead status updated to {$newStatus}.";
+
+        // Loss reason: required to mark Lost, cleared when the lead is reopened.
+        if (strcasecmp($newStatus, 'Lost') === 0) {
+            $lostReason = trim((string) ($lostDetails['lost_reason'] ?? ''));
+            if ($lostReason === '' && !$isSystemTriggered) {
+                return ['success' => false, 'message' => 'Select a loss reason to mark this lead as Lost.'];
+            }
+            if ($lostReason === 'Other' && trim((string) ($lostDetails['lost_notes'] ?? '')) === '') {
+                return ['success' => false, 'message' => "Add a note explaining the loss when the reason is 'Other'."];
+            }
+            $updateData['lost_reason'] = $lostReason !== '' ? $lostReason : null;
+            $updateData['lost_notes'] = trim((string) ($lostDetails['lost_notes'] ?? '')) ?: null;
+            $updateData['lost_at'] = now();
+        } elseif (strcasecmp($oldStatus, 'Lost') === 0) {
+            $updateData['lost_reason'] = null;
+            $updateData['lost_notes'] = null;
+            $updateData['lost_at'] = null;
+        }
 
         if ($newStatus === 'Lost') {
             if ($lead->is_customer) {
@@ -331,12 +352,17 @@ class LeadService
         }
 
         if ($oldStatus !== $lead->status) {
+            $historyNote = "Lead stage status updated from '{$oldStatus}' to '{$lead->status}'";
+            if (!empty($updateData['lost_reason'])) {
+                $historyNote .= ". Loss reason: {$updateData['lost_reason']}" . (!empty($updateData['lost_notes']) ? " ({$updateData['lost_notes']})" : '');
+            }
+
             LeadHistory::logEvent(
                 $lead,
                 'status_changed',
                 $oldStatus,
                 $lead->status,
-                "Lead stage status updated from '{$oldStatus}' to '{$lead->status}'"
+                $historyNote
             );
 
             CrmNotificationService::notifyLeadStatusUpdated($lead, $oldStatus, $lead->status);

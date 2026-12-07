@@ -373,9 +373,10 @@ class CrmDealController extends Controller
         }
 
         $tenantId = require_tenant_id();
-        $deal->load(['account.contacts', 'account.owner', 'contact', 'quotations.items.product', 'salesOrders', 'owner']);
+        $deal->load(['account.contacts', 'account.owner', 'contact', 'quotations.items.product', 'salesOrders', 'owner', 'samples.product', 'samples.uom', 'samples.requestedBy']);
         $nextQuotationNumber = app(\App\Domains\CRM\Services\QuotationService::class)->previewNextQuotationNumber();
         $products = \App\Domains\Inventory\Models\Product::sellable()->with('parent')->orderBy('name')->get();
+        $uoms = \App\Domains\Inventory\Models\Uom::orderBy('name')->get();
         $users = \App\Models\User::orderBy('name')->get();
         $dealStatuses = DealStatus::getOrderedStatuses($tenantId);
 
@@ -438,7 +439,7 @@ class CrmDealController extends Controller
             }
         }
 
-        return view('modules.crm.deals.show', compact('deal', 'nextQuotationNumber', 'products', 'users', 'prevDeal', 'nextDeal', 'activeQuotation', 'linkedLead', 'followups', 'histories', 'leadDocuments', 'prefilledDealItems', 'dealStatuses'));
+        return view('modules.crm.deals.show', compact('deal', 'nextQuotationNumber', 'products', 'users', 'prevDeal', 'nextDeal', 'activeQuotation', 'linkedLead', 'followups', 'histories', 'leadDocuments', 'prefilledDealItems', 'dealStatuses', 'uoms'));
     }
 
     public function edit(CrmDeal $deal): View

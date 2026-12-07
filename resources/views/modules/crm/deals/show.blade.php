@@ -1681,6 +1681,12 @@
                                 <span class="badge {{ $isQuotationTabActive ? 'bg-white text-primary' : 'bg-primary-subtle text-primary' }} rounded-pill px-1.5 py-0.2 fs-10 font-monospace ms-1">{{ $deal->quotations->count() }}</span>
                             </button>
                         </li>
+                        <li class="nav-item" role="presentation">
+                            <button class="nav-link px-3 py-1.5 fw-bold fs-12" id="samples-tab" data-bs-toggle="tab" data-bs-target="#samples-pane" type="button" role="tab">
+                                <i class="feather-package me-1.5"></i>Samples
+                                <span class="badge bg-primary-subtle text-primary rounded-pill px-1.5 py-0.2 fs-10 font-monospace ms-1">{{ $deal->samples->count() }}</span>
+                            </button>
+                        </li>
                     </ul>
 
                     <div class="d-flex align-items-center gap-2">
@@ -3043,6 +3049,10 @@
                         @endif
                     </div>
 
+                    <!-- ==================== TAB 3: SAMPLES PANE ==================== -->
+                    <div class="tab-pane fade" id="samples-pane" role="tabpanel">
+                        @include('modules.crm.deals.partials.deal-samples')
+                    </div>
 
                 </div> <!-- Closes zohoDealTabsContent -->
             </div> <!-- Closes odoo-sheet-col -->
@@ -3062,6 +3072,8 @@
 
         </div> <!-- Closes odoo-layout-wrapper -->
     </div> <!-- Closes zoho-lead-card-container -->
+
+    @include('modules.crm.deals.partials.deal-sample-modal')
 
     <!-- Offcanvas Drawer: Deal Followup / Schedule Activity -->
     <div class="offcanvas offcanvas-end border-0 shadow-lg d-print-none" tabindex="-1" id="dealFollowupOffcanvas" aria-labelledby="dealFollowupOffcanvasLabel" style="width: 490px; max-width: 92vw;">
@@ -3839,6 +3851,8 @@
                 localStorage.setItem(activeSheetTabKey, 'quotations-tab');
             } else if (tabParam === 'overview' || hash === '#overview' || hash === '#overview-pane') {
                 localStorage.setItem(activeSheetTabKey, 'overview-tab');
+            } else if (tabParam === 'samples' || hash === '#samples' || hash === '#samples-pane') {
+                localStorage.setItem(activeSheetTabKey, 'samples-tab');
             }
 
             var isActivityIntent = (tabParam === 'interactions' || tabParam === 'activities' || tabParam === 'timeline' || activityIdParam || hash === '#deal-chatter-activity-pane' || hash === '#subtab-interactions' || hash.indexOf('activity') > -1);
@@ -3908,7 +3922,7 @@
 
             $(document).on('shown.bs.tab', 'button[data-bs-toggle="tab"], button[data-bs-toggle="pill"]', function (e) {
                 if (e.target.id) {
-                    if (['overview-tab', 'quotations-tab'].includes(e.target.id)) {
+                    if (['overview-tab', 'quotations-tab', 'samples-tab'].includes(e.target.id)) {
                         localStorage.setItem(activeSheetTabKey, e.target.id);
                     } else if (['deal-chatter-activity-tab', 'deal-chatter-history-tab'].includes(e.target.id)) {
                         localStorage.setItem(activeChatterTabKey, e.target.id);
