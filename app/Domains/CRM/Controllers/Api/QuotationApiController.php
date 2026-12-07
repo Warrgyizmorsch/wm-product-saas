@@ -143,7 +143,7 @@ class QuotationApiController extends Controller
         $this->authorize('approve', $quotation);
 
         $oldStatus = $quotation->status;
-        $this->quotationRepo->update($quotation, ['status' => 'Approved']);
+        $this->quotationRepo->update($quotation, ['status' => 'Approved', 'approved_by' => auth()->id(), 'approved_at' => now()]);
         $this->quotationService->handleQuotationStatusChange($quotation, 'Approved', $quotation->lead_id);
 
         return response()->json([
@@ -235,7 +235,23 @@ class QuotationApiController extends Controller
         }
 
         $validated = $validator->validated();
+
+        // Approval cannot be skipped here: setting Approved needs the approver's role (discount matrix),
+        // and a new revision (items sent) always goes back for approval.
+        $tenantSettings = is_array(tenant()?->settings) ? tenant()->settings : [];
+        $autoApprove = ($tenantSettings['quotation_approval_policy'] ?? 'approval_required') === 'auto_approve';
+        if (!$autoApprove && ($validated['status'] ?? null) === 'Approved') {
+            if (isset($validated['items'])) {
+                $validated['status'] = 'Pending Approval';
+            } elseif ($quotation->status !== 'Approved') {
+                $this->authorize('approve', $quotation);
+                $validated['approved_by'] = auth()->id();
+                $validated['approved_at'] = now();
+            }
+        }
+
         if (isset($validated['items'])) {
+            $validated['status'] = $validated['status'] ?? $quotation->status;
             $quotation = $this->quotationService->update($quotation, $validated, $validated['items']);
         } else {
             $quotation->update($validated);
@@ -469,7 +485,25 @@ class QuotationApiController extends Controller
 
         $newStatus = $request->input('status');
         $oldStatus = $quotation->status;
+
+        // Approval cannot be skipped through this endpoint: Approved needs the approver's role (discount matrix),
+        // and sending or accepting needs an approved quotation (same rules as the web screens).
+        $tenantSettings = is_array(tenant()?->settings) ? tenant()->settings : [];
+        $approvalPolicy = $tenantSettings['quotation_approval_policy'] ?? 'approval_required';
+        if ($newStatus !== $oldStatus && $approvalPolicy !== 'auto_approve') {
+            if ($newStatus === 'Approved') {
+                $this->authorize('approve', $quotation);
+            }
+            if (in_array($newStatus, ['Quotation Sent', 'Sent', 'Accepted'], true) && !in_array($oldStatus, ['Approved', 'Quotation Sent', 'Sent', 'Accepted'], true)) {
+                return response()->json(['success' => false, 'message' => 'A quotation must be Approved before it can be Sent or Accepted.'], 422);
+            }
+        }
+
         $updateFields = ['status' => $newStatus];
+        if ($newStatus === 'Approved' && $oldStatus !== 'Approved') {
+            $updateFields['approved_by'] = auth()->id();
+            $updateFields['approved_at'] = now();
+        }
         if ($request->filled('rejection_reason')) {
             $updateFields['rejection_reason'] = $request->input('rejection_reason');
         }

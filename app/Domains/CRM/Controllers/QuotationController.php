@@ -408,6 +408,12 @@ class QuotationController extends Controller
             }
         }
 
+        // An edit saves a new revision, and a revision is never approved by being saved: it goes back for approval
+        // (its discount may differ, so the approving role may too).
+        if ($approvalPolicy !== 'auto_approve' && $validated['status'] === 'Approved') {
+            $validated['status'] = 'Pending Approval';
+        }
+
         if ($request->filled('lead_id')) {
             $validated['lead_id'] = (int) $request->input('lead_id');
         } elseif ($quotation->lead_id) {
@@ -520,7 +526,7 @@ class QuotationController extends Controller
         $this->authorize('approve', $quotation);
 
         $oldStatus = $quotation->status;
-        $this->quotationRepo->update($quotation, ['status' => 'Approved']);
+        $this->quotationRepo->update($quotation, ['status' => 'Approved', 'approved_by' => auth()->id(), 'approved_at' => now()]);
 
         if ($quotation->lead_id && $oldStatus !== 'Approved' && ($lead = Lead::find($quotation->lead_id))) {
             \App\Domains\CRM\Models\LeadHistory::logEvent(

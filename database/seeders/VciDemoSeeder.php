@@ -38,6 +38,16 @@ class VciDemoSeeder extends Seeder
     private const PASSWORD = 'password';
 
     /**
+     * Quotation approval by discount (PDF 4.1): up to 1% sales executive (base role), above 1% up to 3% sales head, above 3% director.
+     * Stored in the tenant settings as `quotation_approval_matrix` (read by QuotationApprovalService). Lowest tier first.
+     */
+    private const APPROVAL_MATRIX = [
+        ['max_percent' => 1, 'role' => 'vci_sales_executive'],
+        ['max_percent' => 3, 'role' => 'vci_sales_head'],
+        ['max_percent' => null, 'role' => 'vci_director'],
+    ];
+
+    /**
      * Permission names this demo uses (CRM, Sales, Purchase, GRN, Inventory, Production, Accounting, audit, access, tenant, dashboard).
      * Written here on purpose: no old seeder runs. module = first segment, action = last, entity = the middle segments
      * joined by `_` (or the module when there are none).
@@ -114,7 +124,7 @@ class VciDemoSeeder extends Seeder
     ];
 
     /**
-     * The 12 roles of PDF section 3.8. Permissions are glob patterns over permission names (fnmatch), granted at tenant scope.
+     * The 12 roles of PDF section 3.8, plus Sales Head and Director (user decision 2026-12-09, for the quotation discount matrix of PDF 4.1). Permissions are glob patterns over permission names (fnmatch), granted at tenant scope.
      * "Must not" items are simply not granted. Approval amount limits (25 lakh / 1 Cr) are NOT here: handled in code later.
      *
      * @return array<string, array{name: string, email: string, user: string, permissions: list<string>}>
@@ -159,10 +169,27 @@ class VciDemoSeeder extends Seeder
             'vci_sales_executive' => [
                 'name' => 'Sales Executive', 'email' => 'sales.exec@example.com', 'user' => 'Sales Executive',
                 // Can enquiry, quotation, SO. Must not: change credit limit (customer update).
+                // crm.quotations.approve: the base role of the discount matrix (up to 1%), see APPROVAL_MATRIX.
                 'permissions' => [
-                    'crm.leads.*', 'crm.quotations.create', 'crm.quotations.update', 'crm.quotations.view',
+                    'crm.leads.*', 'crm.quotations.create', 'crm.quotations.update', 'crm.quotations.view', 'crm.quotations.approve',
                     'crm.customers.create', 'crm.customers.view',
                     'sales.orders.create', 'sales.orders.update', 'sales.orders.view', 'inventory.products.view',
+                ],
+            ],
+            'vci_sales_head' => [
+                'name' => 'Sales Head', 'email' => 'sales.head@example.com', 'user' => 'Sales Head',
+                // Not one of the 12 roles of PDF 3.8: added for the quotation discount matrix (above 1% up to 3%, PDF 4.1).
+                'permissions' => [
+                    'crm.leads.*', 'crm.deals.*', 'crm.quotations.*', 'crm.customers.view',
+                    'sales.orders.create', 'sales.orders.update', 'sales.orders.view', 'inventory.products.view',
+                ],
+            ],
+            'vci_director' => [
+                'name' => 'Director', 'email' => 'director@example.com', 'user' => 'Director',
+                // Not one of the 12 roles of PDF 3.8: added for the quotation discount matrix (above 3%, PDF 4.1).
+                'permissions' => [
+                    'crm.leads.view', 'crm.deals.view', 'crm.quotations.view', 'crm.quotations.approve', 'crm.customers.view',
+                    'sales.*.view', 'inventory.products.view',
                 ],
             ],
             'vci_credit_controller' => [
@@ -676,8 +703,9 @@ class VciDemoSeeder extends Seeder
      * From the PDF: 5 Oct, 250 MT at 36,500 (v1) then 36,000 (v2), 18% GST, 30-day credit, validity 7 days, discount 1.37%.
      * User decision 2026-12-08: v2 must carry the customer discount. Both versions quote 36,500 per MT; v2 has an order discount of
      * 125,000 (1.37% of 9,125,000, so 9,000,000 = 36,000 per MT), GST 18% on the amount after discount: total 10,620,000 (PDF C-01 invoice).
-     * Not in the PDF (set here): C-01 is in Odisha like the company, so CGST + SGST; v2 has no approval record (the PDF says the sales
-     * head approves it; the approval part comes later, user decision 2026-12-08).
+     * Not in the PDF (set here): C-01 is in Odisha like the company, so CGST + SGST. Approval (user decision 2026-12-09): the role that
+     * must approve follows the discount (APPROVAL_MATRIX): v1 no discount = base role (Sales Executive), v2 1.37% = Sales Head, who
+     * approved it on 5 Oct (the PDF says "approval by sales head").
      * Owner / sales person stay empty, like the leads.
      */
     private function createEnquiryDealAndQuotation(Tenant $tenant, Company $company, Branch $branch): void
@@ -711,13 +739,22 @@ class VciDemoSeeder extends Seeder
             ['101-R1', 'v1', 1, true, 'Converted', 36500, 125000, 'Revised after the customer asked for a discount: 125,000 off the 9,125,000 order (1.37%), i.e. 36,500 becomes 36,000 per MT. Sales head approval needed (above 1% up to 3%).'],
         ];
         $firstId = null;
+        $salesHeadId = DB::table('users')->where('tenant_id', $tenant->id)->where('email', 'sales.head@example.com')->value('id');
         foreach ($versions as [$number, $parent, $revision, $current, $status, $rate, $discount, $notes]) {
             $subtotal = 250 * $rate;
             $tax = round(($subtotal - $discount) * 0.18, 2); // GST is on the amount after the discount, as the quotation screen does
+
+            // Approval by discount (QuotationApprovalService): the role comes from the matrix, v2 (1.37%) needs the sales head,
+            // who approved it on 5 Oct (the PDF expects "approval by sales head"). v1 has no discount: base role, no approval record.
+            $percent = round($discount / $subtotal * 100, 4);
+            $approvalRole = collect(self::APPROVAL_MATRIX)->first(fn ($tier) => $tier['max_percent'] === null || $percent <= $tier['max_percent'])['role'];
+            $approvedBy = $percent > 1 ? $salesHeadId : null;
             $quotationId = DB::table('quotations')->insertGetId($scope + [
                 'lead_id' => $lead->id, 'crm_account_id' => $account->id, 'crm_deal_id' => $dealId,
                 'parent_id' => $parent ? $firstId : null, 'revision_number' => $revision, 'is_current' => $current,
                 'quotation_number' => $number, 'quotation_date' => '2026-10-05', 'expiry_date' => '2026-10-12', 'status' => $status,
+                'approval_role' => $approvalRole, 'approval_discount_percent' => $percent,
+                'approved_by' => $approvedBy, 'approved_at' => $approvedBy ? '2026-10-05 15:00:00' : null,
                 'tax_mode' => 'exclusive', 'tax_type' => 'intra_state', 'discount_type' => 'order_wise',
                 'subtotal' => $subtotal, 'tax' => $tax, 'cgst' => $tax / 2, 'sgst' => $tax / 2, 'igst' => 0, 'discount' => $discount,
                 'total_amount' => $subtotal - $discount + $tax,
@@ -1122,6 +1159,7 @@ class VciDemoSeeder extends Seeder
                 'branch' => 'Jakhpura Odisha Works',
                 'currency' => 'INR',
                 'financial_year' => 'FY 2026',
+                'quotation_approval_matrix' => self::APPROVAL_MATRIX,
             ],
         ]);
         $tenant->save(); // no plans table rows: a tenant without plan_id has every module allowed

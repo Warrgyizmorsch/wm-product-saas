@@ -459,6 +459,28 @@
                                     @endforeach
                                 </x-ui.odoo-form-ui>
                             </div>
+                            <div class="mb-3">
+                                <label
+                                    class="form-label fw-bold fs-11 text-uppercase text-muted mb-1">{{ __('crm.source') }}</label>
+                                <x-ui.odoo-form-ui type="select" name="source">
+                                    <option value="">All sources</option>
+                                    @foreach(\App\Domains\CRM\Models\Lead::SOURCES as $srcOption)
+                                        <option value="{{ $srcOption }}" {{ request('source') === $srcOption ? 'selected' : '' }}>
+                                            {{ \Illuminate\Support\Facades\Lang::has('crm.sources.' . $srcOption) ? __('crm.sources.' . $srcOption) : $srcOption }}
+                                        </option>
+                                    @endforeach
+                                </x-ui.odoo-form-ui>
+                            </div>
+                            <div class="mb-3">
+                                <label
+                                    class="form-label fw-bold fs-11 text-uppercase text-muted mb-1">{{ __('crm.lead_owner') }}</label>
+                                <x-ui.odoo-form-ui type="select" name="owner_id">
+                                    <option value="">{{ __('crm.all_lead_owners') }}</option>
+                                    @foreach($users as $u)
+                                        <option value="{{ $u->id }}" {{ (string) request('owner_id') === (string) $u->id ? 'selected' : '' }}>{{ $u->name }}</option>
+                                    @endforeach
+                                </x-ui.odoo-form-ui>
+                            </div>
                             <div class="row g-2 mb-3">
                                 <div class="col-6">
                                     <label

@@ -163,6 +163,7 @@
                                     @else {{ $displayStatus }}
                                     @endif
                                 </span>
+                                @include('modules.crm.quotations.partials.approval-info', ['quotation' => $quotation])
                                 @if ($quotation->status === 'Rejected' && $quotation->rejection_reason)
                                     <small class="d-block text-danger fs-11 mt-1 text-truncate" style="max-width: 180px;" title="{{ __('crm.rejection_reason_label') }}: {{ $quotation->rejection_reason }}" data-bs-toggle="tooltip">
                                         <i class="feather-alert-circle me-1"></i>{{ $quotation->rejection_reason }}

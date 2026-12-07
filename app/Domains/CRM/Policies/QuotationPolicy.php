@@ -3,6 +3,7 @@
 namespace App\Domains\CRM\Policies;
 
 use App\Domains\CRM\Models\Quotation;
+use App\Domains\CRM\Services\QuotationApprovalService;
 use App\Models\User;
 use App\Services\Access\AccessService;
 
@@ -70,12 +71,15 @@ class QuotationPolicy
 
     public function approve(User $user, Quotation $quotation): bool
     {
-        return $this->access->allows($user, 'crm.quotations.approve', [
+        $permitted = $this->access->allows($user, 'crm.quotations.approve', [
             'tenant_id'     => $quotation->tenant_id,
             'branch_id'     => $quotation->branch_id,
             'department_id' => $user->department_id,
             'company_id'    => $quotation->company_id,
         ]);
+
+        // Besides the permission, the discount decides which role may approve (tenant's quotation_approval_matrix).
+        return $permitted && app(QuotationApprovalService::class)->userCanApprove($user, $quotation);
     }
 
     public function delete(User $user, Quotation $quotation): bool

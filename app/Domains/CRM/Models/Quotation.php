@@ -41,6 +41,13 @@ class Quotation extends BaseModel
                 $quotation->sales_person_id = auth()->id();
             }
         });
+
+        // The role that must approve follows the discount: worked out when the quotation is made or its amounts change.
+        static::saving(function ($quotation) {
+            if (! $quotation->exists || $quotation->isDirty(['subtotal', 'discount'])) {
+                app(\App\Domains\CRM\Services\QuotationApprovalService::class)->assign($quotation);
+            }
+        });
     }
 
     protected function quotationNumber(): Attribute
@@ -80,6 +87,10 @@ class Quotation extends BaseModel
         'notes',
         'phone',
         'rejection_reason',
+        'approval_role',             // slug of the role that must approve (from the tenant's discount matrix)
+        'approval_discount_percent', // discount % that decided it
+        'approved_by',
+        'approved_at',
     ];
 
     protected $casts = [
@@ -93,6 +104,8 @@ class Quotation extends BaseModel
         'discount'        => 'decimal:2',
         'total_amount'    => 'decimal:2',
         'is_current'      => 'boolean',
+        'approved_at'     => 'datetime',
+        'approval_discount_percent' => 'decimal:4',
         'revision_number' => 'integer',
         'terms_conditions' => \App\Casts\SafeHtml::class,
     ];
@@ -352,6 +365,12 @@ class Quotation extends BaseModel
     public function salesPerson(): BelongsTo
     {
         return $this->belongsTo(User::class, 'sales_person_id');
+    }
+
+    /** One line for the (i) icon next to the status: who must approve, or who approved. */
+    public function getApprovalInfoAttribute(): string
+    {
+        return app(\App\Domains\CRM\Services\QuotationApprovalService::class)->describe($this);
     }
 
     /**

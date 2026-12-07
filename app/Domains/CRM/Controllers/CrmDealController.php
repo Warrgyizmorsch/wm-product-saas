@@ -39,7 +39,20 @@ class CrmDealController extends Controller
 
         $dealStatuses = DealStatus::getOrderedStatuses($tenantId);
 
+        // Source = the deal's own source or the source of the lead it came from.
+        $source = trim((string) $request->input('source', ''));
+        $ownerId = $request->input('owner_id');
+        $applySourceAndOwner = function ($q) use ($source, $ownerId) {
+            if ($source !== '') {
+                $q->where(fn ($sq) => $sq->where('lead_source', $source)->orWhereHas('lead', fn ($lq) => $lq->where('source', $source)));
+            }
+            if (!empty($ownerId)) {
+                $q->where('owner_id', $ownerId);
+            }
+        };
+
         $baseQuery = CrmDeal::where('tenant_id', $tenantId);
+        $applySourceAndOwner($baseQuery);
 
         if ($search) {
             $baseQuery->where(function ($q) use ($search) {
@@ -74,6 +87,7 @@ class CrmDealController extends Controller
 
         $query = CrmDeal::with(['account', 'contact', 'owner', 'quotations', 'lead', 'followups'])
             ->where('tenant_id', $tenantId);
+        $applySourceAndOwner($query);
 
         if ($search) {
             $query->where(function ($q) use ($search) {

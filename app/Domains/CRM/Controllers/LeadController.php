@@ -44,7 +44,7 @@ class LeadController extends Controller
         }
 
         $filters = $request->only([
-            'search', 'duplicates_only', 'priority', 'segment', 'status', 'lead_owner_id', 'quotation_status', 'start_date', 'end_date', 'date_from', 'date_to', 'sort_by', 'sort_order'
+            'search', 'duplicates_only', 'priority', 'segment', 'source', 'status', 'lead_owner_id', 'quotation_status', 'start_date', 'end_date', 'date_from', 'date_to', 'sort_by', 'sort_order'
         ]);
 
         if ($request->input('duplicates_only') === '1') {
@@ -184,6 +184,10 @@ class LeadController extends Controller
 
         if ($request->filled('segment')) {
             $query->where('segment', $request->segment);
+        }
+
+        if ($request->filled('source')) {
+            $query->where('source', $request->source);
         }
 
         $startDate = $request->input('start_date') ?: $request->input('date_from');

@@ -149,6 +149,7 @@
                                     @else {{ $quotation->status }}
                                     @endif
                                 </span>
+                                @include('modules.crm.quotations.partials.approval-info', ['quotation' => $quotation])
                                 @if ($quotation->status === 'Rejected' && $quotation->rejection_reason)
                                     <small class="d-block text-danger fs-11 mt-1 text-truncate" style="max-width: 200px;" title="{{ __('crm.rejection_reason_label') }}: {{ $quotation->rejection_reason }}" data-bs-toggle="tooltip">
                                         <i class="feather-alert-circle me-1"></i>{{ $quotation->rejection_reason }}
@@ -164,6 +165,8 @@
                                     </button>
 
                                     @if ($quotation->status === 'Pending Approval')
+                                        {{-- Approve / Reject only for the role the discount asks for (QuotationPolicy::approve) --}}
+                                        @can('approve', $quotation)
                                         <form action="{{ route('crm.quotations.approve', $quotation->id) }}" method="POST" class="d-inline-flex flex-shrink-0 m-0" id="approveQuoForm_{{ $quotation->id }}">
                                             @csrf
                                             <button type="button" class="action-dropdown-btn action-btn-approve" title="{{ __('crm.approve') }}" data-bs-toggle="tooltip" onclick="confirmAction({ title: '{{ __('crm.approve_quotation') }}', message: '{{ __('crm.approve_quotation_confirm') }}', variant: 'success', confirmText: '{{ __('crm.approve') }}' }, function() { document.getElementById('approveQuoForm_{{ $quotation->id }}').submit(); })">
@@ -173,6 +176,7 @@
                                         <button type="button" class="action-dropdown-btn action-btn-reject flex-shrink-0" title="{{ __('crm.reject') }}" data-bs-toggle="tooltip" onclick="openRejectModal('{{ route('crm.quotations.reject', $quotation->id) }}', '{{ $quotation->quotation_number }}')">
                                             <i class="feather-x-circle"></i>
                                         </button>
+                                        @endcan
                                     @endif
 
                                     @if ($quotation->status === 'Approved')
@@ -193,9 +197,11 @@
                                                 <i class="feather-check-circle"></i>
                                             </button>
                                         </form>
+                                        @can('approve', $quotation)
                                         <button type="button" class="action-dropdown-btn action-btn-reject flex-shrink-0" title="{{ __('crm.reject') }}" data-bs-toggle="tooltip" onclick="openRejectModal('{{ route('crm.quotations.reject', $quotation->id) }}', '{{ $quotation->quotation_number }}')">
                                             <i class="feather-x-circle"></i>
                                         </button>
+                                        @endcan
                                     @elseif ($quotation->status === 'Accepted' && !$quotation->salesOrder)
                                         @php
                                             $deal = $quotation->crmDeal;

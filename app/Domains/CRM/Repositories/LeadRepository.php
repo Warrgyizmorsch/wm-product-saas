@@ -103,6 +103,10 @@ class LeadRepository
                 $query->where('segment', $filters['segment']);
             }
 
+            if (!empty($filters['source'])) {
+                $query->where('source', $filters['source']);
+            }
+
             if (!empty($filters['status'])) {
                 $query->where('status', $filters['status']);
             }

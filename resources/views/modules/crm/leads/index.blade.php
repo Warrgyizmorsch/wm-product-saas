@@ -340,6 +340,18 @@
                             </div>
                             <div class="mb-3">
                                 <label
+                                    class="form-label fw-bold fs-11 text-uppercase text-muted mb-1">{{ __('crm.source') }}</label>
+                                <x-ui.odoo-form-ui type="select" name="source">
+                                    <option value="">All sources</option>
+                                    @foreach(\App\Domains\CRM\Models\Lead::SOURCES as $srcOption)
+                                        <option value="{{ $srcOption }}" {{ request('source') === $srcOption ? 'selected' : '' }}>
+                                            {{ \Illuminate\Support\Facades\Lang::has('crm.sources.' . $srcOption) ? __('crm.sources.' . $srcOption) : $srcOption }}
+                                        </option>
+                                    @endforeach
+                                </x-ui.odoo-form-ui>
+                            </div>
+                            <div class="mb-3">
+                                <label
                                     class="form-label fw-bold fs-11 text-uppercase text-muted mb-1">{{ __('crm.status') }}</label>
                                 <x-ui.odoo-form-ui type="select" name="status">
                                     <option value="">{{ __('crm.all_statuses') }}</option>

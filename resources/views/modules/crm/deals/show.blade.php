@@ -2685,6 +2685,7 @@
                                                         <input type="hidden" name="status" value="Pending Approval">
                                                         <button type="submit" class="btn btn-sm btn-warning text-dark fw-bold px-2.5 py-1.5"><i class="feather-send me-1"></i>Submit Approval</button>
                                                     </form>
+                                                    @include('modules.crm.quotations.partials.approval-info', ['quotation' => $activeQuotation])
                                                 @else
                                                     <form action="{{ route('crm.quotations.updateStatus', $activeQuotation->id) }}" method="POST" class="d-inline m-0">
                                                         @csrf
@@ -2697,7 +2698,21 @@
                                                 <span class="badge bg-soft-warning text-warning border border-warning-subtle fw-bold px-2.5 py-1.5 fs-12 d-inline-flex align-items-center">
                                                     <i class="feather-clock me-1"></i>Pending Approval
                                                 </span>
+                                                @include('modules.crm.quotations.partials.approval-info', ['quotation' => $activeQuotation])
+                                                {{-- Only the role the discount asks for sees Approve / Reject (QuotationPolicy::approve) --}}
+                                                @can('approve', $activeQuotation)
+                                                    <form action="{{ route('crm.quotations.approve', $activeQuotation->id) }}" method="POST" class="d-inline m-0">
+                                                        @csrf
+                                                        <button type="submit" class="btn btn-sm btn-success fw-bold px-2.5 py-1.5"><i class="feather-check-circle me-1"></i>Approve</button>
+                                                    </form>
+                                                    <form action="{{ route('crm.quotations.reject', $activeQuotation->id) }}" method="POST" class="d-inline m-0" onsubmit="var r = prompt('Reason for rejecting this quotation (optional):'); if (r === null) { return false; } this.rejection_reason.value = r; return true;">
+                                                        @csrf
+                                                        <input type="hidden" name="rejection_reason" value="">
+                                                        <button type="submit" class="btn btn-sm btn-soft-danger fw-bold px-2.5 py-1.5"><i class="feather-x-circle me-1"></i>Reject</button>
+                                                    </form>
+                                                @endcan
                                             @elseif ($activeQuotation->status === 'Approved')
+                                                @include('modules.crm.quotations.partials.approval-info', ['quotation' => $activeQuotation])
                                                 <form action="{{ route('crm.quotations.updateStatus', $activeQuotation->id) }}" method="POST" class="d-inline m-0">
                                                     @csrf
                                                     @method('PATCH')
@@ -2825,6 +2840,7 @@
                                                     <span class="badge bg-soft-{{ $qBadgeColor }} text-{{ $qBadgeColor }} border border-{{ $qBadgeColor }}-subtle px-2.5 py-1 fw-bold fs-12">
                                                         {{ $activeQuotation->status }}
                                                     </span>
+                                                    @include('modules.crm.quotations.partials.approval-info', ['quotation' => $activeQuotation])
                                                     @if ($activeQuotation->status === 'Rejected' && $activeQuotation->rejection_reason)
                                                         <div class="mt-1.5 fs-12 text-danger fw-semibold d-flex align-items-center">
                                                             <i class="feather-alert-triangle me-1 fs-13"></i>
