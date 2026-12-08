@@ -88,11 +88,12 @@
                     <x-ui.odoo-form-ui type="table" id="expensesTable">
                         <thead>
                             <tr>
-                                <th style="width: 20%">{{ __('purchase.expense_head') }} <span class="text-danger">*</span></th>
-                                <th style="width: 22%">{{ __('purchase.transporter_vendor') }}</th>
-                                <th style="width: 15%" class="text-end">{{ __('purchase.base_amount') }} ({{ active_currency_symbol() }}) <span class="text-danger">*</span></th>
-                                <th style="width: 13%">{{ __('purchase.gst_rate') }}</th>
-                                <th style="width: 15%">{{ __('purchase.tax_mechanism') }}</th>
+                                <th style="width: 15%">{{ __('purchase.expense_head') }} <span class="text-danger">*</span></th>
+                                <th style="width: 18%">{{ __('purchase.transporter_vendor') }}</th>
+                                <th style="width: 16%" title="The ledger the transporter is credited to. Empty = Trade payables.">Payable Ledger</th>
+                                <th style="width: 13%" class="text-end">{{ __('purchase.base_amount') }} ({{ active_currency_symbol() }}) <span class="text-danger">*</span></th>
+                                <th style="width: 10%">{{ __('purchase.gst_rate') }}</th>
+                                <th style="width: 13%">{{ __('purchase.tax_mechanism') }}</th>
                                 <th style="width: 10%">{{ __('purchase.allocation_basis') }}</th>
                                 <th style="width: 5%" class="text-center"></th>
                             </tr>
@@ -126,6 +127,14 @@
                                                 @endforeach
                                             </optgroup>
                                         @endif
+                                    </x-ui.odoo-form-ui>
+                                </td>
+                                <td>
+                                    <x-ui.odoo-form-ui type="select" name="expenses[0][payable_account_id]">
+                                        <option value="">Trade payables (default)</option>
+                                        @foreach($payableLedgers as $pl)
+                                            <option value="{{ $pl->id }}">{{ $pl->code }} {{ $pl->name }}</option>
+                                        @endforeach
                                     </x-ui.odoo-form-ui>
                                 </td>
                                 <td>
@@ -187,7 +196,7 @@
                             <tr>
                                 <th style="width: 15%">{{ __('purchase.grn_no') }}</th>
                                 <th style="width: 25%">{{ __('purchase.product_name') }}</th>
-                                <th style="width: 12%" class="text-center">{{ __('purchase.received_qty') }}</th>
+                                <th style="width: 12%" class="text-center" title="Only the accepted quantity went into stock, so the cost is spread over it">Accepted Qty</th>
                                 <th style="width: 13%" class="text-end">{{ __('purchase.base_unit_rate') }} ({{ active_currency_symbol() }})</th>
                                 <th style="width: 15%" class="text-end">{{ __('purchase.allocated_extra_cost') }} ({{ active_currency_symbol() }})</th>
                                 <th style="width: 20%" class="text-end">{{ __('purchase.new_landed_unit_cost') }} ({{ active_currency_symbol() }})</th>
@@ -275,6 +284,14 @@
                             </x-ui.odoo-form-ui>
                         </td>
                         <td>
+                            <x-ui.odoo-form-ui type="select" name="expenses[${expenseRowIndex}][payable_account_id]">
+                                <option value="">Trade payables (default)</option>
+                                @foreach($payableLedgers as $pl)
+                                    <option value="{{ $pl->id }}">{{ $pl->code }} {{ $pl->name }}</option>
+                                @endforeach
+                            </x-ui.odoo-form-ui>
+                        </td>
+                        <td>
                             <x-ui.odoo-form-ui type="input" inputType="number" name="expenses[${expenseRowIndex}][amount]" class="text-end expense-amount font-monospace fw-bold" step="0.0001" min="0.0001" placeholder="0.00" required="true" />
                         </td>
                         <td>
@@ -349,6 +366,14 @@
                     data: { grn_ids: grnIds },
                     success: function (res) {
                         loadedGrnItems = res.items || [];
+
+                        // Freight agreed on the PO (To Pay terms) for the accepted quantity: suggested in the first empty amount box
+                        const poFreight = loadedGrnItems.reduce((acc, item) => acc + (item.po_freight_share || 0), 0);
+                        const $firstAmount = $('#expensesTbody tr.expense-row').first().find('.expense-amount');
+                        if (poFreight > 0 && !$firstAmount.val()) {
+                            $firstAmount.val(poFreight.toFixed(2));
+                        }
+
                         recalculateAllocations();
                     },
                     error: function () {
@@ -403,7 +428,7 @@
                 }
 
                 const currSym = @json(active_currency_symbol());
-                const totalQty = loadedGrnItems.reduce((acc, item) => acc + item.received_qty, 0);
+                const totalQty = loadedGrnItems.reduce((acc, item) => acc + item.accepted_qty, 0);
                 const totalAmount = loadedGrnItems.reduce((acc, item) => acc + item.total_amount, 0);
 
                 const expenseRules = [];
@@ -425,13 +450,13 @@
                             allocated += rule.amount / loadedGrnItems.length;
                         } else {
                             if (totalQty > 0) {
-                                allocated += (item.received_qty / totalQty) * rule.amount;
+                                allocated += (item.accepted_qty / totalQty) * rule.amount;
                             }
                         }
                     });
 
                     const newTotal = item.total_amount + allocated;
-                    const newLandedUnitCost = item.received_qty > 0 ? (newTotal / item.received_qty) : item.unit_rate;
+                    const newLandedUnitCost = item.accepted_qty > 0 ? (newTotal / item.accepted_qty) : item.unit_rate;
 
                     const rowHtml = `
                         <tr>
@@ -440,7 +465,7 @@
                                 <div class="fw-bold text-dark">${item.product_name}</div>
                                 <small class="text-muted font-monospace">SKU: ${item.sku}</small>
                             </td>
-                            <td class="text-center fw-semibold">${item.received_qty} ${item.uom}</td>
+                            <td class="text-center fw-semibold">${item.accepted_qty} ${item.uom}</td>
                             <td class="text-end font-monospace">${currSym} ${item.unit_rate.toFixed(2)}</td>
                             <td class="text-end font-monospace text-primary fw-bold">+ ${currSym} ${allocated.toFixed(2)}</td>
                             <td class="text-end font-monospace text-success fw-bold">${currSym} ${newLandedUnitCost.toFixed(2)} / ${item.uom}</td>

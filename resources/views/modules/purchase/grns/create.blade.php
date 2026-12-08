@@ -186,6 +186,32 @@
                             <x-ui.odoo-form-ui type="textarea" label="{{ __('purchase.store_receipt_remarks') }}" name="notes" placeholder="{{ __('purchase.store_receipt_remarks_placeholder') }}" rows="2" :error-text="$errors->first('notes')">{{ old('notes') }}</x-ui.odoo-form-ui>
                         </div>
 
+                        {{-- Optional: make the vendor bill together with the GRN (off by default). Bill = the RECEIVED quantity. --}}
+                        @can('create', \App\Domains\Purchase\Models\VendorBill::class)
+                            <div class="border rounded p-3 mb-4 bg-light">
+                                <div class="form-check mb-0">
+                                    <input class="form-check-input" type="checkbox" name="create_bill" value="1" id="grnCreateBill" {{ old('create_bill') ? 'checked' : '' }}>
+                                    <label class="form-check-label fw-bold fs-13" for="grnCreateBill">Also create the vendor bill now</label>
+                                    <div class="fs-12 text-muted">The bill is for the full received quantity (rejected goods included), at the PO rate and GST. Rejected goods are returned afterwards on a debit note. Leave this off to make the bill later from Purchase &gt; Bills.</div>
+                                </div>
+                                <div class="row g-2 mt-1" id="grnBillFields" style="{{ old('create_bill') ? '' : 'display:none' }}">
+                                    <div class="col-md-6">
+                                        <label class="form-label fs-11 fw-bold text-uppercase text-muted">Vendor invoice number (optional)</label>
+                                        <input type="text" name="bill_vendor_invoice_number" value="{{ old('bill_vendor_invoice_number') }}" class="form-control form-control-sm">
+                                    </div>
+                                    <div class="col-md-6">
+                                        <label class="form-label fs-11 fw-bold text-uppercase text-muted">Invoice date (blank = receipt date)</label>
+                                        <input type="date" name="bill_invoice_date" value="{{ old('bill_invoice_date') }}" class="form-control form-control-sm">
+                                    </div>
+                                </div>
+                            </div>
+                            <script>
+                                document.getElementById('grnCreateBill')?.addEventListener('change', function () {
+                                    document.getElementById('grnBillFields').style.display = this.checked ? '' : 'none';
+                                });
+                            </script>
+                        @endcan
+
                         <!-- Item Matrix Section using Common Odoo Table Component -->
                         <div class="mt-4">
                             <div class="d-flex align-items-center justify-content-between mb-3 pb-2 border-bottom flex-wrap gap-2">

@@ -232,7 +232,7 @@
                                     <tr>
                                         <th class="ps-3 py-2" style="width: 4%;">#</th>
                                         <th class="py-2" style="width: 26%;">{{ __('purchase.product') }}</th>
-                                        <th class="text-center py-2" style="width: 10%;">{{ __('purchase.accepted_qty') }}</th>
+                                        <th class="text-center py-2" style="width: 10%;">Received Qty</th>
                                         <th class="text-end py-2" style="width: 12%;">{{ __('purchase.unit_rate') }} ({{ active_currency_symbol() }})</th>
                                         <th class="text-end py-2" style="width: 12%;">Amount ({{ active_currency_symbol() }})</th>
                                         
@@ -270,7 +270,8 @@
                                                 $inheritedTaxRate = (float)($item->product?->tax_rate ?? 0.00);
                                             }
 
-                                            $qty = (float) $item->accepted_qty;
+                                            // Bill = the vendor's whole invoice: the RECEIVED quantity (tracker 20); rejected goods are returned on a debit note
+                                            $qty = (float) ($item->received_qty > 0 ? $item->received_qty : $item->accepted_qty);
                                             $poRate = (float) ($poItem?->rate ?? 0);
                                             $rate = $poRate > 0 ? convert_from_base($poRate) : convert_from_base((float) $item->unit_rate);
                                             $lineSub = $qty * $rate;

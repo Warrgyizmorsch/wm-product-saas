@@ -104,6 +104,16 @@
                     </x-ui.odoo-form-ui>
 
                     <x-ui.odoo-form-ui type="input" :label="__('purchase.vendor_invoice_bilty_no')" name="vendor_invoice_number" :value="old('vendor_invoice_number', $prefilled['vendor_invoice_number'] ?? request('vendor_invoice_number'))" :placeholder="__('purchase.vendor_invoice_bilty_placeholder')" />
+
+                    {{-- The ledger this bill is credited to; empty = Trade payables (e.g. pick Freight payable for transporter freight) --}}
+                    @if(($payableLedgers ?? collect())->isNotEmpty())
+                        <x-ui.odoo-form-ui type="select" label="Payable Ledger" name="payable_account_id">
+                            <option value="">Trade payables (default)</option>
+                            @foreach($payableLedgers as $pl)
+                                <option value="{{ $pl->id }}" @selected((string) old('payable_account_id') === (string) $pl->id)>{{ $pl->code }} {{ $pl->name }}</option>
+                            @endforeach
+                        </x-ui.odoo-form-ui>
+                    @endif
                 </div>
 
                 <!-- Right Column: Service Head & Amount -->

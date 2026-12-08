@@ -16,7 +16,7 @@
             <div class="table-responsive">
                 <table class="table align-middle fs-12 mb-0">
                     <thead class="bg-light text-uppercase fs-10 fw-bold text-muted">
-                        <tr><th style="width:4%"></th><th>Challan</th><th>Date</th><th>Vendor / PO</th><th>Item</th><th class="text-end">Quantity</th><th>Vehicle</th><th>Gate pass</th><th>Debit note</th></tr>
+                        <tr><th style="width:4%"></th><th>Challan</th><th>Date</th><th>Vendor / PO</th><th>Item</th><th class="text-end">Quantity</th><th>Vehicle</th><th>GRN</th><th>Gate pass</th><th>Debit note</th></tr>
                     </thead>
                     <tbody>
                     @forelse($challans as $c)
@@ -28,11 +28,12 @@
                             <td>{{ $c->product?->name }}</td>
                             <td class="text-end font-monospace">{{ rtrim(rtrim(number_format((float) $c->quantity, 4, '.', ','), '0'), '.') }} {{ $c->uom_code }}</td>
                             <td class="font-monospace">{{ $c->vehicle_number }}</td>
+                            <td>@if($c->ticket?->goodsReceiptNote)<a href="{{ route('purchase.grns.show', $c->ticket->goods_receipt_note_id) }}">{{ $c->ticket->goodsReceiptNote->grn_number }}</a>@else <span class="text-muted">no GRN yet</span>@endif</td>
                             <td>@if($c->gatePass)<a href="{{ route('weighbridge.gate-passes.show', $c->gatePass->id) }}">{{ $c->gatePass->gate_pass_number }}</a> <span class="text-muted fs-10">({{ $c->gatePass->status }})</span>@endif</td>
                             <td>@if($c->purchaseReturn)<a href="{{ route('purchase.returns.show', $c->purchase_return_id) }}">{{ $c->purchaseReturn->return_number }}</a> <span class="text-muted fs-10">({{ $c->purchaseReturn->status }})</span>@else <span class="text-muted">not raised</span>@endif</td>
                         </tr>
                     @empty
-                        <tr><td colspan="9" class="text-center text-muted py-4">No return challans yet. One is issued when a rejected tanker is sent back.</td></tr>
+                        <tr><td colspan="10" class="text-center text-muted py-4">No return challans yet. One is issued when a rejected tanker is sent back.</td></tr>
                     @endforelse
                     </tbody>
                 </table>

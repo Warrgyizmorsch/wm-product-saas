@@ -44,6 +44,8 @@ class VendorBill extends BaseModel
         'sgst_amount',
         'igst_amount',
         'goods_receipt_note_id',
+        'is_po_bill', // made from the PO before any receipt: covers the whole order (tracker 20)
+        'payable_account_id', // ledger the bill is credited to; empty = Trade payables (tracker 21)
         'dispatch_order_id',
         'purchase_order_id',
         'vendor_id',
@@ -93,6 +95,7 @@ class VendorBill extends BaseModel
         'tds_rate' => 'float',
         'tds_amount' => 'decimal:4',
         'tds_overridden' => 'boolean',
+        'is_po_bill' => 'boolean',
         'landed_cost_revaluation_data' => 'array',
     ];
 

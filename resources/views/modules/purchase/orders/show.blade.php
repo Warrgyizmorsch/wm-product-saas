@@ -21,6 +21,21 @@
             </button>
         @endif
 
+        <!-- Bill from the PO before any receipt (only while nothing is received and nothing is billed) -->
+        @if (in_array($order->status, ['Approved', 'Issued']))
+            @can('create', \App\Domains\Purchase\Models\VendorBill::class)
+                @php
+                    $poHasGrnOrBill = \App\Domains\Purchase\Models\GoodsReceiptNote::where('purchase_order_id', $order->id)->where('status', '!=', 'Cancelled')->exists()
+                        || \App\Domains\Purchase\Models\VendorBill::where('purchase_order_id', $order->id)->where('status', '!=', 'Cancelled')->exists();
+                @endphp
+                @unless($poHasGrnOrBill)
+                    <a href="{{ route('purchase.bills.create-from-po', $order->id) }}" class="btn btn-sm btn-light border fw-bold px-3 d-inline-flex align-items-center" title="Bill the whole order before the goods arrive">
+                        <i class="feather-file-text me-1.5"></i>Create Bill
+                    </a>
+                @endunless
+            @endcan
+        @endif
+
         <!-- Create Return (If Goods Received) -->
         @if (in_array($order->status, ['Approved', 'Partially Received', 'Received', 'Completed']))
             @php
@@ -689,8 +704,14 @@
 
                                     @if($order->freight_amount > 0)
                                         <tr>
-                                            <td class="text-muted ps-0">Freight Charges:</td>
-                                            <td class="text-end fw-bold font-monospace text-dark">+{{ format_currency($order->freight_amount) }}</td>
+                                            <td class="text-muted ps-0">
+                                                @if(strtolower((string) $order->freight_terms) === 'to_pay')
+                                                    Freight (to pay separately, not in total):
+                                                @else
+                                                    Freight Charges:
+                                                @endif
+                                            </td>
+                                            <td class="text-end fw-bold font-monospace text-dark">{{ strtolower((string) $order->freight_terms) === 'to_pay' ? '' : '+' }}{{ format_currency($order->freight_amount) }}</td>
                                         </tr>
                                     @endif
 

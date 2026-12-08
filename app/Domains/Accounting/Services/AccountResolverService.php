@@ -169,6 +169,61 @@ class AccountResolverService
     }
 
     /**
+     * Liability ledgers a vendor bill can be credited to instead of Trade payables (e.g. Freight payable). Group headers left out.
+     *
+     * @return \Illuminate\Support\Collection<int, ChartOfAccount>
+     */
+    public function payableLedgerOptions(int $tenantId): \Illuminate\Support\Collection
+    {
+        return ChartOfAccount::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('type', ChartOfAccount::TYPE_LIABILITY)
+            ->where('is_active', true)
+            ->whereNotNull('parent_id')
+            ->orderBy('code')
+            ->get(['id', 'code', 'name', 'system_key']);
+    }
+
+    /**
+     * The tenant's "GR/IR clearing" ledger, or null. A tenant that has one books stock at the GRN (Dr Inventory / Cr GR/IR)
+     * and the vendor bill clears it; a tenant without one keeps the older way, where the bill debits Inventory (tracker item 21).
+     */
+    public function resolveGrirAccount(int $tenantId): ?ChartOfAccount
+    {
+        return ChartOfAccount::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('name', 'GR/IR clearing')
+            ->where('is_active', true)
+            ->first();
+    }
+
+    /**
+     * The tenant's expense ledger for reverse-charge GST that can NOT be claimed back, or null. A tenant that has one (VCI,
+     * PDF 8.5: GST on freight is paid in cash, no input credit) debits it instead of taking input credit (tracker item 22).
+     */
+    public function resolveRcmNoCreditAccount(int $tenantId): ?ChartOfAccount
+    {
+        return ChartOfAccount::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('name', 'GST on reverse charge (no input credit)')
+            ->where('is_active', true)
+            ->first();
+    }
+
+    /**
+     * The ledger that holds reverse-charge GST until it is paid to the government: the one named "GST reverse-charge payable"
+     * (VCI 2250), else null so the caller can try the old per-head codes 2085 / 2086 / 2087 (tracker item 22).
+     */
+    public function resolveRcmPayableAccount(int $tenantId): ?ChartOfAccount
+    {
+        return ChartOfAccount::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('name', 'GST reverse-charge payable')
+            ->where('is_active', true)
+            ->first();
+    }
+
+    /**
      * Resolve COGS Account for a Product, falling back to COGS (5010).
      */
     public function resolveCogsAccount(Product|int|null $product, int $tenantId): ?ChartOfAccount

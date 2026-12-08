@@ -33,7 +33,9 @@ class VendorBillService
         app(\App\Domains\Accounting\Services\FiscalPeriodService::class)
             ->assertOpenPeriodForDate(\Carbon\Carbon::parse($validated['bill_date']));
 
-        $po = !empty($validated['purchase_order_id']) ? PurchaseOrder::find($validated['purchase_order_id']) : null;
+        // The screen's permission is checked by the controller; the PO row is read without the "own rows only" scope, otherwise a bill
+        // maker who did not create the PO would lose the PO link and its GST / freight terms.
+        $po = !empty($validated['purchase_order_id']) ? PurchaseOrder::withoutRbacScope()->find($validated['purchase_order_id']) : null;
         $grn = !empty($validated['goods_receipt_note_id']) ? GoodsReceiptNote::find($validated['goods_receipt_note_id']) : null;
 
         $vendorId = $validated['vendor_id'] ?? $po?->vendor_id ?? $grn?->vendor_id;
@@ -49,6 +51,12 @@ class VendorBillService
                     ->exists();
                 if ($alreadyBilled) {
                     throw new \DomainException("A vendor bill already exists for GRN {$grn->grn_number}.");
+                }
+
+                // A bill made from the PO before receipt covers the whole order (tracker 20): no second bill for its later GRNs
+                $covering = $this->coveringPoBill($grn, (int) $vendorId);
+                if ($covering) {
+                    throw new \DomainException("GRN {$grn->grn_number} is already covered by bill {$covering->bill_number}, made from the purchase order.");
                 }
             }
 
@@ -276,6 +284,22 @@ class VendorBillService
 
                     if ($matchedTxn) {
                         $processedTxnIds[] = $matchedTxn->id;
+
+                        // Freight already put on this stock by a POSTED Landed Cost Voucher must survive the bill
+                        // (voucher first, bill later): add it back per unit, otherwise the bill resets the cost.
+                        $voucherExtra = (float) DB::table('landed_cost_items as lci')
+                            ->join('landed_cost_vouchers as lcv', 'lcv.id', '=', 'lci.landed_cost_voucher_id')
+                            ->where('lci.tenant_id', $tenantId)
+                            ->where('lci.goods_receipt_note_id', $grn->id)
+                            ->where('lci.product_id', $productId)
+                            ->where('lcv.status', 'Posted')
+                            ->whereNull('lcv.deleted_at')
+                            ->sum('lci.allocated_cost');
+                        $txnQty = (float) $matchedTxn->quantity;
+                        if ($voucherExtra > 0 && $txnQty > 0) {
+                            $newLandedCost = round($newLandedCost + ($voucherExtra / $txnQty), 4);
+                        }
+
                         // Only perform update and queue for avg cost recalculation if the cost actually changed!
                         if (abs((float)$matchedTxn->unit_cost - $newLandedCost) > 0.0001) {
                             $matchedTxn->unit_cost = $newLandedCost;
@@ -360,6 +384,7 @@ class VendorBillService
                 'sgst_amount'                  => $sgstAmount,
                 'igst_amount'                  => $igstAmount,
                 'goods_receipt_note_id'        => $grn?->id,
+                'is_po_bill'                   => !empty($validated['is_po_bill']),
                 'purchase_order_id'            => $po?->id,
                 'vendor_id'                    => $vendorId,
                 'bill_date'                    => $validated['bill_date'],
@@ -421,6 +446,166 @@ class VendorBillService
 
             return $bill;
         });
+    }
+
+    // ───────────── Bill from a GRN or from a PO (tracker item 20) ─────────────
+
+    /** The live bill made from the PO before receipt that covers this GRN's PO (other than a bill already linked to this very GRN). */
+    public function coveringPoBill(GoodsReceiptNote $grn, ?int $vendorId = null): ?VendorBill
+    {
+        if (!$grn->purchase_order_id) {
+            return null;
+        }
+
+        return VendorBill::where('tenant_id', $grn->tenant_id)
+            ->where('purchase_order_id', $grn->purchase_order_id)
+            ->where('is_po_bill', true)
+            ->where('vendor_id', $vendorId ?? $grn->vendor_id)
+            ->where('status', '!=', 'Cancelled')
+            ->where(fn ($q) => $q->whereNull('goods_receipt_note_id')->orWhere('goods_receipt_note_id', '!=', $grn->id))
+            ->first();
+    }
+
+    /**
+     * Bill for the RECEIVED quantity of a GRN (the vendor's whole invoice, rejected goods included), at the PO rate with the PO's GST,
+     * made by the normal bill service: same GST, stock-cost, journal and 3-way match as a bill typed on the bill screen.
+     */
+    public function createBillFromGrn(GoodsReceiptNote $grn, int $tenantId, ?string $invoiceNumber = null, ?string $invoiceDate = null): VendorBill
+    {
+        $grn->loadMissing(['items.purchaseOrderItem', 'vendor']);
+        $po = $grn->purchase_order_id ? PurchaseOrder::withoutRbacScope()->find($grn->purchase_order_id) : null;
+
+        $items = [];
+        foreach ($grn->items as $line) {
+            $poItem = $line->purchaseOrderItem;
+            $rate = (float) ($poItem?->rate ?: $line->unit_rate);
+            $items[] = [
+                'product_id' => $line->product_id,
+                'goods_receipt_note_item_id' => $line->id,
+                'purchase_order_item_id' => $line->purchase_order_item_id,
+                'quantity' => (float) $line->received_qty,
+                'unit_price' => convert_from_base($rate),
+                'discount_percent' => (float) ($poItem?->discount_percent ?? 0),
+                'tax_percentage' => $this->poLineTaxPercent($poItem),
+            ];
+        }
+
+        $billDate = $invoiceDate ?: ($grn->received_date?->toDateString() ?? now()->toDateString());
+
+        return $this->storeBill([
+            'bill_date' => $billDate,
+            'due_date' => $this->dueDateFor($grn->vendor, $billDate),
+            'purchase_order_id' => $po?->id,
+            'goods_receipt_note_id' => $grn->id,
+            'vendor_id' => $grn->vendor_id,
+            'vendor_invoice_number' => $invoiceNumber,
+            'gst_type' => $po?->gst_type,
+            'tax_type' => $po?->tax_type ?? 'item_wise_tax',
+            'notes' => "Bill for the full received quantity of GRN {$grn->grn_number} (rejected goods are returned on a debit note).",
+            'items' => $items,
+        ], $tenantId);
+    }
+
+    /**
+     * Bill made from the purchase order BEFORE any receipt. Allowed only while the PO has no GRN and no live bill. The bill covers the
+     * whole order; its first GRN is linked to it (linkPoBillToGrn) and no GRN of that PO is billed again.
+     */
+    public function createBillFromPo(PurchaseOrder $po, int $tenantId, ?string $invoiceNumber, string $billDate, ?string $dueDate, ?string $notes = null): VendorBill
+    {
+        if (!in_array($po->status, ['Approved', 'Issued'], true)) {
+            throw new \DomainException("Purchase order {$po->purchase_order_number} is {$po->status}: only an Approved or Issued order can be billed before receipt.");
+        }
+        if (GoodsReceiptNote::where('tenant_id', $tenantId)->where('purchase_order_id', $po->id)->where('status', '!=', 'Cancelled')->exists()) {
+            throw new \DomainException('Goods were already received on this purchase order: make the bill from the GRN instead.');
+        }
+        $existing = VendorBill::where('tenant_id', $tenantId)->where('purchase_order_id', $po->id)->where('status', '!=', 'Cancelled')->first();
+        if ($existing) {
+            throw new \DomainException("Purchase order {$po->purchase_order_number} already has bill {$existing->bill_number}.");
+        }
+
+        $po->loadMissing(['items', 'vendor']);
+        $items = [];
+        foreach ($po->items as $poItem) {
+            $items[] = [
+                'product_id' => $poItem->product_id,
+                'purchase_order_item_id' => $poItem->id,
+                'quantity' => (float) $poItem->quantity,
+                'unit_price' => convert_from_base((float) $poItem->rate),
+                'discount_percent' => (float) ($poItem->discount_percent ?? 0),
+                'tax_percentage' => $this->poLineTaxPercent($poItem),
+            ];
+        }
+
+        return $this->storeBill([
+            'bill_date' => $billDate,
+            'due_date' => $dueDate ?: $this->dueDateFor($po->vendor, $billDate),
+            'purchase_order_id' => $po->id,
+            'vendor_id' => $po->vendor_id,
+            'vendor_invoice_number' => $invoiceNumber,
+            'gst_type' => $po->gst_type,
+            'tax_type' => $po->tax_type ?? 'item_wise_tax',
+            'is_po_bill' => true,
+            'notes' => trim("Bill made from purchase order {$po->purchase_order_number} before receipt. " . ($notes ?? '')),
+            'items' => $items,
+        ], $tenantId);
+    }
+
+    /**
+     * Called when a GRN is made: the FIRST GRN of a PO that has a bill made from the PO is linked to that bill (GRN and line links);
+     * no new match run (the bill is already posted). Later GRNs stay unbilled: coveringPoBill() stops a second bill for them.
+     */
+    public function linkPoBillToGrn(GoodsReceiptNote $grn): ?VendorBill
+    {
+        if (!$grn->purchase_order_id) {
+            return null;
+        }
+
+        $bill = VendorBill::where('tenant_id', $grn->tenant_id)->where('purchase_order_id', $grn->purchase_order_id)
+            ->where('is_po_bill', true)->where('vendor_id', $grn->vendor_id)->where('status', '!=', 'Cancelled')
+            ->whereNull('goods_receipt_note_id')->with('items')->first();
+        if (!$bill) {
+            return null;
+        }
+
+        $otherGrn = GoodsReceiptNote::where('tenant_id', $grn->tenant_id)->where('purchase_order_id', $grn->purchase_order_id)
+            ->where('id', '!=', $grn->id)->where('status', '!=', 'Cancelled')->exists();
+        if ($otherGrn) {
+            return null;
+        }
+
+        $grn->loadMissing('items');
+        $bill->forceFill(['goods_receipt_note_id' => $grn->id])->save();
+        foreach ($bill->items as $billItem) {
+            $line = $grn->items->firstWhere('product_id', $billItem->product_id);
+            if ($line) {
+                $billItem->forceFill(['goods_receipt_note_item_id' => $line->id])->save();
+            }
+        }
+
+        return $bill;
+    }
+
+    /** The GST % of a PO line: its tax percent, else CGST + SGST + IGST percents. */
+    private function poLineTaxPercent($poItem): float
+    {
+        if (!$poItem) {
+            return 0.0;
+        }
+
+        return $poItem->tax_percent !== null
+            ? (float) $poItem->tax_percent
+            : (float) (($poItem->cgst_percent ?? 0) + ($poItem->sgst_percent ?? 0) + ($poItem->igst_percent ?? 0));
+    }
+
+    /** Bill date plus the days named in the vendor's payment terms ("Net 30 Days" gives 30), 30 when none. */
+    private function dueDateFor($vendor, string $billDate): string
+    {
+        $days = 30;
+        if ($vendor && preg_match_all('/(\d+)\s*days?/i', (string) $vendor->payment_terms, $m) && !empty($m[1])) {
+            $days = (int) end($m[1]);
+        }
+
+        return \Carbon\Carbon::parse($billDate)->addDays($days)->toDateString();
     }
 
     public function getAvailableVendorAdvance(int $vendorId, int $tenantId, ?int $purchaseOrderId = null): float

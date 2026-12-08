@@ -78,6 +78,19 @@
                     </select>
                 </div>
             </div>
+            @can('create', \App\Domains\Purchase\Models\VendorBill::class)
+                <div class="border rounded p-3 mb-3 bg-light">
+                    <div class="form-check mb-0">
+                        <input class="form-check-input" type="checkbox" name="create_bill" value="1" id="wbCreateBill">
+                        <label class="form-check-label fw-bold fs-13" for="wbCreateBill">Also create the vendor bill now</label>
+                        <div class="fs-12 text-muted">The bill is for the full received quantity (rejected tankers included), at the PO rate and GST. The rejected tankers are returned on a debit note from Return Challans. Leave this off to bill later from Purchase &gt; Bills.</div>
+                    </div>
+                    <div class="row g-2 mt-1" id="wbBillFields" style="display:none">
+                        <div class="col-md-6"><label class="form-label fs-11 fw-bold text-uppercase text-muted">Vendor invoice number (optional)</label><input type="text" name="bill_vendor_invoice_number" class="form-control form-control-sm"></div>
+                        <div class="col-md-6"><label class="form-label fs-11 fw-bold text-uppercase text-muted">Invoice date (blank = today)</label><input type="date" name="bill_invoice_date" class="form-control form-control-sm"></div>
+                    </div>
+                </div>
+            @endcan
             <button type="submit" class="btn btn-success fw-bold" {{ $tickets->isEmpty() ? 'disabled' : '' }}><i class="feather-package me-1"></i>Create GRN</button>
         </div>
     </div>
@@ -99,6 +112,8 @@
         }
         picks.forEach(function (p) { p.addEventListener('change', sum); });
         sum();
+        var billBox = document.getElementById('wbCreateBill');
+        if (billBox) { billBox.addEventListener('change', function () { document.getElementById('wbBillFields').style.display = this.checked ? '' : 'none'; }); }
     })();
 </script>
 @endpush

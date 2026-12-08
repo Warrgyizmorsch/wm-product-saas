@@ -31,6 +31,7 @@
             <tr><th>Goods returned</th><td class="fw-bold">{{ $challan->product?->name }}, {{ rtrim(rtrim(number_format((float) $challan->quantity, 4, '.', ','), '0'), '.') }} {{ $challan->uom_code }}</td></tr>
             <tr><th>Vehicle</th><td class="font-monospace">{{ $challan->vehicle_number }}</td></tr>
             <tr><th>Weighbridge ticket</th><td>@if($challan->ticket)<a href="{{ route('weighbridge.tickets.show', $challan->ticket->id) }}">{{ $challan->ticket->ticket_number }}</a>@endif</td></tr>
+            <tr><th>GRN</th><td>@if($challan->ticket?->goodsReceiptNote)<a href="{{ route('purchase.grns.show', $challan->ticket->goods_receipt_note_id) }}">{{ $challan->ticket->goodsReceiptNote->grn_number }}</a> <span class="text-muted fs-11">(this challan is the rejected part of that receipt)</span>@else <span class="text-muted">no GRN yet</span>@endif</td></tr>
             <tr><th>Reason</th><td>{{ $challan->reason }}</td></tr>
             <tr><th>Debit note</th><td>@if($challan->purchaseReturn){{ $challan->purchaseReturn->return_number }} ({{ $challan->purchaseReturn->status }})@else <span class="text-muted">not raised yet, raise it from the Return challans list</span>@endif</td></tr>
         </table>

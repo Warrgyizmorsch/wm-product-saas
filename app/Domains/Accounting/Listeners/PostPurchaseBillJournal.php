@@ -20,6 +20,7 @@ class PostPurchaseBillJournal
         private readonly ChartOfAccountRepositoryInterface $accounts,
         private readonly PostingFailureRecorder $failures,
         private readonly AccountResolverService $accountResolver,
+        private readonly \App\Domains\Accounting\Services\SystemAccountService $systemAccounts,
     ) {
     }
 
@@ -52,15 +53,24 @@ class PostPurchaseBillJournal
             $bill->loadMissing('items.product', 'items.grnItem');
 
             // Fetch Chart of Accounts by standard codes & names
-            $accountsPayable = $this->accounts->findByCode('2010', $tenantId);
+            // The ledger the bill is credited to: the one chosen on the bill (VCI books transporter freight on Freight payable),
+            // else Trade payables found by its system key (VCI renumbered it 2110), else the old fixed code.
+            $accountsPayable = ($bill->payable_account_id
+                    ? ChartOfAccount::withoutGlobalScopes()->where('tenant_id', $tenantId)->whereKey($bill->payable_account_id)->first()
+                    : null)
+                ?? $this->systemAccounts->get(\App\Domains\Accounting\Support\SystemAccount::AP, $tenantId)
+                ?? $this->accounts->findByCode('2010', $tenantId);
             $inputGst        = $this->accounts->findByCode('1600', $tenantId);
-            $inputCgst       = $this->accounts->findByCode('1610', $tenantId)
+            $inputCgst       = $this->systemAccounts->get(\App\Domains\Accounting\Support\SystemAccount::INPUT_CGST, $tenantId)
+                ?? $this->accounts->findByCode('1610', $tenantId)
                 ?? $this->accounts->findByCode('1601', $tenantId)
                 ?? (ChartOfAccount::where('tenant_id', $tenantId)->where('name', 'like', '%Input CGST%')->first() ?: $inputGst);
-            $inputSgst       = $this->accounts->findByCode('1620', $tenantId)
+            $inputSgst       = $this->systemAccounts->get(\App\Domains\Accounting\Support\SystemAccount::INPUT_SGST, $tenantId)
+                ?? $this->accounts->findByCode('1620', $tenantId)
                 ?? $this->accounts->findByCode('1602', $tenantId)
                 ?? (ChartOfAccount::where('tenant_id', $tenantId)->where('name', 'like', '%Input SGST%')->first() ?: $inputGst);
-            $inputIgst       = $this->accounts->findByCode('1630', $tenantId)
+            $inputIgst       = $this->systemAccounts->get(\App\Domains\Accounting\Support\SystemAccount::INPUT_IGST, $tenantId)
+                ?? $this->accounts->findByCode('1630', $tenantId)
                 ?? $this->accounts->findByCode('1603', $tenantId)
                 ?? (ChartOfAccount::where('tenant_id', $tenantId)->where('name', 'like', '%Input IGST%')->first() ?: $inputGst);
             
@@ -141,7 +151,12 @@ class PostPurchaseBillJournal
                 return;
             }
 
+            // A tenant with a GR/IR clearing ledger took the stock in at the GRN (PostGrnInventoryJournal), so the bill
+            // clears GR/IR instead of debiting Inventory again (tracker item 21).
+            $grir = $this->accountResolver->resolveGrirAccount((int) $tenantId);
+
             $stockBuckets = [];   // chart_of_account_id => subtotal
+            $grirBuckets = [];    // GR/IR ledger id => subtotal (stock lines of a GR/IR tenant)
             $assetBuckets = [];   // chart_of_account_id => subtotal
             $expenseBuckets = []; // chart_of_account_id => subtotal
 
@@ -169,9 +184,13 @@ class PostPurchaseBillJournal
                 } elseif ($lineType === PurchaseOrderItem::LINE_TYPE_STOCK) {
                     $account = ($item->product ? $this->accountResolver->resolveInventoryAccount($item->product, $tenantId) : null)
                         ?? $defaultInventory;
-                    $accountId = $account?->id;
+                    $accountId = $grir ? $grir->id : $account?->id;
                     if ($accountId) {
-                        $stockBuckets[$accountId] = ($stockBuckets[$accountId] ?? 0) + $lineSubtotal;
+                        if ($grir) {
+                            $grirBuckets[$accountId] = ($grirBuckets[$accountId] ?? 0) + $lineSubtotal;
+                        } else {
+                            $stockBuckets[$accountId] = ($stockBuckets[$accountId] ?? 0) + $lineSubtotal;
+                        }
                     }
                 } else {
                     // Legacy fallback: no linked GRN line / no line_type recorded
@@ -186,9 +205,13 @@ class PostPurchaseBillJournal
                     } else {
                         $account = ($item->product ? $this->accountResolver->resolveInventoryAccount($item->product, $tenantId) : null)
                             ?? $defaultInventory;
-                        $accountId = $account?->id;
+                        $accountId = $grir ? $grir->id : $account?->id;
                         if ($accountId) {
-                            $stockBuckets[$accountId] = ($stockBuckets[$accountId] ?? 0) + $lineSubtotal;
+                            if ($grir) {
+                                $grirBuckets[$accountId] = ($grirBuckets[$accountId] ?? 0) + $lineSubtotal;
+                            } else {
+                                $stockBuckets[$accountId] = ($stockBuckets[$accountId] ?? 0) + $lineSubtotal;
+                            }
                         }
                     }
                 }
@@ -196,7 +219,7 @@ class PostPurchaseBillJournal
 
             // Calculate item base value (subtotal minus discount)
             $netItemsValue = max(0.01, (float)$bill->subtotal - (float)$bill->discount_amount);
-            $totalLinesSubtotal = array_sum($stockBuckets) + array_sum($assetBuckets) + array_sum($expenseBuckets);
+            $totalLinesSubtotal = array_sum($stockBuckets) + array_sum($grirBuckets) + array_sum($assetBuckets) + array_sum($expenseBuckets);
             if ($totalLinesSubtotal <= 0) {
                 if ($defaultInventory) {
                     $stockBuckets[$defaultInventory->id] = $netItemsValue;
@@ -205,6 +228,9 @@ class PostPurchaseBillJournal
                 $discountScale = max(0.01, $totalLinesSubtotal - (float)$bill->discount_amount) / $totalLinesSubtotal;
                 foreach ($stockBuckets as $accId => $amt) {
                     $stockBuckets[$accId] = round($amt * $discountScale, 2);
+                }
+                foreach ($grirBuckets as $accId => $amt) {
+                    $grirBuckets[$accId] = round($amt * $discountScale, 2);
                 }
                 foreach ($expenseBuckets as $accId => $amt) {
                     $expenseBuckets[$accId] = round($amt * $discountScale, 2);
@@ -238,6 +264,18 @@ class PostPurchaseBillJournal
                         'description'         => $isFreightCapitalized && $freightAmt > 0
                             ? "Bill {$bill->bill_number} - Stock Purchase & Capitalized Freight Landed Cost"
                             : "Bill {$bill->bill_number} - Stock Purchase (Base Item Value)",
+                    ];
+                }
+            }
+
+            // 1b. GR/IR clearing (Debit): the stock was taken in at the GRN, the invoice now clears what it credited
+            foreach ($grirBuckets as $accountId => $amount) {
+                if ($amount > 0) {
+                    $lines[] = [
+                        'chart_of_account_id' => $accountId,
+                        'debit'               => round($amount, 2),
+                        'credit'              => 0,
+                        'description'         => "Bill {$bill->bill_number} - GR/IR cleared (goods invoiced)",
                     ];
                 }
             }

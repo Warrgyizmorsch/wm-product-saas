@@ -29,6 +29,7 @@ class LandedCostExpense extends BaseModel
         'tax_amount',
         'total_with_tax',
         'vendor_bill_id',
+        'payable_account_id', // ledger the transporter is credited to; empty = Trade payables (tracker 21)
         'allocation_basis',
         'description',
     ];

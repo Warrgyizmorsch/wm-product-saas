@@ -311,7 +311,7 @@
                     {{-- Weighbridge tickets linked to this GRN (tankers received on it): which vehicle, how much, accepted or rejected --}}
                     @php
                         $wbTickets = class_exists(\App\Domains\Weighbridge\Models\WeighbridgeTicket::class)
-                            ? \App\Domains\Weighbridge\Models\WeighbridgeTicket::where('goods_receipt_note_id', $grn->id)->orderBy('ticket_number')->get()
+                            ? \App\Domains\Weighbridge\Models\WeighbridgeTicket::with('returnChallan.purchaseReturn')->where('goods_receipt_note_id', $grn->id)->orderBy('ticket_number')->get()
                             : collect();
                     @endphp
                     @if($wbTickets->isNotEmpty())
@@ -320,7 +320,7 @@
                             <div class="table-responsive border rounded bg-white mb-4">
                                 <table class="table table-hover align-middle mb-0 fs-13 text-dark">
                                     <thead class="table-light">
-                                        <tr><th class="ps-3">Ticket</th><th>Vehicle</th><th>Date</th><th class="text-end">Net weight</th><th>Quality</th></tr>
+                                        <tr><th class="ps-3">Ticket</th><th>Vehicle</th><th>Date</th><th class="text-end">Net weight</th><th>Quality</th><th>Returned (rejected part)</th></tr>
                                     </thead>
                                     <tbody>
                                         @foreach($wbTickets as $wt)
@@ -331,6 +331,7 @@
                                                 <td>{{ $wt->ticket_date?->format('d-M-Y') }}</td>
                                                 <td class="text-end font-monospace">{{ rtrim(rtrim(number_format((float) $wt->net_qty, 4, '.', ','), '0'), '.') }} {{ $wt->uom_code }}</td>
                                                 <td><span class="badge {{ $wq === 'Accepted' ? 'bg-soft-success text-success' : ($wq === 'Rejected' ? 'bg-soft-danger text-danger' : 'bg-soft-secondary text-secondary') }}">{{ $wq }}</span></td>
+                                                <td>@if($wt->returnChallan)<a href="{{ route('weighbridge.return-challans.show', $wt->returnChallan->id) }}" class="fw-bold">{{ $wt->returnChallan->challan_number }}</a>@if($wt->returnChallan->purchaseReturn) <span class="text-muted fs-11">· debit note</span> <a href="{{ route('purchase.returns.show', $wt->returnChallan->purchase_return_id) }}">{{ $wt->returnChallan->purchaseReturn->return_number }}</a> <span class="text-muted fs-11">({{ $wt->returnChallan->purchaseReturn->status }})</span>@else <span class="text-muted fs-11">· no debit note yet</span>@endif @else <span class="text-muted">—</span>@endif</td>
                                             </tr>
                                         @endforeach
                                     </tbody>

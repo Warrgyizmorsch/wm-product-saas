@@ -33,9 +33,19 @@ class VendorBillController extends Controller
                 ->orWhereNotNull('purchase_order_id'))
             ->where(function ($q) {
                 // Either missing Material Bill (vendorBill where vendor_id == grns.vendor_id)
-                $q->whereDoesntHave('vendorBills', function ($vbq) {
-                    $vbq->where('status', '!=', 'Cancelled')
-                        ->whereColumn('vendor_bills.vendor_id', 'goods_receipt_notes.vendor_id');
+                $q->where(function ($mq) {
+                    $mq->whereDoesntHave('vendorBills', function ($vbq) {
+                        $vbq->where('status', '!=', 'Cancelled')
+                            ->whereColumn('vendor_bills.vendor_id', 'goods_receipt_notes.vendor_id');
+                    })
+                    // not covered by a bill made from the PO before receipt (tracker 20)
+                    ->whereNotExists(function ($pb) {
+                        $pb->select(\DB::raw(1))->from('vendor_bills as pob')
+                            ->whereColumn('pob.purchase_order_id', 'goods_receipt_notes.purchase_order_id')
+                            ->whereColumn('pob.vendor_id', 'goods_receipt_notes.vendor_id')
+                            ->where('pob.is_po_bill', true)
+                            ->where('pob.status', '!=', 'Cancelled');
+                    });
                 })
                 // OR has 'to_pay' PO AND missing Freight Bill (vendorBill where vendor_id != grns.vendor_id)
                 ->orWhere(function ($frq) {
@@ -45,6 +55,10 @@ class VendorBillController extends Controller
                     ->whereDoesntHave('vendorBills', function ($vbq) {
                         $vbq->where('status', '!=', 'Cancelled')
                             ->whereColumn('vendor_bills.vendor_id', '!=', 'goods_receipt_notes.vendor_id');
+                    })
+                    // the freight may also have been booked through a posted Landed Cost Voucher (tracker item 21)
+                    ->whereDoesntHave('landedCostReceipts', function ($lcr) {
+                        $lcr->whereHas('landedCostVoucher', fn ($v) => $v->where('status', 'Posted'));
                     });
                 });
             })
@@ -53,6 +67,7 @@ class VendorBillController extends Controller
                 'vendor',
                 'warehouse',
                 'items',
+                'landedCostReceipts.landedCostVoucher',
                 'vendorBills' => fn($vbq) => $vbq->where('status', '!=', 'Cancelled')->with('items')
             ]);
     }
@@ -262,6 +277,44 @@ class VendorBillController extends Controller
             ->with('success', "Vendor Bill {$bill->bill_number} created successfully.");
     }
 
+    /** Bill made from the purchase order before any receipt (tracker 20): small form, the PO lines are billed in full. */
+    public function createFromPo(int $order)
+    {
+        $this->authorize('create', VendorBill::class);
+        $tenantId = require_tenant_id();
+
+        $po = PurchaseOrder::withoutRbacScope()->where('tenant_id', $tenantId)->with(['vendor', 'items.product'])->findOrFail($order);
+
+        return view('modules.purchase.bills.create-from-po', ['order' => $po]);
+    }
+
+    public function storeFromPo(Request $request, int $order)
+    {
+        $this->authorize('create', VendorBill::class);
+        $tenantId = require_tenant_id();
+
+        $po = PurchaseOrder::withoutRbacScope()->where('tenant_id', $tenantId)->findOrFail($order);
+
+        $data = $request->validate([
+            'bill_date' => 'required|date',
+            'due_date' => 'nullable|date|after_or_equal:bill_date',
+            'vendor_invoice_number' => ['nullable', 'string', 'max:255', \Illuminate\Validation\Rule::unique('vendor_bills', 'vendor_invoice_number')
+                ->where(fn ($q) => $q->where('tenant_id', $tenantId)->where('vendor_id', $po->vendor_id)->where('status', '!=', 'Cancelled'))],
+            'notes' => 'nullable|string|max:1000',
+        ]);
+
+        try {
+            $bill = $this->billService->createBillFromPo($po, $tenantId, $data['vendor_invoice_number'] ?? null, $data['bill_date'], $data['due_date'] ?? null, $data['notes'] ?? null);
+        } catch (\InvalidArgumentException|\DomainException $e) {
+            return redirect()->back()->withInput()->with('error', $e->getMessage());
+        }
+
+        \App\Domains\Purchase\Services\PurchaseNotificationService::notifyBillCreated($bill);
+
+        return redirect()->route('purchase.bills.show', $bill->id)
+            ->with('success', "Vendor Bill {$bill->bill_number} created from purchase order {$po->purchase_order_number}. Its first GRN will be linked to it; later GRNs of this order are not billed again.");
+    }
+
     /** TDS the bill form shows while it is filled in (JSON). */
     public function tdsPreview(Request $request, \App\Domains\Purchase\Services\VendorBillTdsService $tds)
     {
@@ -419,6 +472,18 @@ class VendorBillController extends Controller
             $isJobWork = $selectedGrn->source_type === \App\Domains\Purchase\Services\GoodsReceiptNoteService::SOURCE_SUBCONTRACT_RECEIPT;
             $prefilledServiceHead = $prefilledServiceHead ?: ($isJobWork ? 'Job Work' : 'Freight & Transport');
             $prefilledNotes       = $prefilledNotes       ?: ($isJobWork ? (string) $selectedGrn->notes : null);
+
+            // Freight agreed on the PO (To Pay terms): PO freight x this GRN's accepted qty / PO ordered qty (tracker item 21).
+            // The transporter is not on the PO, so the vendor is still chosen by hand.
+            if (!$isJobWork && ($prefilledServiceHead === 'Freight & Transport') && !$prefilledAmount) {
+                $share = app(\App\Domains\Purchase\Services\LandedCostService::class)
+                    ->poFreightShare($selectedGrn, (float) $selectedGrn->items()->sum('accepted_qty'));
+                if ($share > 0) {
+                    $prefilledVendorId = null; // the GRN's own vendor is the material supplier, not the transporter
+                    $prefilledAmount   = convert_from_base($share);
+                    $prefilledNotes    = $prefilledNotes ?: "Freight agreed on PO {$selectedGrn->purchaseOrder?->purchase_order_number} (To Pay) for GRN {$selectedGrn->grn_number}";
+                }
+            }
         }
 
         $grns = GoodsReceiptNote::where('tenant_id', $tenantId)
@@ -462,6 +527,8 @@ class VendorBillController extends Controller
             'tax_rate'              => $prefilledTaxRate,
         ];
 
+        $payableLedgers = app(\App\Domains\Accounting\Services\AccountResolverService::class)->payableLedgerOptions($tenantId);
+
         return view('modules.purchase.bills.create-service', compact(
             'mode',
             'grns',
@@ -469,7 +536,8 @@ class VendorBillController extends Controller
             'dispatches',
             'selectedDispatch',
             'vendors',
-            'prefilled'
+            'prefilled',
+            'payableLedgers'
         ));
     }
 
@@ -499,6 +567,7 @@ class VendorBillController extends Controller
             'tds_section_id'        => 'nullable|integer|exists:tds_sections,id',
             'tds_amount'            => 'nullable|numeric|min:0',
             'tds_overridden'        => 'nullable|boolean',
+            'payable_account_id'    => 'nullable|integer|exists:chart_of_accounts,id',
             'notes'                 => 'nullable|string',
         ]);
 
@@ -580,6 +649,7 @@ class VendorBillController extends Controller
                     'grand_total'           => $grandTotal,
                     'paid_amount'           => 0,
                     'due_amount'            => round($grandTotal, 4),
+                    'payable_account_id'    => !empty($validated['payable_account_id']) ? (int) $validated['payable_account_id'] : null,
                     ...\App\Domains\Purchase\Services\VendorBillTdsService::fromInput($validated),
                     'notes'                 => $notes,
                     'created_by'            => auth()->id() ?: 1,

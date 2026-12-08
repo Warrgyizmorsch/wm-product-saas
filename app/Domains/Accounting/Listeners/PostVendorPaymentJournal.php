@@ -68,20 +68,46 @@ class PostVendorPaymentJournal
                     ? "Opening Balance settled ({$vendorName})"
                     : "Accounts Payable settled ({$vendorName})");
 
-            $this->journals->postOnce([
-                [
+            // A bill credited to another payable ledger (VCI: transporter freight on Freight payable, tracker item 21) is settled
+            // on that same ledger: one debit line per ledger, the rest stays on Trade payables.
+            $allocations = ($isAdvance || $isOpeningBalance) ? collect() : $payment->allocations()->get();
+            $ledgerOfBill = $allocations->isEmpty() ? collect() : \App\Domains\Purchase\Models\VendorBill::withoutGlobalScopes()
+                ->whereIn('id', $allocations->pluck('vendor_bill_id'))->pluck('payable_account_id', 'id');
+            $otherLedgerAmounts = []; // ledger id => amount
+            foreach ($allocations as $a) {
+                $ledgerId = (int) ($ledgerOfBill[$a->vendor_bill_id] ?? 0);
+                if ($ledgerId && $ledgerId !== (int) $debitAccount->id) {
+                    $otherLedgerAmounts[$ledgerId] = ($otherLedgerAmounts[$ledgerId] ?? 0.0) + (float) $a->allocated_amount;
+                }
+            }
+            $mainAmount = round((float) $payment->amount - array_sum($otherLedgerAmounts), 2);
+
+            $journalLines = [];
+            if ($mainAmount > 0 || empty($otherLedgerAmounts)) {
+                $journalLines[] = [
                     'chart_of_account_id' => $debitAccount->id,
-                    'debit' => (float) $payment->amount,
+                    'debit' => empty($otherLedgerAmounts) ? (float) $payment->amount : $mainAmount,
                     'description' => $lineDescription,
                     'party_type' => JournalEntry::PARTY_VENDOR,
                     'party_id' => $payment->vendor_id,
-                ],
-                [
-                    'chart_of_account_id' => $paymentAccount->id,
-                    'credit' => (float) $payment->amount,
-                    'description' => "Paid via {$payment->payment_method}" . ($payment->reference_number ? " Ref: {$payment->reference_number}" : ''),
-                ],
-            ], [
+                ];
+            }
+            foreach ($otherLedgerAmounts as $ledgerId => $amount) {
+                $journalLines[] = [
+                    'chart_of_account_id' => $ledgerId,
+                    'debit' => round($amount, 2),
+                    'description' => $lineDescription,
+                    'party_type' => JournalEntry::PARTY_VENDOR,
+                    'party_id' => $payment->vendor_id,
+                ];
+            }
+            $journalLines[] = [
+                'chart_of_account_id' => $paymentAccount->id,
+                'credit' => (float) $payment->amount,
+                'description' => "Paid via {$payment->payment_method}" . ($payment->reference_number ? " Ref: {$payment->reference_number}" : ''),
+            ];
+
+            $this->journals->postOnce($journalLines, [
                 'tenant_id' => $payment->tenant_id,
                 'company_id' => $payment->company_id,
                 'branch_id' => $payment->branch_id,
@@ -94,8 +120,12 @@ class PostVendorPaymentJournal
                 // rest stays On Account. Advances post to 1410, outside the register.
                 'bill_allocations' => $isOpeningBalance
                     ? [\App\Domains\Accounting\Services\BillWise\BillAllocationService::againstRef('payable', 'vendor_opening_balance', (int) $payment->vendor_id)]
-                    : $payment->allocations()->get()
-                        ->map(fn ($a) => \App\Domains\Accounting\Services\BillWise\BillAllocationService::againstRef('payable', 'vendor_bill', (int) $a->vendor_bill_id, (float) $a->allocated_amount))
+                    : $allocations
+                        ->map(function ($a) use ($ledgerOfBill, $debitAccount) {
+                            // the hint names the ledger line it settles, so each bill is found on its own ledger
+                            return \App\Domains\Accounting\Services\BillWise\BillAllocationService::againstRef('payable', 'vendor_bill', (int) $a->vendor_bill_id, (float) $a->allocated_amount)
+                                + ['account_id' => (int) (($ledgerOfBill[$a->vendor_bill_id] ?? 0) ?: $debitAccount->id)];
+                        })
                         ->values()->all(),
             ]);
         } catch (\Throwable $e) {

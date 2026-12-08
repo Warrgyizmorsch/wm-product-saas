@@ -263,6 +263,13 @@ class GoodsReceiptNoteService
             return $grn;
         });
 
+        // A bill made from the PO before receipt is linked to the PO's first GRN (tracker 20). Never blocks the receipt.
+        try {
+            app(VendorBillService::class)->linkPoBillToGrn($grn);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Could not link the PO bill to GRN ' . $grn->grn_number . ': ' . $e->getMessage());
+        }
+
         DB::afterCommit(function () use ($grn, $assetLineIds) {
             event(new \App\Domains\Purchase\Events\GoodsReceiptNoteApproved($grn));
 

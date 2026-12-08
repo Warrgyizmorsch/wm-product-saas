@@ -57,7 +57,10 @@ class LandedCostController extends Controller
             $v->type_label = $v->is_transporter ? 'Transporter / Logistics' : 'Supplier / Vendor';
         });
 
-        return view('modules.purchase.landed-costs.create', compact('grns', 'vendors'));
+        // ledgers a transporter's freight can be credited to instead of Trade payables (e.g. Freight payable)
+        $payableLedgers = app(\App\Domains\Accounting\Services\AccountResolverService::class)->payableLedgerOptions($tenantId);
+
+        return view('modules.purchase.landed-costs.create', compact('grns', 'vendors', 'payableLedgers'));
     }
 
     public function store(Request $request)
@@ -71,6 +74,7 @@ class LandedCostController extends Controller
             'expenses' => 'required|array|min:1',
             'expenses.*.cost_head' => 'required|string',
             'expenses.*.vendor_id' => 'nullable|integer',
+            'expenses.*.payable_account_id' => 'nullable|integer|exists:chart_of_accounts,id',
             'expenses.*.amount' => 'required|numeric|min:0.0001',
             'expenses.*.tax_rate' => 'nullable|numeric|min:0',
             'expenses.*.gst_type' => 'nullable|string|in:cgst_sgst,igst,rcm,rcm_cgst_sgst,rcm_igst',

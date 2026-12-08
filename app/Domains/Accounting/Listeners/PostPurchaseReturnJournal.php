@@ -23,6 +23,7 @@ class PostPurchaseReturnJournal
         private readonly ChartOfAccountRepositoryInterface $accounts,
         private readonly PostingFailureRecorder $failures,
         private readonly AccountResolverService $accountResolver,
+        private readonly \App\Domains\Accounting\Services\SystemAccountService $systemAccounts,
     ) {
     }
 
@@ -40,18 +41,27 @@ class PostPurchaseReturnJournal
             $return->loadMissing('items.product');
 
             // Chart of Account lookups
-            $accountsPayable = $this->accounts->findByCode('2010', $tenantId);
+            // Trade payables and GST input are found by system key first (VCI renumbered them), then by the old fixed codes
+            $accountsPayable = $this->systemAccounts->get(\App\Domains\Accounting\Support\SystemAccount::AP, $tenantId)
+                ?? $this->accounts->findByCode('2010', $tenantId);
             $defaultInventory = $this->accountResolver->resolveInventoryAccount(null, $tenantId);
             $inputGst        = $this->accounts->findByCode('1600', $tenantId);
-            $inputCgst       = $this->accounts->findByCode('1610', $tenantId)
+            $inputCgst       = $this->systemAccounts->get(\App\Domains\Accounting\Support\SystemAccount::INPUT_CGST, $tenantId)
+                ?? $this->accounts->findByCode('1610', $tenantId)
                 ?? $this->accounts->findByCode('1601', $tenantId)
                 ?? (ChartOfAccount::where('tenant_id', $tenantId)->where('name', 'like', '%Input CGST%')->first() ?: $inputGst);
-            $inputSgst       = $this->accounts->findByCode('1620', $tenantId)
+            $inputSgst       = $this->systemAccounts->get(\App\Domains\Accounting\Support\SystemAccount::INPUT_SGST, $tenantId)
+                ?? $this->accounts->findByCode('1620', $tenantId)
                 ?? $this->accounts->findByCode('1602', $tenantId)
                 ?? (ChartOfAccount::where('tenant_id', $tenantId)->where('name', 'like', '%Input SGST%')->first() ?: $inputGst);
-            $inputIgst       = $this->accounts->findByCode('1630', $tenantId)
+            $inputIgst       = $this->systemAccounts->get(\App\Domains\Accounting\Support\SystemAccount::INPUT_IGST, $tenantId)
+                ?? $this->accounts->findByCode('1630', $tenantId)
                 ?? $this->accounts->findByCode('1603', $tenantId)
                 ?? (ChartOfAccount::where('tenant_id', $tenantId)->where('name', 'like', '%Input IGST%')->first() ?: $inputGst);
+
+            // A return of goods that never entered stock (rejected at the gate, stock_effect = false) of a tenant with a
+            // GR/IR clearing ledger: the goods were never debited to Inventory, so the credit goes to GR/IR (tracker item 21).
+            $grir = $return->stock_effect === false ? $this->accountResolver->resolveGrirAccount((int) $tenantId) : null;
             $freightExpense  = $this->accounts->findByCode('5030', $tenantId) ?: $this->accounts->findByCode('5900', $tenantId);
 
             if (!$accountsPayable || !$defaultInventory) {
@@ -87,11 +97,12 @@ class PostPurchaseReturnJournal
                 $lineBase  = round($itemQty * $unitPrice, 2);
                 $totalBaseAmount += $lineBase;
 
-                $invAcc = $this->accountResolver->resolveInventoryAccount($item->product ?? $item->product_id, $tenantId) ?: $defaultInventory;
+                $invAcc = $grir ?: ($this->accountResolver->resolveInventoryAccount($item->product ?? $item->product_id, $tenantId) ?: $defaultInventory);
                 $inventoryBuckets[$invAcc->id] = ($inventoryBuckets[$invAcc->id] ?? 0.0) + $lineBase;
 
                 // 1. Check if Landed Cost Voucher was posted for this GRN Item
-                if ($return->goods_receipt_note_id) {
+                // (goods that never entered stock carry no freight)
+                if ($return->goods_receipt_note_id && $return->stock_effect !== false) {
                     $landedItem = LandedCostItem::where('goods_receipt_note_id', $return->goods_receipt_note_id)
                         ->where('product_id', $item->product_id)
                         ->whereHas('landedCostVoucher', fn($q) => $q->where('status', 'Posted'))
@@ -129,17 +140,51 @@ class PostPurchaseReturnJournal
 
             $vendorRefundAmount   = round($totalBaseAmount + $totalTaxAmount, 2);
 
+            // TDS the returned bill took is taken back in proportion to the goods returned (same rate, on the basic value
+            // returned): the vendor was credited net of TDS, so the debit note is net of it too (tracker item 22; PDF STA-04
+            // shows V-02 on 7,000,000 after the debit note). Only when the bill's TDS was really posted (its register row exists).
+            $tdsReversal = 0.0;
+            $tdsRow = null;
+            $tdsReversalAccount = null;
+            $tdsReversalSection = null;
+            if ($bill && (float) $bill->tds_amount > 0 && $bill->tds_section_id && (float) $bill->tds_rate > 0) {
+                $tdsRow = \App\Domains\Accounting\Models\TdsDeduction::query()->withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('source_type', \App\Domains\Accounting\Models\TdsDeduction::SOURCE_VENDOR_BILL)
+                    ->where('source_id', $bill->id)
+                    ->where('tds_section_id', $bill->tds_section_id)
+                    ->first();
+                $tdsReversalSection = $tdsRow
+                    ? \App\Domains\Accounting\Models\TdsSection::query()->withoutGlobalScopes()->where('tenant_id', $tenantId)->find($bill->tds_section_id)
+                    : null;
+                $tdsReversalAccount = $tdsReversalSection
+                    ? app(\App\Domains\Accounting\Services\Tds\TdsSectionService::class)->payableAccount($tdsReversalSection)
+                    : null;
+                if ($tdsReversalAccount) {
+                    $tdsReversal = min((float) $tdsRow->tds_amount, round($totalBaseAmount * (float) $bill->tds_rate / 100, 2));
+                }
+            }
+
             $lines = [];
 
-            // 1. Accounts Payable Vendor (Debit Note) - DEBIT
+            // 1. Accounts Payable Vendor (Debit Note) - DEBIT (less the TDS taken back, which is its own line below)
             $lines[] = [
                 'chart_of_account_id' => $accountsPayable->id,
-                'debit'               => $vendorRefundAmount,
+                'debit'               => round($vendorRefundAmount - $tdsReversal, 2),
                 'credit'              => 0,
                 'description'         => "Purchase Return Debit Note {$return->return_number} - Vendor Refund",
                 'party_type'          => \App\Domains\Accounting\Models\JournalEntry::PARTY_VENDOR,
                 'party_id'            => $return->vendor_id,
             ];
+
+            if ($tdsReversal > 0) {
+                $lines[] = [
+                    'chart_of_account_id' => $tdsReversalAccount->id,
+                    'debit'               => $tdsReversal,
+                    'credit'              => 0,
+                    'description'         => "TDS {$tdsReversalSection->code} taken back on Purchase Return {$return->return_number} (Bill {$bill->bill_number})",
+                ];
+            }
 
             // 2. Freight Expense / Return Loss - DEBIT (If Landed Cost was previously added)
             if ($totalExtraFreight > 0 && $freightExpense) {
@@ -158,7 +203,9 @@ class PostPurchaseReturnJournal
                         'chart_of_account_id' => $invAccountId,
                         'debit'               => 0,
                         'credit'              => round($baseAmt, 2),
-                        'description'         => "Purchase Return {$return->return_number} - Stock Asset Reduction",
+                        'description'         => $grir
+                            ? "Purchase Return {$return->return_number} - GR/IR cleared (rejected goods never entered stock)"
+                            : "Purchase Return {$return->return_number} - Stock Asset Reduction",
                     ];
                 }
             }
@@ -226,6 +273,23 @@ class PostPurchaseReturnJournal
                     ? [\App\Domains\Accounting\Services\BillWise\BillAllocationService::againstRef('payable', 'vendor_bill', (int) $return->vendor_bill_id)]
                     : [],
             ]);
+
+            // The bill's TDS register row follows: less base, less TDS (STA-04 shows the value after the debit note).
+            if ($tdsReversal > 0 && $tdsRow) {
+                $tdsRow->forceFill([
+                    'base_amount' => max(0.0, round((float) $tdsRow->base_amount - $totalBaseAmount, 2)),
+                    'tds_amount'  => max(0.0, round((float) $tdsRow->tds_amount - $tdsReversal, 2)),
+                ])->save();
+
+                // The bill itself owes the vendor the bill less the TDS still held less the returns (VendorBill::netPayable), so
+                // its TDS goes down by the same amount and what is due goes up by it (never above what is really still owed).
+                $bill->forceFill([
+                    'tds_base_amount' => max(0.0, round((float) $bill->tds_base_amount - $totalBaseAmount, 4)),
+                    'tds_amount'      => max(0.0, round((float) $bill->tds_amount - $tdsReversal, 4)),
+                ]);
+                $bill->due_amount = min(round((float) $bill->due_amount + $tdsReversal, 4), $bill->dueAfterPaying((float) ($bill->paid_amount ?? 0)));
+                $bill->save();
+            }
 
             VoucherDetail::create([
                 'tenant_id'    => $tenantId,

@@ -747,8 +747,9 @@
 
                     @if($order->freight_amount > 0)
                         <div class="summary-line">
-                            <span class="summary-lbl">Freight Charges:</span>
-                            <span class="summary-num">+{!! $currencySymbol !!}{{ number_format((float)$order->freight_amount, 2) }}</span>
+                            @php $freightToPay = strtolower((string) $order->freight_terms) === 'to_pay'; @endphp
+                            <span class="summary-lbl">{{ $freightToPay ? 'Freight (to pay separately, not in total):' : 'Freight Charges:' }}</span>
+                            <span class="summary-num">{{ $freightToPay ? '' : '+' }}{!! $currencySymbol !!}{{ number_format((float)$order->freight_amount, 2) }}</span>
                         </div>
                     @endif
 

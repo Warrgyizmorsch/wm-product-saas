@@ -417,8 +417,23 @@ class GoodsReceiptNoteController extends Controller
 
         \App\Domains\Purchase\Services\PurchaseNotificationService::notifyGrnReceived($grn);
 
+        // Optional (off by default): make the vendor bill now, for the RECEIVED quantity (tracker 20). Needs the bill permission.
+        $billNote = null;
+        if ($request->boolean('create_bill') && $request->user()?->can('create', \App\Domains\Purchase\Models\VendorBill::class)) {
+            try {
+                $bill = app(\App\Domains\Purchase\Services\VendorBillService::class)->createBillFromGrn(
+                    $grn, $tenantId, $request->input('bill_vendor_invoice_number'), $request->input('bill_invoice_date')
+                );
+                $billNote = "Vendor bill {$bill->bill_number} made for the received quantity" . ($bill->isOnHold() ? ' and put On Hold by the 3-way match (billed more than accepted); see Purchase > Bill Matching.' : '.');
+            } catch (\Throwable $e) {
+                return redirect()->route('purchase.grns.show', $grn->id)
+                    ->with('success', "Goods Receipt Note {$grn->grn_number} created and approved successfully.")
+                    ->with('error', 'The GRN is saved, but the vendor bill was not made: ' . $e->getMessage());
+            }
+        }
+
         return redirect()->route('purchase.grns.show', $grn->id)
-            ->with('success', "Goods Receipt Note {$grn->grn_number} created and approved successfully.");
+            ->with('success', "Goods Receipt Note {$grn->grn_number} created and approved successfully." . ($billNote ? ' ' . $billNote : ''));
     }
 
     public function show($id)

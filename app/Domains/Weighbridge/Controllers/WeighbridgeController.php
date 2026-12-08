@@ -201,7 +201,7 @@ class WeighbridgeController extends Controller
     {
         $this->allow('weighbridge.tickets.view');
         $challans = ReturnChallan::where('tenant_id', require_tenant_id())
-            ->with(['ticket', 'vendor', 'product', 'purchaseOrder', 'purchaseReturn', 'gatePass'])->orderByDesc('id')->paginate(25);
+            ->with(['ticket.goodsReceiptNote', 'vendor', 'product', 'purchaseOrder', 'purchaseReturn', 'gatePass'])->orderByDesc('id')->paginate(25);
 
         return view('modules.weighbridge.return-challans.index', compact('challans'));
     }
@@ -271,7 +271,23 @@ class WeighbridgeController extends Controller
             return back()->withInput()->with('error', $e->getMessage());
         }
 
-        return redirect()->route('grns.show', $grn->id)
-            ->with('success', "GRN {$grn->grn_number} created from the weighbridge tickets. Only the accepted quantity went into stock.");
+        // Optional (off by default): make the vendor bill now, for the RECEIVED quantity (tracker 20). Needs the bill permission.
+        $billNote = '';
+        $billError = null;
+        if ($request->boolean('create_bill') && $request->user()?->can('create', \App\Domains\Purchase\Models\VendorBill::class)) {
+            try {
+                $bill = app(\App\Domains\Purchase\Services\VendorBillService::class)->createBillFromGrn(
+                    $grn, (int) require_tenant_id(), $request->input('bill_vendor_invoice_number'), $request->input('bill_invoice_date')
+                );
+                $billNote = " Vendor bill {$bill->bill_number} made for the received quantity" . ($bill->isOnHold() ? ' and put On Hold by the 3-way match (billed more than accepted).' : '.');
+            } catch (\Throwable $e) {
+                $billError = 'The GRN is saved, but the vendor bill was not made: ' . $e->getMessage();
+            }
+        }
+
+        $redirect = redirect()->route('grns.show', $grn->id)
+            ->with('success', "GRN {$grn->grn_number} created from the weighbridge tickets. Only the accepted quantity went into stock." . $billNote);
+
+        return $billError ? $redirect->with('error', $billError) : $redirect;
     }
 }

@@ -7,6 +7,8 @@ use App\Domains\Accounting\Models\Journal;
 use App\Domains\HRMS\Models\Branch;
 use App\Domains\HRMS\Models\Company;
 use App\Domains\Production\Services\QualityInspectionService;
+use App\Domains\Purchase\Services\ThreeWayMatchSettings;
+use App\Domains\Purchase\Services\VendorBillService;
 use App\Domains\Production\Services\QualityPlanService;
 use App\Domains\Weighbridge\Services\WeighbridgeService;
 use App\Domains\Sales\Events\CustomerPaymentReceived;
@@ -333,7 +335,9 @@ class VciDemoSeeder extends Seeder
                 'threshold_period' => 'annual', 'deduct_on_excess_only' => false, 'is_active' => true] + $stamp,
             ['tenant_id' => $tenant->id, 'code' => '194Q', 'name' => 'Purchase of goods', 'nature_of_payment' => 'Purchase of goods above Rs 50 lakh a year',
                 'rate_individual' => 0.1, 'rate_other' => 0.1, 'rate_no_pan' => 20, 'single_threshold' => null, 'aggregate_threshold' => 5000000,
-                'threshold_period' => 'annual', 'deduct_on_excess_only' => true, 'is_active' => true] + $stamp,
+                // PDF 3.7: "threshold assumed crossed", and STA-04 taxes the whole basic value (V-01 11,200,000 gives 11,200), so once the
+                // 50 lakh limit is crossed the whole bill is taxed, not only the excess (tracker item 22).
+                'threshold_period' => 'annual', 'deduct_on_excess_only' => false, 'is_active' => true] + $stamp,
         ]);
 
         // GST rates (PDF 3.7: 18% goods, 5% freight reverse charge)
@@ -421,7 +425,7 @@ class VciDemoSeeder extends Seeder
             ['1430', 'GST input IGST', $TAXA, 'input_igst'],
             ['2110', 'Trade payables', $L, 'accounts_payable', 'bill'],
             ['2120', 'GR/IR clearing', $L],
-            ['2130', 'Freight payable', $L],
+            ['2130', 'Freight payable', $L, null, 'bill'], // bill-wise: the transporter's freight bill is kept bill by bill (tracker 21)
             ['2140', 'Customer advances', $L, 'advance_from_customers', 'bill'],
             ['2210', 'GST output CGST', $TAXL, 'output_cgst'],
             ['2220', 'GST output SGST', $TAXL, 'output_sgst'],
@@ -444,6 +448,8 @@ class VciDemoSeeder extends Seeder
             ['5310', 'Inventory adjustment (tank variance)', $X],
             ['5320', 'Forex gain/loss', $X],
             ['5330', 'Purchase price variance', $X],
+            // Not in the PDF chart (tracker item 22): where the reverse-charge GST on freight goes, since the PDF allows no input credit
+            ['5340', 'GST on reverse charge (no input credit)', $X],
         ];
 
         $headers = DB::table('chart_of_accounts')->where('tenant_id', $tenant->id)->whereIn('system_key', ['assets', 'liabilities', 'equity', 'income', 'expenses'])
@@ -1147,6 +1153,7 @@ class VciDemoSeeder extends Seeder
         $analyst = $user('qc.analyst@example.com');
         $head = $user('qc.head@example.com');
         $clerk = $user('receipt.clerk@example.com');
+        $cfo = $user('cfo@example.com');
         // The services run as Admin: a role user only sees the rows the data scope allows (the operator cannot see POs made by the Purchase Head).
         // Who did each step is still stored by id (operator, analyst, head); only the GRN and bill creator fields show Admin.
         $admin = $user('admin@example.com');
@@ -1180,6 +1187,10 @@ class VciDemoSeeder extends Seeder
         };
 
         $decided = ['A' => [], 'B' => []];
+        $grns = [];
+
+        // 3-way match mode of the VCI tenant = Hold (user, 2026-12-09): a bill that bills more than was accepted is kept out of the ledger
+        app(ThreeWayMatchSettings::class)->update($tenant->id, ['mode' => 'hold']);
 
         try {
             for ($n = 1; $n <= 28; $n++) {
@@ -1250,10 +1261,120 @@ class VciDemoSeeder extends Seeder
                     Carbon::setTestNow(Carbon::parse($when));
                     Auth::setUser($admin);
                     $grn = $weighbridge->receiveIntoGrn($tenant->id, $poIds[$po], $decided[$po], $farmId, $clerk->id);
+                    $grns[$po] = $grn;
                     $this->command?->line("  GRN {$grn->grn_number} for PO-{$po}: " . count($decided[$po]) . ' tickets');
                 } catch (\Throwable $e) {
                     $this->command?->error("GRN for PO-{$po} failed: " . $e->getMessage());
                 }
+            }
+
+            // Inward freight (PDF J2, tracker 21): V-03 Sri Balaji Roadways carries the tankers at 800/MT; 650 MT accepted = 520,000. One Landed
+            // Cost Voucher over both GRNs, spread over the ACCEPTED quantity (A 320,000, B 200,000), posted as Dr Inventory RM / Cr Freight payable
+            // (2130) with the transporter as party and a bill-wise reference due in 15 days. The stock rate becomes 28,800/MT.
+            // Tracker item 22: 5% reverse-charge GST on the freight (PDF 3.7 / 8.5) = 26,000 (13,000 CGST + 13,000 SGST), self-assessed to GST
+            // reverse-charge payable (2250) with NO input credit (debit to 5340), and 194C TDS 1% = 5,200 taken from the vendor master:
+            // Freight payable is credited 514,800 and TDS payable 5,200.
+            $voucher = null;
+            if (isset($grns['A'], $grns['B'])) {
+                try {
+                    Carbon::setTestNow(Carbon::parse('2026-10-17 17:30:00'));
+                    Auth::setUser($admin);
+                    $transporterId = (int) DB::table('vendors')->where('tenant_id', $tenant->id)->where('name', 'Sri Balaji Roadways')->value('id');
+                    $freightPayableId = (int) DB::table('chart_of_accounts')->where('tenant_id', $tenant->id)->where('code', '2130')->value('id');
+                    $landed = app(\App\Domains\Purchase\Services\LandedCostService::class);
+                    $voucher = $landed->createVoucher($tenant->id, [
+                        'voucher_date' => '2026-10-17',
+                        'grn_ids' => [$grns['A']->id, $grns['B']->id],
+                        'expenses' => [[
+                            'cost_head' => 'Freight & Transport',
+                            'vendor_id' => $transporterId,
+                            'payable_account_id' => $freightPayableId,
+                            'amount' => convert_from_base(520000),
+                            'tax_rate' => 5,
+                            'gst_type' => 'rcm_cgst_sgst',
+                            'allocation_basis' => 'by_qty',
+                            'description' => 'Inward freight 800/MT on 650 MT accepted (PO terms: To Pay, paid to V-03). GST 5% reverse charge, no input credit.',
+                        ]],
+                        'notes' => 'PDF J2: inward freight on the 650 MT accepted. The PO holds the agreed 800/MT on the ordered 700 MT; the freight of the 50 MT rejected is not capitalised.',
+                    ]);
+                    $voucher = $landed->postVoucher($tenant->id, $voucher->id);
+                    $this->command?->line("  Freight voucher {$voucher->voucher_number}: " . number_format((float) $voucher->total_expenses, 2) . " to V-03, {$voucher->status}");
+                } catch (\Throwable $e) {
+                    $this->command?->error('Freight voucher failed: ' . $e->getMessage());
+                }
+            }
+
+            // Vendor bills (tracker 20): one bill per GRN for the RECEIVED quantity (the vendor's whole invoice, 400 and 300 MT) through the
+            // normal bill service. Vendor invoice numbers and dates are dummy (not in the PDF); due date = 30 days (vendor terms).
+            // V-02's bill is for 300 MT against 250 accepted, so the 3-way match (Hold mode, set above) puts it On Hold; V-01's 400 = 400 posts.
+            $invoices = ['A' => ['GCC/26-27/0412', '2026-10-15'], 'B' => ['VSB/26-27/0187', '2026-10-17']];
+            $bills = [];
+            foreach (['A', 'B'] as $po) {
+                if (!isset($grns[$po])) {
+                    continue;
+                }
+                try {
+                    Carbon::setTestNow(Carbon::parse($invoices[$po][1] . ' 18:00:00'));
+                    Auth::setUser($admin);
+                    $bills[$po] = app(VendorBillService::class)->createBillFromGrn($grns[$po], $tenant->id, $invoices[$po][0], $invoices[$po][1]);
+                    $this->command?->line("  Bill {$bills[$po]->bill_number} for GRN {$grns[$po]->grn_number}: {$bills[$po]->status}, " . number_format((float) $bills[$po]->grand_total, 2));
+                } catch (\Throwable $e) {
+                    $this->command?->error("Bill for PO-{$po} failed: " . $e->getMessage());
+                }
+            }
+
+            // Debit note for the two returned tankers (50 MT = 1,400,000 + GST 252,000), from the return challans. The held V-02 bill is
+            // released by the CFO (the held 50 MT is the returned quantity, so the bill is explained), then the debit note is approved:
+            // no stock is taken out (stock_effect = false), the bill due drops to 8,260,000 (250 MT), the return journal is posted.
+            $return = null;
+            try {
+                $challanIds = DB::table('return_challans')->where('tenant_id', $tenant->id)->pluck('id')->all();
+                if ($challanIds !== []) {
+                    Carbon::setTestNow(Carbon::parse('2026-10-18 10:00:00'));
+                    Auth::setUser($admin);
+                    $return = $weighbridge->raiseDebitNote($tenant->id, $challanIds, $admin->id);
+                    $this->command?->line("  Debit note {$return->return_number}: " . number_format((float) $return->total_refund_amount, 2));
+
+                    if (isset($bills['B']) && $bills['B']->fresh()->isOnHold()) {
+                        Carbon::setTestNow(Carbon::parse('2026-10-18 11:00:00'));
+                        app(\App\Domains\Purchase\Services\ThreeWayMatchService::class)->release(
+                            $bills['B']->fresh(), $cfo->id,
+                            "50 MT of this invoice were rejected at the gate and are returned on debit note {$return->return_number}; the rest matches the accepted quantity."
+                        );
+                    }
+
+                    Carbon::setTestNow(Carbon::parse('2026-10-18 12:00:00'));
+                    Auth::setUser($admin);
+                    app(\App\Domains\Purchase\Controllers\PurchaseReturnController::class)->approve($return->id);
+                }
+            } catch (\Throwable $e) {
+                $this->command?->error('Debit note failed: ' . $e->getMessage());
+            }
+
+            // Each journal is posted by the app per document, the PDF (8.4) shows some of them as one entry. The memo of every such
+            // journal says so (tracker 21): the app keeps its own entries, nothing is netted.
+            $pdfJ1 = 'PDF J1 posts both GRNs as one entry (650 MT accepted x 28,000 = 18,200,000). The app posts one entry per GRN, same total.';
+            foreach (['A', 'B'] as $po) {
+                if (isset($grns[$po])) {
+                    $this->noteJournal($tenant->id, 'goods_receipt_note', (int) $grns[$po]->id, $pdfJ1);
+                }
+            }
+            if ($voucher) {
+                $this->noteJournal($tenant->id, 'landed_cost_voucher', (int) $voucher->id,
+                    'PDF J2: inward freight 520,000 on the 650 MT accepted (800/MT), to V-03. Posted by the Landed Cost Voucher. The PO holds the agreed 800/MT on 700 MT (560,000); the freight of the 50 MT rejected is not capitalised. '
+                    . 'GST 5% reverse charge 26,000 (13,000 CGST + 13,000 SGST) is self-assessed to GST reverse-charge payable, expensed with no input credit (PDF 8.5), paid in cash later. '
+                    . 'TDS 194C 1% = 5,200 is deducted here (the PDF deducts when it pays): Freight payable 514,800 + TDS payable 5,200 = the PDF freight payable 520,000.');
+            }
+            $pdfJ3 = 'PDF J3 shows the two vendor invoices and the debit note as one net entry (GR/IR 18,200,000, GST input 3,276,000, Trade payables 21,476,000). The app posts each document separately; the balances are the same. '
+                . 'TDS 194Q 0.1% is deducted by the app when the bill is booked (the PDF deducts it when paying on 12 Nov): Trade payables + TDS payable = the PDF figure, and the vendors are paid the PDF amounts (V-01 13,204,800, V-02 8,253,000).';
+            foreach (['A', 'B'] as $po) {
+                if (isset($bills[$po])) {
+                    $this->noteJournal($tenant->id, 'vendor_bill', (int) $bills[$po]->id, $pdfJ3);
+                }
+            }
+            if ($return) {
+                $this->noteJournal($tenant->id, 'purchase_return', (int) $return->id,
+                    $pdfJ3 . ' This debit note is for the 50 MT rejected at the gate: it never entered stock, so it clears GR/IR, not Inventory. The TDS 194Q of the returned 1,400,000 (1,400) is taken back, so the TDS register shows V-02 on 7,000,000 = 7,000 (PDF STA-04).');
             }
         } finally {
             Carbon::setTestNow();
@@ -1273,6 +1394,14 @@ class VciDemoSeeder extends Seeder
         }
 
         $this->command?->info('Receipts: ' . count($decided['A']) . ' + ' . count($decided['B']) . ' of 28 tankers decided (PO-A + PO-B).');
+    }
+
+    /** Adds a line to the memo of the journal(s) a document posted (the memo is a text column). */
+    private function noteJournal(int $tenantId, string $referenceType, int $referenceId, string $note): void
+    {
+        foreach (DB::table('journals')->where('tenant_id', $tenantId)->where('reference_type', $referenceType)->where('reference_id', $referenceId)->get(['id', 'memo']) as $journal) {
+            DB::table('journals')->where('id', $journal->id)->update(['memo' => trim(($journal->memo ?? '') . ' | ' . $note, ' |')]);
+        }
     }
 
     /** 15-character GSTIN: state code + PAN + entity 1 + Z + the standard mod-36 check character (dummy party, valid format). */

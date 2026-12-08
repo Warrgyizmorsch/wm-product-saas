@@ -355,7 +355,10 @@ class PurchaseReturnController extends Controller
                 }
                 $apply = min((float) $purchaseReturn->total_refund_amount, (float) $bill->due_amount);
                 $bill->due_amount = max(0, (float) $bill->due_amount - $apply);
-                $bill->status = $bill->due_amount <= 0.001 ? 'Paid' : 'Partially Paid';
+                // A bill On Hold (3-way match) keeps its hold: only releasing it may change that status (tracker 20)
+                if (!$bill->isOnHold()) {
+                    $bill->status = $bill->due_amount <= 0.001 ? 'Paid' : 'Partially Paid';
+                }
                 $bill->save();
             }
 

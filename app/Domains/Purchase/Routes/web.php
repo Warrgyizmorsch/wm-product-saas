@@ -61,6 +61,9 @@ Route::prefix('purchase')
         Route::get('bills/pending', [VendorBillController::class, 'pendingGrns'])->name('bills.pending');
         Route::get('bills/pending-freight', [VendorBillController::class, 'pendingFreight'])->name('bills.pending-freight');
         Route::get('bills/tds-preview', [VendorBillController::class, 'tdsPreview'])->name('bills.tds-preview');
+        // Bill made from the purchase order before any receipt (tracker item 20)
+        Route::get('bills/create-from-po/{order}', [VendorBillController::class, 'createFromPo'])->name('bills.create-from-po');
+        Route::post('bills/store-from-po/{order}', [VendorBillController::class, 'storeFromPo'])->name('bills.store-from-po');
         Route::get('bills/create-service', [VendorBillController::class, 'createService'])->name('bills.create-service');
         Route::post('bills/store-service', [VendorBillController::class, 'storeService'])->name('bills.store-service');
         Route::post('bills/{bill}/apply-advance', [VendorBillController::class, 'applyAdvance'])->name('bills.apply-advance');

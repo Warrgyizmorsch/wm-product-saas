@@ -686,6 +686,12 @@ class AppServiceProvider extends ServiceProvider
             \App\Domains\Accounting\Listeners\PostSalesReturnJournal::class
         );
 
+        // Stock taken in at the GRN: Dr Inventory / Cr GR/IR, only for a tenant with a GR/IR clearing ledger (tracker item 21)
+        \Illuminate\Support\Facades\Event::listen(
+            \App\Domains\Purchase\Events\GoodsReceiptNoteApproved::class,
+            \App\Domains\Accounting\Listeners\PostGrnInventoryJournal::class
+        );
+
         \Illuminate\Support\Facades\Event::listen(
             \App\Domains\Purchase\Events\BillPosted::class,
             \App\Domains\Accounting\Listeners\PostPurchaseBillJournal::class

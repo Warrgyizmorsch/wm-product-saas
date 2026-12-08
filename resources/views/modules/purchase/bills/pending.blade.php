@@ -140,7 +140,9 @@
                             $recQty = (float)$grn->items->sum('received_qty');
                             $activeBills = $grn->vendorBills ? $grn->vendorBills->where('status', '!=', 'Cancelled') : collect();
                             $hasMaterialBill = $activeBills->contains(fn($b) => (int)$b->vendor_id === (int)$grn->vendor_id);
-                            $hasFreightBill = $activeBills->contains(fn($b) => (int)$b->vendor_id !== (int)$grn->vendor_id);
+                            // a freight bill, or the freight booked through a posted Landed Cost Voucher
+                            $hasFreightBill = $activeBills->contains(fn($b) => (int)$b->vendor_id !== (int)$grn->vendor_id)
+                                || $grn->landedCostReceipts->contains(fn($r) => $r->landedCostVoucher?->status === 'Posted');
                             $requiresFreight = $grn->purchaseOrder && in_array(strtolower($grn->purchaseOrder->freight_terms ?? ''), ['to_pay', 'to pay']);
                         @endphp
                         <tr>
