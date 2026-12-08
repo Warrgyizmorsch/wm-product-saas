@@ -163,7 +163,11 @@ class SalesOrderController extends Controller
         // Trigger Notification Master Rules & Pusher Alerts
         \App\Domains\Sales\Services\SalesNotificationService::notifyOrderCreated($order);
 
-        return redirect()->route('sales.orders.show', $order->id)->with('success', 'Sales Order successfully created!');
+        // Saved as a Draft either way, but say now that Confirm will be refused.
+        $credit = app(\App\Domains\Sales\Services\CreditLimitService::class)->check($order);
+        $redirect = redirect()->route('sales.orders.show', $order->id)->with('success', 'Sales Order successfully created!');
+
+        return $credit['exceeded'] ? $redirect->with('warning', $credit['message'] . ' It cannot be confirmed until the limit is raised or the exposure comes down.') : $redirect;
     }
 
     public function show(int|string $id): View
@@ -291,6 +295,12 @@ class SalesOrderController extends Controller
 
         if ($order->status !== 'Draft') {
             return back()->withErrors(['status' => 'Only Draft Sales Orders can be confirmed.']);
+        }
+
+        // Credit limit of the customer (CRM account): an order that takes the customer over it cannot be confirmed.
+        $credit = app(\App\Domains\Sales\Services\CreditLimitService::class)->check($order);
+        if ($credit['exceeded']) {
+            return back()->withErrors(['status' => $credit['message']]);
         }
 
         $isServiceOnly = $order->hasOnlyServices();

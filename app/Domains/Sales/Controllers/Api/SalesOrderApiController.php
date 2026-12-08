@@ -787,6 +787,12 @@ class SalesOrderApiController extends Controller
             ], 422);
         }
 
+        // Credit limit of the customer (CRM account): an order that takes the customer over it cannot be confirmed.
+        $credit = app(\App\Domains\Sales\Services\CreditLimitService::class)->check($order);
+        if ($credit['exceeded']) {
+            return response()->json(['success' => false, 'message' => $credit['message'], 'credit' => $credit], 422);
+        }
+
         try {
             app(\App\Domains\Sales\Repositories\SalesOrderRepository::class)->confirmOrder($order);
 

@@ -253,6 +253,7 @@ class VciDemoSeeder extends Seeder
             [$company, $branch] = $this->createOrganisation($tenant);
             $this->createUsersAndRoles($tenant, $company, $branch);
             $this->createBaseMasters($tenant, $company, $branch);
+            $this->createPaymentTerms($tenant, $company, $branch);
             $this->createCostCentresAndGl($tenant, $company, $branch);
             $this->createPartners($tenant, $company, $branch);
             $this->createShifts($tenant, $company);
@@ -456,6 +457,33 @@ class VciDemoSeeder extends Seeder
         // Ledger links left empty in createBaseMasters.
         DB::table('accounting_tax_rates')->where('tenant_id', $tenant->id)->update(['tax_payable_account_id' => $ids['2230']]);
         DB::table('tds_sections')->where('tenant_id', $tenant->id)->update(['payable_account_id' => $ids['2240']]);
+    }
+
+    /**
+     * Payment terms master (the dropdown on sales orders and the vendor / invoice screens). The wipe empties it, so the terms of PDF 3.4
+     * are created here: vendors Net 30 Days (V-01, V-02) and Net 15 Days (V-03); customers 30 days (C-01, C-04), 20 days (C-02),
+     * "20% advance, balance 15 days" (C-03) and "Advance" (C-05, 100% before dispatch, PDF 8.2). Names follow the app's own wording
+     * ("Net 30 Days"); the sales orders store the master's name. due_days = the credit days (0 for the pure advance).
+     */
+    private function createPaymentTerms(Tenant $tenant, Company $company, Branch $branch): void
+    {
+        $scope = ['tenant_id' => $tenant->id, 'company_id' => $company->id, 'branch_id' => $branch->id];
+        $now = now();
+
+        // [name, code, due days, description]
+        $terms = [
+            ['Net 15 Days', 'NET15', 15, 'Payment due within 15 days (vendor V-03).'],
+            ['Net 20 Days', 'NET20', 20, 'Payment due within 20 days (customer C-02).'],
+            ['Net 30 Days', 'NET30', 30, 'Payment due within 30 days (vendors V-01, V-02; customers C-01, C-04).'],
+            ['20% Advance, Balance 15 Days', 'ADV20_NET15', 15, '20% in advance, the balance within 15 days (customer C-03).'],
+            ['100% Advance', 'ADV100', 0, 'Full payment in advance, before dispatch (customer C-05).'],
+        ];
+        foreach ($terms as [$name, $code, $dueDays, $description]) {
+            DB::table('payment_terms')->insert($scope + [
+                'name' => $name, 'code' => $code, 'due_days' => $dueDays, 'discount_days' => 0, 'discount_percentage' => 0,
+                'description' => $description, 'is_active' => true, 'created_at' => $now, 'updated_at' => $now,
+            ]);
+        }
     }
 
     /**
@@ -804,7 +832,8 @@ class VciDemoSeeder extends Seeder
      * four have no quotation (only LD-001 has one in the PDF) but get their deal in createDealsForConvertedLeads(). GST split as in PDF 8.2: Odisha parties (C-01, C-04,
      * C-05) CGST + SGST, Gujarat and Maharashtra (C-02, C-03) IGST. Payment terms are the PDF 3.4 customer terms; the dispatch plan
      * (PDF 4.2 last column) goes into the order notes. Freight terms stay at the table default ("To Pay"), no warehouse on the lines,
-     * no sales person.
+     * no sales person. Payment terms are the names of the Payment Terms master (createPaymentTerms). Each line carries the Tank Farm
+     * warehouse and each order has its Pending Material Requirement, as the Confirm button leaves them (user decision 2026-12-08).
      * Advances (PDF 8.2): C-03 pays 20% of SO-103 incl. GST = 743,400, C-05 pays 100% of SO-105 = 205,320. Recorded the way the Payments
      * screen does "Sales order advance": a Posted receipt (bank ledger 1110, Bank Transfer) plus an allocation to the order with no
      * invoice, then CustomerPaymentReceived is fired so Accounting posts Dr Bank / Cr Customer advances. The PDF gives no payment date
@@ -818,14 +847,18 @@ class VciDemoSeeder extends Seeder
 
         $quotation = DB::table('quotations')->where('tenant_id', $tenant->id)->where('quotation_number', '101-R1')->first();
 
-        // [number, customer code, sku, qty MT, rate per MT, payment terms, dispatch plan]
+        // [number, customer code, sku, qty MT, rate per MT, payment terms (name in the Payment Terms master), dispatch plan]
         $orders = [
-            ['101', 'C-01', 'FG-CTP', 250, 36000, '30 days', '10 tankers x 25 MT'],
-            ['102', 'C-02', 'FG-NO', 60, 45000, '20 days', '3 x 20 MT'],
-            ['103', 'C-03', 'FG-AO', 90, 35000, '20% advance, balance 15 days', '5 x 18 MT'],
-            ['104', 'C-04', 'FG-WO', 40, 38000, '30 days', '2 x 20 MT'],
-            ['105', 'C-05', 'FG-LO', 3, 58000, 'Advance, 100% before dispatch', '15 drums of 200 kg'],
+            ['101', 'C-01', 'FG-CTP', 250, 36000, 'Net 30 Days', '10 tankers x 25 MT'],
+            ['102', 'C-02', 'FG-NO', 60, 45000, 'Net 20 Days', '3 x 20 MT'],
+            ['103', 'C-03', 'FG-AO', 90, 35000, '20% Advance, Balance 15 Days', '5 x 18 MT'],
+            ['104', 'C-04', 'FG-WO', 40, 38000, 'Net 30 Days', '2 x 20 MT'],
+            ['105', 'C-05', 'FG-LO', 3, 58000, '100% Advance', '15 drums of 200 kg'],
         ];
+
+        // The goods are dispatched from the tanks, so every line carries the Tank Farm warehouse (PDF 3.3).
+        $tankFarm = DB::table('warehouses')->where('tenant_id', $tenant->id)->where('code', 'TF-1')->value('id');
+        $requirementNo = 0;
 
         $placed = [];
         foreach ($orders as [$number, $code, $sku, $qty, $rate, $terms, $dispatch]) {
@@ -847,9 +880,20 @@ class VciDemoSeeder extends Seeder
                 'subtotal' => $subtotal, 'tax' => $tax, 'discount' => 0, 'total_amount' => $subtotal + $tax,
                 'notes' => "Dispatch plan: {$dispatch}.",
             ]);
-            DB::table('sales_order_items')->insert($scope + $stamp + [
-                'sales_order_id' => $orderId, 'product_id' => $product->id, 'item_name' => $product->name,
+            $itemId = DB::table('sales_order_items')->insertGetId($scope + $stamp + [
+                'sales_order_id' => $orderId, 'product_id' => $product->id, 'warehouse_id' => $tankFarm, 'item_name' => $product->name,
                 'quantity' => $qty, 'unit_price' => $rate, 'tax_rate' => 18, 'discount' => 0, 'amount' => $subtotal, 'status' => 'Pending',
+            ]);
+
+            // What the Confirm button leaves behind (SalesOrderRepository::confirmOrder): a Pending Material Requirement with one line per
+            // item. The dispatch screen starts from it. Numbered MR-2026-0001.. in order, dated with the order.
+            $requirementId = DB::table('material_requirements')->insertGetId($scope + $stamp + [
+                'sales_order_id' => $orderId, 'requirement_number' => sprintf('MR-2026-%04d', ++$requirementNo),
+                'requirement_date' => '2026-10-09', 'status' => 'Pending',
+            ]);
+            DB::table('material_requirement_items')->insert($scope + $stamp + [
+                'material_requirement_id' => $requirementId, 'sales_order_item_id' => $itemId, 'product_id' => $product->id,
+                'warehouse_id' => $tankFarm, 'quantity' => $qty, 'quantity_ordered' => $qty, 'quantity_reserved' => 0, 'status' => 'Pending',
             ]);
 
             $placed[$number] = ['id' => $orderId, 'customer_id' => $customer->id, 'total' => $subtotal + $tax];
