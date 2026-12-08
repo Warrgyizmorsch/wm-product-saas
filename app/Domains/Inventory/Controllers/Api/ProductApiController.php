@@ -62,7 +62,7 @@ class ProductApiController extends Controller
         return response()->json([
             'success' => true,
             'data'    => [
-                'types'            => ['finished_good', 'semi_finished', 'raw_material', 'component', 'service'],
+                'types'            => ['finished_good', 'semi_finished', 'raw_material', 'component', 'service', 'joint_product', 'normal_loss'],
                 'item_types'       => ['Goods', 'Service'],
                 'variation_types'  => ['Single', 'Variant'],
                 'statuses'         => ['active', 'inactive', 'draft', 'discontinued'],
@@ -672,7 +672,7 @@ class ProductApiController extends Controller
                 }
             ],
             'item_type'                => 'nullable|string|in:Goods,Service',
-            'type'                     => 'nullable|string|in:finished_good,semi_finished,raw_material,component,service',
+            'type'                     => 'nullable|string|in:finished_good,semi_finished,raw_material,component,service,joint_product,normal_loss',
             'variation_type'           => 'nullable|string|in:Single,Variant',
             'selling_price'            => 'nullable|numeric|min:0',
             'cost_price'               => 'nullable|numeric|min:0',

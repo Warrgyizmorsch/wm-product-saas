@@ -27,8 +27,9 @@ return [
         ],
     ],
     [
-        'section' => 'production', 'order' => 30,
-        'label' => 'production.quality_management', 'default' => 'Quality Management', 'icon' => 'feather-check-circle',
+        // Quality Control is its own menu (user, 2026-12-09): same screens and URLs, only the menu moved. `module` keeps the plan check on Production.
+        'section' => 'quality', 'order' => 10, 'app' => 'quality', 'module' => 'production',
+        'label' => 'Quality Control', 'default' => 'Quality Control', 'icon' => 'feather-check-circle',
         'children' => [
             ['label' => 'production.quality_dashboard', 'default' => 'Quality Dashboard', 'route' => 'production.quality.dashboard', 'permission' => 'production.quality.manage', 'active_routes' => ['production.quality.dashboard']],
             ['label' => 'production.quality_plans', 'default' => 'Quality Plans', 'route' => 'production.quality-plans.index', 'permission' => 'production.quality.manage', 'active_routes' => ['production.quality-plans.*']],

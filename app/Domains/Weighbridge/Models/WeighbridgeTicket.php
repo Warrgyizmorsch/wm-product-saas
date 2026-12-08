@@ -1,0 +1,80 @@
+<?php
+
+namespace App\Domains\Weighbridge\Models;
+
+use App\Core\Database\BaseModel;
+use App\Domains\Inventory\Models\Product;
+use App\Domains\Inventory\Models\Vendor;
+use App\Domains\Production\Models\Machine;
+use App\Domains\Production\Models\ProductionQualityInspection;
+use App\Domains\Purchase\Models\GoodsReceiptNote;
+use App\Domains\Purchase\Models\PurchaseOrder;
+use App\Models\Concerns\BelongsToBranch;
+use App\Models\Concerns\BelongsToCompany;
+use App\Models\User;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
+
+/**
+ * One weighed vehicle (VCI PDF 5.4, 11). A saved ticket is never edited: there is no update route, the quality decision,
+ * the goods receipt and the yard status are the only columns the flow fills in afterwards.
+ */
+class WeighbridgeTicket extends BaseModel
+{
+    use BelongsToCompany, BelongsToBranch;
+
+    protected $table = 'weighbridge_tickets';
+
+    protected $fillable = [
+        'tenant_id', 'company_id', 'branch_id',
+        'ticket_number', 'direction', 'ticket_date', 'vehicle_number', 'driver_name',
+        'vendor_id', 'purchase_order_id', 'product_id', 'machine_id',
+        'gross_kg', 'tare_kg', 'net_kg', 'net_qty', 'uom_code', 'in_time', 'out_time',
+        'mode', 'manual_reason', 'manual_status', 'manual_approved_by', 'manual_approved_at', 'camera_reference',
+        'tare_variance_percent', 'tare_flag',
+        'operator_id', 'quality_inspection_id', 'disposition', 'location', 'yard_status', 'goods_receipt_note_id', 'remarks',
+    ];
+
+    protected $casts = [
+        'ticket_date' => 'date',
+        'in_time' => 'datetime',
+        'out_time' => 'datetime',
+        'manual_approved_at' => 'datetime',
+        'gross_kg' => 'float',
+        'tare_kg' => 'float',
+        'net_kg' => 'float',
+        'net_qty' => 'float',
+        'tare_variance_percent' => 'float',
+        'tare_flag' => 'boolean',
+    ];
+
+    public function vendor(): BelongsTo { return $this->belongsTo(Vendor::class, 'vendor_id'); }
+    public function purchaseOrder(): BelongsTo { return $this->belongsTo(PurchaseOrder::class, 'purchase_order_id')->withoutGlobalScope('rbac_scope'); }
+    public function product(): BelongsTo { return $this->belongsTo(Product::class, 'product_id'); }
+    public function machine(): BelongsTo { return $this->belongsTo(Machine::class, 'machine_id'); }
+    public function operator(): BelongsTo { return $this->belongsTo(User::class, 'operator_id'); }
+    public function manualApprover(): BelongsTo { return $this->belongsTo(User::class, 'manual_approved_by'); }
+    public function inspection(): BelongsTo { return $this->belongsTo(ProductionQualityInspection::class, 'quality_inspection_id'); }
+    public function goodsReceiptNote(): BelongsTo { return $this->belongsTo(GoodsReceiptNote::class, 'goods_receipt_note_id'); }
+    public function returnChallan(): HasOne { return $this->hasOne(ReturnChallan::class, 'weighbridge_ticket_id'); }
+    public function gatePass(): HasOne { return $this->hasOne(GatePass::class, 'weighbridge_ticket_id'); }
+
+    /** Manual weight waiting for its approval: no inspection or receipt until approved. */
+    public function isAwaitingManualApproval(): bool
+    {
+        return $this->mode === 'manual' && $this->manual_status === 'pending';
+    }
+
+    /** Words for the QC column: Not inspected, Inspection open, Accepted, Rejected. */
+    public function qcLabel(): string
+    {
+        if ($this->disposition === 'accepted') {
+            return 'Accepted';
+        }
+        if ($this->disposition === 'rejected') {
+            return 'Rejected';
+        }
+
+        return $this->quality_inspection_id ? 'Inspection open' : 'Not inspected';
+    }
+}

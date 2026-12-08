@@ -316,6 +316,8 @@
                                 <option value="semi_finished" {{ $product->type === 'semi_finished' ? 'selected' : '' }}>{{ __('inventory.semi_finished') }}</option>
                                 <option value="raw_material" {{ $product->type === 'raw_material' ? 'selected' : '' }}>{{ __('inventory.raw_material') }}</option>
                                 <option value="component" {{ $product->type === 'component' ? 'selected' : '' }}>{{ __('inventory.component') }}</option>
+                                <option value="joint_product" {{ $product->type === 'joint_product' ? 'selected' : '' }}>{{ __('inventory.joint_product') }}</option>
+                                <option value="normal_loss" {{ $product->type === 'normal_loss' ? 'selected' : '' }}>{{ __('inventory.normal_loss') }}</option>
                                 <option value="service" {{ $product->type === 'service' ? 'selected' : '' }}>{{ __('inventory.service') }}</option>
                             </x-ui.odoo-form-ui>
 

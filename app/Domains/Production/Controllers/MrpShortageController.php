@@ -4,6 +4,7 @@ namespace App\Domains\Production\Controllers;
 
 use App\Domains\Inventory\Models\Product;
 use App\Domains\Inventory\Models\Warehouse;
+use App\Domains\Production\Services\JointProductPlanningService;
 use App\Domains\Production\Services\MrpShortageService;
 use App\Domains\Sales\Models\MaterialRequirement;
 use App\Http\Controllers\Controller;
@@ -16,6 +17,7 @@ class MrpShortageController extends Controller
 {
     public function __construct(
         private readonly MrpShortageService $mrpShortageService,
+        private readonly JointProductPlanningService $jointPlanning,
     ) {}
 
     private function checkPermission(string|array $permissions): void
@@ -69,11 +71,13 @@ class MrpShortageController extends Controller
             ? (int) $request->input('warehouse_id')
             : null;
 
-        // Automatically gather demand from ALL pending Material Requisitions (MRs)
+        // Automatically gather demand from ALL pending Material Requisitions (MRs).
+        // Joint products are planned on their own tab (one run per input material), never as separate demands here.
         $demandInputs = [];
         foreach ($pendingMrs as $mr) {
             foreach ($mr->items as $item) {
                 if (!$item->product_id) continue;
+                if (JointProductPlanningService::isJoint($item->product)) continue;
                 $orderedQty = (float) ($item->quantity_ordered > 0 ? $item->quantity_ordered : $item->quantity);
                 $demandInputs[] = [
                     'product_id' => $item->product_id,
@@ -107,6 +111,11 @@ class MrpShortageController extends Controller
             $calculationResult['consolidated'] = array_slice($allConsolidated, $offset, $perPage);
         }
 
+        // Joint-product tab: one planned run per input material, built from the same pending Material Requirements.
+        $tab = $request->input('tab') === 'joint' ? 'joint' : 'normal';
+        $runSizes = (array) $request->input('run_size', []);
+        $jointPlan = $this->jointPlanning->plan($tenantId, $pendingMrs, $selectedWarehouseId, $runSizes);
+
         return view('modules.production.mrp-shortage.index', compact(
             'products',
             'warehouses',
@@ -117,7 +126,9 @@ class MrpShortageController extends Controller
             'currentPage',
             'totalPages',
             'totalResults',
-            'perPage'
+            'perPage',
+            'tab',
+            'jointPlan'
         ));
     }
 
@@ -219,6 +230,89 @@ class MrpShortageController extends Controller
 
             return redirect()->route('purchase.requisitions.show', $pr->id)
                 ->with('success', "Purchase Requisition {$pr->requisition_number} successfully created with " . count($itemsToProcure) . " shortage item(s)!");
+        } catch (InvalidArgumentException $e) {
+            return back()->with('error', $e->getMessage());
+        } catch (\Exception $e) {
+            return back()->with('error', 'Failed to generate Purchase Requisition: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Separator stored inside the PR's single notes text. Everything before it is the system note, everything after it is
+     * the user's own note. The PR pages split on it (modules/purchase/requisitions/_notes_body.blade.php), no extra column.
+     */
+    public const PR_USER_NOTE_MARKER = '[[user-note]]';
+
+    /**
+     * Generate PR from the "Joint product runs" tab. Same PR as generatePr(), but each line carries
+     * Quantity required + Buffer + Rejection quantity = Total (the PR line quantity), and the user may add a note.
+     * The old generate-pr action is left exactly as it was.
+     */
+    public function generateJointPr(Request $request): RedirectResponse
+    {
+        $this->checkPermission(['purchase.requisitions.create', 'inventory.warehouses.manage']);
+
+        $tenantId = require_tenant_id();
+        $userId = auth()->id() ?: 1;
+
+        $defaultWh = Warehouse::where('tenant_id', $tenantId)->where('is_default', 1)->first();
+        $defaultWarehouseId = $defaultWh ? $defaultWh->id : Warehouse::where('tenant_id', $tenantId)->value('id');
+        $request->merge(['warehouse_id' => !empty($request->input('warehouse_id')) ? (int) $request->input('warehouse_id') : $defaultWarehouseId]);
+
+        $request->validate([
+            'warehouse_id' => 'required|integer|exists:warehouses,id',
+            'items' => 'required|array|min:1',
+            'items.*.product_id' => 'required|integer|exists:products,id',
+            'items.*.required' => 'nullable|numeric|min:0',
+            'items.*.buffer' => 'nullable|numeric|min:0',
+            'items.*.rejection' => 'nullable|numeric|min:0',
+            'items.*.unit_cost' => 'nullable|numeric|min:0',
+            'system_note' => 'nullable|string|max:2000',
+            'notes' => 'nullable|string|max:2000',
+        ]);
+
+        $fmt = fn (float $v) => rtrim(rtrim(number_format($v, 4, '.', ''), '0'), '.');
+        $clean = fn (?string $t) => trim(str_replace(self::PR_USER_NOTE_MARKER, '', (string) $t));
+
+        $itemsToProcure = [];
+        $breakdown = [];
+        foreach ($request->input('items', []) as $row) {
+            $required = (float) ($row['required'] ?? 0);
+            $buffer = (float) ($row['buffer'] ?? 0);
+            $rejection = (float) ($row['rejection'] ?? 0);
+            $total = $required + $buffer + $rejection;
+            if ($total <= 0) {
+                continue;
+            }
+
+            $productId = (int) $row['product_id'];
+            $itemsToProcure[] = [
+                'product_id' => $productId,
+                'quantity' => $total,
+                'unit_cost' => (float) ($row['unit_cost'] ?? 0),
+                'warehouse_id' => (int) $request->input('warehouse_id'),
+            ];
+
+            // Only say something about the split when buffer or rejection was actually filled.
+            if ($buffer > 0 || $rejection > 0) {
+                $name = Product::where('tenant_id', $tenantId)->where('id', $productId)->value('name') ?? ('Item ' . $productId);
+                $breakdown[] = "{$name}: required {$fmt($required)} + buffer {$fmt($buffer)} + rejection {$fmt($rejection)} = total {$fmt($total)}.";
+            }
+        }
+
+        if (empty($itemsToProcure)) {
+            return back()->with('error', 'Please enter a quantity above 0 to generate the Purchase Requisition.');
+        }
+
+        $systemNote = implode("\n", array_filter(array_merge([$clean($request->input('system_note'))], $breakdown)));
+        $userNote = $clean($request->input('notes'));
+        $notes = $userNote !== '' ? $systemNote . "\n" . self::PR_USER_NOTE_MARKER . "\n" . $userNote : $systemNote;
+
+        try {
+            $pr = $this->mrpShortageService->generateConsolidatedPr($itemsToProcure, $tenantId, $userId, $notes);
+
+            return redirect()->route('purchase.requisitions.show', $pr->id)
+                ->with('success', "Purchase Requisition {$pr->requisition_number} successfully created with " . count($itemsToProcure) . ' item(s)!');
         } catch (InvalidArgumentException $e) {
             return back()->with('error', $e->getMessage());
         } catch (\Exception $e) {

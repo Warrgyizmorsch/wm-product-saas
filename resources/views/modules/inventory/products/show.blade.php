@@ -258,6 +258,8 @@
                                                 'consumable'    => ['label' => __('inventory.consumable'),      'color' => 'secondary'],
                                                 'service'       => ['label' => __('inventory.service'),         'color' => 'primary'],
                                                 'component'     => ['label' => __('inventory.component'),       'color' => 'danger'],
+                                                'joint_product' => ['label' => __('inventory.joint_product'),   'color' => 'success'],
+                                                'normal_loss'   => ['label' => __('inventory.normal_loss'),     'color' => 'secondary'],
                                             ];
                                             $typeInfo = $typeMap[$product->type] ?? ['label' => ucfirst(str_replace('_', ' ', $product->type ?? 'N/A')), 'color' => 'secondary'];
                                         @endphp

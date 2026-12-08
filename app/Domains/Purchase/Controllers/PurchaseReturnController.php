@@ -312,7 +312,10 @@ class PurchaseReturnController extends Controller
         DB::transaction(function () use ($purchaseReturn) {
             $tenantId = $purchaseReturn->tenant_id ?: require_tenant_id();
 
-            foreach ($purchaseReturn->items as $item) {
+            // stock_effect = false: goods rejected at the gate (Weighbridge) never entered stock, so there is nothing to take out
+            $itemsToIssue = $purchaseReturn->stock_effect === false ? [] : $purchaseReturn->items;
+
+            foreach ($itemsToIssue as $item) {
                 $serials = [];
                 if (!empty($item->serial_numbers)) {
                     $serials = array_filter(array_map('trim', preg_split('/[\r\n,;]+/', $item->serial_numbers)));
@@ -363,7 +366,9 @@ class PurchaseReturnController extends Controller
         \App\Domains\Purchase\Services\PurchaseNotificationService::notifyReturnApproved($purchaseReturn);
 
         return redirect()->route('purchase.returns.show', $purchaseReturn->id)
-            ->with('success', "Purchase Return {$purchaseReturn->return_number} approved and stock removed from inventory successfully.");
+            ->with('success', $purchaseReturn->stock_effect === false
+                ? "Purchase Return {$purchaseReturn->return_number} approved (goods rejected at the gate, no stock taken out)."
+                : "Purchase Return {$purchaseReturn->return_number} approved and stock removed from inventory successfully.");
     }
 
     private function authorizePurchase(string $permission): void

@@ -222,6 +222,8 @@
                                         'finished_good' => ['label' => __('inventory.finished_good'), 'color' => 'success'],
                                         'consumable'    => ['label' => __('inventory.consumable'),    'color' => 'secondary'],
                                         'component'     => ['label' => __('inventory.component'),     'color' => 'danger'],
+                                        'joint_product' => ['label' => __('inventory.joint_product'), 'color' => 'success'],
+                                        'normal_loss'   => ['label' => __('inventory.normal_loss'),   'color' => 'secondary'],
                                         'service'       => ['label' => __('inventory.service'),       'color' => 'primary'],
                                     ];
                                     $mt = $mtMap[$product->type] ?? ['label' => ucfirst(str_replace('_', ' ', $product->type ?? '—')), 'color' => 'secondary'];

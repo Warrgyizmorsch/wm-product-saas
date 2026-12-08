@@ -279,9 +279,14 @@ class PurchaseRequisitionService
                         $qty = $entry['qty'];
                         $itemOpId = $item->production_order_operation_id ?: $opId;
                         // Subcontract (Production SF-6): a price on the PR wins; a ₹0 item cost must not replace it
+                        // A stock-valued unit cost of 0 (item never received yet) must not become a ₹0 PO rate: fall back to the
+                        // price on the requisition line, then to the cost price set on the item.
                         $rate = ($isSubcontract && (float) $item->estimated_cost > 0)
                             ? (float) $item->estimated_cost
-                            : (float)($item->product->unit_cost ?? $item->estimated_cost ?? 0.00);
+                            : (float) (
+                                (float) ($item->product->unit_cost ?? 0) > 0 ? $item->product->unit_cost
+                                : ((float) ($item->estimated_cost ?? 0) > 0 ? $item->estimated_cost : ($item->product->cost_price ?? 0))
+                            );
                         $amount = $qty * $rate;
                         $subtotal += $amount;
 

@@ -308,6 +308,37 @@
                         </div>
                     @endif
 
+                    {{-- Weighbridge tickets linked to this GRN (tankers received on it): which vehicle, how much, accepted or rejected --}}
+                    @php
+                        $wbTickets = class_exists(\App\Domains\Weighbridge\Models\WeighbridgeTicket::class)
+                            ? \App\Domains\Weighbridge\Models\WeighbridgeTicket::where('goods_receipt_note_id', $grn->id)->orderBy('ticket_number')->get()
+                            : collect();
+                    @endphp
+                    @if($wbTickets->isNotEmpty())
+                        <div class="mt-4 pt-2">
+                            <h6 class="fw-bold text-primary mb-3"><i class="feather-truck text-primary me-2"></i>Weighbridge tickets ({{ $wbTickets->count() }})</h6>
+                            <div class="table-responsive border rounded bg-white mb-4">
+                                <table class="table table-hover align-middle mb-0 fs-13 text-dark">
+                                    <thead class="table-light">
+                                        <tr><th class="ps-3">Ticket</th><th>Vehicle</th><th>Date</th><th class="text-end">Net weight</th><th>Quality</th></tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach($wbTickets as $wt)
+                                            @php $wq = $wt->qcLabel(); @endphp
+                                            <tr>
+                                                <td class="ps-3"><a href="{{ route('weighbridge.tickets.show', $wt->id) }}" class="fw-bold text-primary">{{ $wt->ticket_number }}</a></td>
+                                                <td class="font-monospace">{{ $wt->vehicle_number }}</td>
+                                                <td>{{ $wt->ticket_date?->format('d-M-Y') }}</td>
+                                                <td class="text-end font-monospace">{{ rtrim(rtrim(number_format((float) $wt->net_qty, 4, '.', ','), '0'), '.') }} {{ $wt->uom_code }}</td>
+                                                <td><span class="badge {{ $wq === 'Accepted' ? 'bg-soft-success text-success' : ($wq === 'Rejected' ? 'bg-soft-danger text-danger' : 'bg-soft-secondary text-secondary') }}">{{ $wq }}</span></td>
+                                            </tr>
+                                        @endforeach
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    @endif
+
                     <!-- Itemized Received Table -->
                     <div class="mt-4 pt-2">
                         <h6 class="fw-bold text-primary mb-3"><i class="feather-layers text-primary me-2"></i>{{ __('purchase.itemized_received_products') }}</h6>

@@ -15,8 +15,9 @@
         @if (in_array($return->status, ['Pending', 'Draft']))
             <form action="{{ route('purchase.returns.approve', $return->id) }}" method="POST" id="approveReturnForm" class="d-inline">
                 @csrf
-                <button type="submit" class="btn btn-sm btn-success text-white fw-bold px-3 shadow-sm" onclick="return confirm('Approve this return and remove stock from inventory?')">
-                    <i class="feather-check-circle me-1.5"></i>{{ __('purchase.approve_and_remove_inventory') }}
+                @php $noStock = $return->stock_effect === false; @endphp
+                <button type="submit" class="btn btn-sm btn-success text-white fw-bold px-3 shadow-sm" onclick="return confirm('{{ $noStock ? 'Approve this debit note? The goods were rejected at the gate, so no stock is taken out.' : 'Approve this return and remove stock from inventory?' }}')">
+                    <i class="feather-check-circle me-1.5"></i>{{ $noStock ? 'Approve debit note (no stock)' : __('purchase.approve_and_remove_inventory') }}
                 </button>
             </form>
         @endif

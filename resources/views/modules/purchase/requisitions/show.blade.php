@@ -169,7 +169,7 @@
                     <div class="col-md-6">
                         <h6 class="fw-bold text-dark text-uppercase fs-11 letter-spacing-1 mb-3">{{ __('purchase.notes') }}</h6>
                         <div class="text-muted bg-white p-3 border rounded" style="min-height: 80px;">
-                            {!! nl2br(e($requisition->notes ?: __('purchase.no_notes'))) !!}
+                            @include('modules.purchase.requisitions._notes_body', ['notes' => $requisition->notes, 'empty' => __('purchase.no_notes')])
                         </div>
                     </div>
                 </div>

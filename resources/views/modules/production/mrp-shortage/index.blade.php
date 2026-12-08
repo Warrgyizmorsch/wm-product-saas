@@ -20,6 +20,26 @@
 
     <x-ui.odoo-form-ui type="sheet">
 
+        {{-- Two tabs on the same page: the display switches, nothing reloads. Joint products are planned on the second tab only. --}}
+        <ul class="nav nav-tabs mb-3" role="tablist">
+            <li class="nav-item" role="presentation">
+                <button type="button" class="nav-link {{ $tab === 'normal' ? 'active' : '' }}" data-bs-toggle="tab" data-bs-target="#mrp-pane-normal" role="tab">
+                    <i class="feather-layers me-1"></i>Normal items
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button type="button" class="nav-link {{ $tab === 'joint' ? 'active' : '' }}" data-bs-toggle="tab" data-bs-target="#mrp-pane-joint" role="tab">
+                    <i class="feather-git-merge me-1"></i>Joint product runs
+                    @if($jointPlan['summary']['products_count'] > 0)
+                        <span class="badge bg-soft-primary text-primary ms-1">{{ $jointPlan['summary']['products_count'] }}</span>
+                    @endif
+                </button>
+            </li>
+        </ul>
+
+        <div class="tab-content">
+        <div class="tab-pane fade {{ $tab === 'normal' ? 'show active' : '' }}" id="mrp-pane-normal" role="tabpanel">
+
         {{-- Header Bar --}}
         <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 pb-2 mb-3 border-bottom">
             <div>
@@ -229,6 +249,13 @@
             @endif
 
         @endif
+
+        </div>{{-- /normal pane --}}
+
+        <div class="tab-pane fade {{ $tab === 'joint' ? 'show active' : '' }}" id="mrp-pane-joint" role="tabpanel">
+            @include('modules.production.mrp-shortage._joint_tab')
+        </div>
+        </div>{{-- /tab-content --}}
 
     </x-ui.odoo-form-ui>
 </div>

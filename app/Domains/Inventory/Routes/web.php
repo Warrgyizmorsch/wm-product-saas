@@ -135,6 +135,7 @@ Route::prefix('inventory')
         Route::get('mrp-shortage', [MrpShortageController::class, 'index'])->name('mrp-shortage.index');
         Route::get('mrp-shortage/calculate', [MrpShortageController::class, 'calculate'])->name('mrp-shortage.calculate');
         Route::post('mrp-shortage/generate-pr', [MrpShortageController::class, 'generatePr'])->name('mrp-shortage.generate-pr');
+        Route::post('mrp-shortage/generate-joint-pr', [MrpShortageController::class, 'generateJointPr'])->name('mrp-shortage.generate-joint-pr');
 
         // Material Requests (Prod) Routes (/inventory/material-requests)
         Route::get('material-requests/export', [MaterialRequestController::class, 'export'])->middleware('throttle:30,1')->name('material-requests.export');

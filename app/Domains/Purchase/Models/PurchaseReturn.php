@@ -27,6 +27,11 @@ class PurchaseReturn extends BaseModel
         'total_amount',
         'total_refund_amount',
         'reason',
+        'stock_effect', // false = goods rejected at the gate, never in stock: approving takes no stock out (Weighbridge module)
+    ];
+
+    protected $casts = [
+        'stock_effect' => 'boolean',
     ];
 
     public function vendor(): BelongsTo

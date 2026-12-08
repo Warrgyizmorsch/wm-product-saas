@@ -120,7 +120,7 @@
             <h6 class="fw-bold text-uppercase fs-10 text-muted letter-spacing-1 mb-2">
                 <i class="feather-file-text me-1 text-primary"></i>{{ __('purchase.notes') }}
             </h6>
-            <p class="fs-13 text-dark mb-0">{!! nl2br(e($requisition->notes)) !!}</p>
+            <div class="fs-13 text-dark mb-0">@include('modules.purchase.requisitions._notes_body', ['notes' => $requisition->notes])</div>
         </div>
     </div>
 @endif

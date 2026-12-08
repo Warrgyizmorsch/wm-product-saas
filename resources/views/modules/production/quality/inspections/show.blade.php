@@ -43,6 +43,24 @@
             </div>
         @endif
 
+        {{-- Incoming tanker (Weighbridge): the inspection was opened from a weighbridge ticket --}}
+        @php $wbTicket = class_exists(\App\Domains\Weighbridge\Models\WeighbridgeTicket::class) ? \App\Domains\Weighbridge\Models\WeighbridgeTicket::with(['vendor', 'product'])->where('quality_inspection_id', $inspection->id)->first() : null; @endphp
+        @if($wbTicket)
+            <div class="card border border-primary bg-soft-primary p-3 mb-4 rounded-3">
+                <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
+                    <div class="fs-13">
+                        <span class="badge bg-primary text-white font-monospace fs-10 mb-1">Incoming tanker</span>
+                        <div class="fw-bold text-dark">
+                            Ticket {{ $wbTicket->ticket_number }} · {{ $wbTicket->vehicle_number }} · {{ $wbTicket->vendor?->name }} · {{ $wbTicket->product?->name }}
+                            · {{ rtrim(rtrim(number_format($wbTicket->net_qty, 4, '.', ','), '0'), '.') }} {{ $wbTicket->uom_code }}
+                        </div>
+                        <div class="fs-12 text-muted">Approve this inspection, then open the ticket: passed = accepted, failed = rejected and held in quarantine.</div>
+                    </div>
+                    <a href="{{ route('weighbridge.tickets.show', $wbTicket->id) }}" class="btn btn-sm btn-outline-primary shadow-sm"><i class="feather-external-link me-1"></i>Open ticket</a>
+                </div>
+            </div>
+        @endif
+
         {{-- Detail Header --}}
         <div class="d-flex justify-content-between align-items-center mb-4 pb-3 border-bottom">
             <div>

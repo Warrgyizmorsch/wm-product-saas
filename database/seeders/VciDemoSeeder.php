@@ -6,7 +6,9 @@ use App\Core\Tenant\TenantRunner;
 use App\Domains\Accounting\Models\Journal;
 use App\Domains\HRMS\Models\Branch;
 use App\Domains\HRMS\Models\Company;
+use App\Domains\Production\Services\QualityInspectionService;
 use App\Domains\Production\Services\QualityPlanService;
+use App\Domains\Weighbridge\Services\WeighbridgeService;
 use App\Domains\Sales\Events\CustomerPaymentReceived;
 use App\Domains\Sales\Models\CustomerPayment;
 use App\Models\Access\Permission;
@@ -16,6 +18,8 @@ use App\Models\Access\UserRole;
 use App\Models\Tenant;
 use App\Models\User;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -121,6 +125,8 @@ class VciDemoSeeder extends Seeder
         'sales.orders.update', 'sales.orders.view', 'sales.payments.create', 'sales.payments.view',
         'sales.returns.complete', 'sales.returns.create', 'sales.returns.view', 'tenant.settings.manage',
         'tenant.subscription.manage',
+        'weighbridge.returns.manage', 'weighbridge.tickets.approve', 'weighbridge.tickets.create',
+        'weighbridge.tickets.inspect', 'weighbridge.tickets.view',
     ];
 
     /**
@@ -134,13 +140,13 @@ class VciDemoSeeder extends Seeder
         return [
             'vci_weighbridge_operator' => [
                 'name' => 'Weighbridge Operator', 'email' => 'weighbridge@example.com', 'user' => 'Weighbridge Operator',
-                // no weighbridge module yet; placeholder so the module shows. Must not: edit saved ticket, post GRN.
-                'permissions' => ['inventory.transactions.view'],
+                // Weighbridge module (tracker 18). Can create a ticket and send a rejected tanker back. Must not: edit a saved ticket (no such screen), post GRN (no grns.*).
+                'permissions' => ['weighbridge.tickets.view', 'weighbridge.tickets.create', 'weighbridge.returns.manage', 'inventory.transactions.view'],
             ],
             'vci_receipt_clerk' => [
                 'name' => 'Receipt Clerk', 'email' => 'receipt.clerk@example.com', 'user' => 'Receipt Clerk',
                 // Can post GRN. Must not: create PO, approve invoice.
-                'permissions' => ['grns.create', 'grns.view', 'purchase.orders.view', 'inventory.products.view'],
+                'permissions' => ['grns.create', 'grns.view', 'purchase.orders.view', 'inventory.products.view', 'weighbridge.tickets.view'],
             ],
             'vci_purchase_head' => [
                 'name' => 'Purchase Head', 'email' => 'purchase.head@example.com', 'user' => 'Purchase Head',
@@ -154,12 +160,12 @@ class VciDemoSeeder extends Seeder
             'vci_qc_analyst' => [
                 'name' => 'QC Analyst', 'email' => 'qc.analyst@example.com', 'user' => 'QC Analyst',
                 // Can enter results. Must not: release stock / usage decision.
-                'permissions' => ['production.quality.manage', 'inventory.batches.view'],
+                'permissions' => ['production.quality.manage', 'inventory.batches.view', 'weighbridge.tickets.view', 'weighbridge.tickets.inspect'],
             ],
             'vci_qc_head' => [
                 'name' => 'QC Head', 'email' => 'qc.head@example.com', 'user' => 'QC Head',
                 // Can usage decision, release. Must not: change specification master (BOM / routing).
-                'permissions' => ['production.quality.manage', 'production.quality.approve', 'inventory.batches.view', 'inventory.batches.manage'],
+                'permissions' => ['production.quality.manage', 'production.quality.approve', 'inventory.batches.view', 'inventory.batches.manage', 'weighbridge.tickets.view', 'weighbridge.tickets.inspect', 'weighbridge.tickets.approve'],
             ],
             'vci_production_supervisor' => [
                 'name' => 'Production Supervisor', 'email' => 'prod.supervisor@example.com', 'user' => 'Production Supervisor',
@@ -270,6 +276,7 @@ class VciDemoSeeder extends Seeder
             $this->createPurchaseOrders($tenant, $company, $branch);
             $this->createQualityPlans($tenant);
             $this->createMachines($tenant);
+            $this->createReceipts($tenant);
         });
 
         $this->command?->info('VciDemoSeeder done. Login: admin@example.com / password (13 users, all password "password").');
@@ -1107,11 +1114,165 @@ class VciDemoSeeder extends Seeder
         ];
 
         foreach ($machines as [$code, $name, $type]) {
-            DB::table('production_machines')->insert([
+            $row = [
                 'tenant_id' => $tenant->id, 'code' => $code, 'name' => $name, 'machine_type' => $type, 'status' => 'active',
                 'created_at' => $now, 'updated_at' => $now,
-            ]);
+            ];
+            // PDF 6.6 / MNT-04: WB-1 calibration done 12 Oct 2026 (WO-2610-0003), every 6 months. The weighbridge blocks tickets once it is overdue.
+            if ($code === 'WB-1') {
+                $row['last_maintenance_date'] = '2026-10-12';
+                $row['next_maintenance_due_date'] = '2027-04-12';
+            }
+            DB::table('production_machines')->insert($row);
         }
+    }
+
+    /**
+     * PDF 5.2 to 5.4 (tracker items 18 and 19): the 28 crude tar tankers received 13-17 Oct 2026, run through the app's own services in the
+     * real order and as the real users, with the clock (Carbon test time) set to the receipt day, so numbers and dates look like a live receipt:
+     * Weighbridge Operator makes the ticket, QC Analyst opens the incoming inspection and enters the 4 results, QC Head approves it (a fail raises
+     * the NCR), the decision is read from it, a rejected tanker is sent back (return challan + gate pass) and leaves, then the Receipt Clerk posts
+     * one GRN per PO into Tank Farm. WB-0001..0016 are PO-A (V-01), WB-0017..0028 are PO-B (V-02), 25.00 MT net each; WB-0017 and WB-0018 fail
+     * on water (6.8 against max 4.0). Weights, vehicles and lab rows marked PDF come from the PDF (5.3, 5.4, QC-01); everything else is dummy.
+     * NOT seeded: the debit note (its GST needs a vendor bill with a tax rate, see tracker 19) and the exception lines of the demo script.
+     * A failure in one tanker prints a red line and the loop goes on, so the rest of the demo data is never lost.
+     */
+    private function createReceipts(Tenant $tenant): void
+    {
+        $weighbridge = app(WeighbridgeService::class);
+        $inspections = app(QualityInspectionService::class);
+
+        $user = fn (string $email): User => User::withoutGlobalScopes()->where('tenant_id', $tenant->id)->where('email', $email)->firstOrFail();
+        $operator = $user('weighbridge@example.com');
+        $analyst = $user('qc.analyst@example.com');
+        $head = $user('qc.head@example.com');
+        $clerk = $user('receipt.clerk@example.com');
+        // The services run as Admin: a role user only sees the rows the data scope allows (the operator cannot see POs made by the Purchase Head).
+        // Who did each step is still stored by id (operator, analyst, head); only the GRN and bill creator fields show Admin.
+        $admin = $user('admin@example.com');
+
+        $productId = (int) DB::table('products')->where('tenant_id', $tenant->id)->where('sku', 'RM-001')->value('id');
+        $farmId = (int) DB::table('warehouses')->where('tenant_id', $tenant->id)->where('code', 'TF-1')->value('id');
+        $poIds = [
+            'A' => (int) DB::table('purchase_orders')->where('tenant_id', $tenant->id)->where('purchase_order_number', 'PO-A')->value('id'),
+            'B' => (int) DB::table('purchase_orders')->where('tenant_id', $tenant->id)->where('purchase_order_number', 'PO-B')->value('id'),
+        ];
+
+        // Lab rows per ticket: [water %, density @ 20 C, toluene insolubles %, ash %]. PDF: 1, 9, 16, 17, 18, 19, 28. The rest is dummy, inside the PDF ranges.
+        $lab = [
+            1 => [3.1, 1.186, 4.9, 0.18], 2 => [3.3, 1.187, 5.0, 0.19], 3 => [3.6, 1.184, 5.1, 0.20], 4 => [3.2, 1.189, 4.9, 0.18],
+            5 => [3.7, 1.183, 5.3, 0.21], 6 => [3.4, 1.186, 5.0, 0.19], 7 => [3.5, 1.188, 5.2, 0.20], 8 => [3.3, 1.185, 5.1, 0.19],
+            9 => [3.5, 1.188, 5.2, 0.20], 10 => [3.6, 1.187, 5.3, 0.21], 11 => [3.2, 1.186, 5.0, 0.18], 12 => [3.7, 1.189, 5.4, 0.22],
+            13 => [3.4, 1.184, 5.1, 0.20], 14 => [3.3, 1.187, 5.2, 0.19], 15 => [3.6, 1.185, 5.3, 0.21], 16 => [3.8, 1.190, 5.4, 0.22],
+            17 => [6.8, 1.175, 5.2, 0.20], 18 => [6.8, 1.176, 5.3, 0.21], 19 => [3.4, 1.181, 5.1, 0.21], 20 => [3.5, 1.183, 5.2, 0.22],
+            21 => [3.7, 1.185, 5.4, 0.23], 22 => [3.6, 1.186, 5.3, 0.22], 23 => [3.8, 1.188, 5.5, 0.24], 24 => [3.5, 1.187, 5.4, 0.23],
+            25 => [3.9, 1.190, 5.6, 0.25], 26 => [3.6, 1.189, 5.5, 0.24], 27 => [3.7, 1.191, 5.7, 0.26], 28 => [3.9, 1.192, 5.8, 0.27],
+        ];
+        $parameterColumn = ['Water %' => 0, 'Density @ 20°C' => 1, 'Toluene insolubles %' => 2, 'Ash %' => 3];
+
+        // Ticket day and slot (position in that day): 13 Oct = 1-6, 14 Oct = 7-12, 15 Oct = 13-16, 16 Oct = 17-22, 17 Oct = 23-28
+        $dayOf = fn (int $n): array => match (true) {
+            $n <= 6 => ['2026-10-13', $n - 1],
+            $n <= 12 => ['2026-10-14', $n - 7],
+            $n <= 16 => ['2026-10-15', $n - 13],
+            $n <= 22 => ['2026-10-16', $n - 17],
+            default => ['2026-10-17', $n - 23],
+        };
+
+        $decided = ['A' => [], 'B' => []];
+
+        try {
+            for ($n = 1; $n <= 28; $n++) {
+                $number = 'WB-' . str_pad((string) $n, 4, '0', STR_PAD_LEFT);
+                $po = $n <= 16 ? 'A' : 'B';
+
+                // Vehicle and tare in kg: PDF for 1, 2 and 17, dummy for the rest (tare 13.50 to 13.77 MT, every vehicle once)
+                [$vehicle, $tare] = match ($n) {
+                    1 => ['UP70-AT-4412', 13620],
+                    2 => ['UP70-BT-9081', 13550],
+                    17 => ['MP20-HC-3375', 13700],
+                    default => [
+                        $po === 'A'
+                            ? sprintf('UP70-%s-%04d', ['AT', 'BT', 'CT', 'DT'][$n % 4], 2000 + $n * 173)
+                            : sprintf('MP20-HC-%04d', 3100 + $n * 29),
+                        13500 + (($n * 47) % 28) * 10,
+                    ],
+                };
+
+                [$date, $slot] = $dayOf($n);
+                $in = Carbon::parse($date . ' 08:00:00')->addMinutes($slot * 50);
+
+                try {
+                    Carbon::setTestNow($in);
+                    Auth::setUser($admin);
+                    $ticket = $weighbridge->createTicket($tenant->id, [
+                        'ticket_number' => $number, 'ticket_date' => $date, 'vehicle_number' => $vehicle,
+                        'purchase_order_id' => $poIds[$po], 'product_id' => $productId,
+                        'gross_kg' => $tare + 25000, 'tare_kg' => $tare,
+                        'in_time' => $in->toDateTimeString(), 'out_time' => $in->copy()->addMinutes(45)->toDateTimeString(), 'mode' => 'auto',
+                    ], $operator->id);
+
+                    Carbon::setTestNow($in->copy()->addMinutes(60));
+                    Auth::setUser($admin);
+                    $inspection = $weighbridge->openInspection($ticket, $analyst->id);
+                    $inspection->load('results.parameter');
+                    $rows = [];
+                    foreach ($inspection->results as $result) {
+                        $rows[] = ['parameter_id' => $result->parameter->id, 'value_numeric' => $lab[$n][$parameterColumn[$result->parameter->name]]];
+                    }
+                    $inspections->recordResults($inspection->id, $rows, $tenant->id);
+
+                    Carbon::setTestNow($in->copy()->addMinutes(90));
+                    Auth::setUser($admin);
+                    $inspections->approveInspection($inspection->id, $head->id, 'seeded', $tenant->id);
+                    $ticket = $weighbridge->refreshDecision($ticket->fresh());
+
+                    if ($ticket->disposition === 'rejected') {
+                        Carbon::setTestNow($in->copy()->addMinutes(100));
+                        Auth::setUser($admin);
+                        $weighbridge->sendBack($ticket, $operator->id);
+                        Carbon::setTestNow($in->copy()->addMinutes(130));
+                        $pass = \App\Domains\Weighbridge\Models\GatePass::where('weighbridge_ticket_id', $ticket->id)->firstOrFail();
+                        $weighbridge->markExited($pass, $operator->id);
+                    }
+
+                    if ($ticket->disposition !== null) {
+                        $decided[$po][] = $ticket->id;
+                    }
+                } catch (\Throwable $e) {
+                    $this->command?->error("Receipt {$number} failed: " . $e->getMessage());
+                }
+            }
+
+            // One GRN per PO, posted by the Receipt Clerk into Tank Farm
+            foreach ([['A', '2026-10-15 17:00:00'], ['B', '2026-10-17 17:00:00']] as [$po, $when]) {
+                try {
+                    Carbon::setTestNow(Carbon::parse($when));
+                    Auth::setUser($admin);
+                    $grn = $weighbridge->receiveIntoGrn($tenant->id, $poIds[$po], $decided[$po], $farmId, $clerk->id);
+                    $this->command?->line("  GRN {$grn->grn_number} for PO-{$po}: " . count($decided[$po]) . ' tickets');
+                } catch (\Throwable $e) {
+                    $this->command?->error("GRN for PO-{$po} failed: " . $e->getMessage());
+                }
+            }
+        } finally {
+            Carbon::setTestNow();
+            if (method_exists(Auth::guard(), 'forgetUser')) {
+                Auth::guard()->forgetUser();
+            }
+        }
+
+        // Rows the services created without a company or branch (no request context in a seeder) get the plant's
+        $scope = DB::table('users')->where('id', $operator->id)->first(['company_id', 'branch_id']);
+        foreach (['weighbridge_tickets', 'return_challans', 'gate_passes', 'goods_receipt_notes', 'production_quality_inspections', 'production_ncrs', 'vendor_bills'] as $table) {
+            foreach (['company_id' => $scope->company_id, 'branch_id' => $scope->branch_id] as $column => $value) {
+                if (Schema::hasTable($table) && Schema::hasColumn($table, $column)) {
+                    DB::table($table)->where('tenant_id', $tenant->id)->whereNull($column)->update([$column => $value]);
+                }
+            }
+        }
+
+        $this->command?->info('Receipts: ' . count($decided['A']) . ' + ' . count($decided['B']) . ' of 28 tankers decided (PO-A + PO-B).');
     }
 
     /** 15-character GSTIN: state code + PAN + entity 1 + Z + the standard mod-36 check character (dummy party, valid format). */

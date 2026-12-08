@@ -1,0 +1,104 @@
+@extends('layouts.duralux')
+
+@section('title', 'GRN from Weighbridge Tickets | SaaS ERP')
+@section('page-title', 'GRN from Weighbridge Tickets')
+@section('breadcrumb')
+    <a href="{{ route('weighbridge.tickets.index') }}">Weighbridge</a> &gt; GRN from tickets
+@endsection
+
+@section('content')
+@php $n = fn ($v, $d = 4) => rtrim(rtrim(number_format((float) $v, $d, '.', ','), '0'), '.'); @endphp
+<div class="card border-0 shadow-sm mb-3">
+    <div class="card-body">
+        <form method="GET" class="row g-2 align-items-end">
+            <div class="col-md-6">
+                <label class="form-label fs-11 fw-bold text-uppercase text-muted">Purchase order</label>
+                <select name="purchase_order_id" class="form-select" onchange="this.form.submit()">
+                    <option value="">Select</option>
+                    @foreach($orders as $o)
+                        <option value="{{ $o->id }}" @selected($po && $po->id === $o->id)>{{ $o->purchase_order_number }} · {{ $o->vendor?->name }}</option>
+                    @endforeach
+                </select>
+            </div>
+        </form>
+        @if($orders->isEmpty())
+            <div class="alert alert-info fs-12 mt-3 mb-0 py-2">
+                <strong>Nothing is waiting for a GRN.</strong> Every weighbridge ticket already has its GRN (open a GRN to see its tickets), or no ticket has been made yet.
+                A ticket appears here as soon as it is made; it can be received once its quality decision is in.
+            </div>
+        @endif
+    </div>
+</div>
+
+@if($po)
+<form method="POST" action="{{ route('weighbridge.receive.store') }}">
+    @csrf
+    <input type="hidden" name="purchase_order_id" value="{{ $po->id }}">
+    <div class="card border-0 shadow-sm">
+        <div class="card-body">
+            <div class="fs-12 text-muted mb-3">
+                Only tickets with a quality decision can be received. Received is every selected ticket, rejected is the rejected ones, and only the accepted quantity goes into stock.
+            </div>
+            <div class="table-responsive">
+                <table class="table align-middle fs-12">
+                    <thead class="bg-light text-uppercase fs-10 fw-bold text-muted">
+                        <tr><th style="width:4%"></th><th>Ticket</th><th>Vehicle</th><th>Item</th><th class="text-end">Quantity</th><th>Quality</th></tr>
+                    </thead>
+                    <tbody>
+                    @forelse($tickets as $t)
+                        @php $ready = $t->disposition !== null && !$t->isAwaitingManualApproval(); @endphp
+                        <tr>
+                            <td><input type="checkbox" name="tickets[]" value="{{ $t->id }}" class="form-check-input wb-pick" data-qty="{{ $t->net_qty }}" data-rej="{{ $t->disposition === 'rejected' ? 1 : 0 }}" {{ $ready ? 'checked' : 'disabled' }}></td>
+                            <td><a href="{{ route('weighbridge.tickets.show', $t->id) }}">{{ $t->ticket_number }}</a></td>
+                            <td class="font-monospace">{{ $t->vehicle_number }}</td>
+                            <td>{{ $t->product?->name }}</td>
+                            <td class="text-end font-monospace">{{ $n($t->net_qty) }} {{ $t->uom_code }}</td>
+                            <td>
+                                @php $qc = $t->qcLabel(); @endphp
+                                <span class="badge {{ $qc === 'Accepted' ? 'bg-soft-success text-success' : ($qc === 'Rejected' ? 'bg-soft-danger text-danger' : 'bg-soft-secondary text-secondary') }}">{{ $qc }}</span>
+                                @if(!$ready)<span class="text-muted fs-10">not ready</span>@endif
+                            </td>
+                        </tr>
+                    @empty
+                        <tr><td colspan="6" class="text-center text-muted py-3">No tickets without a GRN for this purchase order.</td></tr>
+                    @endforelse
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="row g-2 mb-3">
+                <div class="col-md-3"><div class="p-2 bg-light rounded border text-center"><div class="fs-10 text-muted text-uppercase fw-bold">Received</div><div class="fw-bold font-monospace" id="wbRecv">0</div></div></div>
+                <div class="col-md-3"><div class="p-2 bg-soft-danger rounded border text-center"><div class="fs-10 text-muted text-uppercase fw-bold">Rejected</div><div class="fw-bold font-monospace text-danger" id="wbRej">0</div></div></div>
+                <div class="col-md-3"><div class="p-2 bg-soft-success rounded border text-center"><div class="fs-10 text-muted text-uppercase fw-bold">Accepted into stock</div><div class="fw-bold font-monospace text-success" id="wbAcc">0</div></div></div>
+                <div class="col-md-3">
+                    <label class="form-label fs-10 fw-bold text-uppercase text-muted mb-1">Receive into</label>
+                    <select name="warehouse_id" class="form-select form-select-sm">
+                        <option value="">PO warehouse</option>
+                        @foreach($warehouses as $w)<option value="{{ $w->id }}" @selected((int) $po->warehouse_id === $w->id)>{{ $w->name }}</option>@endforeach
+                    </select>
+                </div>
+            </div>
+            <button type="submit" class="btn btn-success fw-bold" {{ $tickets->isEmpty() ? 'disabled' : '' }}><i class="feather-package me-1"></i>Create GRN</button>
+        </div>
+    </div>
+</form>
+@endif
+@endsection
+
+@push('scripts')
+<script>
+    (function () {
+        var picks = document.querySelectorAll('.wb-pick');
+        function sum() {
+            var r = 0, j = 0;
+            picks.forEach(function (p) { if (p.checked) { var q = parseFloat(p.dataset.qty) || 0; r += q; if (p.dataset.rej === '1') j += q; } });
+            var f = function (v) { return parseFloat(v.toFixed(4)).toString(); };
+            document.getElementById('wbRecv').textContent = f(r);
+            document.getElementById('wbRej').textContent = f(j);
+            document.getElementById('wbAcc').textContent = f(r - j);
+        }
+        picks.forEach(function (p) { p.addEventListener('change', sum); });
+        sum();
+    })();
+</script>
+@endpush

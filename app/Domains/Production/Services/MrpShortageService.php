@@ -638,7 +638,9 @@ class MrpShortageService
         int $tenantId,
         int $userId,
         ?string $notes = null,
-        ?string $sourceType = 'mrp_explosion',
+        // 'material_requirement' is a source type the PR screens know (label, badge, morph map); the old 'mrp_explosion'
+        // was not, so the PR list and detail pages failed to load for a PR made from the MRP screen.
+        ?string $sourceType = 'material_requirement',
         ?int $sourceId = null
     ): PurchaseRequisition {
         return DB::transaction(function () use ($itemsToProcure, $tenantId, $userId, $notes, $sourceType, $sourceId) {
