@@ -8,6 +8,8 @@ return [
         'label' => 'ui.purchase', 'default' => 'Purchase', 'icon' => 'feather-truck',
         'children' => [
             ['label' => 'purchase.vendors_suppliers', 'default' => 'Vendors / Suppliers', 'route' => 'purchase.vendors.index', 'permission' => 'purchase.vendors.view'],
+            ['label' => 'purchase.vendor_rating', 'default' => 'Vendor Rating', 'route' => 'purchase.vendor-ratings.index', 'permission' => 'purchase.vendors.view', 'active_routes' => ['purchase.vendor-ratings.*']],
+            ['label' => 'purchase.vendor_capas', 'default' => 'Vendor CAPAs', 'route' => 'purchase.vendor-capas.index', 'permission' => 'purchase.vendors.view', 'active_routes' => ['purchase.vendor-capas.*']],
             ['label' => 'purchase.savings_dashboard', 'default' => 'Savings Dashboard', 'route' => 'purchase.rfqs.savings', 'permission' => 'purchase.rfqs.view'],
             ['label' => 'ui.purchase_requests', 'default' => 'Purchase Requests', 'route' => 'purchase.requisitions.index', 'permission' => 'purchase.requisitions.view'],
             ['label' => 'purchase.pending_pr_items', 'default' => 'Pending PR Items', 'route' => 'purchase.requisitions.pending-items', 'permission' => 'purchase.requisitions.view'],

@@ -129,6 +129,7 @@ class WeighbridgeService
                 'operator_id' => $userId,
                 'yard_status' => 'in_yard',
                 'remarks' => $d['remarks'] ?? null,
+                'documents_received' => $d['documents_received'] ?? null,
             ]);
         });
     }
@@ -277,7 +278,7 @@ class WeighbridgeService
      *
      * @param list<int> $ticketIds
      */
-    public function receiveIntoGrn(int $tenantId, int $purchaseOrderId, array $ticketIds, ?int $warehouseId, int $userId): GoodsReceiptNote
+    public function receiveIntoGrn(int $tenantId, int $purchaseOrderId, array $ticketIds, ?int $warehouseId, int $userId, ?int $tankId = null, ?string $batchNumber = null): GoodsReceiptNote
     {
         $po = PurchaseOrder::withoutRbacScope()->where('tenant_id', $tenantId)->with('items')->findOrFail($purchaseOrderId);
         $tickets = WeighbridgeTicket::where('tenant_id', $tenantId)->whereIn('id', $ticketIds)->get();
@@ -310,6 +311,9 @@ class WeighbridgeService
                 'received_qty' => round($group->sum('net_qty'), 4),
                 'rejected_qty' => round($group->where('disposition', 'rejected')->sum('net_qty'), 4),
                 'remarks' => 'Weighbridge tickets: ' . $group->pluck('ticket_number')->implode(', '),
+                // the tank the accepted tar is unloaded into, and its lot (vendor lot A / B1): both optional
+                'tank_id' => $tankId,
+                'batch_number' => $batchNumber,
             ];
         }
 

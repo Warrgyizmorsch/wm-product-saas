@@ -183,6 +183,56 @@ Route::prefix('production')
             Route::resource('work-orders', MaintenanceWorkOrderController::class);
         });
 
+        // ── DCS / SCADA data (VCI PDF 6.3): hourly sheet, gaps, alarms, totalizers, PRD-04 reconciliation ──
+        Route::prefix('dcs')->as('dcs.')->group(function (): void {
+            $dcs = \App\Domains\Production\Controllers\DcsController::class;
+            $tag = \App\Domains\Production\Controllers\DcsTagController::class;
+
+            Route::get('/', [$dcs, 'index'])->name('index');
+            Route::get('readings/create', [$dcs, 'create'])->name('readings.create');
+            Route::post('readings', [$dcs, 'store'])->name('readings.store');
+            Route::post('readings/substitute', [$dcs, 'substitute'])->name('readings.substitute');
+            Route::post('readings/approve', [$dcs, 'approve'])->name('readings.approve');
+
+            Route::get('alarms', [$dcs, 'alarms'])->name('alarms.index');
+            Route::post('alarms', [$dcs, 'storeAlarm'])->name('alarms.store');
+            Route::post('alarms/{id}/acknowledge', [$dcs, 'acknowledgeAlarm'])->name('alarms.acknowledge');
+
+            Route::get('reconciliation', [$dcs, 'reconciliation'])->name('reconciliation');
+            Route::post('totalizers', [$dcs, 'storeTotalizer'])->name('totalizers.store');
+            Route::delete('totalizers/{id}', [$dcs, 'destroyTotalizer'])->name('totalizers.destroy');
+            Route::get('summary', [$dcs, 'summary'])->name('summary');
+
+            Route::resource('tags', $tag)->except(['show', 'destroy']);
+        });
+
+        // ── Joint-product production runs (VCI PDF 6.1, 6.2, 6.5, S14): one input, several outputs ──
+        Route::prefix('joint-runs')->as('joint.')->group(function (): void {
+            $joint = \App\Domains\Production\Controllers\JointRunController::class;
+
+            Route::get('/', [$joint, 'index'])->name('index');
+            Route::get('create', [$joint, 'create'])->name('create');
+            Route::post('/', [$joint, 'store'])->name('store');
+            Route::get('{id}', [$joint, 'show'])->whereNumber('id')->name('show');
+            Route::post('{id}/charge', [$joint, 'charge'])->whereNumber('id')->name('charge');
+            Route::post('logs/{logId}/output', [$joint, 'output'])->whereNumber('logId')->name('output');
+            Route::post('{id}/close', [$joint, 'close'])->whereNumber('id')->name('close');
+            Route::post('{id}/variance', [$joint, 'variance'])->whereNumber('id')->name('variance');
+        });
+
+        // ── Laboratory QC (VCI PDF 6.4): samples, results, Certificates of Analysis ──
+        Route::prefix('lab')->as('lab.')->group(function (): void {
+            $lab = \App\Domains\Production\Controllers\LabQcController::class;
+
+            Route::get('samples', [$lab, 'index'])->name('index');
+            Route::post('samples', [$lab, 'store'])->name('store');
+            Route::get('samples/{id}', [$lab, 'show'])->whereNumber('id')->name('show');
+            Route::post('samples/{id}/results', [$lab, 'results'])->whereNumber('id')->name('results');
+            Route::post('samples/{id}/coa', [$lab, 'issueCoa'])->whereNumber('id')->name('coa.issue');
+            Route::get('coas', [$lab, 'coas'])->name('coas.index');
+            Route::get('coas/{id}', [$lab, 'coa'])->whereNumber('id')->name('coas.show');
+        });
+
         // ── Routing ───────────────────────────────────────────────────────────
         Route::post('routing/{routing}/submit', [RoutingController::class, 'submitApproval'])->name('routing.submit');
         Route::post('routing/{routing}/approve', [RoutingController::class, 'approve'])->name('routing.approve');

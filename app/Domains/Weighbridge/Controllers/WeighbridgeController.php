@@ -2,6 +2,7 @@
 
 namespace App\Domains\Weighbridge\Controllers;
 
+use App\Domains\Inventory\Models\Tank;
 use App\Domains\Inventory\Models\Warehouse;
 use App\Domains\Weighbridge\Models\GatePass;
 use App\Domains\Weighbridge\Models\ReturnChallan;
@@ -93,7 +94,18 @@ class WeighbridgeController extends Controller
             'manual_reason' => 'nullable|string|max:500',
             'camera_reference' => 'nullable|string|max:100',
             'remarks' => 'nullable|string|max:500',
+            'documents_checked' => 'nullable|boolean',
+            'documents' => 'nullable|array',
         ]);
+
+        // Papers that came with the tanker (vendor rating, documents score): null when the form did not ask
+        $data['documents_received'] = null;
+        if ($request->boolean('documents_checked')) {
+            $data['documents_received'] = [];
+            foreach (array_keys(WeighbridgeTicket::DOCUMENTS) as $key) {
+                $data['documents_received'][$key] = !empty($request->input('documents')[$key]);
+            }
+        }
 
         try {
             $ticket = $this->service->createTicket($tenantId, $data, (int) auth()->id());
@@ -252,6 +264,8 @@ class WeighbridgeController extends Controller
             'po' => $po,
             'tickets' => $tickets,
             'warehouses' => Warehouse::where('tenant_id', $tenantId)->get(),
+            // tanks that can take this PO's product: empty, or already holding it (a tank holds one product at a time)
+            'tanks' => $po ? $this->tanksFor($tenantId, $po) : collect(),
         ]);
     }
 
@@ -263,10 +277,15 @@ class WeighbridgeController extends Controller
             'tickets' => 'required|array|min:1',
             'tickets.*' => 'integer',
             'warehouse_id' => 'nullable|integer',
+            'tank_id' => 'nullable|integer',
+            'batch_number' => 'nullable|string|max:60',
         ]);
 
         try {
-            $grn = $this->service->receiveIntoGrn(require_tenant_id(), (int) $data['purchase_order_id'], $data['tickets'], $data['warehouse_id'] ?? null, (int) auth()->id());
+            $grn = $this->service->receiveIntoGrn(
+                require_tenant_id(), (int) $data['purchase_order_id'], $data['tickets'], $data['warehouse_id'] ?? null, (int) auth()->id(),
+                !empty($data['tank_id']) ? (int) $data['tank_id'] : null, trim((string) ($data['batch_number'] ?? '')) ?: null
+            );
         } catch (InvalidArgumentException $e) {
             return back()->withInput()->with('error', $e->getMessage());
         }
@@ -289,5 +308,16 @@ class WeighbridgeController extends Controller
             ->with('success', "GRN {$grn->grn_number} created from the weighbridge tickets. Only the accepted quantity went into stock." . $billNote);
 
         return $billError ? $redirect->with('error', $billError) : $redirect;
+    }
+
+    /** Tanks that can take this PO's product: empty (any product) or already holding that product. */
+    private function tanksFor(int $tenantId, \App\Domains\Purchase\Models\PurchaseOrder $po): \Illuminate\Support\Collection
+    {
+        $productIds = $po->items->pluck('product_id')->filter()->map(fn ($id) => (int) $id)->all();
+
+        return Tank::withoutGlobalScopes()->where('tenant_id', $tenantId)->with('warehouse')->orderBy('code')->get()
+            ->each(fn ($t) => $t->on_hand = (float) $t->stockQty())
+            ->filter(fn ($t) => $t->on_hand <= 0.0001 || in_array((int) $t->product_id, $productIds, true))
+            ->values();
     }
 }

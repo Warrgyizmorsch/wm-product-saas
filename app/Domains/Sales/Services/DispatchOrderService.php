@@ -546,6 +546,9 @@ class DispatchOrderService
                 $mrItem = $item->material_requirement_item_id ? MaterialRequirementItem::find($item->material_requirement_item_id) : null;
                 $qtyToDispatch = (float) ($item->quantity_dispatched ?? $item->quantity_ordered);
 
+                // Lab QC (PDF 6.4): stock of a batch that has no released Certificate of Analysis cannot be dispatched
+                \App\Domains\Inventory\Services\BatchReleaseService::assertDispatchable($tenantId, (int) $item->product_id, (int) $item->warehouse_id, $qtyToDispatch);
+
                 // Release reserved stock before physical outflow deduction
                 $whStock = \App\Domains\Inventory\Models\ProductWarehouseStock::where('tenant_id', $tenantId)
                     ->where('product_id', $item->product_id)

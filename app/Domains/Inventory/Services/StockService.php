@@ -676,6 +676,7 @@ class StockService
                     ->where('warehouse_id', $warehouseId)
                     ->where('type', 'IN')
                     ->where('balance_qty', '>', 0)
+                    ->when($tankId, fn ($q) => $q->where('tank_id', $tankId)) // an issue from a tank uses that tank's lots only
                     ->orderBy('created_at', 'asc')
                     ->get();
 
@@ -755,6 +756,7 @@ class StockService
                     ->where('warehouse_id', $warehouseId)
                     ->where('type', 'IN')
                     ->where('balance_qty', '>', 0)
+                    ->when($tankId, fn ($q) => $q->where('tank_id', $tankId)) // an issue from a tank uses that tank's lots only
                     ->orderBy('created_at', 'asc')
                     ->get();
 

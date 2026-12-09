@@ -33,6 +33,16 @@ class WeighbridgeTicket extends BaseModel
         'mode', 'manual_reason', 'manual_status', 'manual_approved_by', 'manual_approved_at', 'camera_reference',
         'tare_variance_percent', 'tare_flag',
         'operator_id', 'quality_inspection_id', 'disposition', 'location', 'yard_status', 'goods_receipt_note_id', 'remarks',
+        'documents_received',
+    ];
+
+    /** Papers a tanker must bring (vendor rating, PDF 5.1 documents score). Key => label. */
+    public const DOCUMENTS = [
+        'invoice' => 'Tax invoice',
+        'challan' => 'Delivery challan',
+        'eway' => 'E-way bill',
+        'certificate' => 'Vendor test certificate',
+        'lr' => 'Transport / LR copy',
     ];
 
     protected $casts = [
@@ -46,6 +56,7 @@ class WeighbridgeTicket extends BaseModel
         'net_qty' => 'float',
         'tare_variance_percent' => 'float',
         'tare_flag' => 'boolean',
+        'documents_received' => 'array',
     ];
 
     public function vendor(): BelongsTo { return $this->belongsTo(Vendor::class, 'vendor_id'); }

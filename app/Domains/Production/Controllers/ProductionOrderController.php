@@ -214,6 +214,11 @@ class ProductionOrderController extends Controller
 
         Gate::authorize('view', $order);
 
+        // a joint-product run (one input, several outputs) has its own screen: it has no routed operations
+        if ($order->isJoint()) {
+            return redirect()->route('production.joint.show', $order->id);
+        }
+
         // Auto-completion is a separate concern and stays.
         if (in_array($order->status, ['released', 'in_progress'])) {
             $this->orderService->evaluateAndAutoCompleteOrder($order, Auth::id());

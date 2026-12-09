@@ -166,7 +166,7 @@ class VciDemoSeeder extends Seeder
                 'permissions' => [
                     'purchase.requisitions.create', 'purchase.requisitions.edit', 'purchase.requisitions.approve', 'purchase.requisitions.view',
                     'purchase.orders.create', 'purchase.orders.edit', 'purchase.orders.approve', 'purchase.orders.view',
-                    'purchase.rfqs.*', 'purchase.vendors.view', 'grns.view', 'inventory.products.view',
+                    'purchase.rfqs.*', 'purchase.vendors.view', 'purchase.vendors.edit', 'grns.view', 'inventory.products.view',
                 ],
             ],
             'vci_qc_analyst' => [
@@ -292,6 +292,10 @@ class VciDemoSeeder extends Seeder
             $this->createRouting($tenant);
             $this->createJointBom($tenant);
             $this->createReceipts($tenant);
+            $this->createMaintenance($tenant);
+            $this->createDcs($tenant);
+            $this->createProductionRun($tenant);
+            $this->createLabQc($tenant);
         });
 
         $this->command?->info('VciDemoSeeder done. Login: admin@example.com / password (13 users, all password "password").');
@@ -439,6 +443,9 @@ class VciDemoSeeder extends Seeder
             ['2110', 'Trade payables', $L, 'accounts_payable', 'bill'],
             ['2120', 'GR/IR clearing', $L],
             ['2130', 'Freight payable', $L, null, 'bill'], // bill-wise: the transporter's freight bill is kept bill by bill (tracker 21)
+            // Not in the PDF chart (tracker 27): the maintenance work order journal looks these two up by system key.
+            ['2150', 'Creditors for expenses', $L, 'creditors_for_expenses'],
+            ['2160', 'Outstanding expenses', $L, 'outstanding_expenses'],
             ['2140', 'Customer advances', $L, 'advance_from_customers', 'bill'],
             ['2210', 'GST output CGST', $TAXL, 'output_cgst'],
             ['2220', 'GST output SGST', $TAXL, 'output_sgst'],
@@ -455,7 +462,7 @@ class VciDemoSeeder extends Seeder
             ['5220', 'Power', $X],
             ['5230', 'Labour', $X],
             ['5240', 'Chemicals', $X],
-            ['5250', 'Repairs and maintenance', $X],
+            ['5250', 'Repairs and maintenance', $X, 'repairs_and_maintenance'], // system key: the maintenance work order journal debits it (tracker 27)
             ['5260', 'Depreciation', $X],
             ['5270', 'Lab and miscellaneous', $X],
             ['5310', 'Inventory adjustment (tank variance)', $X],
@@ -1310,6 +1317,478 @@ class VciDemoSeeder extends Seeder
     }
 
     /**
+     * Maintenance (tracker 27, user decision 2026-12-13, PDF 6.6): the two spare items with their opening stock, the PM plan, and the three
+     * work orders, all through the app's own services (create, schedule, start, spare issue, complete) with the test clock at the PDF time, so the
+     * logs, downtime and the completion journal (Dr 5250 / Cr 1340, 2150, 2160) are the app's own. Work order numbers are set by hand (the PDF's
+     * WO-2610-xxxx). Spare codes, uom, warehouse, the contractor's hours and rate, the number WO-2610-0005 and the 21 day PM interval are mine.
+     * A failure in one step prints a red line and the rest goes on.
+     */
+    private function createMaintenance(Tenant $tenant): void
+    {
+        $admin = User::withoutGlobalScopes()->where('tenant_id', $tenant->id)->where('email', 'admin@example.com')->firstOrFail();
+        $adminId = (int) $admin->id;
+        $now = now();
+        $yardId = (int) DB::table('warehouses')->where('tenant_id', $tenant->id)->where('code', 'RM-1')->value('id');
+        $storesLedger = (string) DB::table('chart_of_accounts')->where('tenant_id', $tenant->id)->where('code', '1340')->value('id');
+        $uomId = fn (string $code) => DB::table('uoms')->where('tenant_id', $tenant->id)->where('code', $code)->value('id');
+        $machineId = fn (string $code): int => (int) DB::table('production_machines')->where('tenant_id', $tenant->id)->where('code', $code)->value('id');
+        $clock = function (string $at) use ($admin): void {
+            Carbon::setTestNow(Carbon::parse($at));
+            Auth::setUser($admin);
+        };
+
+        // [sku, name, uom, price, min (= reorder point), max, on hand on 1 Oct]
+        $spares = [
+            ['SP-SEAL', 'P-101 seal kit', 'NOS', 38500, 1, 3, 2],
+            ['SP-GASKET', 'Furnace tube gasket set', 'SET', 22000, 2, 4, 4],
+        ];
+        foreach ($spares as [$sku, $name, $uomCode, $price, $min, $max, $onHand]) {
+            DB::table('products')->insert([
+                'tenant_id' => $tenant->id, 'company_id' => $admin->company_id, 'branch_id' => $admin->branch_id,
+                'sku' => $sku, 'name' => $name, 'type' => 'component', 'item_type' => 'Goods', 'supplier_method' => 'trade',
+                'uom_id' => $uomId($uomCode), 'status' => 'active', 'track_batch' => 0, 'selling_price' => 0, 'cost_price' => $price,
+                'reorder_point' => $min, 'inventory_account' => $storesLedger,
+                'description' => "Maintenance spare (PDF 6.6). Minimum {$min}, maximum {$max}. Codes are the seeder's: the PDF gives none.",
+                'created_at' => $now, 'updated_at' => $now,
+            ]);
+        }
+
+        try {
+            $clock('2026-10-01 10:00:00');
+            foreach ($spares as [$sku, , , $price, , , $onHand]) {
+                $productId = (int) DB::table('products')->where('tenant_id', $tenant->id)->where('sku', $sku)->value('id');
+                \App\Domains\Inventory\Services\StockService::recordInflow($tenant->id, $productId, $yardId, (float) $onHand, (float) $price, 'Opening Stock');
+            }
+        } catch (\Throwable $e) {
+            $this->command?->error('Spare parts opening stock failed: ' . $e->getMessage());
+        }
+
+        // PM plan (PDF 6.6). "Every 500 run-hours" has no unit in the app (days, weeks, months only): 21 days = 500 h / 24 h.
+        // Next due dates are counted from go-live (1 Oct 2026) and are replaced by the app when a work order linked to the schedule completes.
+        $plan = [
+            ['P-101A', 'P-101A lubrication and alignment (every 500 run-hours)', 'preventive', 'days', 21, 2, 'high'],
+            ['P-101B', 'P-101B lubrication and alignment (every 500 run-hours)', 'preventive', 'days', 21, 2, 'high'],
+            ['F-101', 'F-101 burner inspection (monthly)', 'preventive', 'months', 1, 4, 'high'],
+            ['WB-1', 'WB-1 weighbridge calibration (every 6 months)', 'calibration', 'months', 6, 2, 'high'],
+            ['FT-101', 'Flow meter FT-101 calibration (every 6 months)', 'calibration', 'months', 6, 2, 'medium'],
+            ['FT-201', 'Flow meter FT-201 calibration (every 6 months)', 'calibration', 'months', 6, 2, 'medium'],
+            ['FT-202', 'Flow meter FT-202 calibration (every 6 months)', 'calibration', 'months', 6, 2, 'medium'],
+            ['FT-203', 'Flow meter FT-203 calibration (every 6 months)', 'calibration', 'months', 6, 2, 'medium'],
+            ['FT-204', 'Flow meter FT-204 calibration (every 6 months)', 'calibration', 'months', 6, 2, 'medium'],
+            ['FT-205', 'Flow meter FT-205 calibration (every 6 months)', 'calibration', 'months', 6, 2, 'medium'],
+        ];
+        $scheduleIds = [];
+        try {
+            $clock('2026-10-01 10:30:00');
+            foreach ($plan as [$code, $name, $type, $freq, $every, $hours, $priority]) {
+                $schedule = app(\App\Domains\Production\Services\PmScheduleService::class)->createSchedule($tenant->id, [
+                    'machine_id' => $machineId($code), 'name' => $name, 'maintenance_type' => $type, 'frequency_type' => $freq,
+                    'frequency_value' => $every, 'estimated_duration_hours' => $hours, 'priority' => $priority,
+                ]);
+                $scheduleIds[$code] = (int) $schedule->id;
+            }
+        } catch (\Throwable $e) {
+            $this->command?->error('PM schedules failed: ' . $e->getMessage());
+        }
+
+        // Work orders. [number, machine, type, priority, PM schedule, problem, work done, created at, planned window (or null), started at,
+        // spare issue at (or null), completed at, [worker name, hours, rate per hour], additional cost, additional cost is bought-in parts]
+        $events = [
+            ['WO-2610-0003', 'WB-1', 'calibration', 'medium', $scheduleIds['WB-1'] ?? null,
+                'WB-1 weighbridge calibration (6 monthly). Certificate attached; the weighbridge is blocked if the calibration expires.',
+                'WB-1 calibrated, certificate attached.',
+                '2026-10-12 09:00:00', ['2026-10-12 10:00:00', '2026-10-12 11:00:00'], '2026-10-12 10:00:00', null, '2026-10-12 11:00:00',
+                ['Calibration agency', 1, 6000], 0, false],
+            ['WO-2610-0005', 'F-101', 'preventive', 'high', $scheduleIds['F-101'] ?? null,
+                'F-101 furnace preventive maintenance (monthly burner inspection) before the run.',
+                'Burner inspected, PM consumables used.',
+                '2026-10-16 08:00:00', ['2026-10-16 08:00:00', '2026-10-16 12:00:00'], '2026-10-16 08:00:00', null, '2026-10-16 12:00:00',
+                ['Maintenance contractor', 4, 0], 36500, true],
+            ['WO-2610-0007', 'P-101A', 'breakdown', 'high', null,
+                'P-101A seal leak (failure code SEAL-LEAK). Standby pump P-101B takes over, production loss nil.',
+                'P-101A mechanical seal replaced with a seal kit from stores. Contractor labour includes the other PM visits in the run.',
+                '2026-10-20 14:10:00', null, '2026-10-20 14:10:00', '2026-10-20 14:20:00', '2026-10-20 16:40:00',
+                ['Maintenance contractor', 30, 1500], 0, false],
+        ];
+
+        $workOrders = app(\App\Domains\Production\Services\MaintenanceWorkOrderService::class);
+        $spareService = app(\App\Domains\Production\Services\MaintenanceSpareService::class);
+        $sealId = (int) DB::table('products')->where('tenant_id', $tenant->id)->where('sku', 'SP-SEAL')->value('id');
+
+        try {
+            foreach ($events as [$number, $machine, $type, $priority, $scheduleId, $problem, $work, $createdAt, $window, $startedAt, $spareAt, $completedAt, $worker, $additional, $boughtIn]) {
+                try {
+                    $clock($createdAt);
+                    // db:seed runs seeders unguarded; the work order insert would then try to write the
+                    // 'assignments' array as a column. The app itself is guarded, so guard for this call.
+                    $wasUnguarded = \Illuminate\Database\Eloquent\Model::isUnguarded();
+                    \Illuminate\Database\Eloquent\Model::reguard();
+                    try {
+                        $wo = $workOrders->createWorkOrder($tenant->id, [
+                            'work_order_number' => $number, 'machine_id' => $machineId($machine), 'pm_schedule_id' => $scheduleId,
+                            'type' => $type, 'priority' => $priority, 'problem_description' => $problem,
+                            'company_id' => $admin->company_id, 'branch_id' => $admin->branch_id,
+                            'assignments' => [[
+                                'assignment_type' => 'external', 'technician_name' => $worker[0],
+                                'expected_work_hours' => $worker[1], 'hourly_rate' => $worker[2],
+                            ]],
+                        ], $adminId);
+                    } finally {
+                        if ($wasUnguarded) {
+                            \Illuminate\Database\Eloquent\Model::unguard();
+                        }
+                    }
+                    $assignmentId = (int) $wo->assignments->first()->id;
+
+                    if ($window !== null) {
+                        $workOrders->scheduleWorkOrder($wo->id, $tenant->id, $window[0], $window[1], null, $adminId);
+                    }
+
+                    $clock($startedAt);
+                    $workOrders->startWorkOrder($wo->id, $tenant->id, $adminId);
+
+                    if ($spareAt !== null) {
+                        $clock($spareAt);
+                        $request = $spareService->addSpareRequest($wo->id, $tenant->id, $sealId, $yardId, 1.0);
+                        $spareService->issueSparePart($request->id, $tenant->id, 1.0, $adminId);
+                    }
+
+                    $clock($completedAt);
+                    $workOrders->completeWorkOrder(
+                        id: $wo->id, tenantId: $tenant->id, userId: $adminId, workPerformed: $work, completedAt: $completedAt,
+                        additionalCost: (float) $additional, externalPartsPurchased: $boughtIn,
+                        assignmentsData: [['id' => $assignmentId, 'worked_hours' => $worker[1], 'hourly_rate' => $worker[2]]],
+                    );
+                } catch (\Throwable $e) {
+                    $this->command?->error("Maintenance work order {$number} failed: " . $e->getMessage());
+                }
+            }
+        } finally {
+            Carbon::setTestNow();
+            if (method_exists(Auth::guard(), 'forgetUser')) {
+                Auth::guard()->forgetUser();
+            }
+        }
+    }
+
+    /**
+     * The production run CT-2610-01 (tracker 29, PDF 6.1, 6.2, 6.5, S14): 600 MT of crude tar through the joint-run service, step by step with
+     * the test clock at the PDF times, so the order, the material requests and issues, the tank movements, receipts, batches and the genealogy
+     * are the app's own records. 15 shifts of 40 MT (C 00-08, A 08-16, B 16-24, 18-22 Oct): the first 10 shifts draw from T-101 (lot A, 400 MT),
+     * the last 5 from T-102 (lot B1, 200 MT, 50 MT stays). Each shift is posted at its end. The shift split of 18 Oct is the PDF's; the PDF gives
+     * only daily figures for the other days, so those are split evenly in tenths (my assumption, daily totals are the PDF's exactly) and the loss
+     * of a shift is what is left of its 40 MT. The run is closed on 22 Oct 23:50 (the last shift B ends 23:45; the composite is released the same night): the pitch batches PT301-L01 (days 1-3) and PT301-L02 (days 4-5)
+     * merge into PT301-COMP, and the yield variance (abnormal loss 5.4 MT) is left PENDING approval, as the PDF says. Nothing is posted to Accounting.
+     * A failure prints a red line and the seeding goes on.
+     */
+    private function createProductionRun(Tenant $tenant): void
+    {
+        $admin = User::withoutGlobalScopes()->where('tenant_id', $tenant->id)->where('email', 'admin@example.com')->firstOrFail();
+        $adminId = (int) $admin->id;
+        $service = app(\App\Domains\Production\Services\JointProductionService::class);
+        $sku = fn (string $code): int => (int) DB::table('products')->where('tenant_id', $tenant->id)->where('sku', $code)->value('id');
+        $tank = fn (string $code): int => (int) DB::table('tanks')->where('tenant_id', $tenant->id)->where('code', $code)->value('id');
+        $clock = function (string $at) use ($admin): void {
+            Carbon::setTestNow(Carbon::parse($at));
+            Auth::setUser($admin);
+        };
+
+        // light oil, naphthalene oil, wash oil, anthracene oil, pitch per day; water and loss per day (PDF 6.2, loss is only checked)
+        $days = [
+            '2026-10-18' => ['FG-LO' => 0.7, 'FG-NO' => 13.0, 'FG-WO' => 8.4, 'FG-AO' => 21.0, 'FG-CTP' => 70.8, 'water' => 3.0, 'loss' => 3.1],
+            '2026-10-19' => ['FG-LO' => 0.7, 'FG-NO' => 13.2, 'FG-WO' => 8.4, 'FG-AO' => 21.0, 'FG-CTP' => 70.8, 'water' => 3.0, 'loss' => 2.9],
+            '2026-10-20' => ['FG-LO' => 0.8, 'FG-NO' => 13.4, 'FG-WO' => 8.4, 'FG-AO' => 21.0, 'FG-CTP' => 70.8, 'water' => 3.0, 'loss' => 2.6],
+            '2026-10-21' => ['FG-LO' => 0.7, 'FG-NO' => 13.3, 'FG-WO' => 8.4, 'FG-AO' => 21.0, 'FG-CTP' => 70.8, 'water' => 3.0, 'loss' => 2.8],
+            '2026-10-22' => ['FG-LO' => 0.7, 'FG-NO' => 13.1, 'FG-WO' => 8.4, 'FG-AO' => 21.0, 'FG-CTP' => 70.8, 'water' => 3.0, 'loss' => 3.0],
+        ];
+        // the PDF's own split of 18 Oct (light oil, naphthalene oil per shift C, A, B; the others are equal)
+        $pdfSplit = ['FG-LO' => [0.2, 0.3, 0.2], 'FG-NO' => [4.3, 4.3, 4.4]];
+        // [shift code, start, end]
+        $shifts = [['C', '00:00:00', '08:00:00'], ['A', '08:00:00', '16:00:00'], ['B', '16:00:00', '23:45:00']];
+
+        try {
+            $clock('2026-10-17 18:00:00');
+            $bomId = (int) DB::table('production_boms')->where('tenant_id', $tenant->id)->where('bom_number', 'BOM-CT-DIST')->value('id');
+            $order = $service->createRun($tenant->id, $adminId, [
+                'bom_id' => $bomId, 'quantity' => 600, 'order_number' => 'CT-2610-01', 'start_date' => '2026-10-18', 'end_date' => '2026-10-22',
+            ]);
+            $this->command?->line("  Run {$order->order_number}: 600 MT, joint BOM BOM-CT-DIST");
+
+            $shiftNo = 0;
+            $dayNo = 0;
+            foreach ($days as $date => $day) {
+                $dayNo++;
+                // split the day's product totals into 3 shifts in tenths (the PDF's split on day 1)
+                $parts = [];
+                foreach (['FG-LO', 'FG-NO', 'FG-WO', 'FG-AO', 'FG-CTP', 'water'] as $key) {
+                    if ($dayNo === 1 && isset($pdfSplit[$key])) {
+                        $parts[$key] = $pdfSplit[$key];
+                        continue;
+                    }
+                    $tenths = (int) round($day[$key] * 10);
+                    $base = intdiv($tenths, 3);
+                    $extra = $tenths - $base * 3;
+                    $parts[$key] = [];
+                    for ($i = 0; $i < 3; $i++) {
+                        // the extra tenths go to the last shifts, so the first shifts make the least
+                        $parts[$key][] = ($base + ($i >= 3 - $extra ? 1 : 0)) / 10;
+                    }
+                }
+
+                foreach ($shifts as $i => [$code, $start, $end]) {
+                    $shiftNo++;
+                    $tankCode = $shiftNo <= 10 ? 'T-101' : 'T-102';
+
+                    $clock("{$date} {$start}");
+                    $log = $service->chargeShift($order, $date, $code, $tank($tankCode), 40.0, $adminId);
+
+                    $clock("{$date} {$end}");
+                    $outputs = [];
+                    foreach (['FG-LO', 'FG-NO', 'FG-WO', 'FG-AO', 'FG-CTP'] as $key) {
+                        $outputs[$sku($key)] = $parts[$key][$i];
+                    }
+                    $water = $parts['water'][$i];
+                    $loss = round(40.0 - array_sum($outputs) - $water, 4);
+                    $service->postShiftOutput($log, $outputs, $water, $loss, $adminId);
+                }
+                $this->command?->line("  Run {$order->order_number}: {$date} shifts C, A, B charged and posted");
+            }
+
+            $clock('2026-10-22 23:50:00');
+            $run = $service->closeRun($order->fresh(), $adminId);
+            $this->command?->line("  Run {$order->order_number} closed: abnormal loss {$run->abnormal_loss_qty} MT, approval {$run->variance_status}");
+        } catch (\Throwable $e) {
+            $this->command?->error('Production run failed: ' . $e->getMessage());
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    /**
+     * Laboratory QC of the run (tracker 30, PDF 6.4, QC-02, QC-03): through the lab service with the test clock at the PDF dates.
+     *  - The softening-point apparatus SP-APP (a laboratory machine) with its 6 monthly calibration schedule, next due 15 Dec 2026: result entry
+     *    on a sample that uses it blocks once that date has passed. The PDF names the apparatus but gives no code (SP-APP is mine).
+     *  - In-process pitch samples: 19 Oct days 1-3 (212.4 MT, batch PT301-L01) SP 108 pass; 21 Oct days 4-5 (141.6 MT, batch PT301-L02) SP 103,
+     *    out of spec: alert in the event log, the batch stays in quarantine.
+     *  - Release samples on 22 Oct and their Certificates of Analysis, numbered by the app CoA-2610-001..005: the pitch composite PT301-COMP
+     *    (SP 106.0 = weighted average of the two parent batches, worked out by the app; QI 8.4, coking value 58.2, ash 0.21 are the PDF's),
+     *    naphthalene oil 52.0, wash oil IBP 232 / FBP 296, anthracene oil 1.118, light oil water 0.2. Releasing a CoA moves the batch from
+     *    quarantine to released (the composite releases PT301-L01 and PT301-L02, the stock batches it was merged from).
+     * The PDF gives no hour for the samples (mine: 10:00 in-process, 23:55 onward on 22 Oct) and no sample numbers (LS-yymm-nnn is mine).
+     * A failure prints a red line and the seeding goes on.
+     */
+    private function createLabQc(Tenant $tenant): void
+    {
+        $admin = User::withoutGlobalScopes()->where('tenant_id', $tenant->id)->where('email', 'admin@example.com')->firstOrFail();
+        $adminId = (int) $admin->id;
+        $lab = app(\App\Domains\Production\Services\LabQcService::class);
+        $clock = function (string $at) use ($admin): void {
+            Carbon::setTestNow(Carbon::parse($at));
+            Auth::setUser($admin);
+        };
+
+        try {
+            $clock('2026-10-01 10:45:00');
+            $apparatus = DB::table('production_machines')->insertGetId([
+                'tenant_id' => $tenant->id, 'code' => 'SP-APP', 'name' => 'Softening-point apparatus', 'machine_type' => 'Laboratory instrument',
+                'status' => 'active', 'next_maintenance_due_date' => '2026-12-15', 'created_at' => now(), 'updated_at' => now(),
+            ]);
+            app(\App\Domains\Production\Services\PmScheduleService::class)->createSchedule($tenant->id, [
+                'machine_id' => $apparatus, 'name' => 'Softening-point apparatus calibration (every 6 months)', 'maintenance_type' => 'calibration',
+                'frequency_type' => 'months', 'frequency_value' => 6, 'estimated_duration_hours' => 2, 'priority' => 'medium', 'next_due_date' => '2026-12-15',
+            ]);
+        } catch (\Throwable $e) {
+            $this->command?->error('Softening-point apparatus failed: ' . $e->getMessage());
+
+            return;
+        }
+
+        $batch = fn (string $number) => \App\Domains\Production\Models\ProductionBatch::where('tenant_id', $tenant->id)->where('batch_number', $number)->first();
+        $param = function (int $productId, string $name) use ($lab, $tenant) {
+            return $lab->planFor($tenant->id, $productId)?->parameters->firstWhere('name', $name);
+        };
+
+        try {
+            // in-process pitch samples (softening point only)
+            foreach ([['2026-10-19 10:00:00', 'PT301-L01', 212.4, 108.0], ['2026-10-21 10:00:00', 'PT301-L02', 141.6, 103.0]] as [$at, $number, $qty, $sp]) {
+                $clock($at);
+                $b = $batch($number);
+                $sample = $lab->registerSample($tenant->id, [
+                    'sample_type' => 'in_process', 'production_batch_id' => $b->id, 'quantity_mt' => $qty, 'machine_id' => $apparatus,
+                ], $adminId);
+                $lab->enterResults($sample, [['parameter_id' => $param($b->product_id, 'Softening point °C')->id, 'value' => $sp]], $adminId);
+                $this->command?->line("  Lab sample {$sample->sample_number} {$number}: SP {$sp} -> " . ($sp >= 105 ? 'pass' : 'OUT OF SPEC, alert'));
+            }
+
+            // release samples and CoAs: [time, batch number, [[parameter, label, value]...], instrument]
+            $pitchId = (int) DB::table('products')->where('tenant_id', $tenant->id)->where('sku', 'FG-CTP')->value('id');
+            $releases = [
+                ['2026-10-22 23:55:00', 'PT301-COMP', [['Softening point °C', null, 'avg'], ['Quinoline insolubles %', null, 8.4], ['Coking value %', null, 58.2], ['Ash %', null, 0.21]], $apparatus],
+                ['2026-10-22 23:56:00', 'FG-NO-CT-2610-01', [['Naphthalene %', null, 52.0]], null],
+                ['2026-10-22 23:57:00', 'FG-WO-CT-2610-01', [['Distillation range °C', 'IBP', 232.0], ['Distillation range °C', 'FBP', 296.0]], null],
+                ['2026-10-22 23:58:00', 'FG-AO-CT-2610-01', [['Density @ 20°C', null, 1.118]], null],
+                ['2026-10-22 23:59:00', 'FG-LO-CT-2610-01', [['Water %', null, 0.2]], null],
+            ];
+            foreach ($releases as [$at, $number, $readings, $instrument]) {
+                $clock($at);
+                $b = $batch($number);
+                $sample = $lab->registerSample($tenant->id, ['sample_type' => 'release', 'production_batch_id' => $b->id, 'quantity_mt' => (float) $b->actual_quantity, 'machine_id' => $instrument], $adminId);
+                $rows = [];
+                foreach ($readings as [$name, $label, $value]) {
+                    $p = $param($b->product_id, $name);
+                    $calculated = $value === 'avg';
+                    if ($calculated) {
+                        $value = $lab->weightedAverageFromParents($b, (int) $p->id);
+                    }
+                    $rows[] = ['parameter_id' => $p->id, 'label' => $label, 'value' => $value, 'calculated' => $calculated];
+                }
+                $sample = $lab->enterResults($sample, $rows, $adminId);
+                $coa = $lab->issueCoa($sample, $adminId);
+                $this->command?->line("  {$coa->coa_number} {$number}: released");
+            }
+        } catch (\Throwable $e) {
+            $this->command?->error('Lab QC failed: ' . $e->getMessage());
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    /**
+     * DCS / SCADA data of the run CT-2610-01 (PDF 6.3, 11, S14, PRD-04; tracker 28). The tag list, 120 hourly records (18 Oct 00:00 to 22 Oct 23:00)
+     * of the five tags of the PDF hourly table, the FT-101 totalizer, the 20 Oct data gap and the 21 Oct alarm.
+     *  - PDF: the five hourly rows of 18 Oct 08:00-12:00, FT-101 totalizer 118,420.0 and 119,021.2 (601.2 MT), the 20 Oct 11:00 and 12:00 gap
+     *    filled at 5.0 MT/h with reason COMM-LOSS and approval, the TI-201 alarm of 372 C for 2 minutes on 21 Oct 03:20, the 0.998 calibration
+     *    factor of FT-101 from 24 Oct, pitch 2.95 MT/h (70.8 MT/day).
+     *  - Mine (the PDF gives only the five rows): every other hourly value is generated around the normal value inside the normal band, and the
+     *    generated FT-101 hours add up to the totalizer (601.2) and the FT-205 hours to the pitch 354.0 MT, so the reconciliation shows the PDF's
+     *    0.20% for FT-101. The normal bands, the 370 C alarm limit, the 4.9 to 5.1 band of FT-101 and the substitution of FT-205 (same missing
+     *    record, 2.95 MT/h) are assumptions. TI-201, TI-301 and PI-101 stay Bad on the gap hours (a temperature is never "substituted" by
+     *    the charge rule), so the gap can be filled live on the Hourly Sheet.
+     */
+    private function createDcs(Tenant $tenant): void
+    {
+        $admin = User::withoutGlobalScopes()->where('tenant_id', $tenant->id)->where('email', 'admin@example.com')->firstOrFail();
+        $now = now();
+        $run = 'CT-2610-01';
+        $machineId = fn (string $code) => DB::table('production_machines')->where('tenant_id', $tenant->id)->where('code', $code)->value('id');
+        $productId = fn (string $sku) => DB::table('products')->where('tenant_id', $tenant->id)->where('sku', $sku)->value('id');
+
+        // [code, name, parameter, unit, normal min, normal max, alarm low, alarm high, product sku, in hourly sheet, ERP use]
+        $tags = [
+            ['FT-101', 'Feed flow', 'feed_flow', 'MT/h', 4.9, 5.1, null, null, 'RM-001', true, 'Totalizer gives the backflush charge quantity'],
+            ['TI-201', 'Furnace outlet temperature', 'temperature', '°C', 350, 365, null, 370, null, true, 'Process parameter log'],
+            ['TI-301', 'Column top temperature', 'temperature', '°C', 210, 220, null, null, null, true, 'Log'],
+            ['PI-101', 'Column pressure', 'pressure', 'bar', 0.10, 0.20, null, null, null, true, 'Log'],
+            ['FT-201', 'Light oil flow', 'product_flow', 'MT/h', null, null, null, null, 'FG-LO', false, 'Shift-wise output posting'],
+            ['FT-202', 'Naphthalene oil flow', 'product_flow', 'MT/h', null, null, null, null, 'FG-NO', false, 'Shift-wise output posting'],
+            ['FT-203', 'Wash oil flow', 'product_flow', 'MT/h', null, null, null, null, 'FG-WO', false, 'Shift-wise output posting'],
+            ['FT-204', 'Anthracene oil flow', 'product_flow', 'MT/h', null, null, null, null, 'FG-AO', false, 'Shift-wise output posting'],
+            ['FT-205', 'Pitch flow', 'product_flow', 'MT/h', 2.8, 3.1, null, null, 'FG-CTP', true, 'Shift-wise output posting'],
+            ['LT-201', 'Tank level T-201 (light oil)', 'level', 'mm', null, null, null, null, null, false, 'Dip reconciliation'],
+            ['LT-202', 'Tank level T-202', 'level', 'mm', null, null, null, null, null, false, 'Dip reconciliation'],
+            ['LT-203', 'Tank level T-203', 'level', 'mm', null, null, null, null, null, false, 'Dip reconciliation'],
+            ['LT-204', 'Tank level T-204', 'level', 'mm', null, null, null, null, null, false, 'Dip reconciliation'],
+            ['PT-301', 'Hot pitch tank level', 'level', 'mm', null, null, null, null, null, false, 'Dip reconciliation'],
+        ];
+        $tagIds = [];
+        foreach ($tags as $i => [$code, $name, $parameter, $unit, $min, $max, $low, $high, $sku, $sheet, $erpUse]) {
+            $tagIds[$code] = DB::table('production_dcs_tags')->insertGetId([
+                'tenant_id' => $tenant->id, 'machine_id' => $machineId($code), 'product_id' => $sku ? $productId($sku) : null,
+                'code' => $code, 'name' => $name, 'parameter' => $parameter, 'unit' => $unit, 'normal_min' => $min, 'normal_max' => $max,
+                'alarm_low' => $low, 'alarm_high' => $high, 'is_flow' => in_array($parameter, ['feed_flow', 'product_flow'], true) ? 1 : 0,
+                'in_hourly_sheet' => $sheet ? 1 : 0, 'sort_order' => $i + 1,
+                // PDF S15: FT-101 is calibrated with +0.20% error during the 23 Oct shutdown, factor 0.998 effective 24 Oct.
+                'correction_factor' => $code === 'FT-101' ? 0.998 : 1, 'correction_effective_from' => $code === 'FT-101' ? '2026-10-24' : null,
+                'erp_use' => $erpUse, 'is_active' => 1, 'created_at' => $now, 'updated_at' => $now,
+            ]);
+        }
+
+        // Hourly series in whole ticks (flows and pressure 1/100, temperatures 1/1). index = hours since 18 Oct 00:00.
+        $series = function (array $fixed, int $avg, array $pattern, ?int $target = null): array {
+            $vals = [];
+            for ($i = 0; $i < 120; $i++) {
+                $vals[$i] = $fixed[$i] ?? $avg + $pattern[$i % count($pattern)];
+            }
+            if ($target !== null) {
+                $free = array_values(array_diff(range(0, 119), array_keys($fixed)));
+                $residual = $target - array_sum($vals);
+                for ($k = 0; $residual !== 0; $k++) {
+                    $idx = $free[($k * 17) % count($free)];
+                    $step = $residual > 0 ? 1 : -1;
+                    $vals[$idx] += $step;
+                    $residual -= $step;
+                }
+            }
+
+            return $vals;
+        };
+        $gapA = 2 * 24 + 11; // 20 Oct 11:00
+        $gapB = 2 * 24 + 12; // 20 Oct 12:00
+        $plan = [
+            // tag => [ticks per unit, series]
+            'FT-101' => [100, $series([8 => 502, 9 => 498, 10 => 501, 11 => 500, 12 => 499, $gapA => 500, $gapB => 500], 501, [1, -1, 0, 2, -2, 0], 60120)],
+            'TI-201' => [1, $series([8 => 358, 9 => 359, 10 => 357, 11 => 360, 12 => 358], 358, [0, 1, -1, 2, -2, 1, -1, 0])],
+            'TI-301' => [1, $series([8 => 214, 9 => 215, 10 => 214, 11 => 216, 12 => 214], 215, [0, -1, 1, 0, 1, -1])],
+            'PI-101' => [100, $series([8 => 14, 9 => 15, 10 => 15, 11 => 14, 12 => 14], 15, [0, 0, 1, -1, 0, 0, 1, -1])],
+            'FT-205' => [100, $series([8 => 296, 9 => 294, 10 => 295, 11 => 295, 12 => 295, $gapA => 295, $gapB => 295], 295, [1, -1, 0, 0, 1, -1], 35400)],
+        ];
+
+        $start = Carbon::parse('2026-10-18 00:00:00');
+        $rows = [];
+        $substitutedIds = [];
+        foreach ($plan as $code => [$scale, $vals]) {
+            foreach ($vals as $i => $ticks) {
+                $at = $start->copy()->addHours($i)->format('Y-m-d H:00:00');
+                $isGap = $i === $gapA || $i === $gapB;
+                $substituted = $isGap && in_array($code, ['FT-101', 'FT-205'], true);
+                $rows[] = [
+                    'tenant_id' => $tenant->id, 'tag_id' => $tagIds[$code], 'run_reference' => $run, 'reading_at' => $at,
+                    'value' => ($isGap && !$substituted) ? null : round($ticks / $scale, 4),
+                    'quality' => $substituted ? 'substituted' : ($isGap ? 'bad' : 'good'),
+                    'source' => $substituted ? 'substituted' : 'manual',
+                    'original_quality' => $substituted ? 'bad' : null,
+                    'reason_code' => $substituted ? 'COMM-LOSS' : null,
+                    'remarks' => $isGap ? 'DCS to ERP link down, hourly record missing (PDF 6.3).' . ($substituted ? ' Filled at the normal rate.' : '') : null,
+                    'entered_by' => $admin->id, 'created_at' => $now, 'updated_at' => $now,
+                ];
+            }
+        }
+        foreach (array_chunk($rows, 200) as $chunk) {
+            DB::table('production_dcs_readings')->insert($chunk);
+        }
+
+        // FT-101 totalizer (PDF 6.3): 118,420.0 on 18 Oct 00:00 and 119,021.2 on 23 Oct 00:00 = 601.2 MT against 600.0 charged.
+        foreach ([['2026-10-18 00:00:00', 118420.0], ['2026-10-23 00:00:00', 119021.2]] as [$at, $value]) {
+            DB::table('production_dcs_totalizers')->insert([
+                'tenant_id' => $tenant->id, 'tag_id' => $tagIds['FT-101'], 'run_reference' => $run, 'reading_at' => $at, 'value' => $value,
+                'remarks' => 'PDF 6.3', 'entered_by' => $admin->id, 'created_at' => $now, 'updated_at' => $now,
+            ]);
+        }
+
+        $service = app(\App\Domains\Production\Services\DcsDataService::class);
+        try {
+            // The supervisor approves the substituted hours (event log entry written by the service), then the alarm is logged.
+            Carbon::setTestNow(Carbon::parse('2026-10-20 18:00:00'));
+            Auth::setUser($admin);
+            $ids = DB::table('production_dcs_readings')->where('tenant_id', $tenant->id)->where('quality', 'substituted')->pluck('id')->all();
+            $service->approveSubstitutions($tenant->id, (int) $admin->id, $ids);
+
+            Carbon::setTestNow(Carbon::parse('2026-10-21 03:30:00'));
+            $service->logAlarm(
+                $tenant->id, (int) $admin->id, $tagIds['TI-201'], Carbon::parse('2026-10-21 03:20:00'), 2, 'high', 372.0, null, 'warning', $run, null,
+                'Furnace outlet temperature high alarm (PDF 6.3). Event log only, no effect on posting.'
+            );
+        } catch (\Throwable $e) {
+            $this->command?->error('DCS approval or alarm failed: ' . $e->getMessage());
+        } finally {
+            Carbon::setTestNow();
+            if (method_exists(Auth::guard(), 'forgetUser')) {
+                Auth::guard()->forgetUser();
+            }
+        }
+    }
+
+    /**
      * PDF 5.2 to 5.4 (tracker items 18 and 19): the 28 crude tar tankers received 13-17 Oct 2026, run through the app's own services in the
      * real order and as the real users, with the clock (Carbon test time) set to the receipt day, so numbers and dates look like a live receipt:
      * Weighbridge Operator makes the ticket, QC Analyst opens the incoming inspection and enters the 4 results, QC Head approves it (a fail raises
@@ -1397,6 +1876,12 @@ class VciDemoSeeder extends Seeder
                         'purchase_order_id' => $poIds[$po], 'product_id' => $productId,
                         'gross_kg' => $tare + 25000, 'tare_kg' => $tare,
                         'in_time' => $in->toDateTimeString(), 'out_time' => $in->copy()->addMinutes(45)->toDateTimeString(), 'mode' => 'auto',
+                        // Papers (vendor rating, PDF 5.1 documents 10 -> 8 for V-02): V-01 brings all five; V-02 never brings its own test certificate,
+                        // so 12 of its 60 documents are missing = 8.0. The PDF gives only the score; the document list and this story are mine.
+                        'documents_received' => array_merge(
+                            array_fill_keys(array_keys(\App\Domains\Weighbridge\Models\WeighbridgeTicket::DOCUMENTS), true),
+                            $po === 'B' ? ['certificate' => false] : []
+                        ),
                     ], $operator->id);
 
                     Carbon::setTestNow($in->copy()->addMinutes(60));
@@ -1436,7 +1921,11 @@ class VciDemoSeeder extends Seeder
                 try {
                     Carbon::setTestNow(Carbon::parse($when));
                     Auth::setUser($admin);
-                    $grn = $weighbridge->receiveIntoGrn($tenant->id, $poIds[$po], $decided[$po], $farmId, $clerk->id);
+                    // The accepted tar is unloaded into its tank and keeps its vendor lot (PDF 6.5): PO-A (Vendor A) -> T-101, lot A; PO-B (Vendor B) -> T-102,
+                    // lot B1. The PDF names the lots and the tanks but not these batch codes (LOT-A, LOT-B1 are mine).
+                    $tankCode = $po === 'A' ? 'T-101' : 'T-102';
+                    $tankId = (int) DB::table('tanks')->where('tenant_id', $tenant->id)->where('code', $tankCode)->value('id');
+                    $grn = $weighbridge->receiveIntoGrn($tenant->id, $poIds[$po], $decided[$po], $farmId, $clerk->id, $tankId, $po === 'A' ? 'LOT-A' : 'LOT-B1');
                     $grns[$po] = $grn;
                     $this->command?->line("  GRN {$grn->grn_number} for PO-{$po}: " . count($decided[$po]) . ' tickets');
                 } catch (\Throwable $e) {
@@ -1624,6 +2113,21 @@ class VciDemoSeeder extends Seeder
             if (method_exists(Auth::guard(), 'forgetUser')) {
                 Auth::guard()->forgetUser();
             }
+        }
+
+        // Vendor rating of October (PDF 5.1, PUR-03; tracker 32): the monthly automatic run, dated 1 Nov 2026. Expected: V-01 100 (A);
+        // V-02 33.3333 + 25 + 20 + 8 = 86.3333 (B) with a CAPA record. The PDF prints 33.3 and 86.3; the app does not round.
+        try {
+            Carbon::setTestNow(Carbon::parse('2026-11-01 01:30:00'));
+            $ratings = app(\App\Domains\Purchase\Services\VendorRatingService::class)->rateMonth($tenant->id, Carbon::parse('2026-10-01'));
+            foreach ($ratings as $rating) {
+                $this->command?->line("  Vendor rating Oct 2026 {$rating->vendor?->name}: "
+                    . \App\Domains\Purchase\Services\VendorRatingService::num($rating->total_score) . " grade {$rating->grade}" . ($rating->capa ? " (CAPA {$rating->capa->capa_number})" : ''));
+            }
+        } catch (\Throwable $e) {
+            $this->command?->error('Vendor rating failed: ' . $e->getMessage());
+        } finally {
+            Carbon::setTestNow();
         }
 
         // Rows the services created without a company or branch (no request context in a seeder) get the plant's

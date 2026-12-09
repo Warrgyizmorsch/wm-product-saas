@@ -143,6 +143,15 @@
                                     </div>
                                 </div>
 
+                                @if(isset($tanks) && $tanks->isNotEmpty())
+                                    <x-ui.odoo-form-ui type="select" label="Receive into tank (optional)" name="tank_id" id="tank_id" :error-text="$errors->first('tank_id')">
+                                        <option value="">No tank</option>
+                                        @foreach($tanks as $tk)
+                                            <option value="{{ $tk->id }}" @selected((int) old('tank_id') === $tk->id)>{{ $tk->code }} ({{ $tk->warehouse?->name }})</option>
+                                        @endforeach
+                                    </x-ui.odoo-form-ui>
+                                @endif
+
                                 <x-ui.odoo-form-ui type="input" inputType="date" label="{{ __('purchase.receipt_date') }}" name="received_date" id="received_date" value="{{ old('received_date', date('Y-m-d')) }}" :required="true" :error-text="$errors->first('received_date')" />
                             </div>
 

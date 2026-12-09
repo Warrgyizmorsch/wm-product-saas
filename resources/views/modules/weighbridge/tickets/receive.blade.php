@@ -78,6 +78,26 @@
                     </select>
                 </div>
             </div>
+            @if($tanks->isNotEmpty())
+                <div class="row g-2 mb-3">
+                    <div class="col-md-6">
+                        <label class="form-label fs-10 fw-bold text-uppercase text-muted mb-1">Unload accepted quantity into tank (optional)</label>
+                        <select name="tank_id" class="form-select form-select-sm">
+                            <option value="">No tank (warehouse stock only)</option>
+                            @foreach($tanks as $tk)
+                                <option value="{{ $tk->id }}" @selected((int) old('tank_id') === $tk->id)>{{ $tk->code }}{{ $tk->name ? ' - ' . $tk->name : '' }} · {{ $tk->warehouse?->name }} · holds {{ $n($tk->on_hand) }} MT{{ $tk->capacity_mt ? ' of ' . $n($tk->capacity_mt, 2) : '' }}</option>
+                            @endforeach
+                        </select>
+                        @error('tank_id')<div class="text-danger fs-11 fw-bold mt-1">{{ $message }}</div>@enderror
+                        <div class="fs-11 text-muted mt-1">The tank must sit in the warehouse chosen above. Needed if this tar is to be charged to a joint production run, which draws from tanks.</div>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label fs-10 fw-bold text-uppercase text-muted mb-1">Lot / batch number (optional)</label>
+                        <input type="text" name="batch_number" value="{{ old('batch_number') }}" maxlength="60" class="form-control form-control-sm" placeholder="e.g. LOT-C">
+                        <div class="fs-11 text-muted mt-1">The vendor lot; the run shows it on every charge.</div>
+                    </div>
+                </div>
+            @endif
             @can('create', \App\Domains\Purchase\Models\VendorBill::class)
                 <div class="border rounded p-3 mb-3 bg-light">
                     <div class="form-check mb-0">

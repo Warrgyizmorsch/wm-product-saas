@@ -108,6 +108,20 @@
                             <label class="form-label fs-11 fw-bold text-uppercase text-muted">Remarks</label>
                             <input type="text" name="remarks" value="{{ old('remarks') }}" class="form-control">
                         </div>
+                        <div class="col-12">
+                            <label class="form-label fs-11 fw-bold text-uppercase text-muted">Papers that came with the tanker</label>
+                            <input type="hidden" name="documents_checked" value="1">
+                            <div class="d-flex flex-wrap gap-3">
+                                @foreach(\App\Domains\Weighbridge\Models\WeighbridgeTicket::DOCUMENTS as $key => $label)
+                                    <div class="form-check">
+                                        <input class="form-check-input" type="checkbox" name="documents[{{ $key }}]" value="1" id="wbDoc{{ $key }}"
+                                               @checked(old('documents_checked') ? !empty(old('documents')[$key] ?? null) : true)>
+                                        <label class="form-check-label fs-12" for="wbDoc{{ $key }}">{{ $label }}</label>
+                                    </div>
+                                @endforeach
+                            </div>
+                            <div class="form-text">Untick what is missing. It counts in the vendor rating (documents, 10 points).</div>
+                        </div>
                     </div>
                     <div class="alert alert-light border fs-11 mt-3 mb-3"><i class="feather-lock me-1"></i>A saved ticket cannot be edited.</div>
                     <div class="d-flex gap-2">

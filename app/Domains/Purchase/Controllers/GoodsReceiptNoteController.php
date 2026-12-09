@@ -173,6 +173,9 @@ class GoodsReceiptNoteController extends Controller
 
         $autoCode = \App\Domains\Platform\Models\Transporter::nextAutoCode((int) $tenantId);
 
+        // Tanks of the tank farm (optional receiving location for tar and other bulk liquids)
+        $tanks = \App\Domains\Inventory\Models\Tank::withoutGlobalScopes()->where('tenant_id', $tenantId)->with('warehouse')->orderBy('code')->get();
+
         return view('modules.purchase.grns.create', compact(
             'approvedOrders',
             'warehouses',
@@ -182,7 +185,8 @@ class GoodsReceiptNoteController extends Controller
             'products',
             'productsPayload',
             'selectedPo',
-            'grnNumber'
+            'grnNumber',
+            'tanks'
         ));
     }
 
@@ -387,6 +391,7 @@ class GoodsReceiptNoteController extends Controller
             'items.*.rejected_qty' => 'nullable|numeric|min:0',
             'items.*.unit_rate' => 'nullable|numeric|min:0',
             'items.*.remarks' => 'nullable|string',
+            'tank_id' => 'nullable|integer',
             'items.*.batch_number' => 'nullable|string',
             'items.*.manufacturing_date' => 'nullable|date',
             'items.*.expiry_date' => 'nullable|date',
@@ -397,6 +402,22 @@ class GoodsReceiptNoteController extends Controller
             'items.*.batches.*.manufacturing_date' => 'nullable|date',
             'items.*.batches.*.expiry_date' => 'nullable|date',
         ]);
+
+        // One optional tank for the whole receipt: it goes on every line whose product the tank holds or may hold.
+        if (!empty($validated['tank_id'])) {
+            $tank = \App\Domains\Inventory\Models\Tank::withoutGlobalScopes()->where('tenant_id', $tenantId)->find((int) $validated['tank_id']);
+            $placed = false;
+            foreach ($validated['items'] as $i => $line) {
+                // a tank holds one product: lines of that product, or (tank not fixed to a product yet) the first line only
+                $fits = $tank && ($tank->product_id
+                    ? (int) $tank->product_id === (int) ($line['product_id'] ?? 0)
+                    : (!$placed && !empty($line['product_id'])));
+                if ($fits) {
+                    $validated['items'][$i]['tank_id'] = $tank->id;
+                    $placed = true;
+                }
+            }
+        }
 
         try {
             $grn = $this->grnService->storeGrn($validated, $tenantId);

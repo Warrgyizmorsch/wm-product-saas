@@ -53,6 +53,16 @@
                                 @if($ticket->tare_flag) <span class="badge bg-soft-warning text-warning">more than 1%, flagged</span> @else <span class="text-success">within 1%</span> @endif
                             @endif
                         </td></tr>
+                    <tr><th>Papers</th>
+                        <td>
+                            @if($ticket->documents_received === null)
+                                Not checked
+                            @else
+                                @foreach(\App\Domains\Weighbridge\Models\WeighbridgeTicket::DOCUMENTS as $key => $label)
+                                    <span class="badge {{ !empty($ticket->documents_received[$key]) ? 'bg-soft-success text-success' : 'bg-soft-danger text-danger' }}">{{ $label }}: {{ !empty($ticket->documents_received[$key]) ? 'received' : 'missing' }}</span>
+                                @endforeach
+                            @endif
+                        </td></tr>
                     <tr><th>Entered by</th><td>{{ $ticket->operator?->name }}</td></tr>
                     @if($ticket->remarks)<tr><th>Remarks</th><td>{{ $ticket->remarks }}</td></tr>@endif
                 </table>

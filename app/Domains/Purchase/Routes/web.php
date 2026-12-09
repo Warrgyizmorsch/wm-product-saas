@@ -88,6 +88,15 @@ Route::prefix('purchase')
         Route::get('returns/{return}', [PurchaseReturnController::class, 'show'])->name('returns.show');
         Route::post('returns/{return}/approve', [PurchaseReturnController::class, 'approve'])->name('returns.approve');
 
+        // Vendor rating scorecard (PUR-03) and vendor CAPA records (tracker item 32)
+        Route::get('vendor-ratings', [\App\Domains\Purchase\Controllers\VendorRatingController::class, 'index'])->name('vendor-ratings.index');
+        Route::post('vendor-ratings/calculate', [\App\Domains\Purchase\Controllers\VendorRatingController::class, 'calculate'])->name('vendor-ratings.calculate');
+        Route::get('vendor-ratings/{rating}', [\App\Domains\Purchase\Controllers\VendorRatingController::class, 'show'])->whereNumber('rating')->name('vendor-ratings.show');
+        Route::get('vendor-capas', [\App\Domains\Purchase\Controllers\VendorRatingController::class, 'capas'])->name('vendor-capas.index');
+        Route::get('vendor-capas/{capa}', [\App\Domains\Purchase\Controllers\VendorRatingController::class, 'capaShow'])->whereNumber('capa')->name('vendor-capas.show');
+        Route::put('vendor-capas/{capa}', [\App\Domains\Purchase\Controllers\VendorRatingController::class, 'capaUpdate'])->whereNumber('capa')->name('vendor-capas.update');
+        Route::post('vendor-capas/{capa}/close', [\App\Domains\Purchase\Controllers\VendorRatingController::class, 'capaClose'])->whereNumber('capa')->name('vendor-capas.close');
+
         // Vendor / Supplier Management Routes
         Route::get('vendors/export', [\App\Domains\Purchase\Controllers\VendorController::class, 'export'])->name('vendors.export');
         Route::post('vendors/quick-create', [\App\Domains\Purchase\Controllers\VendorController::class, 'quickCreate'])->name('vendors.quick-create');

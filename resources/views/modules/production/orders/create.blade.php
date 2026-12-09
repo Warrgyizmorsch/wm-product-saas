@@ -24,6 +24,12 @@
             <x-ui.toast :auto="true" type="error" title="Validation Failed: {{ $errors->first() }}" />
         @endif
 
+        {{-- Production type: a standard routed order (this form) or a joint-product run (one input, several outputs by yield %, own screen) --}}
+        <div class="btn-group btn-group-sm mb-3" role="group" aria-label="Production type">
+            <span class="btn btn-primary">Standard order</span>
+            <a href="{{ route('production.joint.create') }}" class="btn btn-outline-primary">Joint-product run</a>
+        </div>
+
         @include('modules.production.orders.partials.order-form', ['editOrder' => null])
     </div>
 @endsection

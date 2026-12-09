@@ -80,6 +80,11 @@ Schedule::command('inventory:check-expiring-batches')
     ->dailyAt('08:00')
     ->withoutOverlapping();
 
+// Vendor rating scorecard (VCI PDF 5.1): rates the month that just ended, early on the 1st.
+Schedule::command('purchase:rate-vendors')
+    ->monthlyOn(1, '01:30')
+    ->withoutOverlapping();
+
 Artisan::command('fcm:test {target : User ID, Email, or FCM registration token} {--title=MossiERP Push Notification Test} {--message=Firebase Cloud Messaging is active and working! 🚀}', function ($target) {
     $this->info("Checking Firebase configuration...");
 

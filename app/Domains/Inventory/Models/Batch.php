@@ -24,6 +24,8 @@ class Batch extends BaseModel
         'batch_number',
         'quantity',
         'available_qty',
+        'release_status', // released | quarantine (lab QC: production output waits for its CoA)
+        'released_at',
         'manufacturing_date',
         'expiry_date',
     ];

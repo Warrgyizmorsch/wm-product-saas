@@ -97,6 +97,21 @@ class ProductionOrder extends BaseModel
         self::STATUS_CANCELLED,
     ];
 
+    /** Production type: the routed order (default) or a joint-product run (one input, several outputs by yield %). */
+    public const TYPE_STANDARD = 'standard';
+
+    public const TYPE_JOINT = 'joint';
+
+    public function isJoint(): bool
+    {
+        return $this->production_type === self::TYPE_JOINT;
+    }
+
+    public function jointRun(): \Illuminate\Database\Eloquent\Relations\HasOne
+    {
+        return $this->hasOne(ProductionJointRun::class, 'production_order_id');
+    }
+
     public const MODEL_PURE_MANUFACTURING = 'pure_manufacturing';
     public const MODEL_SUBCONTRACT_COMPLETE = 'subcontract_complete';
     public const MODEL_SUBCONTRACT_COMPANY_MATERIAL = 'subcontract_company_material';
@@ -128,6 +143,7 @@ class ProductionOrder extends BaseModel
         'actual_end_date',
         'status',
         'production_model',
+        'production_type',
         'description',
         'created_by',
         'released_by',

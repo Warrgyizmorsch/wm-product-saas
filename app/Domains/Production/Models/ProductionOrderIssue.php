@@ -30,6 +30,8 @@ class ProductionOrderIssue extends BaseModel
         'reservation_id',
         'product_id',
         'warehouse_id',
+        'tank_id',        // the tank the material was drawn from (joint runs: crude tar from T-101 / T-102)
+        'lot_reference',  // its lot (vendor lot A / B1)
         'inventory_batch_id', // FK to Inventory::Batch consumed (nullOnDelete — see migration)
         'quantity_issued',
         'issue_type',

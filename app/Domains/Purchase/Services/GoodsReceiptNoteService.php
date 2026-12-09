@@ -115,6 +115,8 @@ class GoodsReceiptNoteService
                 $totalAmount = round($qtyAccepted * $unitRate, 2);
 
                 $batchNumber = $item['batch_number'] ?? null;
+                // Optional tank (Inventory tank farm): the received quantity goes into that tank (the tank must belong to the GRN warehouse).
+                $grnTankId = !empty($item['tank_id']) ? (int) $item['tank_id'] : null;
                 $mfgDate = $item['manufacturing_date'] ?? null;
                 $expiryDate = $item['expiry_date'] ?? null;
                 $snRaw = $item['serial_numbers'] ?? '';
@@ -210,7 +212,8 @@ class GoodsReceiptNoteService
                                 $bNo,
                                 [],
                                 $bMfg,
-                                $bExp
+                                $bExp,
+                                $grnTankId
                             );
                         }
                     } else {
@@ -225,7 +228,8 @@ class GoodsReceiptNoteService
                             $batchNumber,
                             $serialNumbers,
                             $mfgDate,
-                            $expiryDate
+                            $expiryDate,
+                            $grnTankId
                         );
                     }
                 }

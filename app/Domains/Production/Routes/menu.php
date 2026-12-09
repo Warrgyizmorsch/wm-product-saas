@@ -14,6 +14,7 @@ return [
         'label' => 'production.execution', 'default' => 'Execution', 'icon' => 'feather-play-circle',
         'children' => [
             ['label' => 'production.production_orders', 'default' => 'Production Orders', 'route' => 'production.orders.index', 'active_routes' => ['production.orders.*']],
+            ['label' => 'production.joint_runs', 'default' => 'Joint Production Runs', 'route' => 'production.joint.index', 'active_routes' => ['production.joint.*']],
             ['label' => 'production.shop_floor_mes', 'default' => 'Shop Floor (MES)', 'route' => 'production.mes.dashboard', 'permission' => 'production.mes.execute', 'active_routes' => ['production.mes.dashboard']],
             ['label' => 'production.work_in_progress_wip', 'default' => 'Work-in-Progress (WIP)', 'route' => 'production.wip.index', 'permission' => 'production.mes.execute', 'active_routes' => ['production.wip.*']],
             ['label' => 'production.job_cards_operations', 'default' => 'Job Cards / Operations', 'route' => 'production.mes.operator.my-operations', 'permission' => 'production.mes.execute', 'active_routes' => ['production.mes.operator.my-operations', 'production.mes.operator.execution']],
@@ -33,6 +34,8 @@ return [
         'children' => [
             ['label' => 'production.quality_dashboard', 'default' => 'Quality Dashboard', 'route' => 'production.quality.dashboard', 'permission' => 'production.quality.manage', 'active_routes' => ['production.quality.dashboard']],
             ['label' => 'production.quality_plans', 'default' => 'Quality Plans', 'route' => 'production.quality-plans.index', 'permission' => 'production.quality.manage', 'active_routes' => ['production.quality-plans.*']],
+            ['label' => 'production.lab_samples', 'default' => 'Lab Samples', 'route' => 'production.lab.index', 'permission' => 'production.quality.manage', 'active_routes' => ['production.lab.index', 'production.lab.show']],
+            ['label' => 'production.coa_register', 'default' => 'CoA Register', 'route' => 'production.lab.coas.index', 'permission' => 'production.quality.manage', 'active_routes' => ['production.lab.coas.*']],
             ['label' => 'production.quality_inspections', 'default' => 'Quality Inspections', 'route' => 'production.inspections.index', 'permission' => 'production.quality.manage', 'active_routes' => ['production.inspections.*', 'production.quality.inspections.*']],
             ['label' => 'production.deviations', 'default' => 'Deviations', 'route' => 'production.deviations.index', 'permission' => 'production.quality.manage', 'active_routes' => ['production.deviations.*', 'production.quality.deviations.*']],
             ['label' => 'production.ncr', 'default' => 'NCR', 'route' => 'production.ncrs.index', 'permission' => 'production.quality.manage', 'active_routes' => ['production.ncrs.*', 'production.quality.ncrs.*']],
@@ -87,6 +90,18 @@ return [
             ['label' => 'production.maintenance_dashboard', 'default' => 'Maintenance Dashboard', 'route' => 'production.maintenance.dashboard', 'active_routes' => ['production.maintenance.dashboard*']],
             ['label' => 'production.work_orders', 'default' => 'Work Orders', 'route' => 'production.maintenance.work-orders.index', 'active_routes' => ['production.maintenance.work-orders.*']],
             ['label' => 'production.pm_schedules', 'default' => 'PM Schedules', 'route' => 'production.maintenance.schedules.index', 'active_routes' => ['production.maintenance.schedules.*']],
+        ],
+    ],
+    [
+        'section' => 'production', 'order' => 75,
+        'label' => 'production.dcs_data', 'default' => 'DCS / Plant Data', 'icon' => 'feather-activity',
+        'children' => [
+            ['label' => 'production.dcs_hourly_sheet', 'default' => 'Hourly Sheet', 'route' => 'production.dcs.index', 'active_routes' => ['production.dcs.index']],
+            ['label' => 'production.dcs_enter_reading', 'default' => 'Enter Hourly Reading', 'route' => 'production.dcs.readings.create', 'active_routes' => ['production.dcs.readings.*']],
+            ['label' => 'production.dcs_daily_summary', 'default' => 'Daily Summary', 'route' => 'production.dcs.summary', 'active_routes' => ['production.dcs.summary']],
+            ['label' => 'production.dcs_alarms', 'default' => 'Alarms', 'route' => 'production.dcs.alarms.index', 'active_routes' => ['production.dcs.alarms.*']],
+            ['label' => 'production.dcs_reconciliation', 'default' => 'DCS to ERP Reconciliation', 'route' => 'production.dcs.reconciliation', 'active_routes' => ['production.dcs.reconciliation', 'production.dcs.totalizers.*']],
+            ['label' => 'production.dcs_tags', 'default' => 'DCS Tags', 'route' => 'production.dcs.tags.index', 'active_routes' => ['production.dcs.tags.*']],
         ],
     ],
     [

@@ -86,13 +86,14 @@ class ProductionMaterialService
         float   $quantity,
         ?string $remarks       = null,
         ?int    $userId        = null,
-        ?int    $warehouseId   = null
+        ?int    $warehouseId   = null,
+        ?int    $tankId        = null   // optional: draw from this tank (joint runs: crude tar from T-101 / T-102)
     ): ProductionOrderIssue {
         if ($quantity <= 0) {
             throw new InvalidArgumentException('Quantity to issue must be greater than zero.');
         }
 
-        return DB::transaction(function () use ($reservationId, $quantity, $remarks, $userId, $warehouseId) {
+        return DB::transaction(function () use ($reservationId, $quantity, $remarks, $userId, $warehouseId, $tankId) {
             $res = ProductionOrderReservation::lockForUpdate()->findOrFail($reservationId);
 
             $warehouseId = $warehouseId ?: $res->warehouse_id;
@@ -143,7 +144,11 @@ class ProductionMaterialService
                 $warehouseId,
                 $quantity,
                 'Production Material Issue',
-                $res->production_order_id
+                $res->production_order_id,
+                [],
+                null,
+                null,
+                $tankId
             );
 
             // Get exact allocations from outflow
@@ -161,6 +166,8 @@ class ProductionMaterialService
                 'reservation_id'      => $res->id,
                 'product_id'          => $res->product_id,
                 'warehouse_id'        => $warehouseId,
+                'tank_id'             => $tankId,
+                'lot_reference'       => $primaryBatchId ? InventoryBatch::find($primaryBatchId)?->batch_number : null,
                 'inventory_batch_id'  => $primaryBatchId,
                 'quantity_issued'     => $quantity,
                 'issue_type'          => $type,
