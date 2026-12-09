@@ -174,6 +174,7 @@
                                 <x-ui.badge :soft="true" :variant="$statusClass">
                                     {{ __('purchase.status_' . strtolower(str_replace(' ', '_', $order->status))) ?: $order->status }}
                                 </x-ui.badge>
+                                <i class="feather-info text-muted ms-1 fs-13" style="cursor: help;" title="{{ $order->approval_info }}" data-bs-toggle="tooltip" data-bs-placement="top"></i>
                             </td>
                             <td class="text-end" style="white-space: nowrap;">
                                 <div class="d-inline-flex align-items-center gap-1 justify-content-end">
@@ -186,7 +187,8 @@
                                         <i class="feather feather-eye"></i>
                                     </button>
 
-                                    {{-- Approve --}}
+                                    {{-- Approve / Reject: only the role the order value needs (tenant's approval matrix) --}}
+                                    @can('approve', $order)
                                     <form action="{{ route('purchase.orders.approve', $order->id) }}" method="POST" class="d-inline-flex flex-shrink-0" id="approvePoForm_{{ $order->id }}">
                                         @csrf
                                         <button type="button" class="action-dropdown-btn action-btn-approve" title="{{ __('purchase.approve') }}" data-bs-toggle="tooltip" onclick="confirmAction({ title: '{{ __('purchase.approve_po') }}', message: '{{ __('purchase.confirm_approve_po') }}', variant: 'success', confirmText: '{{ __('purchase.approve') }}' }, function() { document.getElementById('approvePoForm_{{ $order->id }}').submit(); })">
@@ -198,6 +200,7 @@
                                      <button type="button" class="action-dropdown-btn action-btn-reject flex-shrink-0" title="{{ __('purchase.reject') }}" data-bs-toggle="tooltip" onclick="openRejectModal('{{ route('purchase.orders.reject', $order->id) }}', '{{ $order->purchase_order_number }}')">
                                          <i class="feather feather-x-circle"></i>
                                      </button>
+                                    @endcan
 
                                      {{-- More --}}
                                      <div class="flex-shrink-0">

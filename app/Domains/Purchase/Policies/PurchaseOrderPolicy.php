@@ -3,6 +3,7 @@
 namespace App\Domains\Purchase\Policies;
 
 use App\Domains\Purchase\Models\PurchaseOrder;
+use App\Domains\Purchase\Services\PurchaseOrderApprovalService;
 use App\Models\User;
 use App\Services\Access\AccessService;
 
@@ -76,6 +77,13 @@ class PurchaseOrderPolicy
     }
 
     public function approve(User $user, PurchaseOrder $order): bool
+    {
+        // Besides the permission, the order value decides which role may approve (tenant's purchase_order_approval_matrix).
+        return $this->hasApprovePermission($user, $order)
+            && app(PurchaseOrderApprovalService::class)->userCanApprove($user, $order);
+    }
+
+    private function hasApprovePermission(User $user, PurchaseOrder $order): bool
     {
         return $this->access->allows($user, 'purchase.orders.approve', [
             'tenant_id'     => $order->tenant_id,

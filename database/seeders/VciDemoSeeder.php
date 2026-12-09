@@ -54,6 +54,16 @@ class VciDemoSeeder extends Seeder
     ];
 
     /**
+     * Purchase order approval by value before GST (PDF 5.1): up to 25 lakh purchase manager (the Purchase Head role), up to 1 Cr plant head,
+     * above 1 Cr CFO. Stored in the tenant settings as `purchase_order_approval_matrix` (read by PurchaseOrderApprovalService). Lowest tier first.
+     */
+    private const PO_APPROVAL_MATRIX = [
+        ['max_amount' => 2500000, 'role' => 'vci_purchase_head'],
+        ['max_amount' => 10000000, 'role' => 'vci_plant_head'],
+        ['max_amount' => null, 'role' => 'vci_cfo'],
+    ];
+
+    /**
      * Permission names this demo uses (CRM, Sales, Purchase, GRN, Inventory, Production, Accounting, audit, access, tenant, dashboard).
      * Written here on purpose: no old seeder runs. module = first segment, action = last, entity = the middle segments
      * joined by `_` (or the module when there are none).
@@ -1001,8 +1011,8 @@ class VciDemoSeeder extends Seeder
     /**
      * PDF 2.1 and 5.1: the 11 Oct MRP run buys 700 MT of crude tar (600 MT run + 50 buffer + 50 reject allowance) as PO-A (V-01, 400 MT,
      * to T-101) and PO-B (V-02, 300 MT, to T-102), both 28,000/MT, GST 18%: V-01 is Odisha (CGST + SGST), V-02 is Madhya Pradesh (IGST).
-     * Number = the PDF label (the PO screens show the stored number as it is). Status Approved: the app has one approval step (Draft to Approved)
-     * and no approver column, so the PDF's approver (PO-A CFO, PO-B plant head; the 25 lakh / 1 Cr matrix is not built) goes in the notes.
+     * Number = the PDF label (the PO screens show the stored number as it is). Status Approved, approved on the PO date by the role the value
+     * needs (PurchaseOrderApprovalService, matrix PO_APPROVAL_MATRIX): PO-A 1.12 Cr before GST = CFO, PO-B 84 lakh = Plant Head.
      * Freight 800/MT is paid to V-03, not billed by the vendor, so terms are to_pay: the amount is stored on the PO but not added to its total.
      * created_by = the Purchase Head user (PDF 3.8: PR, PO). Nothing is received yet: the 13-17 Oct GRNs come later. NOT in the PDF, left
      * empty: delivery date. No requisition (the PDF says the PR flow is still "to be incorporated"). The PO has no payment terms column, so
@@ -1018,12 +1028,13 @@ class VciDemoSeeder extends Seeder
 
         // [number, vendor code, GST type, qty MT, rate per MT, tank, approver]
         $orders = [
-            ['PO-A', 'V-01', 'cgst_sgst', 400, 28000, 'T-101', 'CFO (above 1 Cr)'],
-            ['PO-B', 'V-02', 'igst', 300, 28000, 'T-102', 'Plant Head (25 lakh to 1 Cr)'],
+            ['PO-A', 'V-01', 'cgst_sgst', 400, 28000, 'T-101', 'CFO (above 1 Cr)', 'vci_cfo', 'cfo@example.com'],
+            ['PO-B', 'V-02', 'igst', 300, 28000, 'T-102', 'Plant Head (25 lakh to 1 Cr)', 'vci_plant_head', 'plant.head@example.com'],
         ];
 
-        foreach ($orders as [$number, $vendorCode, $gstType, $qty, $rate, $tank, $approver]) {
-            $vendor = DB::table('vendors')->where('tenant_id', $tenant->id)->where('code', $vendorCode)->first();
+        foreach ($orders as [$number, $vendorCode, $gstType, $qty, $rate, $tank, $approver, $approvalRole, $approverEmail]) {
+            $approverId = DB::table('users')->where('tenant_id', $tenant->id)->where('email', $approverEmail)->value('id');
+            $vendor =DB::table('vendors')->where('tenant_id', $tenant->id)->where('code', $vendorCode)->first();
             $subtotal = $qty * $rate;
             $tax = round($subtotal * 0.18, 2);
             $intra = $gstType === 'cgst_sgst';
@@ -1036,6 +1047,7 @@ class VciDemoSeeder extends Seeder
                 'cgst_amount' => $intra ? $tax / 2 : 0, 'sgst_amount' => $intra ? $tax / 2 : 0, 'igst_amount' => $intra ? 0 : $tax,
                 'tax_amount' => $tax, 'grand_total' => $subtotal + $tax,
                 'status' => 'Approved', 'created_by' => $buyer,
+                'approval_role' => $approvalRole, 'approval_amount' => $subtotal, 'approved_by' => $approverId, 'approved_at' => '2026-10-11 00:00:00',
                 'notes' => "Crude tar PO of 700 MT in total: 600 MT run + 50 MT buffer + 50 MT reject allowance. {$qty} MT goes to {$tank}. "
                     . "Freight 800/MT paid to V-03 Sri Balaji Roadways (landed cost 28,800/MT). Terms: 30 days. Approval needed: {$approver}.",
             ]);
@@ -1376,6 +1388,73 @@ class VciDemoSeeder extends Seeder
                 $this->noteJournal($tenant->id, 'purchase_return', (int) $return->id,
                     $pdfJ3 . ' This debit note is for the 50 MT rejected at the gate: it never entered stock, so it clears GR/IR, not Inventory. The TDS 194Q of the returned 1,400,000 (1,400) is taken back, so the TDS register shows V-02 on 7,000,000 = 7,000 (PDF STA-04).');
             }
+
+            // 12 Nov payments (PDF S17 and FIN-04 "Payment on 12 Nov"; tracker 23): the two material bills are paid in full from the
+            // bank through the normal vendor payment service. Because the app deducts TDS when the bill is booked, the bill due IS the PDF
+            // amount (V-01 13,204,800 after TDS 11,200; V-02 8,253,000 after the debit note and TDS 7,000). The freight bill to V-03 is NOT
+            // paid here (the PDF names no payment date for it). The vendor invoice dates are 15 and 17 Oct, due 30 days later, so 12 Nov is early.
+            $bankId = (int) DB::table('chart_of_accounts')->where('tenant_id', $tenant->id)->where('code', '1110')->value('id');
+            $paymentRefs = ['A' => 'NEFT/12NOV/V01', 'B' => 'NEFT/12NOV/V02'];
+            foreach (['A', 'B'] as $po) {
+                if (!isset($bills[$po])) {
+                    continue;
+                }
+                try {
+                    Carbon::setTestNow(Carbon::parse('2026-11-12 11:00:00'));
+                    Auth::setUser($admin);
+                    $bill = $bills[$po]->fresh();
+                    $due = (float) $bill->due_amount;
+                    $payment = app(\App\Domains\Purchase\Services\VendorPaymentService::class)->payBills([
+                        'tenant_id' => $tenant->id, 'vendor_id' => $bill->vendor_id, 'payment_date' => '2026-11-12',
+                        'payment_method' => 'Bank Transfer', 'bank_account_id' => $bankId, 'amount' => $due,
+                        'reference_number' => $paymentRefs[$po], 'allocations' => [$bill->id => $due],
+                    ]);
+                    $this->command?->line("  Payment {$payment->payment_number} for {$bill->bill_number}: " . number_format($due, 2));
+                } catch (\Throwable $e) {
+                    $this->command?->error("Payment for PO-{$po} failed: " . $e->getMessage());
+                }
+            }
+
+            // TDS deposit: all TDS deducted in October (194Q on both bills 11,200 + 7,000, 194C on the freight 5,200 = 23,400) goes to the
+            // government on one challan, paid from the bank. The challan number, BSR code and CIN are NOT in the PDF (challan number is a dummy,
+            // BSR and CIN left empty). Deposit date = 12 Nov, no interest (the PDF names no date and no interest).
+            try {
+                Carbon::setTestNow(Carbon::parse('2026-11-12 12:00:00'));
+                Auth::setUser($admin);
+                $deductionIds = \App\Domains\Accounting\Models\TdsDeduction::query()->withoutGlobalScopes()
+                    ->where('tenant_id', $tenant->id)->undeposited()->pluck('id')->all();
+                if ($deductionIds !== []) {
+                    $challan = app(\App\Domains\Accounting\Services\Tds\TdsChallanService::class)->deposit([
+                        'tenant_id' => $tenant->id, 'challan_number' => 'CHL-2026-001', 'deposit_date' => '2026-11-12',
+                        'period_month' => '2026-10', 'bank_account_id' => $bankId, 'deduction_ids' => $deductionIds,
+                        'notes' => 'TDS of October 2026 (194Q on the two crude tar bills, 194C on the freight). Challan number is a placeholder.',
+                        'created_by' => $admin->id,
+                    ]);
+                    $this->command?->line("  TDS challan {$challan->challan_number}: " . number_format((float) $challan->tax_amount, 2) . ' (' . count($deductionIds) . ' deductions)');
+                }
+            } catch (\Throwable $e) {
+                $this->command?->error('TDS challan failed: ' . $e->getMessage());
+            }
+
+            // GST on the freight, paid in cash (PDF FIN-06 / CA-08): reverse-charge GST 26,000 (13,000 CGST + 13,000 SGST) is cleared from
+            // "GST reverse-charge payable" (2250) to the bank by a Payment voucher. No input credit (it was expensed when the freight was booked).
+            // The rest of the October GST (output against input credit) belongs to the sales part and is not posted here.
+            try {
+                Carbon::setTestNow(Carbon::parse('2026-11-12 13:00:00'));
+                Auth::setUser($admin);
+                $rcmPayable = (int) DB::table('chart_of_accounts')->where('tenant_id', $tenant->id)->where('code', '2250')->value('id');
+                app(\App\Domains\Accounting\Services\VoucherService::class)->post(\App\Domains\Accounting\Support\VoucherType::PAYMENT, [
+                    ['chart_of_account_id' => $rcmPayable, 'debit' => 26000, 'credit' => 0, 'description' => 'GST on freight, reverse charge (13,000 CGST + 13,000 SGST), October 2026'],
+                    ['chart_of_account_id' => $bankId, 'debit' => 0, 'credit' => 26000, 'description' => 'Paid through the electronic cash ledger'],
+                ], [
+                    'tenant_id' => $tenant->id, 'journal_date' => '2026-11-12', 'payment_method' => 'Bank Transfer',
+                    'reference_no' => 'GST-CASH-OCT-2026', 'party_name' => 'Government (GST)', 'posted_by' => $admin->id,
+                    'memo' => 'PDF FIN-06 / CA-08: reverse-charge GST on the inward freight (5% of 520,000 = 26,000) paid in cash, no input credit.',
+                ]);
+                $this->command?->line('  GST reverse-charge cash payment: 26,000.00');
+            } catch (\Throwable $e) {
+                $this->command?->error('GST cash payment failed: ' . $e->getMessage());
+            }
         } finally {
             Carbon::setTestNow();
             if (method_exists(Auth::guard(), 'forgetUser')) {
@@ -1385,7 +1464,7 @@ class VciDemoSeeder extends Seeder
 
         // Rows the services created without a company or branch (no request context in a seeder) get the plant's
         $scope = DB::table('users')->where('id', $operator->id)->first(['company_id', 'branch_id']);
-        foreach (['weighbridge_tickets', 'return_challans', 'gate_passes', 'goods_receipt_notes', 'production_quality_inspections', 'production_ncrs', 'vendor_bills'] as $table) {
+        foreach (['vendor_payments', 'tds_challans', 'weighbridge_tickets','return_challans', 'gate_passes', 'goods_receipt_notes', 'production_quality_inspections', 'production_ncrs', 'vendor_bills'] as $table) {
             foreach (['company_id' => $scope->company_id, 'branch_id' => $scope->branch_id] as $column => $value) {
                 if (Schema::hasTable($table) && Schema::hasColumn($table, $column)) {
                     DB::table($table)->where('tenant_id', $tenant->id)->whereNull($column)->update([$column => $value]);
@@ -1494,6 +1573,7 @@ class VciDemoSeeder extends Seeder
                 'currency' => 'INR',
                 'financial_year' => 'FY 2026',
                 'quotation_approval_matrix' => self::APPROVAL_MATRIX,
+                'purchase_order_approval_matrix' => self::PO_APPROVAL_MATRIX,
             ],
         ]);
         $tenant->save(); // no plans table rows: a tenant without plan_id has every module allowed

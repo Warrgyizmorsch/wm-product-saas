@@ -28,6 +28,11 @@ class PurchaseOrder extends BaseModel
             if ($po->vendor_id && $po->vendor && (int) $po->vendor->tenant_id !== (int) $po->tenant_id) {
                 throw new \InvalidArgumentException("Vendor #{$po->vendor_id} does not belong to tenant #{$po->tenant_id}.");
             }
+
+            // Who must approve it follows the order value (tenant's purchase_order_approval_matrix); fixed once approved.
+            if (in_array($po->status, [null, 'Draft'], true)) {
+                app(\App\Domains\Purchase\Services\PurchaseOrderApprovalService::class)->assign($po);
+            }
         });
     }
 
@@ -64,6 +69,10 @@ class PurchaseOrder extends BaseModel
         'status', // Draft, Approved, Cancelled, Completed
         'completed_at',
         'rejection_reason',
+        'approval_role',
+        'approval_amount',
+        'approved_by',
+        'approved_at',
         'notes',
         'created_by',
         'reminder_count',
@@ -75,6 +84,8 @@ class PurchaseOrder extends BaseModel
         'delivery_date' => 'date',
         'is_subcontract' => 'boolean',
         'completed_at' => 'datetime',
+        'approved_at' => 'datetime',
+        'approval_amount' => 'decimal:2',
         'last_reminded_at' => 'datetime',
         'purchase_requisition_id' => 'integer',
         'vendor_id' => 'integer',
@@ -91,6 +102,12 @@ class PurchaseOrder extends BaseModel
         'notes' => \App\Casts\SafeHtml::class,
         'terms_conditions' => \App\Casts\SafeHtml::class,
     ];
+
+    /** Who has to approve this order (by its value) or who approved it: the text of the (i) icon. */
+    public function getApprovalInfoAttribute(): string
+    {
+        return app(\App\Domains\Purchase\Services\PurchaseOrderApprovalService::class)->describe($this);
+    }
 
     public function getOrderNumberAttribute(): string
     {

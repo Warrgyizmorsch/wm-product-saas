@@ -39,6 +39,8 @@
     </div>
 
     {{-- Approve / Reject / Remind inside drawer --}}
+    <div class="text-muted fs-12 mt-3"><i class="feather-info me-1"></i>{{ $order->approval_info }}</div>
+    @can('approve', $order)
     <div class="d-flex gap-2 mt-3">
         <form action="{{ route('purchase.orders.approve', $order->id) }}" method="POST" class="d-inline" id="approvePoDrawerForm_{{ $order->id }}">
             @csrf
@@ -50,6 +52,7 @@
             <i class="feather-x-circle me-1"></i> Reject
         </button>
     </div>
+    @endcan
 </div>
 
 {{-- ── Supplier & Reference Info ── --}}

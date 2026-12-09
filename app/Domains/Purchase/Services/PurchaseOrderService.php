@@ -374,6 +374,8 @@ class PurchaseOrderService
         $order->status = 'Approved';
         $updated = $this->orderRepo->update($order, [
             'status' => 'Approved',
+            'approved_by' => auth()->id(),
+            'approved_at' => now(),
         ]);
 
         if ($updated) {
