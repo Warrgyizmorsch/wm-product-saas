@@ -75,6 +75,84 @@
                         </table>
                     </div>
                 @endif
+
+                <hr class="my-3">
+                <form method="POST" action="{{ route('inventory.tanks.dip-check', $tank) }}" id="tankDipSnapshotForm">
+                    @csrf
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <span class="fs-12 fw-bold text-uppercase text-muted">Log Dip Check Snapshot (Book: {{ qty_format($stockQty) }} MT)</span>
+                    </div>
+                    <div class="row g-2 align-items-end">
+                        <div class="col-md-3">
+                            <label class="form-label fs-11 text-uppercase mb-1">Check Date</label>
+                            <input type="date" name="checked_on" class="form-control form-control-sm" value="{{ now()->toDateString() }}" required>
+                        </div>
+                        <div class="col-md-2">
+                            <label class="form-label fs-11 text-uppercase mb-1">Dip (mm)</label>
+                            <input type="number" step="any" min="0" name="dip_mm" id="saveDipMm" class="form-control form-control-sm" placeholder="mm">
+                        </div>
+                        <div class="col-md-2">
+                            <label class="form-label fs-11 text-uppercase mb-1">Temp (°C)</label>
+                            <input type="number" step="any" name="temperature_c" id="saveDipTemp" class="form-control form-control-sm" value="{{ $opTemp }}">
+                        </div>
+                        <div class="col-md-2">
+                            <label class="form-label fs-11 text-uppercase mb-1">Dip (MT)</label>
+                            <input type="number" step="any" min="0" name="dip_mt" id="saveDipMt" class="form-control form-control-sm" value="{{ round((float) $stockQty, 4) }}" required>
+                        </div>
+                        <div class="col-md-3">
+                            <button type="submit" class="btn btn-sm btn-success w-100">
+                                <i class="feather-activity me-1"></i>Log Dip Check
+                            </button>
+                        </div>
+                    </div>
+                </form>
+            </x-ui.card>
+        </div>
+    </div>
+
+    <div class="row mt-3">
+        <div class="col-12">
+            <x-ui.card title="Logged Dip Check Snapshots">
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle fs-13 mb-0">
+                        <thead class="fs-11 text-uppercase text-muted">
+                            <tr>
+                                <th>Date</th>
+                                <th class="text-end">Dip (mm)</th>
+                                <th class="text-end">Temp (°C)</th>
+                                <th class="text-end">Book (MT)</th>
+                                <th class="text-end">Dip (MT)</th>
+                                <th class="text-end">Diff (MT)</th>
+                                <th class="text-end">Tolerance (MT)</th>
+                                <th>Status</th>
+                                <th>Checked By</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @forelse ($dipChecks as $dc)
+                                <tr>
+                                    <td>{{ $dc->checked_on?->format('d M Y') }}</td>
+                                    <td class="text-end">{{ $dc->dip_mm !== null ? qty_format($dc->dip_mm) : '—' }}</td>
+                                    <td class="text-end">{{ $dc->temperature_c !== null ? qty_format($dc->temperature_c) : '—' }}</td>
+                                    <td class="text-end">{{ qty_format($dc->book_mt) }}</td>
+                                    <td class="text-end fw-semibold">{{ qty_format($dc->dip_mt) }}</td>
+                                    <td class="text-end fw-semibold">{{ $dc->difference_mt > 0 ? '+' : '' }}{{ qty_format($dc->difference_mt) }}</td>
+                                    <td class="text-end">±{{ qty_format($dc->tolerance_mt) }}</td>
+                                    <td>
+                                        @if ($dc->status === 'breach')
+                                            <span class="badge bg-soft-danger text-danger">Breach (Approval needed)</span>
+                                        @else
+                                            <span class="badge bg-soft-success text-success">Within tolerance</span>
+                                        @endif
+                                    </td>
+                                    <td>{{ $dc->checker?->name ?? 'System' }}</td>
+                                </tr>
+                            @empty
+                                <tr><td colspan="9" class="text-center text-muted py-3">No dip check snapshots logged yet.</td></tr>
+                            @endforelse
+                        </tbody>
+                    </table>
+                </div>
             </x-ui.card>
         </div>
     </div>
@@ -147,6 +225,13 @@
                 document.getElementById('outVol').textContent = fmt(vol);
                 document.getElementById('outDen').textContent = den === null ? '—' : fmt(den);
                 document.getElementById('outMt').textContent = den === null ? '—' : fmt(vol * den);
+
+                const saveDipMm = document.getElementById('saveDipMm');
+                const saveDipTemp = document.getElementById('saveDipTemp');
+                const saveDipMt = document.getElementById('saveDipMt');
+                if (saveDipMm && Number.isFinite(dip)) saveDipMm.value = dip;
+                if (saveDipTemp && Number.isFinite(t)) saveDipTemp.value = t;
+                if (saveDipMt && den !== null && Number.isFinite(vol)) saveDipMt.value = (vol * den).toFixed(4);
 
                 // chart: min dip, ten even steps up to max dip (or nothing if no max)
                 const rows = new Set();

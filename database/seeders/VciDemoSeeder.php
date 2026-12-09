@@ -109,6 +109,7 @@ class VciDemoSeeder extends Seeder
         'inventory.material_requirements.create', 'inventory.material_requirements.ship',
         'inventory.material_requirements.view', 'inventory.products.create', 'inventory.products.delete',
         'inventory.products.update', 'inventory.products.view', 'inventory.reports.view',
+        'inventory.market_prices.approve', 'inventory.market_prices.manage', 'inventory.market_prices.view',
         'inventory.reservations.manage', 'inventory.reservations.view', 'inventory.serials.manage',
         'inventory.serials.view', 'inventory.transactions.view', 'inventory.transfers.create',
         'inventory.transfers.manage', 'inventory.transfers.view', 'inventory.uoms.manage',
@@ -200,6 +201,7 @@ class VciDemoSeeder extends Seeder
                 'permissions' => [
                     'crm.leads.*', 'crm.deals.*', 'crm.quotations.*', 'crm.customers.view',
                     'sales.orders.create', 'sales.orders.update', 'sales.orders.view', 'inventory.products.view',
+                    'inventory.market_prices.view', 'inventory.market_prices.manage', // enters the weekly market price; the Director approves it
                 ],
             ],
             'vci_director' => [
@@ -208,6 +210,7 @@ class VciDemoSeeder extends Seeder
                 'permissions' => [
                     'crm.leads.view', 'crm.deals.view', 'crm.quotations.view', 'crm.quotations.approve', 'crm.customers.view',
                     'sales.*.view', 'inventory.products.view',
+                    'inventory.market_prices.view', 'inventory.market_prices.approve', // the managing director approves the weekly market price (PDF red note)
                 ],
             ],
             'vci_credit_controller' => [
@@ -294,8 +297,13 @@ class VciDemoSeeder extends Seeder
             $this->createReceipts($tenant);
             $this->createMaintenance($tenant);
             $this->createDcs($tenant);
+            $this->createMarketPrices($tenant);
             $this->createProductionRun($tenant);
             $this->createLabQc($tenant);
+            $this->createDispatches($tenant);
+            // rows the services made without a company or branch (no request in a seeder) are invisible on the screens
+            (new VciStampPlantScopeSeeder())->stamp((int) $tenant->id, (int) $company->id, (int) $branch->id);
+            $this->fillReportGapsAndGenerateOctoberReports($tenant, $company);
         });
 
         $this->command?->info('VciDemoSeeder done. Login: admin@example.com / password (13 users, all password "password").');
@@ -648,6 +656,35 @@ class VciDemoSeeder extends Seeder
                 'density_d20' => $d20, 'density_k' => $k, 'operating_temperature' => $opTemp,
                 'description' => $notes, 'created_at' => $now, 'updated_at' => $now,
             ]);
+        }
+
+        // Stock ledgers: tar and chemicals sit in Inventory, raw material (1310); the five products in Inventory, finished goods (1330).
+        // Without this every product resolved to the one default inventory ledger and the run's output went into raw material.
+        $ledger = fn (string $code) => DB::table('chart_of_accounts')->where('tenant_id', $tenant->id)->where('code', $code)->value('id');
+        DB::table('products')->where('tenant_id', $tenant->id)->whereIn('sku', ['RM-001', 'RM-CHEM'])->update(['inventory_account' => $ledger('1310')]);
+        DB::table('products')->where('tenant_id', $tenant->id)->whereIn('sku', ['FG-LO', 'FG-NO', 'FG-WO', 'FG-AO', 'FG-CTP'])->update(['inventory_account' => $ledger('1330')]);
+    }
+
+    /**
+     * Weekly market prices (PDF red note, tracker 33): the split-off sales value the joint cost allocation uses (PDF 7.3). Entered by the
+     * Sales Head and approved by the Director. PDF 7.3 prices: light oil 58,000, naphthalene oil 45,000, wash oil 38,000, anthracene oil
+     * 35,000, pitch 36,000 per MT. Week of 19 Oct 2026 (the run closes 22 Oct) and week of 7 Dec 2026 (the hand-made life cycle of today).
+     */
+    private function createMarketPrices(Tenant $tenant): void
+    {
+        $service = app(\App\Domains\Inventory\Services\MarketPriceService::class);
+        $sku = fn (string $code): int => (int) DB::table('products')->where('tenant_id', $tenant->id)->where('sku', $code)->value('id');
+        $user = fn (string $email): int => (int) DB::table('users')->where('tenant_id', $tenant->id)->where('email', $email)->value('id');
+        $prices = [$sku('FG-LO') => 58000, $sku('FG-NO') => 45000, $sku('FG-WO') => 38000, $sku('FG-AO') => 35000, $sku('FG-CTP') => 36000];
+
+        try {
+            foreach (['2026-10-19', '2026-12-07'] as $week) {
+                $service->save($tenant->id, $week, $prices, $user('sales.head@example.com'), 'PDF 7.3 split-off prices');
+                $service->decide($tenant->id, $week, true, $user('director@example.com'), null);
+            }
+            $this->command?->line('  Weekly market prices: weeks of 19 Oct and 7 Dec 2026, approved by the Director.');
+        } catch (\Throwable $e) {
+            $this->command?->error('Weekly market prices failed: ' . $e->getMessage());
         }
     }
 
@@ -1555,8 +1592,14 @@ class VciDemoSeeder extends Seeder
             }
 
             $clock('2026-10-22 23:50:00');
-            $run = $service->closeRun($order->fresh(), $adminId);
+            $run = $service->closeRun($order->fresh(), $adminId); // hours = 15 shifts x 8 h = 120
             $this->command?->line("  Run {$order->order_number} closed: abnormal loss {$run->abnormal_loss_qty} MT, approval {$run->variance_status}");
+            // PDF J6 carries the 5.4 MT abnormal loss (169,020): approved here so the finished goods have their cost (the user approves it by hand in a new run)
+            if ($run->variance_status === \App\Domains\Production\Models\ProductionJointRun::VARIANCE_PENDING) {
+                $clock('2026-10-23 09:00:00');
+                $run = $service->decideVariance($order->fresh(), true, null, $adminId);
+                $this->command?->line("  Abnormal loss approved: {$run->abnormal_loss_value}; costing {$run->costing_status}, total cost {$run->total_cost}, average per MT {$run->avg_cost_per_mt}");
+            }
         } catch (\Throwable $e) {
             $this->command?->error('Production run failed: ' . $e->getMessage());
         } finally {
@@ -1653,6 +1696,113 @@ class VciDemoSeeder extends Seeder
         }
     }
 
+    /**
+     * PDF 8.1 dispatch plan: 21 vehicles, tickets D-0001 to D-0021 in date order, one invoice per vehicle (PDF 8.2), the D-0005 short unloading
+     * (24.88 of 25.00 MT, credit note 0.12 MT = 4,320 + GST = 5,097.60) and the C-01 receipt of 12 Nov (10,620,000 less that credit note).
+     *  - PDF: dates and product mix (24 Oct 3, 25 Oct 5, 26 Oct 4, 28 Oct 6, 30 Oct 2, 31 Oct 1), net MT per vehicle (pitch 25, naphthalene oil 20,
+     *    anthracene oil 18, wash oil 20, light oil 3), D-0001/D-0003/D-0005/D-0006 gross and tare, the D-0005 unloaded 24.88, the C-01 receipt.
+     *  - Mine (the PDF lists only four tickets): the order of products inside a day, the vehicle numbers, the driver names, the gross and tare of
+     *    every ticket except those four (tare 14.10 MT, 14.20 MT for naphthalene oil, 14.05 for anthracene oil, light oil on a small truck
+     *    gross 11.00 / tare 8.00), the 26 Oct unloading date of D-0005. Ticket and invoice amounts are exact (net MT x rate + 18% GST).
+     *  - Collections of C-02..C-05 are NOT seeded: the PDF gives no date or amount for them (open question to the user).
+     * Every ticket goes through the real service (blocks, dispatch order, ship, COGS, invoice, advance, sandbox IRN and e-way bill); a refused
+     * ticket is reported, not hidden.
+     */
+    private function createDispatches(Tenant $tenant): void
+    {
+        $admin = User::withoutGlobalScopes()->where('tenant_id', $tenant->id)->where('email', 'admin@example.com')->firstOrFail();
+        $service = app(\App\Domains\Weighbridge\Services\DispatchTicketService::class);
+
+        // [date, SO number, product sku, gross MT, tare MT]
+        $ct = ['FG-CTP', 25.0, 14.10]; $no = ['FG-NO', 20.0, 14.20]; $ao = ['FG-AO', 18.0, 14.05]; $wo = ['FG-WO', 20.0, 14.10]; $lo = ['FG-LO', 3.0, 8.0];
+        $plan = [
+            ['2026-10-24', '101', $ct, 39.10, 14.10], ['2026-10-24', '101', $ct], ['2026-10-24', '102', $no, 34.20, 14.20],
+            ['2026-10-25', '101', $ct], ['2026-10-25', '101', $ct, 39.05, 14.05], ['2026-10-25', '103', $ao, 32.05, 14.05], ['2026-10-25', '103', $ao], ['2026-10-25', '104', $wo],
+            ['2026-10-26', '101', $ct], ['2026-10-26', '101', $ct], ['2026-10-26', '102', $no], ['2026-10-26', '103', $ao],
+            ['2026-10-28', '101', $ct], ['2026-10-28', '101', $ct], ['2026-10-28', '103', $ao], ['2026-10-28', '103', $ao], ['2026-10-28', '104', $wo], ['2026-10-28', '105', $lo],
+            ['2026-10-30', '101', $ct], ['2026-10-30', '102', $no],
+            ['2026-10-31', '101', $ct],
+        ];
+
+        $made = 0;
+        // db:seed runs seeders unguarded; DispatchOrderService::createDispatchOrder updates 'status' on
+        // DispatchOrderItem (which has no 'status' column and relies on $fillable guarding in app code).
+        $wasUnguarded = \Illuminate\Database\Eloquent\Model::isUnguarded();
+        \Illuminate\Database\Eloquent\Model::reguard();
+        try {
+            foreach ($plan as $i => $row) {
+                [$date, $soNumber, [$sku, $netMt, $defaultTare]] = $row;
+                $tare = $row[4] ?? $defaultTare;
+                $gross = $row[3] ?? round($tare + $netMt, 2);
+
+                Carbon::setTestNow(Carbon::parse($date . ' ' . sprintf('%02d:%02d:00', 9 + intdiv($i % 6, 2), ($i % 2) * 30)));
+                Auth::setUser($admin);
+
+                $orderId = DB::table('sales_orders')->where('tenant_id', $tenant->id)->where('sales_order_number', $soNumber)->value('id');
+                $productId = DB::table('products')->where('tenant_id', $tenant->id)->where('sku', $sku)->value('id');
+                $tankId = DB::table('tanks')->where('tenant_id', $tenant->id)->where('product_id', $productId)->orderBy('code')->value('id');
+
+                try {
+                    $ticket = $service->createTicket((int) $tenant->id, [
+                        'ticket_date' => $date,
+                        'vehicle_number' => sprintf('OD02 AB %04d', 1001 + $i),
+                        'driver_name' => 'Driver ' . ($i + 1),
+                        'sales_order_id' => (int) $orderId,
+                        'product_id' => (int) $productId,
+                        'tank_id' => (int) $tankId,
+                        'gross_kg' => $gross * 1000,
+                        'tare_kg' => $tare * 1000,
+                        'vehicle_capacity_kg' => 26000,
+                        'in_time' => Carbon::now()->subMinutes(20)->toDateTimeString(),
+                    ], (int) $admin->id);
+                    $service->ship($ticket, (int) $admin->id);
+                    $made++;
+
+                    // PDF 8.3: C-01 on D-0005 dispatched 25.00, customer unloaded 24.88
+                    if ($ticket->ticket_number === 'D-0005') {
+                        $service->recordUnloading($ticket->refresh(), 24.88, (int) $admin->id, '2026-10-26');
+                    }
+                } catch (\Throwable $e) {
+                    $this->command?->error('Dispatch ' . ($i + 1) . " ({$date} SO-{$soNumber}) failed: " . $e->getMessage());
+                }
+            }
+
+            // Collections the PDF dates (S17 / 8.3): each RTGS settles every open invoice of that customer's order, net of advance and credit note.
+            //  C-01 12 Nov: 10,620,000 less the 5,097.60 credit note = 10,614,902.40 (10 invoices).
+            //  C-02 14 Nov: PDF line is "net of S5 credit note" (S5 is an overlay, not in this build), so the full 3,186,000 of its 3 invoices is received.
+            //  C-03 20 Nov: 2,973,600, the balance after the 743,400 advance (5 invoices).
+            //  C-04 and C-05: the PDF has no collection (C-04 stays open on 1 Dec; C-05 is nil after its advance).
+            // User 2026-12-09: collections skipped for now (PDF 8.4 has no collection journal, only J9 advances). Add rows back to seed them:
+            //   ['101', '2026-11-12', 10, 'C-01 ...'], ['102', '2026-11-14', 3, 'C-02 ...'], ['103', '2026-11-20', 5, 'C-03 ...']
+            $collections = [];
+            foreach ($collections as [$soNumber, $payDate, $expected, $note]) {
+                Carbon::setTestNow(Carbon::parse($payDate . ' 11:00:00'));
+                $order = DB::table('sales_orders')->where('tenant_id', $tenant->id)->where('sales_order_number', $soNumber)->first();
+                $invoices = \App\Domains\Sales\Models\Invoice::withoutGlobalScopes()->where('tenant_id', $tenant->id)->where('sales_order_id', $order->id)
+                    ->where('balance_due', '>', 0)->orderBy('id')->get();
+                $allocations = $invoices->mapWithKeys(fn ($inv) => [$inv->id => (float) $inv->balance_due])->all();
+                if (count($allocations) !== $expected) {
+                    $this->command?->error("SO-{$soNumber} receipt not made: expected {$expected} open invoices, found " . count($allocations) . '.');
+                    continue;
+                }
+                $received = round(array_sum($allocations), 2);
+                app(\App\Domains\Sales\Services\CustomerPaymentService::class)->receive([
+                    'tenant_id' => $tenant->id, 'company_id' => $order->company_id, 'branch_id' => $order->branch_id, 'customer_id' => $order->customer_id,
+                    'payment_date' => $payDate, 'payment_method' => 'Bank Transfer', 'amount' => $received,
+                    'bank_account_id' => DB::table('chart_of_accounts')->where('tenant_id', $tenant->id)->where('code', '1110')->value('id'),
+                    'reference_no' => 'RTGS ' . Carbon::parse($payDate)->format('j M'), 'notes' => 'RTGS from ' . $note . '.',
+                    'allocations' => $allocations,
+                ]);
+                $this->command?->info("  Receipt SO-{$soNumber} {$payDate}: " . number_format($received, 2) . ' against ' . count($allocations) . ' invoices');
+            }
+            $this->command?->info("Dispatches: {$made} of " . count($plan) . ' vehicles shipped and invoiced.');
+        } finally {
+            if ($wasUnguarded) {
+                \Illuminate\Database\Eloquent\Model::unguard();
+            }
+            Carbon::setTestNow();
+        }
+    }
     /**
      * DCS / SCADA data of the run CT-2610-01 (PDF 6.3, 11, S14, PRD-04; tracker 28). The tag list, 120 hourly records (18 Oct 00:00 to 22 Oct 23:00)
      * of the five tags of the PDF hourly table, the FT-101 totalizer, the 20 Oct data gap and the 21 Oct alarm.
@@ -2338,5 +2488,59 @@ class VciDemoSeeder extends Seeder
         UserRole::query()->create(['user_id' => $user->id, 'role_id' => $role->id, 'tenant_id' => $tenant->id]);
 
         return $user;
+    }
+
+    /**
+     * Fills minor header/link gaps for reporting and generates & saves all 10 October (2026-10)
+     * database-matched PDF reports by default whenever VciDemoSeeder runs.
+     */
+    private function fillReportGapsAndGenerateOctoberReports(Tenant $tenant, Company $company): void
+    {
+        DB::table('companies')->where('id', $company->id)->update([
+            'gst_number' => $company->gst_number ?: $this->dummyGstin('21', 'AABCV1234A'),
+            'pan_number' => $company->pan_number ?: 'AABCV1234A',
+        ]);
+
+        $t101 = DB::table('tanks')->where('tenant_id', $tenant->id)->where('code', 'T-101')->value('id');
+        $t102 = DB::table('tanks')->where('tenant_id', $tenant->id)->where('code', 'T-102')->value('id');
+        $v1 = DB::table('vendors')->where('tenant_id', $tenant->id)->where('code', 'V-01')->value('id');
+        $v2 = DB::table('vendors')->where('tenant_id', $tenant->id)->where('code', 'V-02')->value('id');
+
+        if ($t101 && $v1) {
+            DB::table('weighbridge_tickets')
+                ->where('tenant_id', $tenant->id)->where('direction', 'inbound')
+                ->where('vendor_id', $v1)->where('disposition', 'accepted')->whereNull('tank_id')
+                ->update(['tank_id' => $t101]);
+        }
+        if ($t102 && $v2) {
+            DB::table('weighbridge_tickets')
+                ->where('tenant_id', $tenant->id)->where('direction', 'inbound')
+                ->where('vendor_id', $v2)->where('disposition', 'accepted')->whereNull('tank_id')
+                ->update(['tank_id' => $t102]);
+        }
+
+        $inspIds = DB::table('production_quality_inspections')
+            ->where('tenant_id', $tenant->id)
+            ->where(fn ($q) => $q->whereNull('inspection_number')->orWhere('inspection_number', ''))
+            ->orderBy('id')
+            ->pluck('id');
+        foreach ($inspIds as $idx => $inspId) {
+            DB::table('production_quality_inspections')
+                ->where('id', $inspId)
+                ->update(['inspection_number' => sprintf('IQC-2610-%04d', $idx + 1)]);
+        }
+
+        $salesHeadId = DB::table('users as u')
+            ->join('roles as r', 'r.id', '=', 'u.role_id')
+            ->where('u.tenant_id', $tenant->id)->where('r.slug', 'vci_sales_head')
+            ->value('u.id');
+        if ($salesHeadId) {
+            DB::table('quotations')
+                ->where('tenant_id', $tenant->id)->where('quotation_number', '101-R1')->whereNull('approved_by')
+                ->update(['approved_by' => $salesHeadId]);
+        }
+
+        $saved = app(\App\Services\Reports\VciReportService::class)->generateAndSaveAll((int) $tenant->id, '2026-10', 'Admin');
+        $this->command?->info('Generated & saved ' . count($saved) . ' default October (2026-10) VCI reports.');
     }
 }

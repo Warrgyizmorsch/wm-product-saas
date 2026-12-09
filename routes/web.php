@@ -141,6 +141,21 @@ Route::middleware(['tenant'])->group(function (): void {
         Route::get('inventory/products/ajax-search', [\App\Domains\Inventory\Controllers\ProductController::class, 'ajaxSearch'])
             ->name('inventory.products.ajax-search');
 
+        // VCI Database-Matched Reports (SAL-01, PUR-01..03, PRD-02..04, QC-01..02, FIN-01)
+        Route::prefix('reports/vci')->name('reports.vci.')->group(function (): void {
+            Route::get('/', [\App\Http\Controllers\VciReportController::class, 'index'])->name('index');
+            Route::post('/generate', [\App\Http\Controllers\VciReportController::class, 'generateAll'])->name('generate');
+            Route::get('/saved/{id}', [\App\Http\Controllers\VciReportController::class, 'showSaved'])->name('saved.show');
+            Route::get('/saved/{id}/export/{format}', [\App\Http\Controllers\VciReportController::class, 'exportSaved'])
+                ->whereIn('format', ['pdf', 'xlsx', 'csv'])
+                ->name('saved.export');
+            Route::post('/{code}/generate', [\App\Http\Controllers\VciReportController::class, 'generateOne'])->name('generate-one');
+            Route::get('/{code}', [\App\Http\Controllers\VciReportController::class, 'show'])->name('show');
+            Route::get('/{code}/export/{format}', [\App\Http\Controllers\VciReportController::class, 'export'])
+                ->whereIn('format', ['pdf', 'xlsx', 'csv'])
+                ->name('export');
+        });
+
         Route::middleware(['module.access'])->group(function (): void {
             foreach (glob(str_replace('/', DIRECTORY_SEPARATOR, app_path('Domains/*/Routes/web.php'))) as $moduleRoutes) {
                 require $moduleRoutes;

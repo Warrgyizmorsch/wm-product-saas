@@ -19,6 +19,7 @@ use App\Domains\Sales\Controllers\DispatchOrderController;
 use App\Domains\Production\Controllers\MrpShortageController;
 use App\Domains\Inventory\Controllers\SupplyChainDashboardController;
 use App\Domains\Inventory\Controllers\RemnantController;
+use App\Domains\Inventory\Controllers\MarketPriceController;
 
 Route::get('supply-chain/dashboard', [SupplyChainDashboardController::class, 'index'])->name('supply-chain.dashboard');
 
@@ -62,6 +63,7 @@ Route::prefix('inventory')
         Route::get('tanks', [TankController::class, 'index'])->name('tanks.index');
         Route::post('tanks', [TankController::class, 'store'])->name('tanks.store');
         Route::get('tanks/{tank}', [TankController::class, 'show'])->name('tanks.show');
+        Route::post('tanks/{tank}/dip-check', [TankController::class, 'logDipCheck'])->name('tanks.dip-check');
         Route::put('tanks/{tank}', [TankController::class, 'update'])->name('tanks.update');
         Route::delete('tanks/{tank}', [TankController::class, 'destroy'])->name('tanks.destroy');
 
@@ -102,6 +104,12 @@ Route::prefix('inventory')
         Route::get('reports/expiry', fn() => redirect()->route('inventory.batches.index'))->name('reports.expiry');
         Route::get('reports/valuation', [InventoryReportController::class, 'valuationReport'])->name('reports.valuation');
         Route::get('reports/valuation/export', [InventoryReportController::class, 'exportValuationReport'])->middleware('throttle:30,1')->name('reports.valuation.export');
+
+        // Weekly Market Prices (joint products; entered per week, approved by the managing director)
+        Route::get('market-prices', [MarketPriceController::class, 'index'])->name('market-prices.index');
+        Route::get('market-prices/create', [MarketPriceController::class, 'create'])->name('market-prices.create');
+        Route::post('market-prices', [MarketPriceController::class, 'store'])->name('market-prices.store');
+        Route::post('market-prices/{week}/decide', [MarketPriceController::class, 'decide'])->where('week', '\d{4}-\d{2}-\d{2}')->name('market-prices.decide');
 
         // Barcode Generator
         Route::get('barcodes', [BarcodeController::class, 'index'])->name('barcodes.index');

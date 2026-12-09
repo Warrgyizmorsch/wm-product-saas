@@ -37,7 +37,8 @@ class SalesReturn extends BaseModel
         'status',
         'total_amount',
         'total_refund_amount',
-        'reason'
+        'reason',
+        'return_kind', // return | short_unloading (credit note only: no stock back, no COGS reversal)
     ];
 
     public function customer(): BelongsTo

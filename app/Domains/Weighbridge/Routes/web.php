@@ -1,5 +1,6 @@
 <?php
 
+use App\Domains\Weighbridge\Controllers\DispatchTicketController;
 use App\Domains\Weighbridge\Controllers\WeighbridgeController;
 use Illuminate\Support\Facades\Route;
 
@@ -20,6 +21,14 @@ Route::prefix('weighbridge')
         Route::post('tickets/{id}/approve-manual', [WeighbridgeController::class, 'approveManual'])->whereNumber('id')->name('tickets.approve-manual');
         Route::post('tickets/{id}/inspect', [WeighbridgeController::class, 'inspect'])->whereNumber('id')->name('tickets.inspect');
         Route::post('tickets/{id}/send-back', [WeighbridgeController::class, 'sendBack'])->whereNumber('id')->name('tickets.send-back');
+
+        // Outward (dispatch) tickets D-0001.. : weigh, ship (stock out + COGS + invoice), record what the customer unloaded
+        Route::get('dispatch', [DispatchTicketController::class, 'index'])->name('dispatch.index');
+        Route::get('dispatch/create', [DispatchTicketController::class, 'create'])->name('dispatch.create');
+        Route::post('dispatch', [DispatchTicketController::class, 'store'])->name('dispatch.store');
+        Route::get('dispatch/{id}', [DispatchTicketController::class, 'show'])->whereNumber('id')->name('dispatch.show');
+        Route::post('dispatch/{id}/ship', [DispatchTicketController::class, 'ship'])->whereNumber('id')->name('dispatch.ship');
+        Route::post('dispatch/{id}/unloading', [DispatchTicketController::class, 'unloading'])->whereNumber('id')->name('dispatch.unloading');
 
         // GRN from tickets (needs grns.create)
         Route::get('receive', [WeighbridgeController::class, 'receiveForm'])->name('receive');

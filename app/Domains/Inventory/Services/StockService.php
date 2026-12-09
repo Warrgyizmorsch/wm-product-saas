@@ -279,29 +279,39 @@ class StockService
 
             // Restore batch availability if tracked
             if ($product && $product->track_batch) {
-                // Find batches for the product and warehouse
-                $batches = Batch::query()
-                    ->where('tenant_id', $tenantId)
-                    ->where('product_id', $productId)
-                    ->where('warehouse_id', $warehouseId)
-                    ->orderBy('expiry_date', 'asc')
-                    ->get();
-
-                $remainingToRestore = $releaseQty;
-                foreach ($batches as $batch) {
-                    if ($remainingToRestore <= 0) break;
-                    $batchTotal = (float)$batch->quantity;
-                    $batchAvail = (float)$batch->available_qty;
-                    $capacity = $batchTotal - $batchAvail;
-
-                    if ($capacity > 0) {
-                        $restore = min($remainingToRestore, $capacity);
-                        $batch->increment('available_qty', $restore);
-                        $remainingToRestore -= $restore;
-                    }
-                }
+                self::restoreBatchAvailability($tenantId, $productId, $warehouseId, $releaseQty);
             }
         });
+    }
+
+    /**
+     * Restore available_qty on batches when a reservation is released or consumed prior to outflow.
+     */
+    public static function restoreBatchAvailability(int $tenantId, int $productId, int $warehouseId, float $qty): void
+    {
+        if ($qty <= 0) {
+            return;
+        }
+
+        $batches = Batch::query()
+            ->where('tenant_id', $tenantId)
+            ->where('product_id', $productId)
+            ->where('warehouse_id', $warehouseId)
+            ->orderBy('expiry_date', 'asc')
+            ->get();
+
+        $remainingToRestore = $qty;
+        foreach ($batches as $batch) {
+            if ($remainingToRestore <= 0) {
+                break;
+            }
+            $capacity = max(0.0, (float) $batch->quantity - (float) $batch->available_qty);
+            if ($capacity > 0) {
+                $restore = min($remainingToRestore, $capacity);
+                $batch->increment('available_qty', $restore);
+                $remainingToRestore -= $restore;
+            }
+        }
     }
 
     /**

@@ -105,7 +105,10 @@ class CustomerPaymentService
                 ]);
 
                 $invoice->amount_paid = round((float) $invoice->amount_paid + $apply, 2);
-                $invoice->balance_due = max(0, round((float) $invoice->total_amount - $invoice->amount_paid, 2));
+                // A short-unloading credit note (D-0005) already came off the open balance: the receipt settles what is left of it
+                $credited = (float) \App\Domains\Sales\Models\SalesReturn::withoutGlobalScopes()->where('tenant_id', $invoice->tenant_id)
+                    ->where('invoice_id', $invoice->id)->where('return_kind', 'short_unloading')->where('status', 'Completed')->sum('total_refund_amount');
+                $invoice->balance_due = max(0, round((float) $invoice->total_amount - $invoice->amount_paid - $credited, 2));
                 $invoice->status = $invoice->balance_due <= 0 ? 'Paid' : 'Partially Paid';
                 $invoice->save();
             }

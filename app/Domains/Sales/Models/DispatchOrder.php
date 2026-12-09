@@ -49,6 +49,7 @@ class DispatchOrder extends BaseModel
         'status',
         'notes',
         'cancellation_reason',
+        'weighbridge_ticket_id',
     ];
 
     protected $casts = [

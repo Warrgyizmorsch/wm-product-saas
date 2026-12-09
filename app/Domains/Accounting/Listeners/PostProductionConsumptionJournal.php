@@ -40,6 +40,12 @@ class PostProductionConsumptionJournal
             return;
         }
 
+        // A joint-product run books ALL its material issues in one journal when it is closed (PDF J4, JointCostingService),
+        // not one journal per issue.
+        if (\Illuminate\Support\Facades\DB::table('production_orders')->where('id', $transaction->reference_id)->value('production_type') === 'joint') {
+            return;
+        }
+
         // Keyed by the stock transaction's own id, not the production order id —
         // a single production order accumulates many material-issue transactions
         // over its lifetime, each needing its own journal, so the production

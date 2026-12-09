@@ -54,6 +54,7 @@ class JointProductionService
         private readonly ProductionMaterialService $materials,
         private readonly BatchProductionService $batches,
         private readonly ProductionEventService $events,
+        private readonly JointCostingService $costing,
     ) {
     }
 
@@ -169,9 +170,10 @@ class JointProductionService
         if ($run->status === ProductionJointRun::STATUS_COMPLETED) {
             throw new InvalidArgumentException('The run is completed.');
         }
+        // one shift may draw from several tanks: only the same tank twice in the same shift is refused (a double click)
         if (ProductionJointShiftLog::where('tenant_id', $tenantId)->where('production_order_id', $order->id)
-            ->whereDate('shift_date', $shiftDate)->where('shift_code', $shiftCode)->exists()) {
-            throw new InvalidArgumentException("Shift {$shiftCode} of {$shiftDate} is already charged.");
+            ->whereDate('shift_date', $shiftDate)->where('shift_code', $shiftCode)->where('tank_id', $tankId)->exists()) {
+            throw new InvalidArgumentException("Shift {$shiftCode} of {$shiftDate} is already charged from this tank. Pick another tank, or another shift.");
         }
 
         $tank = Tank::withoutGlobalScopes()->where('tenant_id', $tenantId)->findOrFail($tankId);
@@ -363,7 +365,7 @@ class JointProductionService
      * remaining batches and the order, works out the yield variance against the BOM standard and, when the process loss is above the standard
      * (abnormal loss), puts it up for approval. Nothing is posted to Accounting here.
      */
-    public function closeRun(ProductionOrder $order, ?int $userId = null): ProductionJointRun
+    public function closeRun(ProductionOrder $order, ?int $userId = null, ?float $hours = null): ProductionJointRun
     {
         $run = $this->runOf($order);
         $tenantId = (int) $order->tenant_id;
@@ -377,8 +379,9 @@ class JointProductionService
         if ($logs->whereNull('output_posted_at')->isNotEmpty()) {
             throw new InvalidArgumentException('Post the output of every charged shift before closing the run.');
         }
+        $this->costing->assertPricesReady($order);
 
-        return DB::transaction(function () use ($order, $run, $tenantId, $userId) {
+        return DB::transaction(function () use ($order, $run, $tenantId, $userId, $hours) {
             $this->mergePitchBatches($order, $tenantId);
             ProductionBatch::where('tenant_id', $tenantId)->where('production_order_id', $order->id)->where('status', ProductionBatch::STATUS_IN_PROGRESS)
                 ->update(['status' => ProductionBatch::STATUS_COMPLETED, 'manufactured_at' => now()]);
@@ -412,11 +415,17 @@ class JointProductionService
                 'triggered_by' => $userId,
             ]);
 
+            // J4 and J5 now; J6 (finished goods and abnormal loss) now when there is no loss to approve, else when it is decided
+            $run = $this->costing->postWip($order, $run->fresh(), $hours, $userId);
+            if ($this->costing->readyForOutput($run)) {
+                $run = $this->costing->postOutput($order, $run, $userId);
+            }
+
             return $run->fresh();
         });
     }
 
-    /** Approve or reject the abnormal loss of a completed run. Records the decision only; the accounting entry is a later step. */
+    /** Approve or reject the abnormal loss of a completed run, then book the output (J6): approved = the loss goes to the profit and loss account, rejected = it stays in the product cost. */
     public function decideVariance(ProductionOrder $order, bool $approve, ?string $reason, ?int $userId = null): ProductionJointRun
     {
         $run = $this->runOf($order);
@@ -426,12 +435,17 @@ class JointProductionService
         if (!$approve && trim((string) $reason) === '') {
             throw new InvalidArgumentException('A reason is needed to reject.');
         }
-        $run->update([
-            'variance_status' => $approve ? ProductionJointRun::VARIANCE_APPROVED : ProductionJointRun::VARIANCE_REJECTED,
-            'variance_decided_by' => $userId,
-            'variance_decided_at' => now(),
-            'variance_reason' => $reason,
-        ]);
+        $run = DB::transaction(function () use ($order, $run, $approve, $reason, $userId) {
+            $run->update([
+                'variance_status' => $approve ? ProductionJointRun::VARIANCE_APPROVED : ProductionJointRun::VARIANCE_REJECTED,
+                'variance_decided_by' => $userId,
+                'variance_decided_at' => now(),
+                'variance_reason' => $reason,
+            ]);
+
+            // the decision releases the output journal (J6); if it cannot be posted the decision is not saved either
+            return $this->costing->postOutput($order, $run->fresh(), $userId);
+        });
 
         $this->events->writeEvent((int) $order->tenant_id, [
             'production_order_id' => $order->id,

@@ -30,6 +30,7 @@ class DispatchOrderItem extends Model
         'quantity_dispatched',
         'serial_numbers',
         'batch_number',
+        'tank_id',
     ];
 
     protected $casts = [

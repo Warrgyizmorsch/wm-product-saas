@@ -7,6 +7,7 @@
 @section('page-actions')
     <div class="d-flex gap-2 flex-wrap">
         <a href="{{ route('weighbridge.tickets.create') }}" class="btn btn-sm btn-primary fw-bold"><i class="feather-plus me-1"></i>New Ticket</a>
+        <a href="{{ route('weighbridge.dispatch.index') }}" class="btn btn-sm btn-light border fw-semibold"><i class="feather-truck me-1"></i>Dispatch Tickets</a>
         <a href="{{ route('weighbridge.receive') }}" class="btn btn-sm btn-light border fw-semibold"><i class="feather-package me-1"></i>GRN from Tickets</a>
     </div>
 @endsection

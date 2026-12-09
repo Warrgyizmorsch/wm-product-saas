@@ -51,9 +51,11 @@ class PostSalesReturnJournal
                 ?? $this->accountResolver->resolveSalesAccount(null, $tenantId);
 
             // Output GST Accounts
-            $cgstAccount = $this->accounts->findByCode('2110', $tenantId);
-            $sgstAccount = $this->accounts->findByCode('2120', $tenantId);
-            $igstAccount = $this->accounts->findByCode('2130', $tenantId) ?: $this->accounts->findByCode('2100', $tenantId);
+            // by system key: a chart may number the output GST accounts differently (VCI: 2210-2230; 2110-2130 are payables there)
+            $systemAccounts = app(\App\Domains\Accounting\Services\SystemAccountService::class);
+            $cgstAccount = $systemAccounts->get(\App\Domains\Accounting\Support\SystemAccount::OUTPUT_CGST, $tenantId);
+            $sgstAccount = $systemAccounts->get(\App\Domains\Accounting\Support\SystemAccount::OUTPUT_SGST, $tenantId);
+            $igstAccount = $systemAccounts->get(\App\Domains\Accounting\Support\SystemAccount::OUTPUT_IGST, $tenantId);
 
             if (!$accountsReceivable || !$salesReturnAccount) {
                 $message = 'Missing chart of accounts (Accounts Receivable/Sales Returns/Sales Revenue), skipping auto-post';
@@ -177,6 +179,13 @@ class PostSalesReturnJournal
                 'party_name'   => $salesReturn->customer?->name,
                 'reference_no' => $salesReturn->return_number,
             ]);
+
+            // A short unloading (customer received less than we shipped) is a credit note only: nothing came back, so there is no stock
+            // to restore and no COGS to reverse.
+            if (($salesReturn->return_kind ?? 'return') === 'short_unloading') {
+                Log::info("PostSalesReturnJournal: Credit Note journal posted for short unloading {$salesReturn->return_number}");
+                return;
+            }
 
             // 2. COGS & Inventory Asset Restocking Journal
             $inventoryBuckets = []; // inv_account_id => amount

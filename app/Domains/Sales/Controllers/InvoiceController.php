@@ -319,6 +319,8 @@ class InvoiceController extends Controller
         }
 
         $paymentTerms = PaymentTerm::query()->where('is_active', true)->orderBy('due_days')->get();
+        $approvedMarketPrices = app(\App\Domains\Inventory\Services\MarketPriceService::class)
+            ->approvedMapForProducts((int) require_tenant_id(), $products, now());
 
         return view('modules.sales.invoices.create', compact(
             'mode',
@@ -335,7 +337,8 @@ class InvoiceController extends Controller
             'invoiceItems',
             'customerId',
             'invoicingPolicy',
-            'taxMode'
+            'taxMode',
+            'approvedMarketPrices'
         ));
     }
 
@@ -695,7 +698,11 @@ class InvoiceController extends Controller
 
         \App\Domains\Sales\Services\SalesNotificationService::notifyInvoiceCreated($invoice);
 
-        return redirect()->route('sales.invoices.show', $invoice->id)->with('success', "Invoice {$invoice->invoice_number} created successfully.");
+        $rateWarnings = app(\App\Domains\Inventory\Services\MarketPriceService::class)
+            ->mismatchWarnings((int) $invoice->tenant_id, $validated['items'], $validated['invoice_date'], false);
+        $redirect = redirect()->route('sales.invoices.show', $invoice->id)->with('success', "Invoice {$invoice->invoice_number} created successfully.");
+
+        return $rateWarnings !== [] ? $redirect->with('warning', 'Market rate mismatch: ' . implode(' ', $rateWarnings)) : $redirect;
     }
 
     public function show(int $id): View
@@ -790,6 +797,9 @@ class InvoiceController extends Controller
             ->orderBy('name')
             ->get();
 
+        $marketRateWarnings = app(\App\Domains\Inventory\Services\MarketPriceService::class)
+            ->mismatchWarnings((int) $tenantId, $invoice->items, $invoice->invoice_date ?? now(), true);
+
         return view('modules.sales.invoices.show', compact(
             'invoice',
             'adjustedAmount',
@@ -800,7 +810,8 @@ class InvoiceController extends Controller
             'linkedCreditNotes',
             'cashBankAccounts',
             'availableAdvances',
-            'unallocatedPayments'
+            'unallocatedPayments',
+            'marketRateWarnings'
         ));
     }
 

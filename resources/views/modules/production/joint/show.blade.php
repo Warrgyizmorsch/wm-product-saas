@@ -182,9 +182,13 @@
 
         {{-- Close and variance --}}
         @if($open)
-            <div class="card mb-3"><div class="card-body d-flex justify-content-between align-items-center">
-                <div class="fs-13"><span class="fw-bold">3. Close the run</span> <span class="text-muted">every charged shift must be posted. Pitch batches are merged into PT301-COMP and the yield variance is worked out.</span></div>
-                <form method="POST" action="{{ route('production.joint.close', $order->id) }}" onsubmit="return confirm('Close run {{ $run->run_reference }}?');">@csrf
+            <div class="card mb-3"><div class="card-body d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div class="fs-13"><span class="fw-bold">3. Close the run</span> <span class="text-muted">every charged shift must be posted. Pitch batches are merged into PT301-COMP, the yield variance is worked out, the materials and the conversion cost of the hours run are booked, and the finished goods are received at cost (when there is an abnormal loss, after it is approved). Needs an approved weekly market price for every product.</span></div>
+                <form method="POST" action="{{ route('production.joint.close', $order->id) }}" class="d-flex align-items-end gap-2" onsubmit="return confirm('Close run {{ $run->run_reference }}? The cost of the run is booked to the accounts.');">@csrf
+                    <div>
+                        <label class="form-label fw-bold fs-11 text-uppercase text-muted mb-1">Hours run</label>
+                        <input type="number" step="0.0001" min="0" name="run_hours" value="{{ old('run_hours', $defaultHours) }}" class="form-control form-control-sm" style="width:110px" title="Charged shifts x shift length. Change it if the plant ran fewer hours.">
+                    </div>
                     <button class="btn btn-sm btn-success" @disabled($logs->isEmpty() || $unposted->isNotEmpty())>Close run</button>
                 </form>
             </div></div>
@@ -204,7 +208,7 @@
             </table>
             <div class="border rounded p-3 fs-13 {{ $run->variance_status === 'pending' ? 'border-warning' : '' }}">
                 <div class="mb-2"><span class="fw-bold">Abnormal loss:</span> {{ $fmt($run->abnormal_loss_qty) }} MT at {{ $fmt($var['unit_value'] ?? 0) }} per MT = <span class="fw-bold">{{ format_decimal($var['abnormal_loss_value'] ?? 0, 2, ',') }}</span>
-                    <span class="text-muted">(normal loss is part of the product cost; only the loss above the standard is abnormal. No accounting entry is posted yet.)</span></div>
+                    <span class="text-muted">(normal loss is part of the product cost; only the loss above the standard is abnormal, valued at the average cost per MT of input. Approved: written off to Abnormal process loss. Rejected: it stays in the cost of the products.)</span></div>
                 @if($run->variance_status === 'pending')
                     <form method="POST" action="{{ route('production.joint.variance', $order->id) }}" class="row g-2 align-items-end">
                         @csrf
@@ -218,6 +222,73 @@
                     <div class="text-success">Within standard, no approval needed.</div>
                 @endif
             </div>
+        @endif
+
+        {{-- Cost of the run (PDF 7.2, 7.3, J4 to J6) --}}
+        @if(!$open && $run->costing_status !== 'none')
+            @php
+                $money = fn ($v) => format_decimal($v, 2, ',');
+                $bd = $run->conversion_breakdown ?? [];
+            @endphp
+            <h6 class="fw-bold mt-4 mb-2">Cost of the run</h6>
+            <div class="row g-3 mb-3 fs-13">
+                <div class="col-lg-5">
+                    <table class="table align-middle fs-13 mb-0">
+                        <tbody>
+                            <tr><td>Materials issued (tar and chemicals) <span class="text-muted fs-11">J4</span></td><td class="text-end">{{ $money($run->material_cost) }}</td></tr>
+                            @foreach(($bd['elements'] ?? []) as $name => $amount)
+                                <tr><td class="ps-4 text-muted">{{ ucfirst($name) }}</td><td class="text-end text-muted">{{ $money($amount) }}</td></tr>
+                            @endforeach
+                            <tr><td>Conversion cost, {{ $fmt($run->run_hours) }} h at section {{ $bd['section'] ?? '-' }} <span class="text-muted fs-11">J5</span></td><td class="text-end">{{ $money($run->conversion_cost) }}</td></tr>
+                            <tr class="fw-bold bg-light"><td>Total cost</td><td class="text-end">{{ $money($run->total_cost) }}</td></tr>
+                            <tr><td>Average cost per MT of input ({{ $fmt($charged) }} MT)</td><td class="text-end">{{ format_decimal($run->avg_cost_per_mt, 2, ',') }}</td></tr>
+                            <tr><td>Abnormal loss {{ $fmt($run->abnormal_loss_qty) }} MT</td><td class="text-end">{{ $money($run->abnormal_loss_value) }}</td></tr>
+                            <tr class="fw-bold"><td>Cost carried by the products <span class="text-muted fs-11">J6</span></td><td class="text-end">{{ $run->costing_status === 'complete' ? $money($allocations->sum('allocated_cost')) : 'waiting for the loss decision' }}</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+                <div class="col-lg-7">
+                    @if($allocations->isNotEmpty())
+                        <div class="fw-bold mb-1">Allocation posted: {{ $methods[$allocations->first()->method] ?? $allocations->first()->method }}</div>
+                        <table class="table align-middle fs-13 mb-0">
+                            <thead class="bg-light text-muted"><tr><th>Product</th><th class="text-end">MT</th><th class="text-end">Market price</th><th class="text-end">Sales value</th><th class="text-end">Allocated cost</th><th class="text-end">Cost / MT</th></tr></thead>
+                            <tbody>
+                                @foreach($allocations as $a)
+                                    <tr><td>{{ $a->product?->name }}</td><td class="text-end">{{ $fmt($a->quantity) }}</td><td class="text-end">{{ $fmt($a->price) }}</td><td class="text-end">{{ $money($a->sales_value) }}</td><td class="text-end">{{ $money($a->allocated_cost) }}</td><td class="text-end">{{ format_decimal($a->cost_per_mt, 2, ',') }}</td></tr>
+                                @endforeach
+                            </tbody>
+                            <tfoot class="fw-bold bg-light"><tr><td>Total</td><td class="text-end">{{ $fmt($allocations->sum('quantity')) }}</td><td></td><td class="text-end">{{ $money($allocations->sum('sales_value')) }}</td><td class="text-end">{{ $money($allocations->sum('allocated_cost')) }}</td><td></td></tr></tfoot>
+                        </table>
+                    @else
+                        <div class="text-muted">The allocation is posted when the abnormal loss is decided. You can already see how it would come out below.</div>
+                    @endif
+                </div>
+            </div>
+
+            <h6 class="fw-bold mt-3 mb-2">Try another allocation method <span class="text-muted fs-12 fw-normal">(only calculated, nothing is posted)</span></h6>
+            <form method="GET" action="{{ route('production.joint.show', $order->id) }}" class="row g-2 align-items-end fs-13 mb-2">
+                <div class="col-md-4">
+                    <label class="form-label fw-bold fs-11 text-uppercase text-muted mb-1">Method</label>
+                    <select name="method" class="form-select form-select-sm">
+                        @foreach($methods as $key => $label)<option value="{{ $key }}" @selected(request('method', 'sales_value') === $key)>{{ $label }}</option>@endforeach
+                    </select>
+                </div>
+                @foreach($outputProducts as $p)
+                    <div class="col-md-2"><label class="form-label fw-bold fs-11 text-uppercase text-muted mb-1" title="Only used by the net realisable value method: cost still to be spent per MT">{{ $p->name }} further cost/MT</label><input type="number" step="0.01" min="0" name="further[{{ $p->id }}]" value="{{ $previewFurther[$p->id] ?? 0 }}" class="form-control form-control-sm"></div>
+                @endforeach
+                <div class="col-auto"><button class="btn btn-sm btn-light-brand">Calculate</button></div>
+            </form>
+            @if($preview)
+                <table class="table align-middle fs-13 mb-0">
+                    <thead class="bg-light text-muted"><tr><th>Product</th><th class="text-end">MT</th><th class="text-end">Market price</th><th class="text-end">Sales value</th><th class="text-end">Allocated cost</th><th class="text-end">Cost / MT</th></tr></thead>
+                    <tbody>
+                        @foreach($preview['rows'] as $r)
+                            <tr><td>{{ $r['name'] }}</td><td class="text-end">{{ $fmt($r['quantity']) }}</td><td class="text-end">{{ $fmt($r['price']) }}</td><td class="text-end">{{ $money($r['sales_value']) }}</td><td class="text-end">{{ $money($r['allocated_cost']) }}</td><td class="text-end">{{ format_decimal($r['cost_per_mt'], 2, ',') }}</td></tr>
+                        @endforeach
+                    </tbody>
+                    <tfoot class="fw-bold bg-light"><tr><td>{{ $methods[$preview['method']] }}</td><td class="text-end">{{ $fmt($preview['rows']->sum('quantity')) }}</td><td></td><td class="text-end">{{ $money($preview['rows']->sum('sales_value')) }}</td><td class="text-end">{{ $money($preview['rows']->sum('allocated_cost')) }}</td><td></td></tr></tfoot>
+                </table>
+            @endif
         @endif
     </div>
 @endsection

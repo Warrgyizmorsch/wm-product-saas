@@ -229,6 +229,11 @@
                         <i class="feather-plus me-1"></i>{{ __('crm.add_a_product') }}
                     </button>
                 </div>
+                @include('modules.sales.partials.market_rate_checker_js', [
+                    'tableSelector' => '#itemsTable',
+                    'productSelector' => '.item-name-input',
+                    'rateSelector' => '.price-input',
+                ])
             </div>
 
             <!-- Totals & Sub-elements -->

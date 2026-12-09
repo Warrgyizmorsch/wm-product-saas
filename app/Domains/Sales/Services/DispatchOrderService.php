@@ -202,7 +202,9 @@ class DispatchOrderService
                 })->where('product_id', $item['product_id'])->first();
             }
 
-            if ($mrItem) {
+            // An outward weighbridge ticket has its own release gate (QC-released batch + open SO balance),
+            // so the material-requirement "released quantity" step is not used for it.
+            if ($mrItem && empty($validated['weighbridge_ticket_id'])) {
                 $alreadyDispatched = $this->dispatchRepo->getDispatchedQtyForMRItem($mrItem->id);
                 $relQty = $mrItem->quantity_released !== null ? (float)$mrItem->quantity_released : (float)$mrItem->quantity;
                 $remainingReleased = max(0.0, $relQty - $alreadyDispatched);
@@ -547,7 +549,8 @@ class DispatchOrderService
                 $qtyToDispatch = (float) ($item->quantity_dispatched ?? $item->quantity_ordered);
 
                 // Lab QC (PDF 6.4): stock of a batch that has no released Certificate of Analysis cannot be dispatched
-                \App\Domains\Inventory\Services\BatchReleaseService::assertDispatchable($tenantId, (int) $item->product_id, (int) $item->warehouse_id, $qtyToDispatch);
+                $tankId = $item->tank_id ? (int) $item->tank_id : null; // a tank-fed item (VCI tanks) is taken from that tank's lots only
+                \App\Domains\Inventory\Services\BatchReleaseService::assertDispatchable($tenantId, (int) $item->product_id, (int) $item->warehouse_id, $qtyToDispatch, $tankId);
 
                 // Release reserved stock before physical outflow deduction
                 $whStock = \App\Domains\Inventory\Models\ProductWarehouseStock::where('tenant_id', $tenantId)
@@ -562,6 +565,12 @@ class DispatchOrderService
                         'reserved_qty' => $newReserved,
                         'available_qty' => max(0.0, (float) $whStock->quantity - $newReserved),
                     ]);
+
+                    // Restore batch available_qty before recordOutflow deducts both quantity and available_qty
+                    $product = Product::find($item->product_id);
+                    if ($product && $product->track_batch) {
+                        StockService::restoreBatchAvailability($tenantId, (int) $item->product_id, (int) $item->warehouse_id, $consumeReserved);
+                    }
                 }
 
                 // Fulfill active StockReservation records ONLY for this Dispatch Order
@@ -590,7 +599,10 @@ class DispatchOrderService
                     $qtyToDispatch,
                     'DispatchOrder',
                     (int) $dispatch->id,
-                    $serialNumbers
+                    $serialNumbers,
+                    null,
+                    null,
+                    $tankId
                 );
 
                 $item->update(['status' => 'Shipped']);
@@ -627,7 +639,9 @@ class DispatchOrderService
             try {
                 app(\App\Domains\Sales\Services\SalesAccountingService::class)->postDispatchOrderCogsJournal($dispatch);
             } catch (\Throwable $e) {
-                // Keep dispatch flow resilient
+                // The dispatch stays shipped, but the failure is no longer silent: it is listed under the accounting posting failures
+                \Illuminate\Support\Facades\Log::error("COGS journal failed for dispatch {$dispatch->dispatch_number}: " . $e->getMessage());
+                app(\App\Domains\Accounting\Services\PostingFailureRecorder::class)->record($tenantId, \App\Domains\Sales\Models\DispatchOrder::class, $dispatch, 'COGS journal: ' . $e->getMessage());
             }
 
             return $dispatch;
@@ -669,6 +683,11 @@ class DispatchOrderService
                         'reserved_qty' => $newReserved,
                         'available_qty' => max(0.0, (float) $whStock->quantity - $newReserved),
                     ]);
+
+                    $product = Product::find($item->product_id);
+                    if ($product && $product->track_batch) {
+                        StockService::restoreBatchAvailability($tenantId, (int) $item->product_id, (int) $item->warehouse_id, $revertReserved);
+                    }
                 }
 
                 // Void stock reservations tied to this DO

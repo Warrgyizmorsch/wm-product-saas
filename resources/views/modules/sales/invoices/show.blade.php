@@ -806,6 +806,7 @@
             @endif
 
             <!-- Standard ERP Customer Tax Invoice Sheet -->
+            @include('modules.sales.partials.market_rate_warning', ['warnings' => $marketRateWarnings ?? [], 'maxWidth' => '900px'])
             <div class="invoice-sheet print-area mb-5">
                 <!-- Status Corner Ribbon Tag Patti -->
                 <div class="invoice-corner-ribbon">

@@ -423,6 +423,20 @@ class EInvoiceService
     }
 
     /**
+     * Sandbox IRN without a GSP call (demo / test tenants): the same IRN rule the portal uses, stored on the invoice.
+     */
+    public function generateSandbox(Invoice $invoice): array
+    {
+        if ($invoice->einvoice_status === 'Generated' && !empty($invoice->irn)) {
+            return ['success' => true, 'message' => 'E-Invoice is already generated.', 'irn' => $invoice->irn, 'ack_no' => $invoice->ack_no, 'ack_date' => $invoice->ack_date];
+        }
+
+        $invoice->loadMissing('items.product', 'customer', 'salesOrder.customer');
+
+        return $this->generateSandboxEInvoice($invoice, $this->buildEInvoicePayload($invoice, null));
+    }
+
+    /**
      * Generate authentic Sandbox E-Invoice Response with real SHA-256 IRN and clean formatted QR text.
      */
     protected function generateSandboxEInvoice(Invoice $invoice, array $payload): array

@@ -25,6 +25,7 @@ return [
         'label' => 'ui.inventory', 'default' => 'Inventory', 'icon' => 'feather-box',
         'children' => [
             ['label' => 'inventory.products', 'default' => 'Products', 'route' => 'inventory.products.index', 'permission' => 'inventory.products.view'],
+            ['label' => 'inventory.weekly_market_prices', 'default' => 'Weekly Market Prices', 'route' => 'inventory.market-prices.index', 'permission' => 'inventory.market_prices.view', 'active_routes' => ['inventory.market-prices.*']],
             ['label' => 'inventory.warehouses', 'default' => 'Warehouses', 'route' => 'inventory.warehouses.index', 'permission' => 'inventory.warehouses.manage'],
             ['label' => 'inventory.tanks', 'default' => 'Tanks', 'route' => 'inventory.tanks.index', 'permission' => 'inventory.warehouses.manage'],
             ['label' => 'inventory.serial_numbers', 'default' => 'Serial Numbers', 'route' => 'inventory.serial-numbers.index', 'permission' => ['inventory.serials.view', 'inventory.warehouses.manage']],

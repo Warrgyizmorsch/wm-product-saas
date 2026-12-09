@@ -47,7 +47,7 @@ class WeighbridgeController extends Controller
         $this->allow('weighbridge.tickets.view');
         $tenantId = require_tenant_id();
 
-        $tickets = WeighbridgeTicket::where('tenant_id', $tenantId)
+        $tickets = WeighbridgeTicket::where('tenant_id', $tenantId)->where('direction', 'inbound')
             ->with(['vendor', 'product', 'purchaseOrder', 'goodsReceiptNote', 'returnChallan'])
             ->when($request->filled('q'), fn ($q) => $q->where(fn ($w) => $w
                 ->where('ticket_number', 'like', '%' . $request->q . '%')->orWhere('vehicle_number', 'like', '%' . $request->q . '%')))
@@ -121,9 +121,12 @@ class WeighbridgeController extends Controller
             ->with('success', "Ticket {$ticket->ticket_number} saved." . $note);
     }
 
-    public function show(int $id): View
+    public function show(int $id): View|RedirectResponse
     {
         $this->allow('weighbridge.tickets.view');
+        if (WeighbridgeTicket::whereKey($id)->where('direction', 'outbound')->exists()) {
+            return redirect()->route('weighbridge.dispatch.show', $id);
+        }
         $ticket = WeighbridgeTicket::with(['vendor', 'product', 'purchaseOrder', 'machine', 'operator', 'manualApprover', 'inspection', 'goodsReceiptNote', 'returnChallan', 'gatePass'])
             ->findOrFail($id);
         $this->service->refreshDecision($ticket);

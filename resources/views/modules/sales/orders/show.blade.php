@@ -481,6 +481,8 @@
         <x-ui.toast :auto="true" type="error" title="{{ $errors->first() }}" />
     @endif
 
+    @include('modules.sales.partials.market_rate_warning', ['warnings' => $marketRateWarnings ?? []])
+
     @php
         // Financial Calculations
         $grossSubtotal = 0;

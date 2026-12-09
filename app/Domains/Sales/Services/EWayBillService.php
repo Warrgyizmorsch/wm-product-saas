@@ -248,6 +248,18 @@ class EWayBillService
     }
 
     /**
+     * Sandbox e-way bill without a GSP call (demo / test tenants).
+     */
+    public function generateSandbox(Invoice $invoice, array $transportData): array
+    {
+        if ($invoice->eway_bill_status === 'Generated' && !empty($invoice->eway_bill_no)) {
+            return ['success' => true, 'message' => 'E-Way Bill is already generated.', 'eway_bill_no' => $invoice->eway_bill_no, 'valid_till' => $invoice->eway_bill_valid_till];
+        }
+
+        return $this->generateSandboxEWayBill($invoice, $transportData);
+    }
+
+    /**
      * Generate standard 12-digit E-Way Bill Number and statutory validity for testing / sandbox.
      */
     protected function generateSandboxEWayBill(Invoice $invoice, array $transportData): array

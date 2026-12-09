@@ -97,6 +97,9 @@ class SalesOrderController extends Controller
         $warehouses = Warehouse::query()->orderBy('name')->get();
         $paymentTerms = PaymentTerm::query()->where('is_active', true)->orderBy('due_days')->get();
 
+        $approvedMarketPrices = app(\App\Domains\Inventory\Services\MarketPriceService::class)
+            ->approvedMapForProducts((int) require_tenant_id(), $products, now());
+
         return view('modules.sales.orders.create', [
             'customers' => $customers,
             'products' => $products,
@@ -106,6 +109,7 @@ class SalesOrderController extends Controller
             'paymentTerms' => $paymentTerms,
             'prefillQuotation' => $prefillQuotation,
             'nextOrderNumber' => $this->salesOrders->getNextSalesOrderNumber(),
+            'approvedMarketPrices' => $approvedMarketPrices,
         ]);
     }
 
@@ -165,9 +169,19 @@ class SalesOrderController extends Controller
 
         // Saved as a Draft either way, but say now that Confirm will be refused.
         $credit = app(\App\Domains\Sales\Services\CreditLimitService::class)->check($order);
+        $rateWarnings = app(\App\Domains\Inventory\Services\MarketPriceService::class)
+            ->mismatchWarnings((int) $order->tenant_id, $request->input('items', []), $validated['order_date'], false);
         $redirect = redirect()->route('sales.orders.show', $order->id)->with('success', 'Sales Order successfully created!');
 
-        return $credit['exceeded'] ? $redirect->with('warning', $credit['message'] . ' It cannot be confirmed until the limit is raised or the exposure comes down.') : $redirect;
+        $warnings = [];
+        if ($credit['exceeded']) {
+            $warnings[] = $credit['message'] . ' It cannot be confirmed until the limit is raised or the exposure comes down.';
+        }
+        if ($rateWarnings !== []) {
+            $warnings[] = 'Market rate mismatch: ' . implode(' ', $rateWarnings);
+        }
+
+        return $warnings !== [] ? $redirect->with('warning', implode(' ', $warnings)) : $redirect;
     }
 
     public function show(int|string $id): View
@@ -179,7 +193,10 @@ class SalesOrderController extends Controller
         $order = $this->orderRepo->findWithDetails($id);
         $this->authorize('view', $order);
 
-        return view('modules.sales.orders.show', compact('order'));
+        $marketRateWarnings = app(\App\Domains\Inventory\Services\MarketPriceService::class)
+            ->mismatchWarnings((int) $order->tenant_id, $order->items, $order->order_date ?? now(), true);
+
+        return view('modules.sales.orders.show', compact('order', 'marketRateWarnings'));
     }
 
     public function downloadPdf(int|string $id)
@@ -221,7 +238,10 @@ class SalesOrderController extends Controller
         $warehouses = Warehouse::query()->orderBy('name')->get();
         $paymentTerms = PaymentTerm::query()->where('is_active', true)->orderBy('due_days')->get();
 
-        return view('modules.sales.orders.edit', compact('order', 'customers', 'products', 'warehouses', 'salesReps', 'quotations', 'paymentTerms'));
+        $approvedMarketPrices = app(\App\Domains\Inventory\Services\MarketPriceService::class)
+            ->approvedMapForProducts((int) $order->tenant_id, $products, $order->order_date ?? now());
+
+        return view('modules.sales.orders.edit', compact('order', 'customers', 'products', 'warehouses', 'salesReps', 'quotations', 'paymentTerms', 'approvedMarketPrices'));
     }
 
     public function update(Request $request, int|string $id): RedirectResponse
@@ -279,7 +299,11 @@ class SalesOrderController extends Controller
 
         $this->salesOrders->update($order, $validated, $request->input('items', []));
 
-        return redirect()->route('sales.orders.show', $order->id)->with('success', 'Sales Order successfully updated!');
+        $rateWarnings = app(\App\Domains\Inventory\Services\MarketPriceService::class)
+            ->mismatchWarnings((int) $order->tenant_id, $request->input('items', []), $validated['order_date'], false);
+        $redirect = redirect()->route('sales.orders.show', $order->id)->with('success', 'Sales Order successfully updated!');
+
+        return $rateWarnings !== [] ? $redirect->with('warning', 'Market rate mismatch: ' . implode(' ', $rateWarnings)) : $redirect;
     }
 
     public function confirm(int|string $id): RedirectResponse

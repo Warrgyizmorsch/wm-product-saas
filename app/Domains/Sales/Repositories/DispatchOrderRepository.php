@@ -411,6 +411,7 @@ class DispatchOrderRepository
                     'quantity_dispatched' => $item['quantity'],
                     'serial_numbers' => is_array($item['serial_numbers'] ?? null) ? implode(', ', array_filter(array_map('trim', $item['serial_numbers']))) : (isset($item['serial_numbers']) ? trim((string)$item['serial_numbers']) : null),
                     'batch_number' => $item['batch_number'] ?? null,
+                    'tank_id' => $item['tank_id'] ?? null,
                 ]);
             }
 

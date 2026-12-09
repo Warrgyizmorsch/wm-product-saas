@@ -50,10 +50,14 @@ Pages are the pages of the text copy of the PDF (page 14 = section 7). Accountin
 | 13 | Calibration due 15 Dec blocks result entry | Lab Samples page (instrument cards) | SP-APP due 15 Dec 2026. After that date result entry on a sample that uses it is blocked |
 | 13 (6.5) | Batch genealogy | Inventory > Batches (FEFO); Production > Execution > Lot Traceability | PT301-L01 212.4 and PT301-L02 141.6 merged into PT301-COMP 354.0. The one-click mock recall report is not built |
 | 13 (6.6) | Maintenance | Production > Machine Maintenance > Work Orders, PM Schedules; Inventory > Products (SP-SEAL, SP-GASKET) | WO-2610-0003, 0005, 0007 completed (after the re-seed); seal kit 1 left; gasket set 4; run maintenance 120,000 = 38,500 + 45,000 + 36,500 |
-| 14 (7.1) | Yield variance | Joint run CT-2610-01, variance block | Naphthalene oil -3.0, anthracene oil +3.0, pitch -5.4, process loss +5.4 = abnormal loss 5.4 MT, status Pending approval (approve or reject on the screen) |
-| 14 (7.2, 7.3) | Cost build-up, allocation by sales value | not built | Next stage (accounting). 31,300 per MT, 169,020 abnormal loss, 12.19% margin are not shown yet |
+| 14 (7.1) | Yield variance | Joint run CT-2610-01, variance block | Naphthalene oil -3.0, anthracene oil +3.0, pitch -5.4, process loss +5.4 = abnormal loss 5.4 MT, status Approved (the seeder approves it on 23 Oct so the finished goods have their cost; in a new run you approve or reject it yourself) |
+| 14 (7.2) | Cost build-up | Joint run CT-2610-01, block "Cost of the run" at the bottom | Materials 17,340,000 (tar 17,280,000 + chemicals 60,000) + conversion 1,440,000 (120 h: fuel 650,000, power 250,000, labour 220,000, maintenance 120,000, depreciation 150,000, lab and misc 50,000) = total 18,780,000; average 31,300 per MT of 600 MT; abnormal loss 5.4 MT = 169,020. The PDF shows J4 17,280,000 and J5 1,500,000: the app books the 60,000 chemicals in J4 because they are a real stock issue, same total |
+| 14 (7.3) | Allocation by sales value | same block | Cost to products 18,610,980. Light oil 183,354 (50,932/MT), naphthalene oil 2,608,056 (39,516), wash oil 1,401,498 (33,369), anthracene oil 3,227,144 (30,735), pitch 11,190,931 (31,613); within a few rupees of the PDF (rounding). Prices: Inventory > Weekly Market Prices, week of 19 Oct (entered by Sales Head, approved by Director) |
+| 14 (7.3) | Switch method without posting | same block, "Try another allocation method": Physical quantity / Net realisable value, Calculate | The table changes, the posted allocation and the journals do not |
+| 14 (8.4 J4-J6) | Run journals | Accounting > Journals, Production source, around 22-23 Oct | 3 journals, not 30: J4 materials Dr WIP / Cr Inventory (tar and chemicals) 17,340,000; J5 Dr WIP / Cr Conversion cost absorbed 1,440,000; J6 Dr Inventory FG (5 lines) 18,610,980 + Dr Abnormal process loss 169,020 / Cr WIP 18,780,000. WIP (1320) ends at nil in Trial Balance |
+| 14 | FG stock value | Inventory > Stock; Stock Ledger History | Production receipts carry the cost per MT above, no longer 0 |
 
-Things that are not built yet and will look empty: tank dip (page 11), mock recall report (13), joint cost journals (14), dispatch and invoices (pages 15+).
+Things that are not built yet and will look empty: tank dip (page 11), mock recall report (13), customer collections other than C-01, C-02 and C-03, GST set-off report (8.5). The joint cost journals (14) are built, see the rows above (needs `php artisan migrate`, then the re-seed).
 
 Check list of known "looks odd, is expected": finished goods are received at cost 0 until accounting is built; Trial Balance does not yet show the run's cost; the pitch composite exists only on the batch screens (inventory stock stays in the two pitch batches).
 
@@ -118,7 +122,8 @@ The two blockers listed in Part C were fixed on 2026-12-09 (not yet run by me). 
 - **Charge 2**: today, shift B, tank T-101, quantity `20`.
 - **Post output 2** (shift B, charge 20): light oil `0.12`, naphthalene oil `2.3`, wash oil `1.4`, anthracene oil `3.4`, pitch `11.98`, water `0.5`, loss `0.3`.
 - Totals to see on the screen: charged 70; light oil 0.42; naphthalene oil 8.05; wash oil 4.9; anthracene oil 11.9; pitch 41.93; water 1.75; loss 1.05.
-- **Close run**. Variance: all zero, no abnormal loss (loss 1.05 = the 1.5% standard).
+- Before closing: Inventory > Weekly Market Prices must hold an approved price for the week of 7 Dec 2026 (seeded). If you work in another week, enter the five prices (light oil 58,000, naphthalene oil 45,000, wash oil 38,000, anthracene oil 35,000, pitch 36,000) as Sales Head and approve as Director, or the run will not close.
+- **Close run**. The close box asks for "Hours run" (prefilled: charged shifts x 8 h; accept it). Variance: all zero, no abnormal loss (loss 1.05 = the 1.5% standard). The block "Cost of the run" appears: materials (tar at its stock cost + chemicals), conversion for the hours, total, average per MT, and the allocation to the five products. Accounting > Journals shows the three run journals (materials, conversion, output); the finished goods are now stocked at cost, not 0.
 - Check: Inventory > Tanks (T-201..204, PT-301 hold the new outputs); Inventory > Batches (FEFO) lists the new batches; Stock Ledger History shows the tar issues and product receipts.
 
 ### 12. Lab and CoA (Quality Control > Lab Samples)
@@ -131,8 +136,14 @@ The two blockers listed in Part C were fixed on 2026-12-09 (not yet run by me). 
 - Check: CoA Register shows CoA-2612-001 to 005. Today is before 15 Dec so a sample may use the apparatus SP-APP; after 15 Dec leave the instrument empty or the screen blocks.
 - Optional negative check: enter a pitch softening point `103` first, see the alert and no CoA, then add the good sample.
 
-### 13. Where the life cycle stops
-After step 12 the light oil is released and can be dispatched. Dispatch, invoice and receipt (Inventory > Dispatch Orders, Sales > Invoices, Sales > Receipts) exist in the app, but their journals and the sales part of the PDF are not verified yet; that is the next stage together with the accounting of the run.
+### 13. Dispatch ticket and invoice (Weighbridge > New Dispatch Ticket)
+- Pick a sales order line (SO-103 anthracene oil, open 90), the tank, today's date, gross `32050` kg, tare `14050` kg (net 18,000 kg = 18 MT), leave capacity 26000. Save: dispatch order DISP-... made (Pending), stock reserved.
+- Try the blocks on a second ticket: gross `45000` / tare `14000` (31 MT) is refused (capacity); tare date 40 days back is refused; 100 MT is refused (open balance); a product whose batch has no released CoA is refused.
+- On the ticket click Ship vehicle and invoice. Check: ticket shows the invoice, IRN and e-way bill; Sales > Invoices has one posted invoice for 18 MT x 35,000 + 18% GST (inter-state = IGST) with the SO-103 advance of 743,400 applied; Accounting > Journals: COGS journal (Dr 5110 / Cr 1330), invoice journal (Dr 1210 / Cr 4110 / Cr 2230 or 2210+2220), advance adjustment (Dr 2140 / Cr 1210). Stock of the tank is down by 18 MT.
+- On the shipped ticket enter Unloaded `17.88` (0.12 short): a credit note RET-.... of 4,200 + GST 756 = 4,956 (at 35,000) is posted, no stock comes back, the invoice balance falls by that amount.
+- Seeded data (after the re-seed): Dispatch Tickets list shows D-0001 to D-0021 (24 Oct 3, 25 Oct 5, 26 Oct 4, 28 Oct 6, 30 Oct 2, 31 Oct 1; pitch 250, naphthalene oil 60, anthracene oil 90, wash oil 40, light oil 3 MT); D-0005 shows sent 25, unloaded 24.88, short 0.12 and its credit note 5,097.60; 21 invoices, totals by customer C-01 10,620,000, C-02 3,186,000, C-03 3,717,000, C-04 1,793,600, C-05 205,320 (PDF 8.2); the C-01 receipt of 12 Nov is 10,614,902.40 and C-01 invoices show Paid. Not seeded: receipts of C-02 to C-05.
+
+### 14. Where the life cycle stopsAfter step 13 the sales side is built (tickets, shipment, invoice per vehicle, short unloading, receipts of C-01 12 Nov, C-02 14 Nov, C-03 20 Nov). Still open: C-04 and C-05 have no collection in the PDF, customer return S5, cheque return, GST set-off and the reports.
 
 ---
 
@@ -140,5 +151,7 @@ After step 12 the light oil is released and can be dispatched. Dispatch, invoice
 
 1. **No tank on the GRN screens.** The tanker GRN ("GRN from Tickets") and the manual GRN form have no tank or lot box. The seeder passed T-101 / T-102 itself. A tanker received by hand therefore lands in the warehouse but in no tank, and the run screen only offers tanks that hold stock, so the new tar could not be charged. Fixed: Tank and Lot boxes on GRN from Tickets; one optional tank box on the manual GRN form.
 2. **Pitch batch name is fixed.** The run always names pitch batches `PT301-L01` and `PT301-L02`. Production batch numbers must be unique, so a second run fails when the first pitch output is posted. Fixed: run CT-2610-01 keeps those names; later runs are named after the run (`PT301-CT-2612-01-L01`). A one-day run has only one pitch batch, so there is no composite; that is correct.
+
+3. **Rows with no company or branch were invisible (found 2026-12-09 on the run screen).** Services that run inside the seeder make rows without a company and branch, and the screens only show the user's own company and branch. Seen as "No eligible (non-expired) inventory batch found for product #1" (batches LOT-A and LOT-B1) and 43 of 54 journals missing from Accounting > Journals. Fixed: `VciStampPlantScopeSeeder` fills the empty company and branch on every table of the tenant; VciDemoSeeder calls it at the end. On an already seeded database run `php artisan db:seed --class=VciStampPlantScopeSeeder` (it deletes nothing). Side effect on a half-done life cycle: a shift charged while the batches were hidden has no lot and did not reduce LOT-B1, so the batch screen may show LOT-B1 at 50 although the tank T-102 holds less; a fresh re-seed removes this.
 
 Not blockers, but worth knowing: quotation quantities are whole numbers only; the PO from a requisition may default the rate to the stock cost (28,800); maintenance and DCS screens were not opened by me; the whole seeder chain has only been run by you.

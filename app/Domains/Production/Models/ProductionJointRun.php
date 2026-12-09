@@ -25,9 +25,19 @@ class ProductionJointRun extends BaseModel
         'tenant_id', 'production_order_id', 'bom_id', 'run_reference', 'input_product_id', 'planned_input', 'standard_yields', 'status',
         'started_at', 'completed_at', 'variance_status', 'variance', 'abnormal_loss_qty', 'variance_requested_by', 'variance_decided_by',
         'variance_decided_at', 'variance_reason',
+        'run_hours', 'material_cost', 'conversion_cost', 'conversion_breakdown', 'total_cost', 'avg_cost_per_mt', 'abnormal_loss_value',
+        'allocation_method', 'costing_status', 'materials_journal_id', 'conversion_journal_id', 'output_journal_id', 'costed_at',
     ];
 
     protected $casts = [
+        'run_hours'            => 'float',
+        'material_cost'        => 'float',
+        'conversion_cost'      => 'float',
+        'conversion_breakdown' => 'array',
+        'total_cost'           => 'float',
+        'avg_cost_per_mt'      => 'float',
+        'abnormal_loss_value'  => 'float',
+        'costed_at'            => 'datetime',
         'planned_input'       => 'float',
         'abnormal_loss_qty'   => 'float',
         'standard_yields'     => 'array',

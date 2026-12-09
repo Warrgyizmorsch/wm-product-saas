@@ -34,6 +34,9 @@ class WeighbridgeTicket extends BaseModel
         'tare_variance_percent', 'tare_flag',
         'operator_id', 'quality_inspection_id', 'disposition', 'location', 'yard_status', 'goods_receipt_note_id', 'remarks',
         'documents_received',
+        // outward (dispatch) ticket
+        'sales_order_id', 'customer_id', 'tank_id', 'batch_numbers', 'dispatch_order_id', 'invoice_id', 'vehicle_capacity_kg', 'tare_date',
+        'unloaded_qty', 'short_qty', 'credit_note_id', 'unloaded_at',
     ];
 
     /** Papers a tanker must bring (vendor rating, PDF 5.1 documents score). Key => label. */
@@ -57,6 +60,11 @@ class WeighbridgeTicket extends BaseModel
         'tare_variance_percent' => 'float',
         'tare_flag' => 'boolean',
         'documents_received' => 'array',
+        'vehicle_capacity_kg' => 'float',
+        'tare_date' => 'date',
+        'unloaded_qty' => 'float',
+        'short_qty' => 'float',
+        'unloaded_at' => 'datetime',
     ];
 
     public function vendor(): BelongsTo { return $this->belongsTo(Vendor::class, 'vendor_id'); }
@@ -67,6 +75,13 @@ class WeighbridgeTicket extends BaseModel
     public function manualApprover(): BelongsTo { return $this->belongsTo(User::class, 'manual_approved_by'); }
     public function inspection(): BelongsTo { return $this->belongsTo(ProductionQualityInspection::class, 'quality_inspection_id'); }
     public function goodsReceiptNote(): BelongsTo { return $this->belongsTo(GoodsReceiptNote::class, 'goods_receipt_note_id'); }
+    public function salesOrder(): BelongsTo { return $this->belongsTo(\App\Domains\Sales\Models\SalesOrder::class, 'sales_order_id'); }
+    public function customer(): BelongsTo { return $this->belongsTo(\App\Domains\CRM\Models\Customer::class, 'customer_id'); }
+    public function tank(): BelongsTo { return $this->belongsTo(\App\Domains\Inventory\Models\Tank::class, 'tank_id'); }
+    public function dispatchOrder(): BelongsTo { return $this->belongsTo(\App\Domains\Sales\Models\DispatchOrder::class, 'dispatch_order_id'); }
+    public function invoice(): BelongsTo { return $this->belongsTo(\App\Domains\Sales\Models\Invoice::class, 'invoice_id'); }
+    public function creditNote(): BelongsTo { return $this->belongsTo(\App\Domains\Sales\Models\SalesReturn::class, 'credit_note_id'); }
+    public function isOutward(): bool { return $this->direction === 'outbound'; }
     public function returnChallan(): HasOne { return $this->hasOne(ReturnChallan::class, 'weighbridge_ticket_id'); }
     public function gatePass(): HasOne { return $this->hasOne(GatePass::class, 'weighbridge_ticket_id'); }
 

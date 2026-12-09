@@ -8,6 +8,8 @@ use App\Domains\Production\Models\ProductionJointRun;
 use App\Domains\Production\Models\ProductionJointShiftLog;
 use App\Domains\Production\Models\ProductionOrder;
 use App\Domains\Production\Models\ProductionShift;
+use App\Domains\Production\Models\ProductionJointRunAllocation;
+use App\Domains\Production\Services\JointCostingService;
 use App\Domains\Production\Services\JointProductionService;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\RedirectResponse;
@@ -21,7 +23,7 @@ use Illuminate\View\View;
  */
 class JointRunController extends Controller
 {
-    public function __construct(private readonly JointProductionService $service)
+    public function __construct(private readonly JointProductionService $service, private readonly JointCostingService $costing)
     {
     }
 
@@ -62,14 +64,31 @@ class JointRunController extends Controller
         return redirect()->route('production.joint.show', $order->id)->with('success', "Joint run {$order->order_number} created.");
     }
 
-    public function show(int $id): View
+    public function show(Request $request, int $id): View
     {
         $order = $this->order($id);
         $summary = $this->service->summary($order);
         $run = $summary['run'];
 
+        // PDF 7.3: the allocation under another method, calculated only (nothing is posted or changed)
+        $method = (string) $request->query('method', '');
+        $further = collect((array) $request->query('further', []))->map(fn ($v) => max(0.0, (float) $v))->all();
+        $preview = null;
+        if ($run->status === 'completed' && $run->costing_status !== 'none' && $method !== '') {
+            try {
+                $preview = $this->costing->preview($order, $run, $method, $further);
+            } catch (\Throwable $e) {
+                session()->now('error', $e->getMessage());
+            }
+        }
+
         return view('modules.production.joint.show', $summary + [
             'order' => $order,
+            'allocations' => ProductionJointRunAllocation::with('product')->where('tenant_id', $order->tenant_id)->where('production_order_id', $order->id)->get(),
+            'preview' => $preview,
+            'previewFurther' => $further,
+            'methods' => JointCostingService::METHODS,
+            'defaultHours' => $this->costing->defaultHours($order),
             'feedTanks' => $this->service->feedTanks((int) $order->tenant_id, (int) $run->input_product_id),
             'shifts' => ProductionShift::where('tenant_id', $order->tenant_id)->where('active', true)->orderBy('start_time')->get(),
             'outputProducts' => Product::withoutGlobalScopes()->whereIn('id', collect($run->standard_yields ?? [])->pluck('product_id'))
@@ -118,15 +137,20 @@ class JointRunController extends Controller
         return back()->with('success', "Output of shift {$log->shift_code} posted into the tanks.");
     }
 
-    public function close(int $id): RedirectResponse
+    public function close(Request $request, int $id): RedirectResponse
     {
+        $data = $request->validate(['run_hours' => 'nullable|numeric|min:0']);
+
         try {
-            $run = $this->service->closeRun($this->order($id), Auth::id());
+            $run = $this->service->closeRun($this->order($id), Auth::id(), isset($data['run_hours']) && $data['run_hours'] !== '' ? (float) $data['run_hours'] : null);
         } catch (\Throwable $e) {
             return back()->with('error', $e->getMessage());
         }
 
-        return back()->with('success', 'Run closed.' . ($run->variance_status === ProductionJointRun::VARIANCE_PENDING ? ' The abnormal loss is waiting for approval.' : ''));
+        return back()->with('success', 'Run closed. The materials and the conversion cost are booked.'
+            . ($run->variance_status === ProductionJointRun::VARIANCE_PENDING
+                ? ' The abnormal loss is waiting for approval; the finished goods get their cost when it is decided.'
+                : ' The finished goods are received at cost.'));
     }
 
     public function variance(Request $request, int $id): RedirectResponse
@@ -139,7 +163,7 @@ class JointRunController extends Controller
             return back()->with('error', $e->getMessage());
         }
 
-        return back()->with('success', 'Abnormal loss ' . ($data['decision'] === 'approve' ? 'approved' : 'rejected') . '. Nothing is posted to Accounting yet.');
+        return back()->with('success', 'Abnormal loss ' . ($data['decision'] === 'approve' ? 'approved: it is written off to the profit and loss account' : 'rejected: it stays in the cost of the products') . ', and the finished goods are received at cost.');
     }
 
     private function order(int $id): ProductionOrder

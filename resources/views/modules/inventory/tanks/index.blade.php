@@ -57,6 +57,16 @@
                                         <td>{{ $tank->typical_temperature ?: '—' }}</td>
                                         <td class="text-end pe-4">
                                             <div class="d-inline-flex gap-1 justify-content-end align-items-center">
+                                                <button type="button" class="btn btn-xs btn-soft-success log-dip-btn" title="Log Dip Check"
+                                                    data-id="{{ $tank->id }}"
+                                                    data-code="{{ $tank->code }}"
+                                                    data-book="{{ round((float) $qty, 4) }}"
+                                                    data-temp="{{ $tank->product?->operating_temperature ?? $tank->typical_temperature }}"
+                                                    data-factor="{{ $tank->strapping_factor }}"
+                                                    data-d20="{{ $tank->product?->density_d20 }}"
+                                                    data-k="{{ $tank->product?->density_k }}">
+                                                    <i class="feather-activity me-1"></i>Dip Check
+                                                </button>
                                                 <x-ui.icon-btn type="button" class="edit-tank-btn" variant="soft-primary" icon="feather-edit" title="Edit tank"
                                                     data-id="{{ $tank->id }}"
                                                     data-warehouse="{{ $tank->warehouse_id }}"
@@ -158,6 +168,60 @@
                 $('#resetTankForm').fadeOut();
                 $('#tankSubmitBtn').html('Create tank');
             });
+
+            $('.log-dip-btn').on('click', function () {
+                const d = $(this).data();
+                $('#dipModalTankCode').text(d.code);
+                $('#dipModalForm').attr('action', `{{ url('inventory/tanks') }}/${d.id}/dip-check`);
+                $('#dipModalBook').text(d.book + ' MT');
+                $('#dipModalTemp').val(isNaN(parseFloat(d.temp)) ? '' : d.temp);
+                $('#dipModalMm').val('');
+                $('#dipModalMt').val(d.book);
+                $('#dipModalNotes').val('');
+                new bootstrap.Modal(document.getElementById('dipCheckModal')).show();
+            });
         });
     </script>
+
+    <!-- Log Dip Check Snapshot Modal -->
+    <div class="modal fade" id="dipCheckModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <form method="POST" id="dipModalForm" class="modal-content">
+                @csrf
+                <div class="modal-header">
+                    <h6 class="modal-title"><i class="feather-activity me-2 text-success"></i>Log Dip Check — <span id="dipModalTankCode"></span></h6>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-2 small text-muted">Current Book Stock: <strong id="dipModalBook"></strong> (Tolerance: max of 0.3% or 0.10 MT)</div>
+                    <div class="row g-2">
+                        <div class="col-6">
+                            <label class="form-label fs-11 fw-bold text-uppercase">Check Date</label>
+                            <input type="date" name="checked_on" class="form-control form-control-sm" value="{{ now()->toDateString() }}" required>
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label fs-11 fw-bold text-uppercase">Temperature (°C)</label>
+                            <input type="number" step="any" name="temperature_c" id="dipModalTemp" class="form-control form-control-sm" placeholder="°C">
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label fs-11 fw-bold text-uppercase">Dip (mm)</label>
+                            <input type="number" step="any" min="0" name="dip_mm" id="dipModalMm" class="form-control form-control-sm" placeholder="Optional if Dip MT given">
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label fs-11 fw-bold text-uppercase">Measured Dip (MT)</label>
+                            <input type="number" step="any" min="0" name="dip_mt" id="dipModalMt" class="form-control form-control-sm" required>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label fs-11 fw-bold text-uppercase">Notes</label>
+                            <input type="text" name="notes" id="dipModalNotes" class="form-control form-control-sm" placeholder="e.g. Month-end dip check">
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-sm btn-success">Save Dip Check Snapshot</button>
+                </div>
+            </form>
+        </div>
+    </div>
 @endpush

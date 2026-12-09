@@ -55,24 +55,11 @@ class SalesAccountingService
         // 2. Default Sales Revenue A/c (4010)
         $defaultSalesRevenue = $this->accountResolver->resolveSalesAccount(null, $tenantId);
 
-        // 3. Output CGST A/c
-        $outputCgst = ChartOfAccount::where('tenant_id', $tenantId)
-            ->where(function ($q) {
-                $q->where('code', '2110')->orWhere('name', 'like', '%Output CGST%');
-            })->first();
-
-        // 4. Output SGST A/c
-        $outputSgst = ChartOfAccount::where('tenant_id', $tenantId)
-            ->where(function ($q) {
-                $q->where('code', '2120')->orWhere('name', 'like', '%Output SGST%');
-            })->first();
-
-        // 5. Output IGST A/c
-        $outputIgst = ChartOfAccount::where('tenant_id', $tenantId)
-            ->where(function ($q) {
-                $q->where('code', '2130')->orWhere('name', 'like', '%Output IGST%');
-            })->first();
-
+        // 3-5. Output CGST / SGST / IGST: found by system key (a chart may number them differently; in the VCI chart 2110-2130 are payables)
+        $systemAccounts = app(\App\Domains\Accounting\Services\SystemAccountService::class);
+        $outputCgst = $systemAccounts->get(\App\Domains\Accounting\Support\SystemAccount::OUTPUT_CGST, $tenantId);
+        $outputSgst = $systemAccounts->get(\App\Domains\Accounting\Support\SystemAccount::OUTPUT_SGST, $tenantId);
+        $outputIgst = $systemAccounts->get(\App\Domains\Accounting\Support\SystemAccount::OUTPUT_IGST, $tenantId);
         // 6. Freight & Shipping Account (5610 Outward Freight)
         $freightIncome = ChartOfAccount::where('tenant_id', $tenantId)->where('code', '5610')->first()
             ?? (ChartOfAccount::where('tenant_id', $tenantId)
@@ -374,6 +361,7 @@ class SalesAccountingService
         }
 
         if (empty($cogsBuckets) || empty($inventoryBuckets)) {
+            $this->failures->record($tenantId, \App\Domains\Sales\Models\DispatchOrder::class, $dispatch, "No COGS journal for dispatch {$dispatch->dispatch_number}: no cost found for its items, or no Cost of goods sold / inventory ledger is set.");
             return null;
         }
 
@@ -420,6 +408,7 @@ class SalesAccountingService
             return $this->journalService->postOnce($lines, $meta);
         } catch (\Exception $e) {
             Log::error("SalesAccountingService Exception posting COGS journal: " . $e->getMessage());
+            $this->failures->record($tenantId, \App\Domains\Sales\Models\DispatchOrder::class, $dispatch, 'COGS journal: ' . $e->getMessage());
             return null;
         }
     }

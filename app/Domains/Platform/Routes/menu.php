@@ -14,6 +14,15 @@ return [
     ],
     [
         'section' => 'workspace',
+        'order' => 15,
+        'label' => 'VCI Reports',
+        'default' => 'VCI Reports',
+        'icon' => 'feather-bar-chart-2',
+        'route' => 'reports.vci.index',
+        'active_routes' => ['reports.vci.*'],
+    ],
+    [
+        'section' => 'workspace',
         'order' => 20,
         'app' => 'admin',
         'label' => 'Tenant Console',

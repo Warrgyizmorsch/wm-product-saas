@@ -341,6 +341,11 @@
                             </button>
                         </div>
                     @endif
+                    @include('modules.sales.partials.market_rate_checker_js', [
+                        'tableSelector' => '#invoiceItemsTable',
+                        'productSelector' => 'select.product-select, input[name$="[product_id]"]',
+                        'rateSelector' => '.rate-input',
+                    ])
                 </div>
 
                 <!-- Bottom Details & Totals Summary -->
