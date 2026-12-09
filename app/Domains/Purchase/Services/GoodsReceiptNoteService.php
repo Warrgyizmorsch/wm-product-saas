@@ -20,6 +20,25 @@ class GoodsReceiptNoteService
         protected GoodsReceiptNoteRepository $grnRepo
     ) {}
 
+    /**
+     * BUG-PUR-NEG-05: a GRN cannot be dated in the future, or before the Purchase Order it receives against.
+     * (No fiscal-period check here on purpose: Purchase does not call Accounting.)
+     */
+    public function assertReceivedDateAllowed(string $receivedDate, ?PurchaseOrder $po = null): void
+    {
+        $received = \Illuminate\Support\Carbon::parse($receivedDate)->startOfDay();
+
+        if ($received->gt(now()->startOfDay())) {
+            throw new \InvalidArgumentException('The received date cannot be in the future.');
+        }
+
+        if ($po && $po->date && $received->lt($po->date->copy()->startOfDay())) {
+            throw new \InvalidArgumentException(
+                "The received date cannot be before the Purchase Order date ({$po->date->toDateString()})."
+            );
+        }
+    }
+
     public function storeGrn(array $validated, int $tenantId): GoodsReceiptNote
     {
         $assetLineIds = [];
@@ -29,6 +48,7 @@ class GoodsReceiptNoteService
 
             $poId = $validated['purchase_order_id'] ?? null;
             $po = $poId ? PurchaseOrder::find($poId) : null;
+            $this->assertReceivedDateAllowed($validated['received_date'] ?? $validated['receipt_date'] ?? now()->toDateString(), $po);
             $vendorId = $validated['vendor_id'] ?? $po?->vendor_id;
             $warehouseId = $validated['warehouse_id'] ?? $po?->warehouse_id ?? Warehouse::where('tenant_id', $tenantId)->first()?->id;
 

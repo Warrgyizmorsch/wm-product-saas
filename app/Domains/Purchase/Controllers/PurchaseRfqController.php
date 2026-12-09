@@ -825,7 +825,11 @@ class PurchaseRfqController extends Controller
             'rates.*.product_id' => 'required|integer',
             'rates.*.quantity' => 'required|numeric|min:0.0001',
             'rates.*.rate'     => 'required|numeric|min:0',
-            'rates.*.delivery_date' => 'nullable|date',
+            'rates.*.delivery_date' => array_values(array_filter([
+                'nullable',
+                'date',
+                $rfq?->rfq_date ? 'after_or_equal:' . $rfq->rfq_date->toDateString() : null,
+            ])),
             'rates.*.validity_date' => 'nullable|date',
         ]);
 

@@ -467,6 +467,15 @@ class GoodsReceiptNoteController extends Controller
             'notes' => 'nullable|string',
         ]);
 
+        try {
+            $this->grnService->assertReceivedDateAllowed(
+                $validated['received_date'],
+                $grn->purchase_order_id ? \App\Domains\Purchase\Models\PurchaseOrder::find($grn->purchase_order_id) : null
+            );
+        } catch (\InvalidArgumentException $e) {
+            return redirect()->back()->withInput()->withErrors(['received_date' => $e->getMessage()]);
+        }
+
         $this->grnRepo->update($grn, $validated);
 
         return redirect()->route('purchase.grns.show', $grn->id)
