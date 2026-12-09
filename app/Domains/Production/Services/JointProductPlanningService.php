@@ -23,6 +23,8 @@ use Illuminate\Support\Facades\DB;
  *  - Net to buy   = run - stock of the input - open purchase orders - approved purchase requisitions (a PR already turned
  *                   into a PO is not counted twice). Draft PRs are shown, not subtracted.
  *  - No approved BOM = "BOM missing": the product is listed, no yield is guessed.
+ *  - A product's BOM is first a JOINT BOM (one input run, outputs by yield %) whose outputs include it, else its own BOM.
+ *    Items of type `normal_loss` (process water / loss outputs) are not `joint_product`, so they are never demand.
  */
 class JointProductPlanningService
 {
@@ -53,7 +55,7 @@ class JointProductPlanningService
         foreach ($byProduct as $productId => $info) {
             $info = $this->allocateSupply($tenantId, $info, $warehouseId);
             $bom = $this->findBom($tenantId, $productId);
-            $inputs = $bom ? $this->bomInputs($bom) : [];
+            $inputs = $bom ? $this->bomInputs($bom, $productId) : [];
 
             if (! $bom || $inputs === []) {
                 $info['bom_number'] = $bom?->bom_number;
@@ -222,8 +224,29 @@ class JointProductPlanningService
 
     // ── BOM ───────────────────────────────────────────────────────────────────
 
+    /**
+     * A JOINT BOM (one input run, outputs by yield %) that is approved/active and lists the product as an output comes
+     * first; without one, the product's own approved BOM (the old lookup).
+     */
     private function findBom(int $tenantId, int $productId): ?ProductionBom
     {
+        $joint = ProductionBom::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->whereNull('deleted_at')
+            ->where('bom_structure', ProductionBom::STRUCTURE_JOINT)
+            ->whereIn('status', ['approved', 'active'])
+            ->whereIn('id', DB::table('production_bom_outputs')
+                ->where('tenant_id', $tenantId)
+                ->where('product_id', $productId)
+                ->select('bom_id'))
+            ->with(['outputs', 'items.material.uom'])
+            ->orderByDesc('id')
+            ->first();
+
+        if ($joint) {
+            return $joint;
+        }
+
         return ProductionBom::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->where('product_id', $productId)
@@ -236,13 +259,42 @@ class JointProductPlanningService
     /**
      * Input material per ONE unit of the BOM's product (BOM input incl. scrap / BOM base quantity).
      *
+     * A joint BOM: per ONE unit of output product p, every input line = (line quantity / base quantity) / (yield of p / 100),
+     * e.g. 60 of an output with 11.5% needs 60 x 100 / 11.5 = 521.7 of the main input.
+     *
      * @return array<int, array{material_id:int, name:string, sku:?string, uom:string, qty_per_unit:float, unit_cost:float}>
      */
-    private function bomInputs(ProductionBom $bom): array
+    private function bomInputs(ProductionBom $bom, int $productId): array
     {
-        $rows = $bom->operationMaterials->isNotEmpty() ? $bom->operationMaterials : $bom->items;
         $base = (float) $bom->base_quantity > 0 ? (float) $bom->base_quantity : 1.0;
         $inputs = [];
+
+        if ($bom->isJoint()) {
+            $yield = (float) ($bom->outputs->firstWhere('product_id', $productId)?->yield_percentage ?? 0);
+            if ($yield <= 0) {
+                return [];
+            }
+
+            foreach ($bom->items as $row) {
+                if (! $row->material) {
+                    continue;
+                }
+                $id = (int) $row->material_id;
+                $inputs[$id] ??= [
+                    'material_id' => $id,
+                    'name' => $row->material->name,
+                    'sku' => $row->material->sku,
+                    'uom' => $row->material->uom?->code ?? '',
+                    'qty_per_unit' => 0.0,
+                    'unit_cost' => $this->costOf($row->material),
+                ];
+                $inputs[$id]['qty_per_unit'] += ((float) $row->quantity / $base) / ($yield / 100.0);
+            }
+
+            return $inputs;
+        }
+
+        $rows = $bom->operationMaterials->isNotEmpty() ? $bom->operationMaterials : $bom->items;
 
         foreach ($rows as $row) {
             if ($row->is_alternative || ! $row->material) {

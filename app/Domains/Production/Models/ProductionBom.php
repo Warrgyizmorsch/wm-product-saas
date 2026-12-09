@@ -36,6 +36,7 @@ class ProductionBom extends BaseModel
         'bom_number',
         'bom_name',
         'bom_type', // manufacturing, engineering, sales, phantom, subcontracting
+        'bom_structure', // routed (many inputs -> one product) | joint (one input -> several outputs by yield %)
         'usage_context', // manufacturing, engineering, prototype, costing
         'product_id',
         'routing_id',
@@ -68,6 +69,20 @@ class ProductionBom extends BaseModel
         'operation_input_flags' => 'array', // TF-01 "Previous OP materials" per routing operation
         'operation_vendor_material_flags' => 'array', // SF-2 "Vendor-supplied materials" per outsourced routing operation
     ];
+
+    public const STRUCTURE_ROUTED = 'routed';
+    public const STRUCTURE_JOINT = 'joint';
+
+    /** Joint BOM: one input run, several outputs given as yield percentages (see outputs()). */
+    public function isJoint(): bool
+    {
+        return $this->bom_structure === self::STRUCTURE_JOINT;
+    }
+
+    public function outputs(): HasMany
+    {
+        return $this->hasMany(ProductionBomOutput::class, 'bom_id')->orderBy('sequence')->orderBy('id');
+    }
 
     /**
      * TF-01: does the routing operation work on the previous operation's output? An explicit choice on the BOM wins;

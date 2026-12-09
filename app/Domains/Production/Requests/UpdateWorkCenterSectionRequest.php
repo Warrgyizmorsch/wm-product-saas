@@ -68,6 +68,9 @@ class UpdateWorkCenterSectionRequest extends FormRequest
                 Rule::exists('production_machines', 'id')->where('tenant_id', $tenantId),
             ],
             'sync_machines'              => 'nullable',
+            'maintenance_cost_per_hour'  => 'nullable|numeric|min:0',
+            'depreciation_cost_per_hour' => 'nullable|numeric|min:0',
+            'lab_misc_cost_per_hour'     => 'nullable|numeric|min:0',
         ];
     }
 

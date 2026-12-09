@@ -34,11 +34,25 @@ class WorkCenterSection extends BaseModel
         'assigned_shifts',
         'description',
         'status',
+        'maintenance_cost_per_hour',
+        'depreciation_cost_per_hour',
+        'lab_misc_cost_per_hour',
     ];
 
     protected $casts = [
         'assigned_shifts' => 'array',
     ];
+
+    /** Section-level overhead rates per hour (DB base): maintenance + depreciation + lab and misc. */
+    public function overheadCostPerHour(): float
+    {
+        return round(
+            (float) ($this->maintenance_cost_per_hour ?? 0)
+            + (float) ($this->depreciation_cost_per_hour ?? 0)
+            + (float) ($this->lab_misc_cost_per_hour ?? 0),
+            4
+        );
+    }
 
     public function supportsManualProduction(): bool
     {

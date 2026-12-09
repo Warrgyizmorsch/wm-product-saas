@@ -16,7 +16,11 @@ class WorkCenterSectionDTO
         public readonly ?array  $machine_ids = null,
         public readonly mixed   $supports_manual_production = null,
         public readonly mixed   $manual_capacity_per_hour = null,
+        public readonly ?array  $overhead_rates = null,
     ) {}
+
+    /** The three section overhead rate columns (money per hour, saved in DB base). */
+    public const OVERHEAD_FIELDS = ['maintenance_cost_per_hour', 'depreciation_cost_per_hour', 'lab_misc_cost_per_hour'];
 
     public static function fromArray(array $data): self
     {
@@ -44,6 +48,15 @@ class WorkCenterSectionDTO
 
         $workersRequired = max(1, (int) ($data['workers_required'] ?? 1));
 
+        // Overhead rates: entered in the active currency, saved in DB base. Only the fields actually sent are kept,
+        // so an update that does not send them leaves the saved rates alone.
+        $overhead = null;
+        foreach (self::OVERHEAD_FIELDS as $field) {
+            if (array_key_exists($field, $data) && $data[$field] !== null && $data[$field] !== '') {
+                $overhead[$field] = round(convert_to_base((float) $data[$field]), 4);
+            }
+        }
+
         return new self(
             work_center_id:   (int) ($data['work_center_id'] ?? 0),
             name:             trim($data['name'] ?? ''),
@@ -54,6 +67,7 @@ class WorkCenterSectionDTO
             shift_ids:        $shiftIds,
             shift_workers:    [],
             machine_ids:      $machineIds,
+            overhead_rates:   $overhead,
         );
     }
 
@@ -66,6 +80,6 @@ class WorkCenterSectionDTO
             'assigned_shifts' => $this->shift_ids,
             'description'     => $this->description,
             'status'          => $this->status,
-        ];
+        ] + ($this->overhead_rates ?? []);
     }
 }

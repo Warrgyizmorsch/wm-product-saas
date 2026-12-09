@@ -23,6 +23,15 @@
             activeTab: 'components',
             showAdvanced: true,
 
+            // ── Joint BOM (one input run, several outputs by yield %) ──
+            isJoint: @json((bool) $isJoint),
+            // extra input lines (the main input line is the BOM product at the base quantity, added automatically)
+            jointInputs: @json($jointInputRows).map((r, i) => ({ uid: 'ji_' + i, material_id: r.material_id, quantity: r.quantity, uom_id: r.uom_id })),
+            outputs: @json($jointOutputRows).map((r, i) => ({ uid: 'jo_' + i, product_id: r.product_id, yield_percentage: r.yield_percentage })),
+            mainProductId: @json($jointMainProductId),
+            mainUomId: @json($jointMainUomId),
+            baseQty: @json($jointBaseQty),
+
             // BM-IMPL-12 #1: one draft per tenant + user + screen (create / edit {id} / copy {source})
             draftStorageKey: @json('bom_draft_' . (tenant_id() ?? 0) . '_' . (auth()->id() ?? 0) . '_' . ($isEdit ? ('edit_' . $bom->id) : (!empty($copyFromBom) ? ('copy_' . $copyFromBom->id) : 'create'))),
             bomUpdatedAt: @json($isEdit ? optional($bom->updated_at)->toIso8601String() : null),
@@ -449,6 +458,7 @@
             },
 
             getSavedDraft() {
+                if (this.isJoint) return null; // the unsaved-draft restore is for the routed form only
                 try {
                     const raw = sessionStorage.getItem(this.draftStorageKey) || localStorage.getItem(this.draftStorageKey);
                     if (!raw) return null;
@@ -483,7 +493,7 @@
             },
 
             saveDraft() {
-                if (this._isRestoringDraft) return;
+                if (this._isRestoringDraft || this.isJoint) return;
                 try {
                     const prodId = $('#product_id').val() || '';
                     const routId = $('#routing_id').val() || this.selectedRoutingId || '';
@@ -795,9 +805,15 @@
 
                 syncHeaderUom($('#product_id').val());
 
+                if (this.isJoint) {
+                    this.syncJointMain();
+                    $('input[name="base_quantity"]').on('input change', () => this.syncJointMain());
+                }
+
                 $('#product_id').on('change.select2 change', (e) => {
                     var parentProductId = e.target.value;
                     syncHeaderUom(parentProductId);
+                    if (this.isJoint) this.syncJointMain();
                     $('.odoo-table-select[name*="[material_id]"]').each(function () {
                         var $s = $(this);
                         $s.find('option').each(function () {
@@ -1043,6 +1059,9 @@
             },
 
             validateBeforeSubmit(e) {
+                if (this.isJoint) {
+                    return this.validateJointBeforeSubmit(e);
+                }
                 if (!this.selectedRoutingId) {
                     e.preventDefault();
                     alert('Please select a Process Routing in the header before saving the BOM.');
@@ -1064,6 +1083,94 @@
                     this.scrollToFirstError();
                     return false;
                 }
+
+                this.clearDraftStorage();
+                return true;
+            },
+
+            // ── Joint BOM helpers ──
+            syncJointMain() {
+                this.mainProductId = String($('#product_id').val() || '');
+                this.mainUomId = String($('#base_uom_id').val() || '');
+                this.baseQty = String($('input[name="base_quantity"]').val() || '');
+            },
+
+            productLabel(productId) {
+                if (!productId) return '';
+                const p = (this.materials || []).find(m => String(m.id) === String(productId))
+                    || (typeof productsData !== 'undefined' ? productsData.find(m => String(m.id) === String(productId)) : null);
+                return p ? (p.name + (p.sku ? ' (' + p.sku + ')' : '')) : ('#' + productId);
+            },
+
+            fieldError(key) {
+                const err = this.errors ? this.errors[key] : null;
+                return Array.isArray(err) ? (err[0] || '') : (err || '');
+            },
+
+            get outputsTotal() {
+                const sum = (this.outputs || []).reduce((t, o) => t + (parseFloat(o.yield_percentage) || 0), 0);
+                return Math.round(sum * 10000) / 10000;
+            },
+
+            get outputsTotalOk() {
+                return Math.abs(this.outputsTotal - 100) <= 0.0001;
+            },
+
+            addJointInput() {
+                this.jointInputs.push({ uid: 'ji_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6), material_id: '', quantity: '', uom_id: '' });
+            },
+
+            removeJointInput(index) {
+                this.jointInputs.splice(index, 1);
+            },
+
+            onJointInputMaterial(row) {
+                const m = (this.materials || []).find(x => String(x.id) === String(row.material_id));
+                row.uom_id = m && m.uom_id ? String(m.uom_id) : '';
+            },
+
+            jointInputError(row) {
+                if (!row.material_id) return '';
+                if (this.mainProductId && String(row.material_id) === String(this.mainProductId)) {
+                    return 'This is the main input material; it is already line 1.';
+                }
+                const same = this.jointInputs.filter(r => String(r.material_id) === String(row.material_id)).length;
+                return same > 1 ? 'This material is listed twice.' : '';
+            },
+
+            addOutput() {
+                this.outputs.push({ uid: 'jo_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6), product_id: '', yield_percentage: '' });
+            },
+
+            removeOutput(index) {
+                this.outputs.splice(index, 1);
+            },
+
+            outputError(out) {
+                if (!out.product_id) return '';
+                if (this.mainProductId && String(out.product_id) === String(this.mainProductId)) {
+                    return 'The input material cannot also be an output.';
+                }
+                const same = this.outputs.filter(o => String(o.product_id) === String(out.product_id)).length;
+                return same > 1 ? 'This output is listed twice.' : '';
+            },
+
+            validateJointBeforeSubmit(e) {
+                const stop = (msg) => { e.preventDefault(); alert(msg); return false; };
+                if (!this.selectedRoutingId) return stop('Please select a Process Routing in the header before saving the BOM.');
+                if (!this.mainProductId) return stop('Please choose the main input material in the header.');
+                if (!(parseFloat(this.baseQty) > 0)) return stop('Please enter a base quantity above 0.');
+                if (this.outputs.length === 0) return stop('Please add at least one output.');
+                if (this.outputs.some(o => !o.product_id || !(parseFloat(o.yield_percentage) > 0))) {
+                    return stop('Every output needs a product and a yield above 0%.');
+                }
+                if (this.jointInputs.some(r => !r.material_id || !(parseFloat(r.quantity) > 0))) {
+                    return stop('Every extra input line needs a material and a quantity above 0.');
+                }
+                if (this.outputs.some(o => this.outputError(o)) || this.jointInputs.some(r => this.jointInputError(r))) {
+                    return stop('Please fix the rows marked in red (duplicate or input-as-output).');
+                }
+                if (!this.outputsTotalOk) return stop('The output yields must total exactly 100% (now ' + this.fmt4(this.outputsTotal) + '%).');
 
                 this.clearDraftStorage();
                 return true;

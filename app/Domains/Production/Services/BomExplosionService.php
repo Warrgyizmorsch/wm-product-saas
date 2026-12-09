@@ -152,6 +152,10 @@ class BomExplosionService
             if (!$childProduct) {
                 continue;
             }
+            // Joint BOM: its main input line IS the BOM product (the root of the tree) — not a child of itself
+            if ($bom->isJoint() && (int) $item->material_id === (int) $bom->product_id) {
+                continue;
+            }
 
             $unitQty = (float) $item->quantity;
             $scrapPct = (float) ($item->material_scrap_percentage ?? 0);

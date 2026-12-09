@@ -136,12 +136,17 @@ class SectionCalculationService
         $hourlyMachineExpense     = (float) ($machinesData['hourly_operating_cost'] ?? 0.0);
         $totalDailyMachineExpense = (float) ($machinesData['daily_operating_cost'] ?? 0.0);
 
-        $totalDailyOperatingCost = round($totalDailyLaborCost + $totalDailyMachineExpense, 4);
+        // VCI demo: section overhead rates (maintenance + depreciation + lab and misc), per hour, run for the section's
+        // operating hours. Added to the section total; machines / labour figures above are unchanged.
+        $overheadPerHour       = $section->overheadCostPerHour();
+        $totalDailyOverhead    = round($overheadPerHour * $uniqueOperatingHours, 4);
+
+        $totalDailyOperatingCost = round($totalDailyLaborCost + $totalDailyMachineExpense + $totalDailyOverhead, 4);
         $totalHourlyOperatingCost = $uniqueOperatingHours > 0
             ? round($totalDailyOperatingCost / $uniqueOperatingHours, 4)
             : 0.0;
 
-        $peakTotalHourlyOperatingCost = round($hourlyMachineExpense + $peakHourlyLaborRate, 4);
+        $peakTotalHourlyOperatingCost = round($hourlyMachineExpense + $peakHourlyLaborRate + $overheadPerHour, 4);
 
         // Unit Cost Calculations — output 0 with cost > 0 → null ("N/A"), both 0 → 0 (WC-23 rule 5)
         $costPerUnit              = cost_per_unit_value($totalDailyOperatingCost, $totalDailyCap);
@@ -228,6 +233,15 @@ class SectionCalculationService
                 'total_average_hourly_labor_rate'=> $totalAvgHourlyLaborRate,
                 'peak_hourly_labor_rate'         => $peakHourlyLaborRate,
                 'total_labor_cost_per_unit'      => $totalLaborCostPerUnit,
+            ],
+
+            // Section overhead rates (VCI demo): maintenance, depreciation, lab and misc — per hour and per day
+            'overhead' => [
+                'maintenance_cost_per_hour'  => (float) ($section->maintenance_cost_per_hour ?? 0),
+                'depreciation_cost_per_hour' => (float) ($section->depreciation_cost_per_hour ?? 0),
+                'lab_misc_cost_per_hour'     => (float) ($section->lab_misc_cost_per_hour ?? 0),
+                'overhead_cost_per_hour'     => $overheadPerHour,
+                'total_daily_overhead_cost'  => $totalDailyOverhead,
             ],
 
             // Category 7: Total Section Financial & Production Summary

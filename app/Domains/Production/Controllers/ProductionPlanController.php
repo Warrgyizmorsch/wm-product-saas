@@ -97,6 +97,7 @@ class ProductionPlanController extends Controller
         $boms = ProductionBom::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->where('status', 'approved')
+            ->where('bom_structure', 'routed') // joint BOMs (one input, several outputs) are not produced from a plan
             ->get();
 
         $routings = Routing::withoutGlobalScopes()
@@ -180,6 +181,7 @@ class ProductionPlanController extends Controller
             ->where('tenant_id', $tenantId)
             ->where('product_id', $plan->product_id)
             ->where('status', 'approved')
+            ->where('bom_structure', 'routed') // joint BOMs (one input, several outputs) are not produced from a plan
             ->get();
 
         // PO-IMPL-04: routings come from the product's BOMs (routings.product_id was dropped)
@@ -359,6 +361,7 @@ class ProductionPlanController extends Controller
             ->where('tenant_id', $tenantId)
             ->where('product_id', $productId)
             ->where('status', 'approved')
+            ->where('bom_structure', 'routed') // joint BOMs (one input, several outputs) are not produced from a plan
             ->get(['id', 'bom_number', 'bom_name', 'version']);
 
         // PO-IMPL-04: routings come from the product's BOMs (routings.product_id was dropped)
@@ -366,6 +369,7 @@ class ProductionPlanController extends Controller
             ->where('tenant_id', $tenantId)
             ->where('product_id', $productId)
             ->where('status', 'approved')
+            ->where('bom_structure', 'routed') // joint BOMs (one input, several outputs) are not produced from a plan
             ->pluck('routing_id')->filter()->unique();
         $routings = Routing::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)

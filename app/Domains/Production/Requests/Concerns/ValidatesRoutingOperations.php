@@ -250,13 +250,12 @@ trait ValidatesRoutingOperations
                     }
                 }
 
-                // Machine XOR manual batch
+                // Machine XOR manual batch. VCI demo (temporary rule): neither is required — an operation may point
+                // only to the section (the whole section runs the step). Picking BOTH is still refused.
                 $hasMachine = !empty($machineId);
                 $hasManual  = !empty($manualProductionId);
                 if (!$hasMachine && !$hasManual) {
-                    if (!$tempFlow) {
-                        $validator->errors()->add("operations.{$index}.machine_id", 'Each internal operation must have either a Machine OR a Manual Production Batch selected.');
-                    }
+                    // section-only operation: allowed (the section itself is checked above)
                 } elseif ($hasMachine && $hasManual) {
                     $validator->errors()->add("operations.{$index}.machine_id", 'An operation cannot have both a Machine and a Manual Production Batch. Select only one.');
                 } else {

@@ -19,11 +19,20 @@ class UpdateProductionBomRequest extends FormRequest
         $this->prepareBomAllocationsInput();
     }
 
+    /** Web update: a joint BOM keeps its structure and sends its outputs with the form. */
+    protected function supportsJointBom(): bool
+    {
+        return true;
+    }
+
     public function rules(): array
     {
+        $structure = $this->resolveBomStructure($this->resolveRouteBom());
+
         return array_merge(
             $this->bomHeaderRules(isUpdate: true, isApiPartial: false),
-            $this->bomAllocationRules(itemsRequired: true)
+            $this->bomAllocationRules(itemsRequired: true, joint: $structure === 'joint'),
+            $this->bomJointRules($structure)
         );
     }
 

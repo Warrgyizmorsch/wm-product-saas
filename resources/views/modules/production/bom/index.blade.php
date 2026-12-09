@@ -279,6 +279,9 @@
                                 <a href="{{ route('production.boms.show', $bom->id) }}" class="fw-bold text-primary hover-primary">
                                     {{ $bom->bom_number }}
                                 </a>
+                                @if($bom->isJoint())
+                                    <span class="badge bg-soft-warning text-warning border border-warning-subtle fs-10 ms-1" title="One input, several outputs by yield %">Joint</span>
+                                @endif
                                 <div class="fs-11 text-primary font-monospace fw-semibold">
                                     v{{ $bom->version ?: '1.0' }}@if(isset($bom->revision) && $bom->revision > 0) <span class="text-muted fw-normal">(Rev {{ $bom->revision }})</span>@endif
                                 </div>

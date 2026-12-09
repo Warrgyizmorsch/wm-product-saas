@@ -18,6 +18,8 @@ use Illuminate\Validation\Rules\Exists;
  */
 trait ValidatesBomAllocations
 {
+    use ValidatesJointBom;
+
     /**
      * Raw submitted item UoM IDs captured before server auto-fill so mixed-UoM tampering is still detected.
      *
@@ -153,15 +155,17 @@ trait ValidatesBomAllocations
         ];
     }
 
-    protected function bomAllocationRules(bool $itemsRequired = true): array
+    protected function bomAllocationRules(bool $itemsRequired = true, bool $joint = false): array
     {
         $req = $itemsRequired ? 'required' : 'required_with:items';
+        // a joint BOM has no per-operation allocation: its input lines carry no routing operation
+        $opReq = $joint ? 'nullable' : $req;
 
         return [
             'items'                             => $itemsRequired ? 'required|array|min:1' : 'nullable|array|min:1',
             'items.*.id'                        => 'nullable|integer',
             'items.*.material_id'               => [$req, 'integer', $this->tenantExists('products')],
-            'items.*.routing_operation_id'      => [$req, 'integer', $this->tenantExists('production_routing_operations')],
+            'items.*.routing_operation_id'      => [$opReq, 'integer', $this->tenantExists('production_routing_operations')],
             'items.*.child_bom_id'              => ['nullable', 'integer', $this->tenantExists('production_boms')],
             'items.*.quantity'                  => "{$req}|numeric|gt:0",
             'items.*.uom_id'                    => [$req, 'integer', $this->tenantExists('uoms')],
@@ -228,6 +232,13 @@ trait ValidatesBomAllocations
             } catch (\InvalidArgumentException $e) {
                 $validator->errors()->add('effective_date', $e->getMessage());
             }
+        }
+
+        // Joint BOM: no per-operation allocation rules (routing is still required and checked above)
+        if ($this->resolveBomStructure($existingBom) === 'joint') {
+            $this->validateJointBom($validator, $productId);
+
+            return;
         }
 
         if (! $this->has('items') || ! is_array($this->input('items'))) {

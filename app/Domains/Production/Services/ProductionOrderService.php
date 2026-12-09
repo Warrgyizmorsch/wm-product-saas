@@ -49,6 +49,7 @@ class ProductionOrderService
                 $bom = ProductionBom::withoutGlobalScopes()
                     ->where('tenant_id', $tenantId)
                     ->where('product_id', $productId)
+                    ->where('bom_structure', 'routed') // a joint BOM is not a production-order BOM
                     ->whereIn('status', ['approved', 'active'])
                     ->with(['operationMaterials.material', 'items.material', 'product'])
                     ->first();

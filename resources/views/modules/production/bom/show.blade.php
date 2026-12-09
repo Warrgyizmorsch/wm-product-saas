@@ -275,6 +275,17 @@
                         <span class="text-dark fw-bold fs-13">{{ format_decimal($bom->base_quantity) }} {{ $bom->baseUom ? $bom->baseUom->code : 'PCS' }}</span>
                     </div>
                 </div>
+
+                @if($bom->isJoint())
+                    <div class="row erp-form-row mb-2">
+                        <div class="col-md-4">
+                            <span class="fw-semibold text-muted fs-13">BOM structure:</span>
+                        </div>
+                        <div class="col-md-8">
+                            <span class="badge bg-soft-warning text-warning border border-warning-subtle">Joint - one input, several outputs by yield %</span>
+                        </div>
+                    </div>
+                @endif
             </div>
 
             <div class="col-md-6">
@@ -354,6 +365,49 @@
             <!-- Tab 1: Components (Grouped by Operation, BM-IMPL-13 & BM-IMPL-15) -->
             <div class="tab-pane fade show active" id="tab-components" role="tabpanel" aria-labelledby="tab-components-tab">
                 <h5 class="fw-bold text-dark mb-3">{{ __('production.bom_specification') }}</h5>
+                @if($bom->isJoint())
+                    {{-- Joint BOM: outputs as yield % of the input run, with the standard quantity for the base quantity --}}
+                    @php
+                        $jointTotal = (float) $bom->outputs->sum('yield_percentage');
+                        $jointBase = (float) $bom->base_quantity;
+                        $jointUom = $bom->baseUom?->code ?? '';
+                    @endphp
+                    <div class="card border shadow-none mb-3">
+                        <div class="card-header bg-light py-2 px-3 d-flex justify-content-between align-items-center">
+                            <span class="fw-bold text-dark fs-13"><i class="feather-log-out text-primary me-1"></i>Outputs</span>
+                            <span class="badge fs-11 {{ abs($jointTotal - 100) <= 0.0001 ? 'bg-soft-success text-success border border-success-subtle' : 'bg-soft-danger text-danger border border-danger-subtle' }}">Total {{ format_decimal($jointTotal) }}%</span>
+                        </div>
+                        <div class="table-responsive">
+                            <table class="table table-sm align-middle mb-0 fs-12">
+                                <thead class="table-light fs-11 text-uppercase text-muted">
+                                    <tr>
+                                        <th style="width: 5%" class="text-center">#</th>
+                                        <th>Output product</th>
+                                        <th>{{ __('production.type') }}</th>
+                                        <th class="text-end">Yield %</th>
+                                        <th class="text-end">Standard quantity for {{ format_decimal($jointBase) }} {{ $jointUom }}</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @forelse($bom->outputs as $jointOutput)
+                                        <tr>
+                                            <td class="text-center text-muted">{{ $loop->iteration }}</td>
+                                            <td>
+                                                <div class="fw-semibold text-dark">{{ $jointOutput->product?->name ?? ('#' . $jointOutput->product_id) }}</div>
+                                                <small class="text-muted">{{ $jointOutput->product?->sku }}</small>
+                                            </td>
+                                            <td><span class="badge bg-soft-secondary text-secondary text-capitalize">{{ str_replace('_', ' ', $jointOutput->product?->type ?? '') }}</span></td>
+                                            <td class="text-end fw-bold text-dark">{{ format_decimal($jointOutput->yield_percentage) }}%</td>
+                                            <td class="text-end fw-bold text-primary">{{ format_decimal($jointBase * (float) $jointOutput->yield_percentage / 100) }} {{ $jointUom }}</td>
+                                        </tr>
+                                    @empty
+                                        <tr><td colspan="5" class="text-center text-muted py-3">No outputs defined.</td></tr>
+                                    @endforelse
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                @endif
                 {{-- BM-IMPL-15 #1–#3 / BM-IMPL-17: master materials (one row per material) + allocation drawer --}}
                 @php
                     $masterRows = $bom->items->sortBy(fn ($i) => $i->material?->name)->values();
@@ -419,6 +473,7 @@
                                             <td class="text-end text-danger">{{ $mScrap }}</td>
                                             <td>{{ $mRow->uom?->code ?? $mRow->material?->uom?->code ?? '' }}</td>
                                         </tr>
+                                        @if(!$bom->isJoint())
                                         <tr class="collapse bg-light-subtle" id="{{ $drawerId }}">
                                             <td colspan="9" class="p-2">
                                                 <table class="table table-sm mb-0 fs-11 bg-white border">
@@ -472,6 +527,7 @@
                                                 </table>
                                             </td>
                                         </tr>
+                                        @endif
                                     @endforeach
                                 </tbody>
                             </table>

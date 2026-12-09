@@ -76,11 +76,12 @@ class SchedulePreReleaseValidationService
             if (!$isExternal && $op->work_center_id) {
                 $opLabel = "Operation sequence {$op->sequence}";
 
-                if (!$op->machine_id && !$op->section_manual_production_id && !config('production.temp_flow')) {
+                // VCI demo (temporary rule): a section-only operation (no machine, no batch) is allowed.
+                if (!$op->machine_id && !$op->section_manual_production_id && !$op->section_id && !config('production.temp_flow')) {
                     $errors[] = [
                         'code'         => 'NO_RESOURCE_ASSIGNED',
                         'severity'     => 'error',
-                        'message'      => "{$opLabel} has no machine or manual batch assigned at Work Center [" . ($op->workCenter?->name ?? 'N/A') . "].",
+                        'message'      => "{$opLabel} has no section, machine or manual batch assigned at Work Center [" . ($op->workCenter?->name ?? 'N/A') . "].",
                         'operation_id' => $op->id,
                     ];
                 }

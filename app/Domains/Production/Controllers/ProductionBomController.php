@@ -599,10 +599,39 @@ class ProductionBomController extends Controller
 
         $routingAdvisoriesMap = $this->buildRoutingAdvisoriesMap($routings);
 
+        // Joint BOM (one input run, several outputs by yield %): chosen at creation; a copy keeps its source's structure
+        $bomStructure = $copyFromBom
+            ? ($copyFromBom->bom_structure ?: ProductionBom::STRUCTURE_ROUTED)
+            : ($request->query('bom_structure') === ProductionBom::STRUCTURE_JOINT ? ProductionBom::STRUCTURE_JOINT : ProductionBom::STRUCTURE_ROUTED);
+        $outputProducts = collect();
+        $copyOutputs = [];
+        if ($bomStructure === ProductionBom::STRUCTURE_JOINT) {
+            $products = $materials; // the BOM's product is the main INPUT material (e.g. crude coal tar)
+            $outputProducts = $this->jointOutputProducts();
+            if ($copyFromBom) {
+                $copyItems = $copyFromBom->items->map(fn ($i) => [
+                    'uid'                       => 'copy_' . $i->id,
+                    'routing_operation_id'      => null,
+                    'material_id'               => $i->material_id,
+                    'quantity'                  => (float) $i->quantity,
+                    'uom_id'                    => $i->uom_id,
+                    'material_scrap_percentage' => 0,
+                    'is_alternative'            => false,
+                    'priority'                  => 1,
+                    'replaces_row_uid'          => '',
+                    'child_bom_id'              => null,
+                    'notes'                     => null,
+                    'sequence'                  => null,
+                ])->values()->all();
+                $copyOutputs = $this->jointOutputRows($copyFromBom);
+            }
+        }
+
         return view('modules.production.bom.create', compact(
             'products', 'materials', 'uoms', 'routings', 'selectedProductId',
             'copyFromBom', 'copyMode', 'suggestedVersion', 'copyItems',
-            'selectedRoutingId', 'routingAdvisoriesMap'
+            'selectedRoutingId', 'routingAdvisoriesMap',
+            'bomStructure', 'outputProducts', 'copyOutputs'
         ));
     }
 
@@ -655,7 +684,29 @@ class ProductionBomController extends Controller
         $this->attachDeletedOperationsForBom($bom->id, $routings);
         $routingAdvisoriesMap = $this->buildRoutingAdvisoriesMap($routings);
 
-        return view('modules.production.bom.edit', compact('bom', 'products', 'materials', 'uoms', 'routings', 'routingAdvisoriesMap'));
+        $bomStructure = $bom->bom_structure ?: ProductionBom::STRUCTURE_ROUTED;
+        $outputProducts = collect();
+        if ($bom->isJoint()) {
+            $products = $materials; // the BOM's product is the main INPUT material
+            $outputProducts = $this->jointOutputProducts();
+        }
+
+        return view('modules.production.bom.edit', compact('bom', 'products', 'materials', 'uoms', 'routings', 'routingAdvisoriesMap', 'bomStructure', 'outputProducts'));
+    }
+
+    /** Products an output of a joint BOM can be: joint products and normal loss (never stocked, no value). */
+    private function jointOutputProducts()
+    {
+        return Product::whereIn('type', ['joint_product', 'normal_loss'])->orderBy('name')->get();
+    }
+
+    /** @return array<int, array{product_id:int, yield_percentage:float}> the outputs of a joint BOM as form rows */
+    private function jointOutputRows(ProductionBom $bom): array
+    {
+        return $bom->outputs->map(fn ($o) => [
+            'product_id'       => (int) $o->product_id,
+            'yield_percentage' => (float) $o->yield_percentage,
+        ])->values()->all();
     }
 
     public function update(int $id, UpdateProductionBomRequest $request): RedirectResponse

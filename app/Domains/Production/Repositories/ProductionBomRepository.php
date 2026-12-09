@@ -115,6 +115,7 @@ class ProductionBomRepository implements ProductionBomRepositoryInterface
                 'routing.operations.primaryOperation',
                 'items.material',
                 'items.uom',
+                'outputs.product.uom', // joint BOM outputs
                 'operationMaterials.routingOperation' => fn($q) => $q->withTrashed(),
                 'operationMaterials.material.uom',
                 'operationMaterials.uom',

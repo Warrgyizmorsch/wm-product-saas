@@ -19,5 +19,8 @@
         'uoms'                 => $uoms,
         'routings'             => $routings,
         'routingAdvisoriesMap' => $routingAdvisoriesMap ?? [],
+        'bomStructure'         => $bomStructure ?? 'routed',
+        'outputProducts'       => $outputProducts ?? collect(),
+        'copyOutputs'          => $copyOutputs ?? [],
     ])
 @endsection

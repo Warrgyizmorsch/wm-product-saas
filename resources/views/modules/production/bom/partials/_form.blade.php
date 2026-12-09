@@ -3,6 +3,11 @@
     $sourceBom = $isEdit ? $bom : ($copyFromBom ?? null);
     $isCopyMode = !$isEdit && !empty($copyFromBom);
 
+    // BOM structure: routed (many inputs -> one product, per-operation materials) | joint (one input, several outputs by yield %)
+    $bomStructure = $isEdit ? ($bom->bom_structure ?: 'routed') : (($bomStructure ?? 'routed') === 'joint' ? 'joint' : 'routed');
+    $isJoint = $bomStructure === 'joint';
+    $outputProducts = $outputProducts ?? collect();
+
     $defaultBomNumber = $isEdit ? $bom->bom_number : 'AUTO';
     $defaultProductId = $isEdit ? $bom->product_id : ($selectedProductId ?? ($copyFromBom?->product_id ?? ''));
     $defaultBomName = $isEdit
@@ -16,7 +21,7 @@
         : ($copyFromBom?->usage_context ?? 'manufacturing');
     $defaultBaseQty = $isEdit
         ? $bom->base_quantity
-        : ($copyFromBom?->base_quantity ?? '1.00');
+        : ($copyFromBom?->base_quantity ?? ($isJoint ? '100' : '1.00'));
     $defaultRoutingId = $isEdit
         ? $bom->routing_id
         : ($selectedRoutingId ?? '');
@@ -62,9 +67,50 @@
             : [])
         : ($copyItems ?? []);
 
-    $oldItems = old('items', $initialAllocations);
     $hasServerOldInput = session()->hasOldInput();
     $uomsById = $uoms->keyBy('id');
+
+    // Joint BOM: the main input line (the BOM product, base quantity) is automatic; only the EXTRA input lines and
+    // the outputs are edited as rows. The routed per-operation rows stay empty.
+    $jointInputRows = [];
+    $jointOutputRows = [];
+    if ($isJoint) {
+        $jointSourceItems = $hasServerOldInput && is_array(old('items'))
+            ? old('items')
+            : ($isEdit
+                ? $bom->items->map(fn ($i) => ['material_id' => $i->material_id, 'quantity' => (float) $i->quantity, 'uom_id' => $i->uom_id])->all()
+                : ($copyItems ?? []));
+        foreach ($jointSourceItems as $jointItem) {
+            if (!is_array($jointItem) || empty($jointItem['material_id']) || (string) $jointItem['material_id'] === (string) $currentProductId) {
+                continue;
+            }
+            $jointInputRows[] = [
+                'material_id' => (string) $jointItem['material_id'],
+                'quantity'    => $jointItem['quantity'] ?? '',
+                'uom_id'      => !empty($jointItem['uom_id']) ? (string) $jointItem['uom_id'] : '',
+            ];
+        }
+
+        $jointSourceOutputs = $hasServerOldInput && is_array(old('outputs'))
+            ? old('outputs')
+            : ($isEdit
+                ? $bom->outputs->map(fn ($o) => ['product_id' => $o->product_id, 'yield_percentage' => (float) $o->yield_percentage])->all()
+                : ($copyOutputs ?? []));
+        foreach ($jointSourceOutputs as $jointOutput) {
+            if (!is_array($jointOutput)) {
+                continue;
+            }
+            $jointOutputRows[] = [
+                'product_id'       => !empty($jointOutput['product_id']) ? (string) $jointOutput['product_id'] : '',
+                'yield_percentage' => $jointOutput['yield_percentage'] ?? '',
+            ];
+        }
+        if ($jointOutputRows === []) {
+            $jointOutputRows[] = ['product_id' => '', 'yield_percentage' => ''];
+        }
+    }
+
+    $oldItems = $isJoint ? [] : old('items', $initialAllocations);
 @endphp
 
 <div class="erp-single-panel bg-white" x-data="bomForm">
@@ -162,6 +208,28 @@
                 </div>
             </template>
 
+            <!-- BOM structure (chosen at creation, read-only afterwards) -->
+            <div class="row g-4 mb-3 fs-13 text-dark">
+                <div class="col-md-6">
+                    <input type="hidden" name="bom_structure" value="{{ $bomStructure }}">
+                    <label for="bom_structure_select" class="form-label fw-semibold fs-13 mb-1">BOM structure</label>
+                    <select id="bom_structure_select" class="form-select form-select-sm"
+                        @disabled($isEdit || $isCopyMode)
+                        onchange="window.location.href = '{{ route('production.boms.create') }}?bom_structure=' + encodeURIComponent(this.value)">
+                        <option value="routed" @selected(!$isJoint)>Routed - many inputs to one product</option>
+                        <option value="joint" @selected($isJoint)>Joint - one input, several outputs by yield %</option>
+                    </select>
+                    <small class="form-text text-muted fs-11 d-block mt-1">
+                        <i class="feather-{{ ($isEdit || $isCopyMode) ? 'lock' : 'info' }} me-1 text-primary"></i>
+                        @if($isEdit || $isCopyMode)
+                            The structure is chosen when the BOM is created and cannot be changed.
+                        @else
+                            Choose the structure first; changing it reloads an empty form.
+                        @endif
+                    </small>
+                </div>
+            </div>
+
             <!-- BOM Header Fields -->
             <div class="row g-4 mb-4 fs-13 text-dark">
                 <!-- Left Column -->
@@ -171,7 +239,7 @@
                         :value="old('bom_number', $defaultBomNumber)"
                         :required="true" :error-text="$errors->first('bom_number')" alpineError="errors.bom_number" />
 
-                    <x-ui.odoo-form-ui type="select" :label="__('production.item_to_produce')" name="product_id"
+                    <x-ui.odoo-form-ui type="select" :label="$isJoint ? 'Main input material' : __('production.item_to_produce')" name="product_id"
                         id="product_id" :required="true" data-master="product"
                         :error-text="$errors->first('product_id')" alpineError="errors.product_id">
                         <option value="">{{ __('production.select_product') }}</option>
@@ -312,6 +380,187 @@
                 </div>
             </div>
 
+            @if($isJoint)
+            {{-- Joint BOM: the input lines and the outputs (yield %). No per-operation workspace, no routing empty state. --}}
+            <div class="card border shadow-none mb-4">
+                <div class="card-header bg-light py-2 px-3">
+                    <h6 class="mb-0 fw-bold fs-13 text-dark"><i class="feather-log-in text-primary me-1.5"></i>Input materials</h6>
+                    <small class="text-muted fs-11">One run: the main input at the base quantity, plus any other material used in the same run (for example process chemicals). Nothing is allocated per routing operation.</small>
+                </div>
+                <div class="card-body p-3">
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle mb-2 fs-12">
+                            <thead class="table-light fs-11 text-uppercase text-muted border-bottom">
+                                <tr>
+                                    <th style="width: 5%" class="text-center">#</th>
+                                    <th style="width: 45%">Material</th>
+                                    <th style="width: 20%" class="text-end">Quantity</th>
+                                    <th style="width: 20%">UoM</th>
+                                    <th style="width: 10%" class="text-center">{{ __('production.action') }}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr class="bg-light-subtle">
+                                    <td class="text-center fw-bold text-muted">1</td>
+                                    <td>
+                                        <input type="hidden" name="items[0][material_id]" :value="mainProductId">
+                                        <span class="fw-bold text-dark" x-text="productLabel(mainProductId) || 'Choose the main input material above'"></span>
+                                        <span class="badge bg-soft-primary text-primary border border-primary-subtle fs-10 ms-1">Main input</span>
+                                        <template x-if="fieldError('items.0.material_id')">
+                                            <div class="invalid-feedback d-block fs-11" x-text="fieldError('items.0.material_id')"></div>
+                                        </template>
+                                    </td>
+                                    <td class="text-end">
+                                        <input type="hidden" name="items[0][quantity]" :value="baseQty">
+                                        <span class="fw-bold text-dark" x-text="fmt4(baseQty)"></span>
+                                        <template x-if="fieldError('items.0.quantity')">
+                                            <div class="invalid-feedback d-block fs-11" x-text="fieldError('items.0.quantity')"></div>
+                                        </template>
+                                    </td>
+                                    <td>
+                                        <input type="hidden" name="items[0][uom_id]" :value="mainUomId">
+                                        <span class="text-muted" x-text="getUomCode(mainUomId)"></span>
+                                    </td>
+                                    <td class="text-center"><i class="feather-lock text-muted" title="The main input follows the BOM product and the base quantity"></i></td>
+                                </tr>
+                                <template x-for="(row, ri) in jointInputs" :key="row.uid">
+                                    <tr>
+                                        <td class="text-center text-muted" x-text="ri + 2"></td>
+                                        <td>
+                                            <select class="form-select form-select-sm"
+                                                x-bind:name="'items[' + (ri + 1) + '][material_id]'"
+                                                x-model="row.material_id" @change="onJointInputMaterial(row)" required>
+                                                <option value="">{{ __('production.select_component') }}</option>
+                                                @foreach($materials as $material)
+                                                    <option value="{{ $material->id }}">{{ $material->name }} ({{ $material->sku }})</option>
+                                                @endforeach
+                                            </select>
+                                            <template x-if="jointInputError(row) || fieldError('items.' + (ri + 1) + '.material_id')">
+                                                <div class="invalid-feedback d-block fs-11" x-text="jointInputError(row) || fieldError('items.' + (ri + 1) + '.material_id')"></div>
+                                            </template>
+                                        </td>
+                                        <td>
+                                            <input type="number" step="any" min="0.0001" required placeholder="0.00"
+                                                class="form-control form-control-sm text-end"
+                                                x-bind:name="'items[' + (ri + 1) + '][quantity]'" x-model="row.quantity">
+                                            <template x-if="fieldError('items.' + (ri + 1) + '.quantity')">
+                                                <div class="invalid-feedback d-block fs-11" x-text="fieldError('items.' + (ri + 1) + '.quantity')"></div>
+                                            </template>
+                                        </td>
+                                        <td>
+                                            <input type="hidden" x-bind:name="'items[' + (ri + 1) + '][uom_id]'" :value="row.uom_id">
+                                            <span class="text-muted" x-text="getUomCode(row.uom_id)"></span>
+                                        </td>
+                                        <td class="text-center">
+                                            <button type="button"
+                                                class="btn btn-outline-danger btn-sm p-0 d-inline-flex align-items-center justify-content-center"
+                                                style="width: 24px; height: 24px; border-radius: 4px;"
+                                                @click="removeJointInput(ri)" title="{{ __('production.delete') }}">
+                                                <i class="feather-trash-2 fs-12"></i>
+                                            </button>
+                                        </td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
+                    <template x-if="fieldError('items')">
+                        <div class="invalid-feedback d-block fs-11 mb-2" x-text="fieldError('items')"></div>
+                    </template>
+                    <button type="button" class="btn btn-link p-0 text-primary fw-semibold text-decoration-none shadow-none border-0 bg-transparent fs-12"
+                        @click="addJointInput()">
+                        <i class="feather-plus me-1 fs-13"></i>Add input material
+                    </button>
+                </div>
+            </div>
+
+            <div class="card border shadow-none mb-4">
+                <div class="card-header bg-light py-2 px-3 d-flex justify-content-between align-items-center">
+                    <div>
+                        <h6 class="mb-0 fw-bold fs-13 text-dark"><i class="feather-log-out text-primary me-1.5"></i>Outputs</h6>
+                        <small class="text-muted fs-11">Each output is a yield percentage of the input run. The yields must total exactly 100%.</small>
+                    </div>
+                    <span class="badge fs-12 px-2.5 py-1"
+                        :class="outputsTotalOk ? 'bg-soft-success text-success border border-success-subtle' : 'bg-soft-danger text-danger border border-danger-subtle'">
+                        Total <span x-text="fmt4(outputsTotal)"></span>%
+                    </span>
+                </div>
+                <div class="card-body p-3">
+                    @if($outputProducts->isEmpty())
+                        <div class="alert alert-warning border-warning bg-soft-warning p-2 fs-12 mb-3">
+                            <i class="feather-alert-triangle me-1"></i>No item of type Joint product or Normal loss exists yet. Create the output items in Inventory first.
+                        </div>
+                    @endif
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle mb-2 fs-12">
+                            <thead class="table-light fs-11 text-uppercase text-muted border-bottom">
+                                <tr>
+                                    <th style="width: 5%" class="text-center">#</th>
+                                    <th style="width: 45%">Output product</th>
+                                    <th style="width: 18%" class="text-end">Yield %</th>
+                                    <th style="width: 22%" class="text-end">Standard quantity (base quantity)</th>
+                                    <th style="width: 10%" class="text-center">{{ __('production.action') }}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <template x-for="(out, oi) in outputs" :key="out.uid">
+                                    <tr>
+                                        <td class="text-center text-muted" x-text="oi + 1"></td>
+                                        <td>
+                                            <select class="form-select form-select-sm"
+                                                x-bind:name="'outputs[' + oi + '][product_id]'" x-model="out.product_id" required>
+                                                <option value="">Select output product</option>
+                                                @foreach($outputProducts as $outputProduct)
+                                                    <option value="{{ $outputProduct->id }}">{{ $outputProduct->name }} ({{ $outputProduct->sku }}) - {{ $outputProduct->type === 'normal_loss' ? 'Normal loss' : 'Joint product' }}</option>
+                                                @endforeach
+                                            </select>
+                                            <template x-if="outputError(out) || fieldError('outputs.' + oi + '.product_id')">
+                                                <div class="invalid-feedback d-block fs-11" x-text="outputError(out) || fieldError('outputs.' + oi + '.product_id')"></div>
+                                            </template>
+                                        </td>
+                                        <td>
+                                            <input type="number" step="any" min="0.0001" max="100" required placeholder="0.00"
+                                                class="form-control form-control-sm text-end"
+                                                x-bind:name="'outputs[' + oi + '][yield_percentage]'" x-model="out.yield_percentage">
+                                            <template x-if="fieldError('outputs.' + oi + '.yield_percentage')">
+                                                <div class="invalid-feedback d-block fs-11" x-text="fieldError('outputs.' + oi + '.yield_percentage')"></div>
+                                            </template>
+                                        </td>
+                                        <td class="text-end text-nowrap">
+                                            <span class="fw-semibold text-dark" x-text="fmt4((parseFloat(baseQty) || 0) * (parseFloat(out.yield_percentage) || 0) / 100)"></span>
+                                            <span class="text-muted fs-10 ms-0.5" x-text="getUomCode(mainUomId)"></span>
+                                        </td>
+                                        <td class="text-center">
+                                            <button type="button"
+                                                class="btn btn-outline-danger btn-sm p-0 d-inline-flex align-items-center justify-content-center"
+                                                style="width: 24px; height: 24px; border-radius: 4px;"
+                                                @click="removeOutput(oi)" title="{{ __('production.delete') }}">
+                                                <i class="feather-trash-2 fs-12"></i>
+                                            </button>
+                                        </td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                            <tfoot>
+                                <tr class="fw-bold">
+                                    <td colspan="2" class="text-end">Total</td>
+                                    <td class="text-end" :class="outputsTotalOk ? 'text-success' : 'text-danger'"><span x-text="fmt4(outputsTotal)"></span>%</td>
+                                    <td colspan="2" class="fs-11 fw-normal" :class="outputsTotalOk ? 'text-success' : 'text-danger'"
+                                        x-text="outputsTotalOk ? 'OK - the yields total 100%' : 'The yields must total exactly 100%'"></td>
+                                </tr>
+                            </tfoot>
+                        </table>
+                    </div>
+                    <template x-if="fieldError('outputs')">
+                        <div class="invalid-feedback d-block fs-11 mb-2" x-text="fieldError('outputs')"></div>
+                    </template>
+                    <button type="button" class="btn btn-link p-0 text-primary fw-semibold text-decoration-none shadow-none border-0 bg-transparent fs-12"
+                        @click="addOutput()">
+                        <i class="feather-plus me-1 fs-13"></i>Add output
+                    </button>
+                </div>
+            </div>
+            @else
             <!-- Tab Headers -->
             <x-ui.horizontal-tabs id="bomFormTabs" :tabs="[
                 ['id' => 'tab-components', 'label' => __('production.components_by_operation') ?? 'Components (By Operation)', 'active' => true, 'icon' => 'feather-list'],
@@ -905,6 +1154,7 @@
                     </div>
                 </div>
             </div>
+            @endif
 
             <div class="d-flex gap-2 pt-3 border-top mt-4">
                 <x-ui.button type="submit" variant="primary" class="px-4">{{ __('production.save_bom') }}</x-ui.button>
@@ -965,6 +1215,12 @@
     'uomsById'             => $uomsById,
     'routings'             => $routings,
     'routingAdvisoriesMap' => $routingAdvisoriesMap ?? [],
+    'isJoint'              => $isJoint,
+    'jointInputRows'       => $jointInputRows,
+    'jointOutputRows'      => $jointOutputRows,
+    'jointMainProductId'   => (string) $currentProductId,
+    'jointMainUomId'       => (string) $initBaseUomId,
+    'jointBaseQty'         => (string) old('base_quantity', $defaultBaseQty),
 ])
 
 {{-- Global master quick-create modals --}}

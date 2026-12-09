@@ -255,6 +255,7 @@ class ProductionOrderEngineeringService
         return ProductionBom::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->where('product_id', $product->id)
+            ->where('bom_structure', 'routed') // a joint BOM (one input, several outputs) is not a production-order BOM
             ->whereIn('bom_type', self::BOM_TYPES)
             ->active()
             ->reorder()

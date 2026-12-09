@@ -5,6 +5,7 @@ namespace App\Domains\Production\Services;
 use App\Domains\Production\DTO\ProductionBomDTO;
 use App\Domains\Production\Models\ProductionBom;
 use App\Domains\Production\Models\ProductionBomItem;
+use App\Domains\Production\Models\ProductionBomOutput;
 use App\Domains\Production\Models\ProductionBomApproval;
 use App\Domains\Production\Models\Routing;
 use App\Domains\Production\Models\RoutingApproval;
@@ -95,6 +96,7 @@ class ProductionBomService
             $bom = $this->bomRepository->create($bomData);
 
             $this->persistBomItems($bom, $dto->items, $tenantId);
+            $this->persistBomOutputs($bom, $dto, $tenantId);
 
             $bom->load(['items', 'operationMaterials']);
             $bom->refreshWarningStatus();
@@ -166,6 +168,8 @@ class ProductionBomService
         return DB::transaction(function () use ($bom, $dto, $tenantId) {
             $bomData = array_merge($dto->toArray(), [
                 'usage_context' => $dto->usage_context ?? 'manufacturing',
+                // the structure is chosen at creation and never changes
+                'bom_structure' => $bom->bom_structure ?: ProductionBom::STRUCTURE_ROUTED,
             ]);
             $bom->update($bomData);
 
@@ -174,6 +178,7 @@ class ProductionBomService
             $bom->items()->delete();
 
             $this->persistBomItems($bom, $dto->items, $tenantId);
+            $this->persistBomOutputs($bom, $dto, $tenantId);
 
             $bom->load(['items', 'operationMaterials']);
             $bom->refreshWarningStatus();
@@ -197,11 +202,22 @@ class ProductionBomService
             throw new InvalidArgumentException("Only draft BOMs can be submitted for approval.");
         }
 
-        $hasPrimaryAllocation = RoutingOperationMaterial::where('bom_id', $bom->id)
-            ->where('is_alternative', false)
-            ->exists();
-        if (!$hasPrimaryAllocation) {
-            throw new InvalidArgumentException("Cannot submit BOM for approval: At least one primary material allocation is required.");
+        if ($bom->isJoint()) {
+            // a joint BOM has no operation allocations: input lines + outputs (yield total 100) instead
+            if (!ProductionBomItem::where('bom_id', $bom->id)->exists()) {
+                throw new InvalidArgumentException("Cannot submit BOM for approval: At least one input material line is required.");
+            }
+            $this->assertJointOutputs($bom->outputs()->get()->map(fn ($o) => [
+                'product_id'       => (int) $o->product_id,
+                'yield_percentage' => (float) $o->yield_percentage,
+            ])->all());
+        } else {
+            $hasPrimaryAllocation = RoutingOperationMaterial::where('bom_id', $bom->id)
+                ->where('is_alternative', false)
+                ->exists();
+            if (!$hasPrimaryAllocation) {
+                throw new InvalidArgumentException("Cannot submit BOM for approval: At least one primary material allocation is required.");
+            }
         }
 
         // RT-IMPL-09: materials on an operation removed from the routing must be moved / removed first
@@ -356,6 +372,12 @@ class ProductionBomService
             throw new InvalidArgumentException("Send the items together with a new routing — the materials' operations belong to the routing.");
         }
         unset($header['routing_id']);
+
+        // joint BOM: the input line and the yields are tied to the base quantity — change it together with the lines
+        if ($bom->isJoint() && array_key_exists('base_quantity', $header)
+            && abs((float) $header['base_quantity'] - (float) $bom->base_quantity) > 0.0000001) {
+            throw new InvalidArgumentException("Send the items and outputs together with a new base quantity — the input lines of a joint BOM follow it.");
+        }
 
         $version = $header['version'] ?? $bom->version;
         $this->checkBomConflicts($bom->product_id, $version, $bom->id, $bom->tenant_id);
@@ -529,7 +551,29 @@ class ProductionBomService
             'notes'          => "Duplicated from version {$source->version}." . ($source->notes ? ' ' . $source->notes : ''),
             'operation_input_flags' => $source->operation_input_flags ?? [], // TF-01 copied with the BOM
             'operation_vendor_material_flags' => $source->operation_vendor_material_flags ?? [], // SF-2 copied with the BOM
-            'items'          => $source->operationMaterials->map(fn ($om) => [
+            'bom_structure'  => $source->bom_structure ?: ProductionBom::STRUCTURE_ROUTED,
+            // joint BOM: the outputs (product + yield %) are copied with it
+            'outputs'        => $source->isJoint()
+                ? $source->outputs->map(fn ($o) => [
+                    'product_id'       => (int) $o->product_id,
+                    'yield_percentage' => (float) $o->yield_percentage,
+                ])->values()->all()
+                : [],
+            'items'          => $source->isJoint() ? $source->items->map(fn ($i) => [
+                'row_uid'                   => 'copy_' . $i->id,
+                'routing_operation_id'      => null,
+                'deleted_operation'         => false,
+                'material_id'               => $i->material_id,
+                'quantity'                  => (float) $i->quantity,
+                'uom_id'                    => $i->uom_id,
+                'material_scrap_percentage' => 0.0,
+                'is_alternative'            => false,
+                'replaces_row_uid'          => null,
+                'priority'                  => null,
+                'child_bom_id'              => null,
+                'sequence'                  => null,
+                'notes'                     => null,
+            ])->values()->all() : $source->operationMaterials->map(fn ($om) => [
                 'row_uid'                   => 'copy_' . $om->id,
                 'routing_operation_id'      => $om->routing_operation_id,
                 'deleted_operation'         => in_array($om->routing_operation_id, $deletedOpIds, true),
@@ -559,6 +603,12 @@ class ProductionBomService
     protected function persistBomItems(ProductionBom $bom, array $itemDtos, int $tenantId): void
     {
         if (empty($itemDtos)) {
+            return;
+        }
+
+        if ($bom->isJoint()) {
+            $this->persistJointItems($bom, $itemDtos, $tenantId);
+
             return;
         }
 
@@ -707,6 +757,91 @@ class ProductionBomService
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * Joint BOM: the input lines live only in production_bom_items (no routing operation, no operation allocation rows).
+     * One row per input material; the main input (the BOM product) carries the base quantity.
+     */
+    protected function persistJointItems(ProductionBom $bom, array $itemDtos, int $tenantId): void
+    {
+        $seen = [];
+        foreach ($itemDtos as $dto) {
+            if (isset($seen[$dto->material_id])) {
+                throw new InvalidArgumentException('A joint BOM lists each input material once.');
+            }
+            $seen[$dto->material_id] = true;
+
+            ProductionBomItem::create([
+                'tenant_id'                 => $tenantId,
+                'bom_id'                    => $bom->id,
+                'material_id'               => $dto->material_id,
+                'quantity'                  => (float) $dto->quantity,
+                'alternative_quantity'      => 0,
+                'gross_quantity'            => round((float) $dto->quantity, 6),
+                'uom_id'                    => $dto->uom_id,
+                'allocation_role'           => 'primary',
+                'material_scrap_percentage' => 0.00,
+            ]);
+        }
+    }
+
+    /**
+     * Joint BOM: replace the outputs (product + yield %) with the submitted ones, in the order given.
+     * A routed BOM has no outputs.
+     */
+    protected function persistBomOutputs(ProductionBom $bom, ProductionBomDTO $dto, int $tenantId): void
+    {
+        if (!$bom->isJoint()) {
+            return;
+        }
+
+        $this->assertJointOutputs($dto->outputs, (int) $bom->product_id);
+
+        ProductionBomOutput::where('bom_id', $bom->id)->delete();
+
+        foreach (array_values($dto->outputs) as $index => $row) {
+            ProductionBomOutput::create([
+                'tenant_id'        => $tenantId,
+                'bom_id'           => $bom->id,
+                'product_id'       => $row['product_id'],
+                'yield_percentage' => $row['yield_percentage'],
+                'sequence'         => $index + 1,
+            ]);
+        }
+    }
+
+    /**
+     * Joint BOM rule, also enforced here for callers that skip the web request: at least one output, no duplicate,
+     * the input is not an output, every yield above 0 and the total exactly 100 (tolerance 0.0001).
+     *
+     * @param  array<int, array{product_id:int, yield_percentage:float}>  $outputs
+     */
+    protected function assertJointOutputs(array $outputs, ?int $inputProductId = null): void
+    {
+        if ($outputs === []) {
+            throw new InvalidArgumentException('A joint BOM needs at least one output.');
+        }
+
+        $seen = [];
+        $total = 0.0;
+        foreach ($outputs as $row) {
+            if (isset($seen[$row['product_id']])) {
+                throw new InvalidArgumentException('A joint BOM lists each output once.');
+            }
+            $seen[$row['product_id']] = true;
+            if ($inputProductId && (int) $row['product_id'] === $inputProductId) {
+                throw new InvalidArgumentException('The input material of a joint BOM cannot also be an output.');
+            }
+            if ((float) $row['yield_percentage'] <= 0) {
+                throw new InvalidArgumentException('Every output yield must be above 0%.');
+            }
+            $total += (float) $row['yield_percentage'];
+        }
+
+        if (abs($total - 100.0) > 0.0001) {
+            throw new InvalidArgumentException('The output yields must total exactly 100% (now ' . rtrim(rtrim(number_format($total, 4, '.', ''), '0'), '.') . '%).');
         }
     }
 

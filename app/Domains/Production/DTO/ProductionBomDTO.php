@@ -27,7 +27,16 @@ class ProductionBomDTO
         // TF-01: {routing_operation_id: bool} — the operation works on the previous operation's output
         public readonly ?array $operation_input_flags = null,
         public readonly ?array $operation_vendor_material_flags = null, // SF-2
+        // 'routed' (default) | 'joint' — a joint BOM has one input run and several outputs given as yield %
+        public readonly string $bom_structure = 'routed',
+        /** @var array<int, array{product_id:int, yield_percentage:float}> outputs of a joint BOM */
+        public readonly array $outputs = [],
     ) {
+    }
+
+    public function isJoint(): bool
+    {
+        return $this->bom_structure === 'joint';
     }
 
     public static function fromArray(array $data): self
@@ -62,7 +71,26 @@ class ProductionBomDTO
             operation_vendor_material_flags: isset($data['operation_vendor_material_flags']) && is_array($data['operation_vendor_material_flags'])
                 ? collect($data['operation_vendor_material_flags'])->filter(fn ($v) => filter_var($v, FILTER_VALIDATE_BOOLEAN))->mapWithKeys(fn ($v, $k) => [(string) (int) $k => true])->all()
                 : null,
+            bom_structure: ($data['bom_structure'] ?? 'routed') === 'joint' ? 'joint' : 'routed',
+            outputs: self::outputsFromArray($data['outputs'] ?? []),
         );
+    }
+
+    /** Rows with a product and a yield, in the order given. */
+    private static function outputsFromArray(mixed $rows): array
+    {
+        $outputs = [];
+        foreach ((is_array($rows) ? $rows : []) as $row) {
+            if (! is_array($row) || empty($row['product_id'])) {
+                continue;
+            }
+            $outputs[] = [
+                'product_id' => (int) $row['product_id'],
+                'yield_percentage' => (float) ($row['yield_percentage'] ?? 0),
+            ];
+        }
+
+        return $outputs;
     }
 
     public function toArray(): array
@@ -71,6 +99,7 @@ class ProductionBomDTO
             'bom_number' => $this->bom_number,
             'bom_name' => $this->bom_name,
             'bom_type' => $this->bom_type,
+            'bom_structure' => $this->bom_structure,
             'product_id' => $this->product_id,
             'routing_id' => $this->routing_id,
             'base_quantity' => $this->base_quantity,

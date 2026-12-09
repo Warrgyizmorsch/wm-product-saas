@@ -19,11 +19,20 @@ class StoreProductionBomRequest extends FormRequest
         $this->prepareBomAllocationsInput();
     }
 
+    /** Web create accepts the BOM structure (routed | joint) and the outputs of a joint BOM. */
+    protected function supportsJointBom(): bool
+    {
+        return true;
+    }
+
     public function rules(): array
     {
+        $structure = $this->resolveBomStructure(null);
+
         return array_merge(
             $this->bomHeaderRules(isUpdate: false, isApiPartial: false),
-            $this->bomAllocationRules(itemsRequired: true)
+            $this->bomAllocationRules(itemsRequired: true, joint: $structure === 'joint'),
+            $this->bomJointRules($structure)
         );
     }
 

@@ -288,6 +288,9 @@ class VciDemoSeeder extends Seeder
             $this->createPurchaseOrders($tenant, $company, $branch);
             $this->createQualityPlans($tenant);
             $this->createMachines($tenant);
+            $this->createChemicalStock($tenant);
+            $this->createRouting($tenant);
+            $this->createJointBom($tenant);
             $this->createReceipts($tenant);
         });
 
@@ -624,6 +627,9 @@ class VciDemoSeeder extends Seeder
             ['FG-CTP', 'Coal Tar Pitch (medium-temp)', 'joint_product', 'manufacture', 1, '270800', 18, 36000, 0, 'Standard yield: 59.9% of crude coal tar input.', 1.250, 0.0005, 190],
             ['BP-H2O', 'Process water', 'normal_loss', 'manufacture', 0, null, null, 0, 0, 'Normal loss, non-valued. Standard: 2.5% of crude coal tar input.', null, null, null],
             ['PROC-LOSS', 'Process loss', 'normal_loss', 'manufacture', 0, null, null, 0, 0, 'Normal loss. Standard: 1.5% of crude coal tar input. (Code chosen by the seeder: the PDF gives none.)', null, null, null],
+            // NOT a PDF item (tracker 26): the PDF costs "chemicals 60,000" for the 600 MT run without naming an item. Created so the
+            // chemicals are a real stocked material issued to the run: 1 MT per 100 MT of tar x 600 MT = 6 MT x 10,000 = 60,000.
+            ['RM-CHEM', 'Process chemicals', 'raw_material', 'trade', 0, null, 18, 0, 10000, 'Process chemicals for the distillation. Added for the cost demo: 1 MT per 100 MT of crude coal tar.', null, null, null],
         ];
 
         foreach ($items as [$sku, $name, $type, $method, $batch, $hsn, $gst, $selling, $cost, $notes, $d20, $k, $opTemp]) {
@@ -1102,46 +1108,204 @@ class VciDemoSeeder extends Seeder
     /**
      * PDF 3.5 equipment list, loaded as machines (user decision 2026-12-07). The PDF table text puts its "Asset" header one row below the
      * "Description" header, so codes and descriptions are read in order (F-101 tubular furnace ... LT-xxx tank level transmitters).
-     * One machine per physical unit named in the list: P-101A/B is two pumps, "FT-101, FT-201 to FT-205" is six flow meters. LT-xxx is kept as
-     * the PDF writes it (one row, the number of transmitters is not given). Name = the PDF description (plus the code where one description
+     * One machine per physical unit named in the list: P-101A/B is two pumps, "FT-101, FT-201 to FT-205" is six flow meters. The PDF's "LT-xxx" placeholder is replaced by the DCS tags of PDF 6.3
+     * (LT-201 to LT-204, PT-301) and TI-201, TI-301, PI-101 are added (tracker 25). Name = the PDF description (plus the code where one description
      * covers several machines); machine type = the PDF description. Status active. NOT in the PDF, left at the table defaults or empty:
      * capacity (the PDF gives plant capacity 130 MT/day, not per machine), energy source (table default electricity, the furnace fuel is
-     * still open), cost per hour (0), manufacturer, model, installation date, section (no work centers or sections exist yet), asset link,
+     * still open), cost per hour (0), manufacturer, model, installation date, asset link,
      * maintenance dates (the PDF's work orders come with the maintenance part).
      */
     private function createMachines(Tenant $tenant): void
     {
         $now = now();
 
-        // [code, name, machine type]
+        // Work centre and section (user decision 2026-12-10, tracker 25): ONE work centre WC-DIST for the whole distillation plant with ONE
+        // section SEC-DIST holding every plant machine, instruments included (they are loaded as machines on purpose, the routing simply
+        // does not pick them). The section runs the three PDF shifts. NOT in the PDF, left at the table defaults: overhead cost, calendar.
+        $workCenterId = DB::table('production_work_centers')->insertGetId([
+            'tenant_id' => $tenant->id, 'code' => 'WC-DIST', 'name' => 'Tar Distillation Plant', 'work_center_type' => 'Distillation',
+            'description' => 'Continuous crude coal tar distillation (PDF 6.1): feed, heating, column and product collection. 120 MT/day run rate against 130 MT/day plant capacity.',
+            'location' => 'Jakhpura Odisha Works', 'status' => 'active', 'created_at' => $now, 'updated_at' => $now,
+        ]);
+        $shiftIds = DB::table('production_shifts')->where('tenant_id', $tenant->id)->orderBy('id')->pluck('id')->map(fn ($id) => (int) $id)->all();
+        // Running cost of the section (user decision 2026-12-12, tracker 26). The PDF costs the 600 MT run (120 hours at 5.0 MT/h) as
+        // maintenance 120,000 + depreciation 150,000 + lab and misc 50,000, so per hour: 1,000 + 1,250 + 416.6667 (x 120 h = 50,000.00).
+        $sectionId = DB::table('production_work_center_sections')->insertGetId([
+            'tenant_id' => $tenant->id, 'work_center_id' => $workCenterId, 'code' => 'SEC-DIST', 'name' => 'Distillation Plant',
+            'description' => 'All plant machines and instruments of the distillation line (one section, user decision).',
+            'status' => 'active', 'assigned_shifts' => json_encode($shiftIds),
+            'maintenance_cost_per_hour' => 1000, 'depreciation_cost_per_hour' => 1250, 'lab_misc_cost_per_hour' => 416.6667,
+            'created_at' => $now, 'updated_at' => $now,
+        ]);
+
+        // Labour (PDF: labour 220,000 for the 120 hour run = 44,000 per day) as two contractor pay grades with WHOLE rates and WHOLE
+        // headcounts (user decision 2026-12-12). A shift is 8 hours, so workers x rate summed over the three shifts must be 5,500:
+        // 4 senior operators x 250 on every shift = 3,000 + helpers x 100 on 9, 8 and 8 per shift (25 helper-shifts) = 2,500.
+        // Per day 8 x 5,500 = 44,000, per run 5 days = 220,000 exactly. (The 1,833.33 per hour is only the 24 hour average.)
+        $labour = [
+            ['OP-SR', 'Senior plant operator', 250, [4, 4, 4]],
+            ['OP-HLP', 'Plant helper', 100, [9, 8, 8]],
+        ];
+        foreach ($labour as [$gradeCode, $gradeName, $hourlyRate, $crew]) {
+            $gradeId = DB::table('production_external_worker_pay_grades')->insertGetId([
+                'tenant_id' => $tenant->id, 'code' => $gradeCode, 'name' => $gradeName, 'hourly_rate' => $hourlyRate,
+                'description' => 'VCI demo labour cost (tracker 26).', 'active' => 1, 'created_at' => $now, 'updated_at' => $now,
+            ]);
+            foreach (array_values($shiftIds) as $i => $shiftId) {
+                DB::table('production_external_worker_allocations')->insert([
+                    'tenant_id' => $tenant->id, 'section_id' => $sectionId, 'shift_id' => $shiftId, 'pay_grade_id' => $gradeId,
+                    'number_of_external_workers' => $crew[$i] ?? end($crew), 'active' => 1, 'created_at' => $now, 'updated_at' => $now,
+                ]);
+            }
+        }
+
+        // [code, name, machine type, goes into the section]
+        // PDF 3.5 equipment list plus the DCS tags of PDF 6.3 (TI-201, TI-301, PI-101, LT-201 to LT-204 and the PT-301 level, which the PDF
+        // writes as "LT-201 to 204, PT-301"). The placeholder "LT-xxx" of the first load is replaced by these. WB-1 is NOT in the section:
+        // it belongs to the weighbridge module (which finds it by its name) and is not a plant machine.
         $machines = [
-            ['F-101', 'Tubular furnace', 'Tubular furnace'],
-            ['C-101', 'Distillation column', 'Distillation column'],
-            ['P-101A', 'Feed pump P-101A', 'Feed pumps (running/standby)'],
-            ['P-101B', 'Feed pump P-101B', 'Feed pumps (running/standby)'],
-            ['P-301', 'Hot pitch pump', 'Hot pitch pump'],
-            ['E-101', 'Heat exchangers', 'Heat exchangers'],
-            ['WB-1', '80 MT weighbridge', '80 MT weighbridge'],
-            ['FT-101', 'Flow meter FT-101', 'Flow meters'],
-            ['FT-201', 'Flow meter FT-201', 'Flow meters'],
-            ['FT-202', 'Flow meter FT-202', 'Flow meters'],
-            ['FT-203', 'Flow meter FT-203', 'Flow meters'],
-            ['FT-204', 'Flow meter FT-204', 'Flow meters'],
-            ['FT-205', 'Flow meter FT-205', 'Flow meters'],
-            ['LT-xxx', 'Tank level transmitters', 'Tank level transmitters'],
+            ['F-101', 'Tubular furnace', 'Tubular furnace', true],
+            ['C-101', 'Distillation column', 'Distillation column', true],
+            ['P-101A', 'Feed pump P-101A', 'Feed pumps (running/standby)', true],
+            ['P-101B', 'Feed pump P-101B', 'Feed pumps (running/standby)', true],
+            ['P-301', 'Hot pitch pump', 'Hot pitch pump', true],
+            ['E-101', 'Heat exchangers', 'Heat exchangers', true],
+            ['WB-1', '80 MT weighbridge', '80 MT weighbridge', false],
+            ['FT-101', 'Flow meter FT-101', 'Flow meters', true],
+            ['FT-201', 'Flow meter FT-201', 'Flow meters', true],
+            ['FT-202', 'Flow meter FT-202', 'Flow meters', true],
+            ['FT-203', 'Flow meter FT-203', 'Flow meters', true],
+            ['FT-204', 'Flow meter FT-204', 'Flow meters', true],
+            ['FT-205', 'Flow meter FT-205', 'Flow meters', true],
+            ['TI-201', 'Furnace outlet temperature TI-201', 'Temperature indicator', true],
+            ['TI-301', 'Column top temperature TI-301', 'Temperature indicator', true],
+            ['PI-101', 'Column pressure PI-101', 'Pressure indicator', true],
+            ['LT-201', 'Level transmitter LT-201 (T-201)', 'Tank level transmitters', true],
+            ['LT-202', 'Level transmitter LT-202 (T-202)', 'Tank level transmitters', true],
+            ['LT-203', 'Level transmitter LT-203 (T-203)', 'Tank level transmitters', true],
+            ['LT-204', 'Level transmitter LT-204 (T-204)', 'Tank level transmitters', true],
+            ['PT-301', 'Level transmitter PT-301 (hot pitch tank)', 'Tank level transmitters', true],
         ];
 
-        foreach ($machines as [$code, $name, $type]) {
+        // Energy cost (user decision 2026-12-12, tracker 26): the PDF costs the 120 hour run as fuel 650,000 (5,416.6667 per hour) and
+        // power 250,000 (2,083.3333 per hour). Fuel on two machines at the same price 10 per unit: F-101 500 units/h = 5,000 and E-101
+        // 41.6667 units/h = 416.667. Power on two machines at the same price 10 per unit: P-101A 150 units/h = 1,500 and P-301
+        // 58.3333 units/h = 583.333. Fuel is "others" (the PDF leaves the fuel type open), power is electricity. The units are an assumption.
+        // C-101 carries the run rate: 5.0 MT/h (PDF 6.1: 120 MT/day), so the section capacity is 120 MT/day.
+        $energy = [
+            'F-101'  => ['others', 500, 10],
+            'E-101'  => ['others', 41.6667, 10],
+            'P-101A' => ['electricity', 150, 10],
+            'P-301'  => ['electricity', 58.3333, 10],
+        ];
+
+        foreach ($machines as [$code, $name, $type, $inSection]) {
             $row = [
                 'tenant_id' => $tenant->id, 'code' => $code, 'name' => $name, 'machine_type' => $type, 'status' => 'active',
-                'created_at' => $now, 'updated_at' => $now,
+                'section_id' => $inSection ? $sectionId : null, 'created_at' => $now, 'updated_at' => $now,
             ];
+            if (isset($energy[$code])) {
+                [$row['energy_source'], $row['consumption_per_hour'], $row['energy_rate_per_unit']] = $energy[$code];
+            }
+            if ($code === 'C-101') {
+                $row['capacity'] = 5;
+            }
             // PDF 6.6 / MNT-04: WB-1 calibration done 12 Oct 2026 (WO-2610-0003), every 6 months. The weighbridge blocks tickets once it is overdue.
             if ($code === 'WB-1') {
                 $row['last_maintenance_date'] = '2026-10-12';
                 $row['next_maintenance_due_date'] = '2027-04-12';
             }
             DB::table('production_machines')->insert($row);
+        }
+    }
+
+    /**
+     * Opening stock of the process chemicals (tracker 26): 10 MT at 10,000 in Raw Material Yard on 1 Oct 2026, through the app's own
+     * opening-stock path (stock row + the journal Dr Inventory / Cr opening balance equity 100,000). The 600 MT run needs 6 MT (60,000).
+     * NOT in the PDF: the PDF has no chemicals stock, this only lets the demo issue the chemicals to the run from the inventory.
+     */
+    private function createChemicalStock(Tenant $tenant): void
+    {
+        $productId = (int) DB::table('products')->where('tenant_id', $tenant->id)->where('sku', 'RM-CHEM')->value('id');
+        $yardId = (int) DB::table('warehouses')->where('tenant_id', $tenant->id)->where('code', 'RM-1')->value('id');
+        $admin = User::withoutGlobalScopes()->where('tenant_id', $tenant->id)->where('email', 'admin@example.com')->firstOrFail();
+
+        try {
+            Carbon::setTestNow(Carbon::parse('2026-10-01 10:00:00'));
+            Auth::setUser($admin);
+            \App\Domains\Inventory\Services\StockService::recordInflow($tenant->id, $productId, $yardId, 10.0, 10000.0, 'Opening Stock');
+        } catch (\Throwable $e) {
+            $this->command?->error('Process chemicals opening stock failed: ' . $e->getMessage());
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    /**
+     * Routing RT-CT-DIST (tracker 26, user decision 2026-12-12): ONE routing for the whole distillation section, ONE operation that points
+     * only to the section (no machine, no manual batch). Run time = 12 minutes per MT (the PDF run rate 5.0 MT/h). The cost figures stay 0:
+     * the run is costed from the section's cost per hour x the run hours (option B), not from the routing. Status active so the BOM can be approved.
+     * Setup, wait and the other fields are not in the PDF and stay at the table defaults.
+     */
+    private function createRouting(Tenant $tenant): void
+    {
+        $now = now();
+        $admin = (int) User::withoutGlobalScopes()->where('tenant_id', $tenant->id)->where('email', 'admin@example.com')->value('id');
+        $workCenterId = (int) DB::table('production_work_centers')->where('tenant_id', $tenant->id)->where('code', 'WC-DIST')->value('id');
+        $sectionId = (int) DB::table('production_work_center_sections')->where('tenant_id', $tenant->id)->where('code', 'SEC-DIST')->value('id');
+
+        $routingId = DB::table('routings')->insertGetId([
+            'tenant_id' => $tenant->id, 'routing_number' => 'RT-CT-DIST', 'name' => 'Crude coal tar distillation', 'version' => '1.0.0',
+            'revision' => 1, 'is_default' => 1, 'effective_from' => '2026-10-01', 'status' => 'active',
+            'description' => 'One operation for the whole distillation section (PDF 6.1): 5.0 MT/h, 120 MT/day.',
+            'created_by' => $admin, 'approved_by' => $admin, 'approved_at' => $now, 'created_at' => $now, 'updated_at' => $now,
+        ]);
+
+        DB::table('production_routing_operations')->insert([
+            'tenant_id' => $tenant->id, 'routing_id' => $routingId, 'sequence' => 10, 'operation_number' => 'OP-010',
+            'name' => 'Distil crude tar', 'operation_type' => 'manufacturing',
+            'work_center_id' => $workCenterId, 'section_id' => $sectionId, 'machine_id' => null, 'section_manual_production_id' => null,
+            'processing_time_minutes' => 12, 'expected_yield_percentage' => 100, 'is_external' => 0,
+            'created_at' => $now, 'updated_at' => $now,
+        ]);
+    }
+
+    /**
+     * The ONE combined joint BOM (tracker 26, user decisions 2026-12-12): header product = Crude Coal Tar, base 100 MT, routing RT-CT-DIST
+     * (compulsory) with no material allocated per operation. Inputs: 100 MT crude tar + 1 MT process chemicals. Outputs by yield % of the tar
+     * (PDF 6.1 standard yields, total exactly 100): Light oil 0.6, Naphthalene oil 11.5, Wash oil 7.0, Anthracene oil 17.0, Coal tar pitch 59.9,
+     * Process water 2.5 and Process loss 1.5 (the last two are normal loss, never stocked). Status approved (the routing is active).
+     */
+    private function createJointBom(Tenant $tenant): void
+    {
+        $now = now();
+        $admin = (int) User::withoutGlobalScopes()->where('tenant_id', $tenant->id)->where('email', 'admin@example.com')->value('id');
+        $mt = (int) DB::table('uoms')->where('tenant_id', $tenant->id)->where('code', 'MT')->value('id');
+        $sku = fn (string $code): int => (int) DB::table('products')->where('tenant_id', $tenant->id)->where('sku', $code)->value('id');
+        $routingId = (int) DB::table('routings')->where('tenant_id', $tenant->id)->where('routing_number', 'RT-CT-DIST')->value('id');
+
+        $bomId = DB::table('production_boms')->insertGetId([
+            'tenant_id' => $tenant->id, 'bom_number' => 'BOM-CT-DIST', 'bom_name' => 'Crude coal tar distillation (joint BOM)',
+            'bom_structure' => 'joint', 'bom_type' => 'manufacturing', 'usage_context' => 'manufacturing',
+            'product_id' => $sku('RM-001'), 'routing_id' => $routingId, 'base_quantity' => 100, 'base_uom_id' => $mt,
+            'version' => '1.0', 'revision' => 0, 'effective_date' => '2026-10-01', 'status' => 'approved',
+            'notes' => 'PDF 6.1 standard yields. Joint BOM: one input run, several outputs by yield %.',
+            'created_by' => $admin, 'approved_by' => $admin, 'approved_at' => $now, 'created_at' => $now, 'updated_at' => $now,
+        ]);
+
+        foreach ([['RM-001', 100], ['RM-CHEM', 1]] as [$code, $qty]) {
+            DB::table('production_bom_items')->insert([
+                'tenant_id' => $tenant->id, 'bom_id' => $bomId, 'material_id' => $sku($code), 'quantity' => $qty,
+                'gross_quantity' => $qty, 'alternative_quantity' => 0, 'uom_id' => $mt, 'allocation_role' => 'primary',
+                'created_at' => $now, 'updated_at' => $now,
+            ]);
+        }
+
+        foreach ([['FG-LO', 0.6], ['FG-NO', 11.5], ['FG-WO', 7.0], ['FG-AO', 17.0], ['FG-CTP', 59.9], ['BP-H2O', 2.5], ['PROC-LOSS', 1.5]] as $i => [$code, $yield]) {
+            DB::table('production_bom_outputs')->insert([
+                'tenant_id' => $tenant->id, 'bom_id' => $bomId, 'product_id' => $sku($code), 'yield_percentage' => $yield,
+                'sequence' => $i + 1, 'created_at' => $now, 'updated_at' => $now,
+            ]);
         }
     }
 

@@ -1985,6 +1985,25 @@
                                 </div>
 
                                 <div class="col-12">
+                                    <div class="border rounded p-3 bg-white">
+                                        <div class="fw-bold fs-12 text-dark text-uppercase mb-1">Other running costs (per hour)</div>
+                                        <div class="text-muted fs-11 mb-2">Added to the section's total operating cost per hour. Amounts in {{ active_currency() }}.</div>
+                                        <div class="row g-3">
+                                            @foreach (['maintenance_cost_per_hour' => 'Maintenance', 'depreciation_cost_per_hour' => 'Depreciation', 'lab_misc_cost_per_hour' => 'Lab and misc'] as $ohField => $ohLabel)
+                                                <div class="col-md-4">
+                                                    <label class="form-label fw-bold fs-12 text-dark">{{ $ohLabel }} / hour</label>
+                                                    <input type="number" step="any" min="0" name="{{ $ohField }}" class="form-control"
+                                                           value="{{ old('_modal') === 'createSectionModal' ? old($ohField) : '0' }}">
+                                                    @if(old('_modal') === 'createSectionModal' && $errors->has($ohField))
+                                                        <div class="text-danger fs-11 mt-1">{{ $errors->first($ohField) }}</div>
+                                                    @endif
+                                                </div>
+                                            @endforeach
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="col-12">
                                     <label class="form-label fw-bold fs-12 text-dark">{{ __('production.section_description') }}</label>
                                     <textarea name="description" rows="3" class="form-control fs-12" placeholder="{{ __('production.description') }}...">{{ old('_modal') === 'createSectionModal' ? old('description') : '' }}</textarea>
                                 </div>
@@ -2189,6 +2208,25 @@
                                         @if(old('_modal') === 'editSectionModal_'.$section->id && $errors->has('machine_ids.*'))
                                             <div class="text-danger fs-11 mt-1 d-block">{{ $errors->first('machine_ids.*') }}</div>
                                         @endif
+                                    </div>
+
+                                    <div class="col-12">
+                                        <div class="border rounded p-3 bg-white">
+                                            <div class="fw-bold fs-12 text-dark text-uppercase mb-1">Other running costs (per hour)</div>
+                                            <div class="text-muted fs-11 mb-2">Added to the section's total operating cost per hour. Amounts in {{ active_currency() }}.</div>
+                                            <div class="row g-3">
+                                                @foreach (['maintenance_cost_per_hour' => 'Maintenance', 'depreciation_cost_per_hour' => 'Depreciation', 'lab_misc_cost_per_hour' => 'Lab and misc'] as $ohField => $ohLabel)
+                                                    <div class="col-md-4">
+                                                        <label class="form-label fw-bold fs-12 text-dark">{{ $ohLabel }} / hour</label>
+                                                        <input type="number" step="any" min="0" name="{{ $ohField }}" class="form-control"
+                                                               value="{{ old('_modal') === 'editSectionModal_'.$section->id ? old($ohField) : convert_from_base((float) ($section->{$ohField} ?? 0)) }}">
+                                                        @if(old('_modal') === 'editSectionModal_'.$section->id && $errors->has($ohField))
+                                                            <div class="text-danger fs-11 mt-1">{{ $errors->first($ohField) }}</div>
+                                                        @endif
+                                                    </div>
+                                                @endforeach
+                                            </div>
+                                        </div>
                                     </div>
 
                                     <div class="col-12">
