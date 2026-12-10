@@ -70,7 +70,8 @@ Route::middleware(['tenant'])->group(function (): void {
     // Public RFQ Vendor Portal
     Route::middleware(['throttle:30,1'])->group(function (): void {
         Route::get('/purchase/rfq-portal/{token}', [\App\Domains\Purchase\Controllers\PurchaseRfqController::class, 'showPortal'])->name('purchase.rfqs.portal');
-        Route::post('/purchase/rfq-portal/{token}/submit', [\App\Domains\Purchase\Controllers\PurchaseRfqController::class, 'submitPortal'])->name('purchase.rfqs.portal-submit');
+        Route::get('/purchase/rfq-portal/{token}/attachment', [\App\Domains\Purchase\Controllers\PurchaseRfqController::class, 'portalAttachment'])->name('purchase.rfqs.portal-attachment');
+        Route::post('/purchase/rfq-portal/{token}/submit',[\App\Domains\Purchase\Controllers\PurchaseRfqController::class, 'submitPortal'])->name('purchase.rfqs.portal-submit');
     });
 
     // Public WhatsApp Webhook Route for Node.js Bridge

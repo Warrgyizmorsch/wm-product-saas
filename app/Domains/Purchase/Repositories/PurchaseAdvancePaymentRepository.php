@@ -23,7 +23,7 @@ class PurchaseAdvancePaymentRepository
         }
 
         $sortBy = $filters['sort_by'] ?? 'id';
-        $sortOrder = $filters['sort_order'] ?? 'desc';
+        $sortOrder = strtolower((string) ($filters['sort_order'] ?? 'desc')) === 'asc' ? 'asc' : 'desc';
         if ($sortBy === 'advance_number') {
             $sortBy = 'payment_number';
         }

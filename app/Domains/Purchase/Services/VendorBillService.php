@@ -39,6 +39,19 @@ class VendorBillService
         $vendorId = $validated['vendor_id'] ?? $po?->vendor_id ?? $grn?->vendor_id;
 
         return DB::transaction(function () use ($validated, $po, $grn, $vendorId, $tenantId) {
+            if ($grn) {
+                // Lock the GRN so concurrent bills for it run one at a time, then refuse a second live bill for the same vendor
+                // (a to-pay freight bill from a different vendor is still allowed).
+                $grn = GoodsReceiptNote::lockForUpdate()->find($grn->id);
+                $alreadyBilled = VendorBill::where('goods_receipt_note_id', $grn->id)
+                    ->where('vendor_id', $vendorId)
+                    ->where('status', '!=', 'Cancelled')
+                    ->exists();
+                if ($alreadyBilled) {
+                    throw new \DomainException("A vendor bill already exists for GRN {$grn->grn_number}.");
+                }
+            }
+
             $billNumber = $this->billRepo->getNextBillNumber($tenantId);
 
             $discountType = $validated['discount_type'] ?? $po?->discount_type ?? 'without_discount';

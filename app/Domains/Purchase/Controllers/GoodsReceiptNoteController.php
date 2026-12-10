@@ -31,6 +31,8 @@ class GoodsReceiptNoteController extends Controller
 
     public function indexPending(Request $request)
     {
+        $this->authorize('viewAny', GoodsReceiptNote::class);
+
         $tenantId = require_tenant_id();
 
         $query = PurchaseOrder::where('tenant_id', $tenantId)
@@ -186,6 +188,8 @@ class GoodsReceiptNoteController extends Controller
 
     public function getPurchaseOrderItems(Request $request, $poId)
     {
+        $this->authorize('create', GoodsReceiptNote::class);
+
         $tenantId = require_tenant_id();
 
         $order = PurchaseOrder::where('tenant_id', $tenantId)
@@ -278,6 +282,8 @@ class GoodsReceiptNoteController extends Controller
      */
     public function getNextSerialSequence(Request $request)
     {
+        $this->authorize('create', GoodsReceiptNote::class);
+
         $tenantId = require_tenant_id();
         $companyId = company_id() ?? current_company_id();
         $productId = $request->input('product_id');
@@ -318,6 +324,8 @@ class GoodsReceiptNoteController extends Controller
      */
     public function validateSerials(Request $request)
     {
+        $this->authorize('create', GoodsReceiptNote::class);
+
         $tenantId = require_tenant_id();
         $companyId = company_id() ?? current_company_id();
         $productId = $request->input('product_id');
@@ -459,6 +467,15 @@ class GoodsReceiptNoteController extends Controller
             'notes' => 'nullable|string',
         ]);
 
+        try {
+            $this->grnService->assertReceivedDateAllowed(
+                $validated['received_date'],
+                $grn->purchase_order_id ? \App\Domains\Purchase\Models\PurchaseOrder::find($grn->purchase_order_id) : null
+            );
+        } catch (\InvalidArgumentException $e) {
+            return redirect()->back()->withInput()->withErrors(['received_date' => $e->getMessage()]);
+        }
+
         $this->grnRepo->update($grn, $validated);
 
         return redirect()->route('purchase.grns.show', $grn->id)
@@ -490,6 +507,7 @@ class GoodsReceiptNoteController extends Controller
     public function downloadPdf($id)
     {
         $grn = $this->grnRepo->findWithDetails($id);
+        $this->authorize('view', $grn);
         $pdf = Pdf::loadView('modules.purchase.grns.pdf', compact('grn'));
         $pdf->setPaper('a4', 'portrait');
 

@@ -4,7 +4,10 @@ namespace App\Domains\Purchase\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Domains\Inventory\Models\Vendor;
+use App\Domains\Purchase\Models\GoodsReceiptNote;
+use App\Domains\Purchase\Models\PurchaseAdvancePayment;
 use App\Domains\Purchase\Models\PurchaseOrder;
+use App\Domains\Purchase\Models\PurchaseReturn;
 use App\Domains\Purchase\Models\VendorBill;
 use App\Domains\Purchase\Models\VendorPayment;
 use Illuminate\Http\Request;
@@ -319,12 +322,17 @@ class VendorApiController extends Controller
 
         $this->authorize('delete', $vendor);
 
-        $hasOrders = PurchaseOrder::where('tenant_id', $tenantId)->where('vendor_id', $id)->exists();
-        if ($hasOrders) {
+        $hasTransactions = PurchaseOrder::where('tenant_id', $tenantId)->where('vendor_id', $id)->exists()
+            || VendorBill::where('tenant_id', $tenantId)->where('vendor_id', $id)->exists()
+            || VendorPayment::where('tenant_id', $tenantId)->where('vendor_id', $id)->exists()
+            || PurchaseAdvancePayment::where('tenant_id', $tenantId)->where('vendor_id', $id)->exists()
+            || GoodsReceiptNote::where('tenant_id', $tenantId)->where('vendor_id', $id)->exists()
+            || PurchaseReturn::where('tenant_id', $tenantId)->where('vendor_id', $id)->exists();
+        if ($hasTransactions) {
             $vendor->update(['status' => 'inactive']);
             return response()->json([
                 'success' => true,
-                'message' => 'Vendor has order records; status set to inactive.',
+                'message' => 'Vendor has transaction history; status set to inactive.',
             ]);
         }
 

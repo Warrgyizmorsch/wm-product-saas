@@ -570,11 +570,20 @@ class PurchaseOrderController extends Controller
             abort(404);
         $this->authorize('approve', $order);
 
-        if ($order->status !== 'Draft') {
+        // Re-read the row under a lock so two simultaneous approvals cannot both see Draft.
+        $order = \Illuminate\Support\Facades\DB::transaction(function () use ($order) {
+            $locked = PurchaseOrder::lockForUpdate()->find($order->id);
+            if (!$locked || $locked->status !== 'Draft') {
+                return null;
+            }
+            $this->orderService->confirmOrder($locked);
+
+            return $locked;
+        });
+
+        if (!$order) {
             return redirect()->back()->with('error', 'Only Draft Purchase Orders can be confirmed.');
         }
-
-        $this->orderService->confirmOrder($order);
 
         \App\Domains\Purchase\Services\PurchaseNotificationService::notifyOrderApproved($order);
 
@@ -655,6 +664,8 @@ class PurchaseOrderController extends Controller
 
     public function getRequisitionItems(Request $request)
     {
+        $this->authorize('create', PurchaseOrder::class);
+
         $tenantId = require_tenant_id();
         $requisitionId = (int) $request->query('requisition_id');
         $requisition = PurchaseRequisition::where('tenant_id', $tenantId)
@@ -718,6 +729,8 @@ class PurchaseOrderController extends Controller
 
         $order->increment('reminder_count');
         $order->update(['last_reminded_at' => now()]);
+
+        \App\Domains\Purchase\Services\PurchaseNotificationService::notifyOrderReminder($order);
 
         return redirect()->back()->with('success', "Quick reminder successfully sent to approvers for PO #{$order->purchase_order_number}!");
     }

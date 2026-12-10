@@ -802,7 +802,7 @@
                                                 <div class="d-flex flex-column gap-1 align-items-center">
                                                     <input type="file" name="vendors[{{ $rv->id }}][attachment]" class="odoo-table-input py-0.5" style="font-size: 11px; background-color: transparent;">
                                                     @if($rv->attachment_path)
-                                                        <a href="{{ asset('storage/' . $rv->attachment_path) }}" target="_blank" class="text-success text-decoration-underline fw-bold small fs-10"><i class="feather-paperclip me-0.5"></i>{{ __('purchase.download') }}</a>
+                                                        <a href="{{ route('purchase.rfqs.attachment', $rv->id) }}" target="_blank" class="text-success text-decoration-underline fw-bold small fs-10"><i class="feather-paperclip me-0.5"></i>{{ __('purchase.download') }}</a>
                                                     @endif
                                                 </div>
                                             </td>

@@ -25,7 +25,7 @@ class VendorBillRepository
         }
 
         $sortBy = $filters['sort_by'] ?? 'id';
-        $sortOrder = $filters['sort_order'] ?? 'desc';
+        $sortOrder = strtolower((string) ($filters['sort_order'] ?? 'desc')) === 'asc' ? 'asc' : 'desc';
         $allowedSorts = ['id', 'bill_number', 'bill_date', 'due_date', 'grand_total', 'status'];
 
         if (in_array($sortBy, $allowedSorts)) {

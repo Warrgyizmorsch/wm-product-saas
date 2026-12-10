@@ -89,7 +89,7 @@ class LandedCostApiController extends Controller
         } catch (InvalidArgumentException $e) {
             return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         } catch (\Exception $e) {
-            return response()->json(['success' => false, 'message' => 'Failed to create Landed Cost Voucher: ' . $e->getMessage()], 500);
+            return response()->json(['success' => false, 'message' => \App\Support\ApiError::message($e, 'Failed to create Landed Cost Voucher')], 500);
         }
     }
 
@@ -137,7 +137,7 @@ class LandedCostApiController extends Controller
         } catch (InvalidArgumentException $e) {
             return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         } catch (\Exception $e) {
-            return response()->json(['success' => false, 'message' => 'Failed to post voucher: ' . $e->getMessage()], 500);
+            return response()->json(['success' => false, 'message' => \App\Support\ApiError::message($e, 'Failed to post voucher')], 500);
         }
     }
 

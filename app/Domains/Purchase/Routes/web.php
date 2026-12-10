@@ -31,7 +31,8 @@ Route::prefix('purchase')
         Route::get('rfqs/{rfq}/enter-quotes', [PurchaseRfqController::class, 'enterQuotes'])->name('rfqs.enter-quotes');
         Route::post('rfqs/{rfq}/store-quotes', [PurchaseRfqController::class, 'storeQuotes'])->name('rfqs.store-quotes');
         Route::post('rfqs/{rfq}/send', [PurchaseRfqController::class, 'sendRfq'])->name('rfqs.send');
-        Route::post('rfqs/vendors/{rfqVendor}/send-whatsapp', [PurchaseRfqController::class, 'sendVendorWhatsapp'])->name('rfqs.send-vendor-whatsapp');
+        Route::get('rfqs/vendors/{rfqVendor}/attachment', [PurchaseRfqController::class, 'downloadAttachment'])->name('rfqs.attachment');
+        Route::post('rfqs/vendors/{rfqVendor}/send-whatsapp',[PurchaseRfqController::class, 'sendVendorWhatsapp'])->name('rfqs.send-vendor-whatsapp');
         Route::post('rfqs/{rfq}/confirm', [PurchaseRfqController::class, 'confirmRfq'])->name('rfqs.confirm');
         Route::post('rfqs/{rfq}/create-po', [PurchaseRfqController::class, 'createPo'])->name('rfqs.create-po');
         Route::post('rfqs/{rfq}/save-comparison', [PurchaseRfqController::class, 'saveComparison'])->name('rfqs.save-comparison');
@@ -68,10 +69,10 @@ Route::prefix('purchase')
         Route::put('bill-matching/settings', [BillMatchingController::class, 'updateSettings'])->name('bill-matching.settings');
         Route::post('bills/{bill}/release-hold', [BillMatchingController::class, 'release'])->name('bills.release-hold');
         Route::get('bills/{bill}/pdf', [VendorBillController::class, 'downloadPdf'])->name('bills.pdf');
-        Route::resource('bills', VendorBillController::class);
+        Route::resource('bills', VendorBillController::class)->except(['edit']); // no edit screen exists
         Route::get('payments/export', [VendorPaymentController::class, 'export'])->name('payments.export');
         Route::get('payments/{payment}/download', [VendorPaymentController::class, 'downloadPdf'])->name('payments.download');
-        Route::resource('payments', VendorPaymentController::class);
+        Route::resource('payments', VendorPaymentController::class)->except(['edit']); // no edit screen exists
         Route::get('advances/{advance}/download', [PurchaseAdvancePaymentController::class, 'downloadPdf'])->name('advances.download');
         Route::resource('advances', PurchaseAdvancePaymentController::class);
         Route::resource('advance-payments', PurchaseAdvancePaymentController::class);

@@ -177,11 +177,14 @@ class PurchaseReturnController extends Controller
             }
         }
 
+        $tenantId = require_tenant_id();
+        $ownTenant = fn (string $table) => \Illuminate\Validation\Rule::exists($table, 'id')->where('tenant_id', $tenantId);
+
         $validated = $request->validate([
-            'vendor_id'             => ['required', 'exists:vendors,id'],
-            'purchase_order_id'     => ['nullable', 'exists:purchase_orders,id'],
-            'goods_receipt_note_id' => ['nullable', 'exists:goods_receipt_notes,id'],
-            'vendor_bill_id'        => ['nullable', 'exists:vendor_bills,id'],
+            'vendor_id'             => ['required', $ownTenant('vendors')],
+            'purchase_order_id'     => ['nullable', $ownTenant('purchase_orders')],
+            'goods_receipt_note_id' => ['nullable', $ownTenant('goods_receipt_notes')],
+            'vendor_bill_id'        => ['nullable', $ownTenant('vendor_bills')],
             'return_number'         => ['required', 'string', 'max:255', 'unique:purchase_returns,return_number'],
             'return_date'           => ['required', 'date'],
             'reason'                => ['nullable', 'string'],
@@ -193,7 +196,6 @@ class PurchaseReturnController extends Controller
             'items.*.serial_numbers' => ['nullable', 'string'],
         ]);
 
-        $tenantId = require_tenant_id();
         if ($grnQtyError = PurchaseReturn::validateReturnQuantitiesAgainstGrn(
             $tenantId,
             !empty($validated['goods_receipt_note_id']) ? (int) $validated['goods_receipt_note_id'] : null,

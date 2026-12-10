@@ -48,7 +48,7 @@ class PurchaseOrderRepository
         }
 
         $sortBy = $filters['sort_by'] ?? 'id';
-        $sortOrder = $filters['sort_order'] ?? 'desc';
+        $sortOrder = strtolower((string) ($filters['sort_order'] ?? 'desc')) === 'asc' ? 'asc' : 'desc';
         $allowedSorts = ['id', 'purchase_order_number', 'date', 'grand_total', 'status', 'last_reminded_at'];
 
         if (in_array($sortBy, $allowedSorts)) {
@@ -85,22 +85,22 @@ class PurchaseOrderRepository
     {
         $year = now()->format('Y');
         $prefix = "PO-{$year}-";
-        $lastPo = PurchaseOrder::withoutGlobalScopes()
-            ->withTrashed()
-            ->where('tenant_id', $tenantId)
-            ->where('purchase_order_number', 'like', "{$prefix}%")
-            ->orderBy('id', 'desc')
-            ->first();
-        $nextNum = 1;
-        if ($lastPo) {
-            $lastNumStr = str_replace($prefix, '', $lastPo->purchase_order_number);
-            $nextNum = ((int) $lastNumStr) + 1;
-        }
-        $candidate = $prefix . str_pad($nextNum, 6, '0', STR_PAD_LEFT);
-        while (PurchaseOrder::withoutGlobalScopes()->withTrashed()->where('tenant_id', $tenantId)->where('purchase_order_number', $candidate)->exists()) {
-            $nextNum++;
+
+        // Locked per-tenant counter (see TenantSequence): parallel requests can no longer read the
+        // same "last PO" and collide on the unique key. On first use it starts from the highest
+        // number already issued this year, soft-deleted POs included.
+        do {
+            $nextNum = \App\Support\TenantSequence::next($tenantId, "po:{$year}", fn () => \App\Support\TenantSequence::highestSuffix(
+                PurchaseOrder::withoutGlobalScopes()
+                    ->withTrashed()
+                    ->where('tenant_id', $tenantId)
+                    ->where('purchase_order_number', 'like', "{$prefix}%")
+                    ->pluck('purchase_order_number')
+            ));
             $candidate = $prefix . str_pad($nextNum, 6, '0', STR_PAD_LEFT);
-        }
+            // Safety net: skip any number that already exists (e.g. created outside the counter).
+        } while (PurchaseOrder::withoutGlobalScopes()->withTrashed()->where('tenant_id', $tenantId)->where('purchase_order_number', $candidate)->exists());
+
         return $candidate;
     }
 

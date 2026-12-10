@@ -8,9 +8,12 @@ use Maatwebsite\Excel\Concerns\WithCustomChunkSize;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithMapping;
 use Maatwebsite\Excel\Concerns\ShouldAutoSize;
+use App\Exports\Concerns\NeutralizesFormulas;
 
 class VendorPaymentExport implements FromQuery, WithCustomChunkSize, WithHeadings, WithMapping, ShouldAutoSize
 {
+    use NeutralizesFormulas;
+
     public function __construct(
         private readonly int $tenantId,
         private readonly array $filters = []
@@ -143,7 +146,7 @@ class VendorPaymentExport implements FromQuery, WithCustomChunkSize, WithHeading
 
         $output = [];
         foreach ($this->getActiveColumns() as $col) {
-            $output[] = $values[$col] ?? '';
+            $output[] = self::neutralizeFormula($values[$col] ?? '');
         }
 
         return $output;

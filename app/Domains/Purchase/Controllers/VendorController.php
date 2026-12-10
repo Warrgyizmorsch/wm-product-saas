@@ -78,8 +78,12 @@ class VendorController extends Controller
             $query->whereIn('status', [$status, ucfirst($status)]);
         }
 
+        $allowedSorts = ['created_at', 'name', 'company_name', 'email', 'phone', 'status', 'opening_balance'];
         $sort = $request->input('sort_by', 'created_at');
-        $direction = $request->input('sort_order', 'desc');
+        if (!is_string($sort) || !in_array($sort, $allowedSorts, true)) {
+            $sort = 'created_at';
+        }
+        $direction = strtolower((string) $request->input('sort_order', 'desc')) === 'asc' ? 'asc' : 'desc';
         $query->orderBy($sort, $direction);
 
         $vendors = $query->paginate(15)->withQueryString();
@@ -178,6 +182,8 @@ class VendorController extends Controller
 
     public function quickCreate(Request $request): JsonResponse
     {
+        $this->authorizePurchase('purchase.vendors.create');
+
         $tenantId = tenant_id() ?? app(TenantContext::class)->id() ?? 1;
         $companyId = company_id() ?? auth()->user()?->company_id;
         $branchId = branch_id() ?? auth()->user()?->branch_id;
@@ -231,110 +237,126 @@ class VendorController extends Controller
 
         $tenantId = tenant_id() ?? app(TenantContext::class)->id() ?? 1;
 
-        $bills = VendorBill::where('tenant_id', $tenantId)
-            ->where('vendor_id', $vendor->id)
-            ->latest()
-            ->get();
+        $perPage = 25;
+        $billsQuery = VendorBill::where('tenant_id', $tenantId)->where('vendor_id', $vendor->id);
+        $paymentsQuery = VendorPayment::where('tenant_id', $tenantId)->where('vendor_id', $vendor->id);
 
-        $payments = VendorPayment::where('tenant_id', $tenantId)
-            ->where('vendor_id', $vendor->id)
-            ->with('allocations.bill')
-            ->latest()
-            ->get();
-
+        // Lists are paginated; the totals below stream one row at a time so memory does not grow with the document count.
+        $bills = (clone $billsQuery)->latest()->paginate($perPage, ['*'], 'bills_page')->fragment('bills-pane');
+        $payments = (clone $paymentsQuery)->with('allocations.bill')->latest()
+            ->paginate($perPage, ['*'], 'payments_page')->fragment('payments-pane');
         $purchaseOrders = PurchaseOrder::where('tenant_id', $tenantId)
             ->where('vendor_id', $vendor->id)
-            ->with('items')
+            ->withCount('items')
             ->latest()
-            ->get();
+            ->paginate($perPage, ['*'], 'orders_page')->fragment('orders-pane');
 
         $openingBalance = $vendor->signedOpeningBalance();
 
-        $totalBilled = (float) $bills->where('status', '!=', 'cancelled')->sum(fn ($b) => $b->total_amount);
+        $partyAccount = app(\App\Domains\Accounting\Services\PartyAccountService::class);
+        $hasStatement = $partyAccount->available();
+
+        $totalBilled = 0.0;
+        $overdueAmount = 0.0;
+        $billCount = 0;
+        $ledgerEntries = [];
+        foreach ((clone $billsQuery)->cursor() as $bill) {
+            $billCount++;
+            if ($bill->status != 'cancelled') {
+                $totalBilled += $bill->total_amount;
+            }
+            if (in_array($bill->status, ['posted', 'unpaid', 'partially_paid'])
+                && $bill->due_date && \Carbon\Carbon::parse($bill->due_date)->isPast()) {
+                $overdueAmount += $bill->balance_due;
+            }
+            if (!$hasStatement) {
+                $ledgerEntries[] = [
+                    'date' => $bill->bill_date ?? $bill->created_at,
+                    'reference' => 'Bill #' . ($bill->bill_number ?? $bill->id),
+                    'type' => 'Vendor Bill',
+                    'description' => 'Challan/Inv #' . ($bill->vendor_invoice_number ?? 'N/A'),
+                    'credit' => (float)$bill->total_amount, // Credit increases liability/payable
+                    'debit' => 0.00,
+                    'status' => $bill->status,
+                    'entered_at' => $bill->created_at,
+                    'url' => route('purchase.bills.show', $bill->id),
+                ];
+            }
+        }
+
         // Every payment made, not just what was applied to bills: a payment
         // against the opening balance or on account has no bill to sit on.
-        $totalPaid = (float) $payments
-            ->reject(fn ($p) => in_array(strtolower((string) $p->status), ['cancelled', 'void', 'draft', 'rejected'], true))
-            ->sum('amount');
+        $totalPaid = 0.0;
+        foreach ((clone $paymentsQuery)->cursor() as $pmt) {
+            if (!in_array(strtolower((string) $pmt->status), ['cancelled', 'void', 'draft', 'rejected'], true)) {
+                $totalPaid += (float) $pmt->amount;
+            }
+            if (!$hasStatement) {
+                $ledgerEntries[] = [
+                    'date' => $pmt->payment_date ?? $pmt->created_at,
+                    'reference' => 'Payment #' . ($pmt->payment_number ?? $pmt->id),
+                    'type' => 'Vendor Payment',
+                    'description' => 'Payment Method: ' . ucfirst($pmt->payment_method ?? 'Bank/Cash'),
+                    'credit' => 0.00,
+                    'debit' => (float)$pmt->amount, // Debit decreases liability/payable
+                    'status' => $pmt->status,
+                    'entered_at' => $pmt->created_at,
+                    'url' => route('purchase.payments.show', $pmt->id),
+                ];
+            }
+        }
 
         // Net outstanding includes Opening Balance (historical dues owed to supplier)
         $netOutstanding = $openingBalance + $totalBilled - $totalPaid;
         $outstandingPayable = max(0, $netOutstanding);
         $vendorAdvanceCredit = $netOutstanding < 0 ? abs($netOutstanding) : 0;
 
-        $overdueAmount = (float) $bills->whereIn('status', ['posted', 'unpaid', 'partially_paid'])
-            ->filter(fn ($b) => $b->due_date && \Carbon\Carbon::parse($b->due_date)->isPast())
-            ->sum(fn ($b) => $b->balance_due);
+        // Plain Purchase ledger (only when Accounting is off): sort once on a precomputed day key, then page it.
+        $ledgerWithBalance = collect();
+        if (!$hasStatement) {
+            $ledgerWithBalance = collect($ledgerEntries)
+                ->map(fn ($e) => $e + ['sort_day' => \Carbon\Carbon::parse($e['date'])->toDateString()])
+                ->sortBy([['sort_day', 'asc'], ['entered_at', 'asc']])
+                ->values();
 
-        // Build Ledger Entries Array for Account Payable Statement
-        $ledgerEntries = collect();
-
-        foreach ($bills as $bill) {
-            $ledgerEntries->push([
-                'date' => $bill->bill_date ?? $bill->created_at,
-                'reference' => 'Bill #' . ($bill->bill_number ?? $bill->id),
-                'type' => 'Vendor Bill',
-                'description' => 'Challan/Inv #' . ($bill->vendor_invoice_number ?? 'N/A'),
-                'credit' => (float)$bill->total_amount, // Credit increases liability/payable
-                'debit' => 0.00,
-                'status' => $bill->status,
-                'entered_at' => $bill->created_at,
-                'url' => route('purchase.bills.show', $bill->id),
-            ]);
+            // Running Payable Balance over the full history, then show one page of it.
+            $runningBalance = $openingBalance;
+            $ledgerWithBalance = $this->paginateList(
+                $ledgerWithBalance->map(function ($entry) use (&$runningBalance) {
+                    $runningBalance += ($entry['credit'] - $entry['debit']);
+                    $entry['running_balance'] = $runningBalance;
+                    return $entry;
+                }),
+                $perPage,
+                'ledger_page',
+                'ledger-pane'
+            );
         }
 
-        foreach ($payments as $pmt) {
-            $ledgerEntries->push([
-                'date' => $pmt->payment_date ?? $pmt->created_at,
-                'reference' => 'Payment #' . ($pmt->payment_number ?? $pmt->id),
-                'type' => 'Vendor Payment',
-                'description' => 'Payment Method: ' . ucfirst($pmt->payment_method ?? 'Bank/Cash'),
-                'credit' => 0.00,
-                'debit' => (float)$pmt->amount, // Debit decreases liability/payable
-                'status' => $pmt->status,
-                'entered_at' => $pmt->created_at,
-                'url' => route('purchase.payments.show', $pmt->id),
-            ]);
-        }
+        $advancesQuery = \App\Domains\Purchase\Models\PurchaseAdvancePayment::where('tenant_id', $tenantId)
+            ->where('vendor_id', $vendor->id);
+        $advances = (clone $advancesQuery)->with(['purchaseOrder', 'bankAccount'])->latest()
+            ->paginate($perPage, ['*'], 'advances_page')->fragment('advances-pane');
 
-        // Same-day entries in the order they happened, not bills-then-payments.
-        $ledgerEntries = $ledgerEntries->sortBy([
-            fn ($a, $b) => \Carbon\Carbon::parse($a['date'])->startOfDay() <=> \Carbon\Carbon::parse($b['date'])->startOfDay(),
-            fn ($a, $b) => $a['entered_at'] <=> $b['entered_at'],
-        ])->values();
-
-        // Compute Running Payable Balance
-        $runningBalance = $vendor->signedOpeningBalance();
-        $ledgerWithBalance = $ledgerEntries->map(function ($entry) use (&$runningBalance) {
-            $runningBalance += ($entry['credit'] - $entry['debit']);
-            $entry['running_balance'] = $runningBalance;
-            return $entry;
-        });
-
-        $advances = \App\Domains\Purchase\Models\PurchaseAdvancePayment::where('tenant_id', $tenantId)
-            ->where('vendor_id', $vendor->id)
-            ->with(['purchaseOrder', 'bankAccount'])
-            ->latest()
-            ->get();
-
-        $totalAdvancePaid = (float) $advances->where('status', '!=', 'cancelled')->sum('amount');
+        $totalAdvancePaid = (float) (clone $advancesQuery)
+            ->where(fn ($q) => $q->whereNull('status')->orWhere('status', '!=', 'cancelled'))
+            ->sum('amount');
         $availableAdvance = app(\App\Domains\Purchase\Services\VendorBillService::class)->getAvailableVendorAdvance($vendor->id, $tenantId);
 
         // With Accounting, the figures come from the books, so this page agrees
         // with Party Ledger and Bill Settlement: assets bought on credit,
         // vouchers and settlements count, not only Purchase's own documents.
-        $billCount = $bills->count();
         $statement = null;
-        $partyAccount = app(\App\Domains\Accounting\Services\PartyAccountService::class);
-        if ($partyAccount->available()) {
+        if ($hasStatement) {
             $summary = $partyAccount->summary('vendor', (int) $vendor->id);
             $totalBilled = $summary['billed'];
             $totalPaid = max($totalPaid, (float) $summary['paid']);
-            $billCount = $summary['bills'] ?: $bills->count();
+            $billCount = $summary['bills'] ?: $billCount;
             $outstandingPayable = $summary['outstanding'];
             $vendorAdvanceCredit = max((float) $summary['advance'], $availableAdvance);
             $overdueAmount = $summary['overdue'];
             $statement = $partyAccount->statement('vendor', (int) $vendor->id);
+            $statement['rows'] = $this->paginateList(collect($statement['rows']), $perPage * 2, 'ledger_page', 'ledger-pane');
         } else {
             $vendorAdvanceCredit = max($vendorAdvanceCredit, $availableAdvance);
         }
@@ -356,6 +378,20 @@ class VendorController extends Controller
             'overdueAmount',
             'ledgerWithBalance'
         ));
+    }
+
+    /** Page an in-memory list (a ledger whose running balance needs the whole history first). */
+    private function paginateList(\Illuminate\Support\Collection $items, int $perPage, string $pageName, string $fragment)
+    {
+        $page = \Illuminate\Pagination\Paginator::resolveCurrentPage($pageName);
+
+        return (new \Illuminate\Pagination\LengthAwarePaginator(
+            $items->forPage($page, $perPage)->values(),
+            $items->count(),
+            $perPage,
+            $page,
+            ['path' => request()->url(), 'query' => request()->query(), 'pageName' => $pageName]
+        ))->fragment($fragment);
     }
 
     public function edit(Vendor $vendor): View

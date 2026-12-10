@@ -205,15 +205,6 @@ class VendorPaymentController extends Controller
         return $pdf->download("Payment_Voucher_{$payment->payment_number}.pdf");
     }
 
-    public function edit(int $id)
-    {
-        $this->authorizePurchase('purchase.payments.edit');
-
-        $payment = $this->paymentRepo->find($id);
-        if (!$payment) abort(404);
-        return view('modules.purchase.payments.edit', compact('payment'));
-    }
-
     public function update(Request $request, int $id)
     {
         $this->authorizePurchase('purchase.payments.edit');

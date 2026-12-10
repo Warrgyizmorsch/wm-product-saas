@@ -161,7 +161,7 @@
                                     @if($rfqVendor->attachment_path)
                                         <div class="mt-2 fs-12">
                                             <i data-feather="paperclip" class="me-1 text-success" style="width:13px;"></i>
-                                            <a href="{{ asset('storage/' . $rfqVendor->attachment_path) }}" target="_blank" class="text-decoration-underline text-success fw-semibold">{{ __('purchase.current_attachment') }}</a>
+                                            <a href="{{ route('purchase.rfqs.portal-attachment', $rfqVendor->token) }}" target="_blank" class="text-decoration-underline text-success fw-semibold">{{ __('purchase.current_attachment') }}</a>
                                         </div>
                                     @endif
                                 </div>
