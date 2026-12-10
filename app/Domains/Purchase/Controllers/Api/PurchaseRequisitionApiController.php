@@ -150,7 +150,7 @@ class PurchaseRequisitionApiController extends Controller
         } catch (\Exception $e) {
             return response()->json([
                 'success' => false,
-                'message' => 'Failed to create requisition: ' . $e->getMessage(),
+                'message' => \App\Support\ApiError::message($e, 'Failed to create requisition'),
             ], 500);
         }
     }

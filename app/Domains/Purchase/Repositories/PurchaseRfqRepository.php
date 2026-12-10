@@ -48,7 +48,7 @@ class PurchaseRfqRepository
         }
 
         $sortBy = $filters['sort_by'] ?? 'id';
-        $sortOrder = $filters['sort_order'] ?? 'desc';
+        $sortOrder = strtolower((string) ($filters['sort_order'] ?? 'desc')) === 'asc' ? 'asc' : 'desc';
         $allowedSorts = ['id', 'rfq_number', 'rfq_date', 'status'];
 
         if (in_array($sortBy, $allowedSorts)) {

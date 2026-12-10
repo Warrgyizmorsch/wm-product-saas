@@ -226,7 +226,7 @@ class VendorPaymentApiController extends Controller
         } catch (\Exception $e) {
             return response()->json([
                 'success' => false,
-                'message' => 'Failed to record vendor payment: ' . $e->getMessage(),
+                'message' => \App\Support\ApiError::message($e, 'Failed to record vendor payment'),
             ], 500);
         }
     }

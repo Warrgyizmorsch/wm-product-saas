@@ -65,20 +65,9 @@ class PurchaseRfqController extends Controller
         $this->authorize('viewAny', PurchaseRfq::class);
 
         $tenantId = require_tenant_id();
-        $order = PurchaseOrder::where('tenant_id', $tenantId)
-            ->with(['vendor', 'creator', 'items.product', 'requisition'])
-            ->findOrFail($id);
+        $order = PurchaseOrder::where('tenant_id', $tenantId)->findOrFail($id);
 
-        $rfqNumber = $order->reference ? str_replace('RFQ: ', '', $order->reference) : null;
-        $rfq = null;
-        if ($rfqNumber) {
-            $rfq = PurchaseRfq::where('tenant_id', $tenantId)
-                ->where('rfq_number', $rfqNumber)
-                ->with(['rfqVendors.vendor', 'rfqVendors.rates.product', 'items.product'])
-                ->first();
-        }
-
-        return view('modules.purchase.rfqs.po-savings-details', compact('order', 'rfq'));
+        return response()->json($this->rfqService->getPoSavingsDetails($order, $tenantId));
     }
 
     public function create(Request $request)

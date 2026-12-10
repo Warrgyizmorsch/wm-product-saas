@@ -297,7 +297,7 @@ class GoodsReceiptNoteApiController extends Controller
         } catch (\Exception $e) {
             return response()->json([
                 'success' => false,
-                'message' => 'Failed to approve GRN: ' . $e->getMessage(),
+                'message' => \App\Support\ApiError::message($e, 'Failed to approve GRN'),
             ], 500);
         }
 

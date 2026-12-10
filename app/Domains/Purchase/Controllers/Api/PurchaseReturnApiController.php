@@ -307,7 +307,7 @@ class PurchaseReturnApiController extends Controller
                 event(new PurchaseReturnApproved($purchaseReturn));
             });
         } catch (\Exception $e) {
-            return response()->json(['success' => false, 'message' => 'Failed to approve return: ' . $e->getMessage()], 500);
+            return response()->json(['success' => false, 'message' => \App\Support\ApiError::message($e, 'Failed to approve return')], 500);
         }
 
         return response()->json([

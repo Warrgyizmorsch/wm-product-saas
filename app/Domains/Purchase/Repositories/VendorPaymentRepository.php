@@ -20,7 +20,7 @@ class VendorPaymentRepository
         }
 
         $sortBy = $filters['sort_by'] ?? 'id';
-        $sortOrder = $filters['sort_order'] ?? 'desc';
+        $sortOrder = strtolower((string) ($filters['sort_order'] ?? 'desc')) === 'asc' ? 'asc' : 'desc';
         $allowedSorts = ['id', 'payment_number', 'payment_date', 'amount'];
 
         if (in_array($sortBy, $allowedSorts)) {

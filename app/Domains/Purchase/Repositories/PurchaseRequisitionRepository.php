@@ -59,7 +59,7 @@ class PurchaseRequisitionRepository
         }
 
         $sortBy = $filters['sort_by'] ?? 'id';
-        $sortOrder = $filters['sort_order'] ?? 'desc';
+        $sortOrder = strtolower((string) ($filters['sort_order'] ?? 'desc')) === 'asc' ? 'asc' : 'desc';
         $allowedSorts = ['id', 'requisition_number', 'requisition_date', 'status', 'last_reminded_at'];
 
         if (in_array($sortBy, $allowedSorts)) {
@@ -105,7 +105,7 @@ class PurchaseRequisitionRepository
         }
 
         $sortBy = $filters['sort_by'] ?? 'id';
-        $sortOrder = $filters['sort_order'] ?? 'desc';
+        $sortOrder = strtolower((string) ($filters['sort_order'] ?? 'desc')) === 'asc' ? 'asc' : 'desc';
         $allowedSorts = ['id', 'requisition_number', 'requisition_date'];
 
         if (in_array($sortBy, $allowedSorts)) {

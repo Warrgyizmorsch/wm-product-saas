@@ -410,6 +410,13 @@ class PurchaseOrderApiController extends Controller
         $this->authorize('view', $order);
         $this->authorize('create', VendorBill::class);
 
+        try {
+            app(\App\Domains\Accounting\Services\FiscalPeriodService::class)
+                ->assertOpenPeriodForDate(\Carbon\Carbon::parse($request->input('bill_date', now()->toDateString())));
+        } catch (\InvalidArgumentException|\DomainException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        }
+
         $billNo = 'BILL-' . strtoupper(bin2hex(random_bytes(4)));
 
         $bill = DB::transaction(function () use ($order, $billNo, $tenantId, $companyId, $branchId, $request) {

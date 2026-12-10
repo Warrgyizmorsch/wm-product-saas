@@ -424,7 +424,7 @@ class PurchaseRfqApiController extends Controller
                 'data'    => $po->load(['vendor', 'items.product']),
             ], 201);
         } catch (\Exception $e) {
-            return response()->json(['success' => false, 'message' => $e->getMessage()], 500);
+            return response()->json(['success' => false, 'message' => \App\Support\ApiError::message($e, 'Failed to create PO from RFQ')], 500);
         }
     }
 

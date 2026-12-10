@@ -78,8 +78,12 @@ class VendorController extends Controller
             $query->whereIn('status', [$status, ucfirst($status)]);
         }
 
+        $allowedSorts = ['created_at', 'name', 'company_name', 'email', 'phone', 'status', 'opening_balance'];
         $sort = $request->input('sort_by', 'created_at');
-        $direction = $request->input('sort_order', 'desc');
+        if (!is_string($sort) || !in_array($sort, $allowedSorts, true)) {
+            $sort = 'created_at';
+        }
+        $direction = strtolower((string) $request->input('sort_order', 'desc')) === 'asc' ? 'asc' : 'desc';
         $query->orderBy($sort, $direction);
 
         $vendors = $query->paginate(15)->withQueryString();

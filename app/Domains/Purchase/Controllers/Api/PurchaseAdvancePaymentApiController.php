@@ -183,7 +183,7 @@ class PurchaseAdvancePaymentApiController extends Controller
                 'data'    => $advance->load(['vendor', 'purchaseOrder', 'bankAccount']),
             ], 201);
         } catch (\Exception $e) {
-            return response()->json(['success' => false, 'message' => 'Failed to record advance payment: ' . $e->getMessage()], 500);
+            return response()->json(['success' => false, 'message' => \App\Support\ApiError::message($e, 'Failed to record advance payment')], 500);
         }
     }
 

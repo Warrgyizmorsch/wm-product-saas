@@ -151,6 +151,13 @@ class VendorBillApiController extends Controller
         [$tenantId, $companyId, $branchId] = $this->resolveTenantContext();
         $validated = $validator->validated();
 
+        try {
+            app(\App\Domains\Accounting\Services\FiscalPeriodService::class)
+                ->assertOpenPeriodForDate(\Carbon\Carbon::parse($validated['bill_date']));
+        } catch (\InvalidArgumentException|\DomainException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        }
+
         $po = !empty($validated['purchase_order_id'])
             ? \App\Domains\Purchase\Models\PurchaseOrder::where('tenant_id', $tenantId)->with('items')->find($validated['purchase_order_id'])
             : null;
@@ -448,6 +455,13 @@ class VendorBillApiController extends Controller
         [$tenantId, $companyId, $branchId] = $this->resolveTenantContext();
         $validated = $validator->validated();
 
+        try {
+            app(\App\Domains\Accounting\Services\FiscalPeriodService::class)
+                ->assertOpenPeriodForDate(\Carbon\Carbon::parse($validated['bill_date']));
+        } catch (\InvalidArgumentException|\DomainException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        }
+
         $bill = DB::transaction(function () use ($validated, $tenantId, $companyId, $branchId) {
             $prefix = 'BILL-SRV-';
             $lastSrvBill = VendorBill::withoutGlobalScopes()
@@ -571,7 +585,7 @@ class VendorBillApiController extends Controller
         } catch (\InvalidArgumentException $e) {
             return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         } catch (\Exception $e) {
-            return response()->json(['success' => false, 'message' => 'Failed to apply advance: ' . $e->getMessage()], 500);
+            return response()->json(['success' => false, 'message' => \App\Support\ApiError::message($e, 'Failed to apply advance')], 500);
         }
     }
 

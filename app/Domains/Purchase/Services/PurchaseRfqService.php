@@ -257,6 +257,76 @@ class PurchaseRfqService
         });
     }
 
+    /**
+     * Item-level savings of one PO, for the savings dashboard modal. Uses the same rate-based
+     * math as getSavingsDashboardData() so the modal total matches the row it was opened from.
+     */
+    public function getPoSavingsDetails(PurchaseOrder $order, int $tenantId): array
+    {
+        $order->loadMissing(['vendor', 'creator', 'items.product']);
+
+        $rfqNumber = $order->reference ? str_replace('RFQ: ', '', $order->reference) : null;
+        $rfq = $rfqNumber
+            ? PurchaseRfq::where('tenant_id', $tenantId)->where('rfq_number', $rfqNumber)->with('rfqVendors.rates')->first()
+            : null;
+
+        $items = [];
+        $totalHighest = 0.0;
+        $netSavings = 0.0;
+
+        foreach ($order->items as $item) {
+            $qty = (float) $item->quantity;
+            $poRate = (float) $item->rate;
+
+            $highestRate = $poRate;
+            if ($rfq) {
+                $rates = [];
+                foreach ($rfq->rfqVendors as $rv) {
+                    foreach ($rv->rates as $vRate) {
+                        if ((int) $vRate->product_id === (int) $item->product_id && (float) $vRate->rate > 0) {
+                            $rates[] = (float) $vRate->rate;
+                        }
+                    }
+                }
+                if ($rates) {
+                    $highestRate = max($rates);
+                }
+            }
+
+            if ($highestRate <= $poRate && $item->product?->estimated_cost > $poRate) {
+                $highestRate = (float) $item->product->estimated_cost;
+            }
+
+            $itemSavings = max(0, ($highestRate * $qty) - ($poRate * $qty));
+            $totalHighest += $highestRate * $qty;
+            $netSavings += $itemSavings;
+
+            $items[] = [
+                'product_name' => $item->product?->name ?? 'Item #' . $item->product_id,
+                'sku' => $item->product?->sku ?? '—',
+                'highest_rate' => $highestRate,
+                'selected_rate' => $poRate,
+                'quantity' => $qty,
+                'savings' => $itemSavings,
+            ];
+        }
+
+        return [
+            'success' => true,
+            'po_number' => $order->purchase_order_number,
+            'rfq_number' => $rfqNumber ?: '—',
+            'supplier_quotation_number' => $order->supplier_quotation_number ?: '—',
+            'vendor_name' => $order->vendor?->name ?? '—',
+            'purchaser_name' => $order->creator?->name ?? 'System User',
+            'total_amount' => $order->grand_total,
+            'highest_quote_total' => $totalHighest,
+            'net_savings' => $netSavings,
+            'savings_percent' => round($totalHighest > 0 ? ($netSavings / $totalHighest) * 100 : 0, 2),
+            'created_date' => $order->date ? $order->date->format('d M Y') : '—',
+            'items' => $items,
+        ];
+    }
+
     public function getSavingsDashboardData($request, int $tenantId, $user): array
     {
         $isAdmin = in_array($user->role ?? '', ['admin', 'super_admin', 'tenant_owner', 'company_admin']);

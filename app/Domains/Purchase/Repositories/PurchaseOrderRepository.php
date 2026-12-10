@@ -48,7 +48,7 @@ class PurchaseOrderRepository
         }
 
         $sortBy = $filters['sort_by'] ?? 'id';
-        $sortOrder = $filters['sort_order'] ?? 'desc';
+        $sortOrder = strtolower((string) ($filters['sort_order'] ?? 'desc')) === 'asc' ? 'asc' : 'desc';
         $allowedSorts = ['id', 'purchase_order_number', 'date', 'grand_total', 'status', 'last_reminded_at'];
 
         if (in_array($sortBy, $allowedSorts)) {
