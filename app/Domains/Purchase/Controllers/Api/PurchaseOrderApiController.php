@@ -112,7 +112,7 @@ class PurchaseOrderApiController extends Controller
 
         return response()->json([
             'success' => true,
-            'data'    => $orders->items(),
+            'data'    => \App\Domains\Purchase\Resources\Api\PurchaseOrderListResource::collection($orders->items())->resolve($request),
             'meta'    => [
                 'current_page' => $orders->currentPage(),
                 'last_page'    => $orders->lastPage(),
