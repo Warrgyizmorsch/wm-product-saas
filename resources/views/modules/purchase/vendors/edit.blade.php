@@ -70,6 +70,8 @@
                                 <option value="inactive" {{ old('status', strtolower($vendor->status)) === 'inactive' ? 'selected' : '' }}>{{ __('purchase.inactive') }}</option>
                             </x-ui.odoo-form-ui>
 
+                            <x-inter-company.self-company-fields uid="vendor_edit" :model="$vendor" :companies="$tenantCompanies ?? null" :status="$selfCompanyStatus ?? null" addressField="address" />
+
                             {{-- Section 2: Taxation & Statutory Info --}}
                             <div class="border-top pt-4 mt-4">
                                 <h6 class="fw-bold text-primary mb-3"><i class="feather-shield me-2"></i>{{ __('purchase.section_2_contact_tax_info') }}</h6>

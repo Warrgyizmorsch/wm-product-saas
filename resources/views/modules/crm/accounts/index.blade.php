@@ -169,9 +169,12 @@
                                 </a>
                             </td>
                             <td>
-                                <a href="{{ route('crm.accounts.show', $acc) }}" class="fw-bold text-dark text-decoration-none hover-primary d-block">
-                                    {{ $acc->name }}
-                                </a>
+                                <div class="d-flex align-items-center flex-wrap gap-1.5">
+                                    <a href="{{ route('crm.accounts.show', $acc) }}" class="fw-bold text-dark text-decoration-none hover-primary">
+                                        {{ $acc->name }}
+                                    </a>
+                                    <x-inter-company.party-badge :party="$acc" :compact="true" />
+                                </div>
                                 @if($acc->industry_type)
                                     <div class="text-muted fs-11 mt-0.5">{{ $acc->industry_type }}</div>
                                 @endif

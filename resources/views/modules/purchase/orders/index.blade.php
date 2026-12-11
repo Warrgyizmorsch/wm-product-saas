@@ -141,16 +141,22 @@
                                 <input type="checkbox" class="form-check-input row-checkbox" value="{{ $order->id }}">
                             </td>
                             <td class="fw-bold">
-                                <a href="{{ route('purchase.orders.show', $order->id) }}" class="text-primary text-decoration-none">
+                                <a href="{{ route('purchase.orders.show', $order->id) }}" class="text-primary text-decoration-none d-block">
                                     {{ $order->purchase_order_number }}
                                 </a>
+                                <x-inter-company.order-badge :order="$order" />
                                 @if($order->is_subcontract)
                                     <span class="badge bg-soft-warning text-dark border border-warning px-1.5 py-0.5 fs-10 fw-bold d-block mt-1">
                                         <i class="feather-truck me-1"></i>Subcontract PO
                                     </span>
                                 @endif
                             </td>
-                            <td>{{ $order->vendor->name ?? '—' }}</td>
+                            <td>
+                                <div>{{ $order->vendor->name ?? '—' }}</div>
+                                @if($order->vendor)
+                                    <div class="mt-0.5"><x-inter-company.party-badge :party="$order->vendor" :compact="true" /></div>
+                                @endif
+                            </td>
                             <td>
                                 @if($order->is_subcontract && $order->production_order_id)
                                     <a href="{{ route('production.orders.show', $order->production_order_id) }}" class="text-primary fw-bold">

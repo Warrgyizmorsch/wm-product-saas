@@ -58,6 +58,8 @@
                                 </option>
                             @endforeach
                         </x-ui.odoo-form-ui>
+
+                        <x-inter-company.self-company-fields uid="account_create" :companies="$tenantCompanies ?? null" companyNameField="name" streetField="street" />
                     </div>
 
                     {{-- Right Column: Primary Contact & Address Details --}}

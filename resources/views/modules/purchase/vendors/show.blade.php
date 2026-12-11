@@ -34,6 +34,8 @@
     <div class="erp-single-panel bg-white p-4 rounded-3 border shadow-sm">
         <x-ui.odoo-form-ui type="sheet">
 
+            <x-inter-company.party-warning-banner :party="$vendor" />
+
             {{-- 1. Single Page Header: Vendor Profile Info --}}
             <div class="d-flex align-items-start justify-content-between flex-wrap gap-3 pb-3 border-bottom mb-4">
                 <div class="d-flex align-items-start gap-3">
@@ -52,6 +54,7 @@
                             <span class="badge bg-soft-secondary text-dark border font-monospace fs-11 px-2.5 py-1">
                                 {{ __('purchase.code_lbl') }} {{ $vendor->code ?: 'N/A' }}
                             </span>
+                            <x-inter-company.party-badge :party="$vendor" />
                         </div>
 
                         <div class="d-flex align-items-center gap-3 text-muted fs-12 mt-2 flex-wrap">

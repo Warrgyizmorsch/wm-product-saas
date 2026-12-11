@@ -129,6 +129,9 @@
                                             $computedGstType = 'cgst_sgst';
                                         }
                                     @endphp
+                                    @php
+                                        $scStatus = ($selfCompanyStatuses ?? [])[$v->id] ?? $v->resolveSelfCompanyStatus();
+                                    @endphp
                                     <option value="{{ $v->id }}" 
                                         data-code="{{ $v->code }}" 
                                         data-phone="{{ $v->phone }}" 
@@ -136,11 +139,16 @@
                                         data-address="{{ $v->address }}"
                                         data-gst-prefix="{{ $vendorGstPrefix }}"
                                         data-gst-type="{{ $computedGstType }}"
+                                        data-is-self-company="{{ ($scStatus['is_self_company'] ?? false) ? '1' : '0' }}"
+                                        data-self-company-found="{{ ($scStatus['found'] ?? false) ? '1' : '0' }}"
+                                        data-self-company-name="{{ $scStatus['target_name'] ?? '' }}"
+                                        data-self-company-warning="{{ $scStatus['warning'] ?? '' }}"
                                         @selected(old('vendor_id', $selectedVendorId ?? request('vendor_id')) == $v->id)>
                                         {{ $v->name }} {{ $v->code ? '('.$v->code.')' : '' }}
                                     </option>
                                 @endforeach
                             </x-ui.odoo-form-ui>
+                            <x-inter-company.order-party-alert selectId="vendorSelect" targetType="Sales Order" />
 
                             <x-ui.odoo-form-ui type="input" label="{{ __('purchase.po_no') }}" name="po_number_dummy" value="[{{ __('purchase.auto_generated') }}]" readonly="true" />
 

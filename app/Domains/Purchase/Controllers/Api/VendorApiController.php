@@ -14,6 +14,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\DB;
+use App\Services\InterCompany\InterCompanyService;
 use Illuminate\Validation\Rule;
 
 class VendorApiController extends Controller
@@ -124,6 +125,8 @@ class VendorApiController extends Controller
             'opening_balance' => ['nullable', 'numeric'],
             'opening_balance_type' => ['nullable', 'in:debit,credit'],
             'payment_terms' => ['nullable', 'string'],
+            'is_self_company' => ['nullable', 'boolean'],
+            'self_company_id' => ['nullable', 'integer'],
         ], [
             'email.email' => 'The email field must be a valid email address.',
             'phone.regex' => 'Phone number must contain digits/numbers only (no special characters or letters).',
@@ -141,6 +144,9 @@ class VendorApiController extends Controller
 
         [$tenantId, $companyId, $branchId] = $this->resolveTenantContext();
         $validated = $validator->validated();
+
+        $interCompany = app(InterCompanyService::class);
+        $selfCompanyPrep = $interCompany->preparePartySelfCompanyData($tenantId, $validated);
 
         $vendor = Vendor::create([
             'tenant_id' => $tenantId,
@@ -162,14 +168,18 @@ class VendorApiController extends Controller
             'opening_balance' => isset($validated['opening_balance']) ? convert_to_base((float) $validated['opening_balance']) : 0.00,
             'opening_balance_type' => $validated['opening_balance_type'] ?? 'credit',
             'payment_terms' => $validated['payment_terms'] ?? null,
+            'is_self_company' => $selfCompanyPrep['attributes']['is_self_company'],
+            'self_company_id' => $selfCompanyPrep['attributes']['self_company_id'],
         ]);
 
         $openingWarning = app(\App\Domains\Purchase\Services\VendorOpeningBalanceService::class)->trySync($vendor);
+        $warning = $interCompany->combineWarnings($openingWarning, $selfCompanyPrep['warning']);
 
         return response()->json([
             'success' => true,
             'message' => 'Vendor created successfully',
-            'warning' => $openingWarning,
+            'warning' => $warning,
+            'self_company_status' => $interCompany->resolvePartyStatus($vendor),
             'data' => $vendor,
         ], 201);
     }
@@ -272,6 +282,8 @@ class VendorApiController extends Controller
             'opening_balance' => ['nullable', 'numeric'],
             'opening_balance_type' => ['nullable', 'in:debit,credit'],
             'payment_terms' => ['nullable', 'string'],
+            'is_self_company' => ['nullable', 'boolean'],
+            'self_company_id' => ['nullable', 'integer'],
         ], [
             'email.email' => 'The email field must be a valid email address.',
             'phone.regex' => 'Phone number must contain digits/numbers only (no special characters or letters).',
@@ -293,15 +305,35 @@ class VendorApiController extends Controller
                 ? convert_to_base((float) $data['opening_balance'])
                 : 0.00;
         }
-        $vendor->update($data);
+        $interCompany = app(InterCompanyService::class);
+        $selfWarning = null;
+        if (array_key_exists('is_self_company', $data) || array_key_exists('self_company_id', $data)) {
+            $merged = array_merge([
+                'is_self_company' => $vendor->is_self_company,
+                'self_company_id' => $vendor->self_company_id,
+                'company_name' => $vendor->company_name,
+                'name' => $vendor->name,
+                'gstin' => $vendor->gstin,
+                'email' => $vendor->email,
+            ], $data);
+            $prep = $interCompany->preparePartySelfCompanyData($tenantId, $merged);
+            $data = array_merge($data, $prep['attributes']);
+            $selfWarning = $prep['warning'];
+        }
 
-        $openingWarning = app(\App\Domains\Purchase\Services\VendorOpeningBalanceService::class)->trySync($vendor);
+        $vendor->update($data);
+        $freshVendor = $vendor->fresh();
+
+        $openingWarning = app(\App\Domains\Purchase\Services\VendorOpeningBalanceService::class)->trySync($freshVendor);
+        $selfStatus = $interCompany->resolvePartyStatus($freshVendor);
+        $warning = $interCompany->combineWarnings($openingWarning, $selfWarning ?? $selfStatus['warning']);
 
         return response()->json([
             'success' => true,
             'message' => 'Vendor updated successfully',
-            'warning' => $openingWarning,
-            'data' => $vendor->fresh(),
+            'warning' => $warning,
+            'self_company_status' => $selfStatus,
+            'data' => $freshVendor,
         ]);
     }
 
@@ -360,6 +392,8 @@ class VendorApiController extends Controller
             'phone' => ['nullable', 'string', 'regex:/^[0-9]+$/', 'max:20'],
             'email' => ['nullable', 'email', 'max:255', Rule::unique('vendors', 'email')->where($uniqueScope)],
             'gstin' => ['nullable', 'string', 'max:50'],
+            'is_self_company' => ['nullable', 'boolean'],
+            'self_company_id' => ['nullable', 'integer'],
         ], [
             'email.email' => 'The email field must be a valid email address.',
             'phone.regex' => 'Phone number must contain digits/numbers only (no special characters or letters).',
@@ -375,6 +409,8 @@ class VendorApiController extends Controller
         }
 
         $validated = $validator->validated();
+        $interCompany = app(InterCompanyService::class);
+        $selfCompanyPrep = $interCompany->preparePartySelfCompanyData($tenantId, $validated);
 
         $vendor = Vendor::create([
             'tenant_id' => $tenantId,
@@ -386,11 +422,15 @@ class VendorApiController extends Controller
             'email' => $validated['email'] ?? null,
             'gstin' => $validated['gstin'] ?? null,
             'status' => 'active',
+            'is_self_company' => $selfCompanyPrep['attributes']['is_self_company'],
+            'self_company_id' => $selfCompanyPrep['attributes']['self_company_id'],
         ]);
 
         return response()->json([
             'success' => true,
             'message' => 'Vendor quick-created successfully',
+            'warning' => $selfCompanyPrep['warning'],
+            'self_company_status' => $interCompany->resolvePartyStatus($vendor),
             'data' => $vendor,
         ], 201);
     }

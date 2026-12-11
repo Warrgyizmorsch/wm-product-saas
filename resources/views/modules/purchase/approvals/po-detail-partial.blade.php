@@ -52,6 +52,8 @@
     </div>
 </div>
 
+<x-inter-company.order-banner :order="$order" type="purchase_order" />
+
 {{-- ── Supplier & Reference Info ── --}}
 <div class="card border-0 bg-light rounded-3 mb-3">
     <div class="card-body py-3 px-3">

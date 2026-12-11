@@ -50,16 +50,24 @@
                                     $computedGstType = 'cgst_sgst';
                                 }
                             @endphp
+                            @php
+                                $scStatus = ($selfCompanyStatuses ?? [])[$c->id] ?? $c->resolveSelfCompanyStatus();
+                            @endphp
                             <option value="{{ $c->id }}"
                                 data-billing="{{ $c->billing_address ?? '' }}"
                                 data-shipping="{{ $c->shipping_address ?? '' }}"
                                 data-gst-prefix="{{ $custGstPrefix }}"
                                 data-gst-type="{{ $computedGstType }}"
+                                data-is-self-company="{{ ($scStatus['is_self_company'] ?? false) ? '1' : '0' }}"
+                                data-self-company-found="{{ ($scStatus['found'] ?? false) ? '1' : '0' }}"
+                                data-self-company-name="{{ $scStatus['target_name'] ?? '' }}"
+                                data-self-company-warning="{{ $scStatus['warning'] ?? '' }}"
                                 @selected(old('customer_id', $order->customer_id) == $c->id)>
                                 {{ $c->name }} ({{ $c->email ?: $c->phone ?: 'No Contact' }})
                             </option>
                         @endforeach
                     </x-ui.odoo-form-ui>
+                    <x-inter-company.order-party-alert selectId="customerSelect" targetType="Purchase Order" />
 
                     <x-ui.odoo-form-ui type="select" :label="__('crm.quotation_ref')" name="quotation_id" id="quotationSelect">
                         <option value="">{{ __('crm.select_quotation_ref') }}</option>

@@ -37,6 +37,14 @@
                                 </div>
 
                                 <div class="mb-3">
+                                    <label class="form-label fw-semibold text-dark">{{ __('crm.company_name') }}</label>
+                                    <input type="text" name="company_name" class="form-control @error('company_name') is-invalid @enderror" value="{{ old('company_name') }}" placeholder="e.g. Acme Enterprises Pvt Ltd">
+                                    @error('company_name')
+                                        <div class="invalid-feedback">{{ $message }}</div>
+                                    @enderror
+                                </div>
+
+                                <div class="mb-3">
                                     <label class="form-label fw-semibold text-dark">{{ __('crm.gstin_tax_id') }}</label>
                                     <input type="text" name="gstin" class="form-control @error('gstin') is-invalid @enderror" value="{{ old('gstin') }}" placeholder="e.g. 22AAAAA0000A1Z5">
                                     @error('gstin')
@@ -81,6 +89,8 @@
                                         <div class="invalid-feedback">{{ $message }}</div>
                                     @enderror
                                 </div>
+
+                                <x-inter-company.self-company-fields uid="customer_create" :companies="$tenantCompanies ?? null" addressField="billing_address" shippingAddressField="shipping_address" />
                             </div>
 
                             <!-- Right Column: Address Details -->

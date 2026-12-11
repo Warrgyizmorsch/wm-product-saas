@@ -154,11 +154,15 @@
                                 <input type="checkbox" class="form-check-input">
                             </td>
                             <td class="fw-bold font-monospace text-primary">
-                                <a href="{{ route('sales.orders.show', $order->id) }}" class="text-decoration-none text-primary">{{ $order->sales_order_number }}</a>
+                                <a href="{{ route('sales.orders.show', $order->id) }}" class="text-decoration-none text-primary d-block">{{ $order->sales_order_number }}</a>
+                                <x-inter-company.order-badge :order="$order" />
                                 <small class="text-muted d-block font-sans-serif fs-11">{{ $order->order_date ? $order->order_date->format('d/m/Y') : '—' }}</small>
                             </td>
                             <td>
                                 <span class="fw-bold text-dark">{{ $order->customer?->name ?? '—' }}</span>
+                                @if($order->customer)
+                                    <div class="mt-0.5"><x-inter-company.party-badge :party="$order->customer" :compact="true" /></div>
+                                @endif
                             </td>
                             <td>
                                 @if($order->status === 'Completed')

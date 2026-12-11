@@ -15,6 +15,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
+use App\Services\InterCompany\InterCompanyService;
 use App\Services\TaxIdentityService;
 
 class CrmAccountController extends Controller
@@ -41,8 +42,9 @@ class CrmAccountController extends Controller
 
         $accounts = $query->orderBy('id', 'desc')->paginate(10)->withQueryString();
         $users = \App\Models\User::orderBy('name')->get();
+        $selfCompanyStatuses = app(InterCompanyService::class)->resolveStatusesForCollection($accounts->items(), (int) $tenantId);
 
-        return view('modules.crm.accounts.index', compact('accounts', 'search', 'users'));
+        return view('modules.crm.accounts.index', compact('accounts', 'search', 'users', 'selfCompanyStatuses'));
     }
 
     public function create(): View
@@ -50,7 +52,10 @@ class CrmAccountController extends Controller
         $this->authorize('create', CrmAccount::class);
 
         $users = \App\Models\User::orderBy('name')->get();
-        return view('modules.crm.accounts.create', compact('users'));
+        $tenantId = require_tenant_id();
+        $tenantCompanies = app(InterCompanyService::class)->tenantCompanies((int) $tenantId);
+
+        return view('modules.crm.accounts.create', compact('users', 'tenantCompanies'));
     }
 
     public function store(Request $request): RedirectResponse|JsonResponse
@@ -60,6 +65,10 @@ class CrmAccountController extends Controller
         $tenantId = require_tenant_id();
 
         $validated = $request->validate($this->getAccountValidationRules(), $this->getAccountValidationMessages());
+
+        $interCompany = app(InterCompanyService::class);
+        $selfCompanyPrep = $interCompany->preparePartySelfCompanyData((int) $tenantId, $validated);
+        $validated = array_merge($validated, $selfCompanyPrep['attributes']);
 
         $openingBalance = !empty($validated['opening_balance']) ? convert_to_base((float) $validated['opening_balance']) : 0.00;
 
@@ -77,12 +86,15 @@ class CrmAccountController extends Controller
         }
 
         if ($customer) {
+            $customerUpdates = [
+                'is_self_company' => $selfCompanyPrep['attributes']['is_self_company'],
+                'self_company_id' => $selfCompanyPrep['attributes']['self_company_id'],
+            ];
             if ($openingBalance > 0 && (float) ($customer->opening_balance ?? 0) == 0) {
-                $customer->update([
-                    'opening_balance' => $openingBalance,
-                    'opening_balance_type' => $validated['opening_balance_type'] ?? 'debit',
-                ]);
+                $customerUpdates['opening_balance'] = $openingBalance;
+                $customerUpdates['opening_balance_type'] = $validated['opening_balance_type'] ?? 'debit';
             }
+            $customer->update($customerUpdates);
         }
 
         $addressParts = array_filter([
@@ -106,6 +118,8 @@ class CrmAccountController extends Controller
                 'opening_balance' => $openingBalance,
                 'opening_balance_type' => $validated['opening_balance_type'] ?? 'debit',
                 'status' => 'active',
+                'is_self_company' => $selfCompanyPrep['attributes']['is_self_company'],
+                'self_company_id' => $selfCompanyPrep['attributes']['self_company_id'],
             ]);
             Customer::$skipAccountAutoCreate = false;
         }
@@ -113,8 +127,9 @@ class CrmAccountController extends Controller
         $openingWarning = $customer
             ? app(\App\Domains\CRM\Services\CustomerOpeningBalanceService::class)->trySync($customer)
             : null;
-        if ($openingWarning) {
-            session()->flash('warning', $openingWarning);
+        $combinedWarning = $interCompany->combineWarnings($openingWarning, $selfCompanyPrep['warning']);
+        if ($combinedWarning) {
+            session()->flash('warning', $combinedWarning);
         }
 
         // 2. Create CRM Account
@@ -134,6 +149,8 @@ class CrmAccountController extends Controller
             'country' => $validated['country'] ?? null,
             'zip_code' => $validated['zip_code'] ?? null,
             'status' => 'active',
+            'is_self_company' => $selfCompanyPrep['attributes']['is_self_company'],
+            'self_company_id' => $selfCompanyPrep['attributes']['self_company_id'],
             'owner_id' => $validated['owner_id'] ?? (auth()->id() ?: 1),
         ]);
 
@@ -156,12 +173,17 @@ class CrmAccountController extends Controller
 
         if ($request->ajax() || $request->wantsJson()) {
             $displayText = $account->name . ($account->account_number ? ' (' . $account->account_number . ')' : '');
+            $selfStatus = $interCompany->resolvePartyStatus($account);
             return response()->json([
                 'success' => true,
                 'id' => $account->id,
                 'name' => $displayText,
                 'account_number' => $account->account_number,
                 'customer_id' => $customer->id,
+                'is_self_company' => (bool) $account->is_self_company,
+                'self_company_id' => $account->self_company_id,
+                'self_company_found' => $selfStatus['found'],
+                'self_company_warning' => $selfStatus['warning'],
                 'primary_contact' => $contact ? [
                     'id' => $contact->id,
                     'name' => $contact->name,
@@ -280,6 +302,8 @@ class CrmAccountController extends Controller
             $availableCredit = max(0, $creditLimit - $outstandingBalance + $customerCreditBalance);
         }
 
+        $selfCompanyStatus = app(InterCompanyService::class)->resolvePartyStatus($account);
+
         return view('modules.crm.accounts.show', compact(
             'account',
             'openDealsCount',
@@ -299,7 +323,8 @@ class CrmAccountController extends Controller
             'salesOrders',
             'salesReturns',
             'creditNotes',
-            'openingBalance'
+            'openingBalance',
+            'selfCompanyStatus'
         ));
     }
 
@@ -310,7 +335,11 @@ class CrmAccountController extends Controller
 
         $account->load(['primaryContact', 'customer']);
         $users = \App\Models\User::orderBy('name')->get();
-        return view('modules.crm.accounts.edit', compact('account', 'users'));
+        $tenantId = $account->tenant_id ?? require_tenant_id();
+        $interCompany = app(InterCompanyService::class);
+        $tenantCompanies = $interCompany->tenantCompanies((int) $tenantId);
+        $selfCompanyStatus = $interCompany->resolvePartyStatus($account, $tenantCompanies);
+        return view('modules.crm.accounts.edit', compact('account', 'users', 'tenantCompanies', 'selfCompanyStatus'));
     }
 
     public function update(Request $request, CrmAccount $account): RedirectResponse
@@ -323,6 +352,10 @@ class CrmAccountController extends Controller
         $rules['status'] = 'required|string|in:active,inactive';
 
         $validated = $request->validate($rules, $this->getAccountValidationMessages());
+
+        $interCompany = app(InterCompanyService::class);
+        $selfCompanyPrep = $interCompany->preparePartySelfCompanyData((int) $tenantId, $validated);
+        $validated = array_merge($validated, $selfCompanyPrep['attributes']);
 
         if (isset($validated['credit_limit'])) {
             $validated['credit_limit'] = !empty($validated['credit_limit']) ? convert_to_base((float) $validated['credit_limit']) : 0.00;
@@ -380,6 +413,8 @@ class CrmAccountController extends Controller
                 'email' => $validated['email'] ?? null,
                 'phone' => $validated['phone'] ?? null,
                 'gstin' => $validated['gstin'] ?? null,
+                'is_self_company' => $account->is_self_company,
+                'self_company_id' => $account->self_company_id,
             ];
 
             if ($compiledAddress) {
@@ -406,10 +441,14 @@ class CrmAccountController extends Controller
                     unset($customerUpdate['email']);
                 }
                 $customer->update($customerUpdate);
-                if ($openingWarning = app(\App\Domains\CRM\Services\CustomerOpeningBalanceService::class)->trySync($customer)) {
-                    session()->flash('warning', $openingWarning);
+                $openingWarning = app(\App\Domains\CRM\Services\CustomerOpeningBalanceService::class)->trySync($customer);
+                $combinedWarning = $interCompany->combineWarnings($openingWarning, $selfCompanyPrep['warning']);
+                if ($combinedWarning) {
+                    session()->flash('warning', $combinedWarning);
                 }
             }
+        } elseif ($selfCompanyPrep['warning']) {
+            session()->flash('warning', $selfCompanyPrep['warning']);
         }
 
         return redirect()->route('crm.accounts.show', $account)->with('success', 'Account updated successfully.');
@@ -655,6 +694,8 @@ class CrmAccountController extends Controller
             'role' => 'nullable|string|max:100',
             'contact_email' => 'nullable|email|max:255',
             'contact_phone' => 'nullable|string|regex:/^[0-9]+$/|max:20',
+            'is_self_company' => 'nullable|boolean',
+            'self_company_id' => 'nullable|integer',
         ];
     }
 

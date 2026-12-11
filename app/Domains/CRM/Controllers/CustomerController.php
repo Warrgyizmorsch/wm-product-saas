@@ -6,6 +6,7 @@ use App\Core\Tenant\TenantContext;
 use App\Domains\CRM\Models\Customer;
 use App\Domains\CRM\Services\CustomerService;
 use App\Exports\CustomerExport;
+use App\Services\InterCompany\InterCompanyService;
 use Maatwebsite\Excel\Facades\Excel;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
@@ -57,15 +58,19 @@ class CustomerController extends Controller
         $query->orderBy($sort, $direction);
 
         $customers = $query->paginate(10)->withQueryString();
+        $selfCompanyStatuses = app(InterCompanyService::class)->resolveStatusesForCollection($customers->items(), (int) $tenantId);
 
-        return view('modules.crm.customers.index', compact('customers', 'totalCount', 'activeCount', 'inactiveCount'));
+        return view('modules.crm.customers.index', compact('customers', 'totalCount', 'activeCount', 'inactiveCount', 'selfCompanyStatuses'));
     }
 
     public function create(): View
     {
         $this->authorize('create', Customer::class);
 
-        return view('modules.crm.customers.create');
+        $tenantId = tenant_id() ?? app(TenantContext::class)->id() ?? 1;
+        $tenantCompanies = app(InterCompanyService::class)->tenantCompanies((int) $tenantId);
+
+        return view('modules.crm.customers.create', compact('tenantCompanies'));
     }
 
     public function store(Request $request): RedirectResponse
@@ -85,24 +90,31 @@ class CustomerController extends Controller
             'opening_balance' => ['nullable', 'numeric', 'min:0'],
             'opening_balance_type' => ['nullable', 'in:debit,credit'],
             'status' => ['required', 'string', 'in:active,inactive'],
+            'is_self_company' => ['nullable', 'boolean'],
+            'self_company_id' => ['nullable', 'integer'],
         ], [
             'phone.regex' => 'Phone number must contain digits/numbers only (no special characters or letters).',
             'phone.max' => 'Phone number cannot exceed 20 digits.',
         ]);
 
+        $interCompany = app(InterCompanyService::class);
+        $selfCompanyPrep = $interCompany->preparePartySelfCompanyData((int) $tenantId, $validated);
+
         $validated['opening_balance'] = isset($validated['opening_balance'])
             ? convert_to_base((float) $validated['opening_balance'])
             : 0.00;
         $validated['tenant_id'] = $tenantId;
+        $validated = array_merge($validated, $selfCompanyPrep['attributes']);
 
         $customer = $this->customers->create($validated);
 
         $openingWarning = app(\App\Domains\CRM\Services\CustomerOpeningBalanceService::class)->trySync($customer);
+        $warning = $interCompany->combineWarnings($openingWarning, $selfCompanyPrep['warning']);
 
         return redirect()
             ->route('crm.customers.index')
             ->with('success', 'Customer created successfully.')
-            ->with('warning', $openingWarning);
+            ->with('warning', $warning);
     }
 
     public function quickCreate(Request $request): JsonResponse
@@ -118,14 +130,22 @@ class CustomerController extends Controller
             'gstin' => TaxIdentityService::gstinRules(false),
             'billing_address' => ['nullable', 'string'],
             'shipping_address' => ['nullable', 'string'],
+            'is_self_company' => ['nullable', 'boolean'],
+            'self_company_id' => ['nullable', 'integer'],
         ], [
             'phone.regex' => 'Phone number must contain digits/numbers only (no special characters or letters).',
             'phone.max' => 'Phone number cannot exceed 20 digits.',
         ]);
 
+        $interCompany = app(InterCompanyService::class);
+        $selfCompanyPrep = $interCompany->preparePartySelfCompanyData((int) $tenantId, $validated);
+
         $validated['tenant_id'] = $tenantId;
         $validated['status'] = 'active';
+        $validated = array_merge($validated, $selfCompanyPrep['attributes']);
         $customer = $this->customers->create($validated);
+
+        $selfStatus = $interCompany->resolvePartyStatus($customer);
 
         return response()->json([
             'id' => $customer->id,
@@ -134,6 +154,11 @@ class CustomerController extends Controller
             'phone' => $customer->phone,
             'billing_address' => $customer->billing_address,
             'shipping_address' => $customer->shipping_address,
+            'is_self_company' => (bool) $customer->is_self_company,
+            'self_company_id' => $customer->self_company_id,
+            'self_company_found' => $selfStatus['found'],
+            'self_company_name' => $selfStatus['target_name'],
+            'self_company_warning' => $selfStatus['warning'],
         ]);
     }
 
@@ -184,6 +209,7 @@ class CustomerController extends Controller
 
         $creditLimit = floatval($customer->crmAccount?->credit_limit ?? 0);
         $availableCredit = max(0, $creditLimit - $outstandingBalance);
+        $selfCompanyStatus = app(InterCompanyService::class)->resolvePartyStatus($customer);
 
         return view('modules.crm.customers.show', compact(
             'customer',
@@ -198,7 +224,8 @@ class CustomerController extends Controller
             'customerCreditBalance',
             'overdueAmount',
             'creditLimit',
-            'availableCredit'
+            'availableCredit',
+            'selfCompanyStatus'
         ));
     }
 
@@ -206,7 +233,11 @@ class CustomerController extends Controller
     {
         $this->authorize('update', $customer);
         $customer->load('crmAccount');
-        return view('modules.crm.customers.edit', compact('customer'));
+        $tenantId = $customer->tenant_id ?? tenant_id() ?? app(TenantContext::class)->id() ?? 1;
+        $interCompany = app(InterCompanyService::class);
+        $tenantCompanies = $interCompany->tenantCompanies((int) $tenantId);
+        $selfCompanyStatus = $interCompany->resolvePartyStatus($customer, $tenantCompanies);
+        return view('modules.crm.customers.edit', compact('customer', 'tenantCompanies', 'selfCompanyStatus'));
     }
 
     public function update(Request $request, Customer $customer): RedirectResponse
@@ -224,6 +255,8 @@ class CustomerController extends Controller
             'opening_balance' => ['nullable', 'numeric', 'min:0'],
             'opening_balance_type' => ['nullable', 'in:debit,credit'],
             'status' => ['required', 'string', 'in:active,inactive'],
+            'is_self_company' => ['nullable', 'boolean'],
+            'self_company_id' => ['nullable', 'integer'],
         ], [
             'phone.regex' => 'Phone number must contain digits/numbers only (no special characters or letters).',
             'phone.max' => 'Phone number cannot exceed 20 digits.',
@@ -235,6 +268,11 @@ class CustomerController extends Controller
                 : 0.00;
         }
 
+        $tenantId = (int) ($customer->tenant_id ?? tenant_id() ?? app(TenantContext::class)->id() ?? 1);
+        $interCompany = app(InterCompanyService::class);
+        $selfCompanyPrep = $interCompany->preparePartySelfCompanyData($tenantId, $validated);
+        $validated = array_merge($validated, $selfCompanyPrep['attributes']);
+
         $customer->update($validated);
 
         if ($customer->crmAccount) {
@@ -244,15 +282,18 @@ class CustomerController extends Controller
                 'phone' => $validated['phone'] ?? null,
                 'gstin' => $validated['gstin'] ?? null,
                 'status' => $validated['status'],
+                'is_self_company' => $customer->is_self_company,
+                'self_company_id' => $customer->self_company_id,
             ]);
         }
 
         $openingWarning = app(\App\Domains\CRM\Services\CustomerOpeningBalanceService::class)->trySync($customer);
+        $warning = $interCompany->combineWarnings($openingWarning, $selfCompanyPrep['warning']);
 
         return redirect()
             ->route('crm.customers.show', $customer)
             ->with('success', 'Customer updated successfully.')
-            ->with('warning', $openingWarning);
+            ->with('warning', $warning);
     }
 
     public function updateStatus(Request $request, Customer $customer): RedirectResponse

@@ -11,6 +11,7 @@ use App\Domains\CRM\Models\CrmDeal;
 use App\Domains\CRM\Models\Customer;
 use App\Domains\HRMS\Models\Company;
 use App\Models\GstConfiguration;
+use App\Services\InterCompany\InterCompanyService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Database\Eloquent\Collection;
 
@@ -78,7 +79,10 @@ class SalesOrderService
 
     public function create(array $data, array $items): SalesOrder
     {
-        return DB::transaction(function () use ($data, $items) {
+        $skipInterCompany = ! empty($data['skip_inter_company_replication']);
+        unset($data['skip_inter_company_replication']);
+
+        return DB::transaction(function () use ($data, $items, $skipInterCompany) {
             if (empty($data['sales_order_number'])) {
                 $data['sales_order_number'] = $this->getNextSalesOrderNumber();
             }
@@ -245,6 +249,11 @@ class SalesOrderService
                 }
             }
 
+            if (! $skipInterCompany) {
+                app(InterCompanyService::class)->handleSalesOrderCreated($salesOrder);
+                $salesOrder->refresh();
+            }
+
             return $salesOrder;
         });
     }
@@ -395,7 +404,9 @@ class SalesOrderService
             $salesOrder->items()->delete();
             $salesOrder->items()->createMany($itemsData);
 
-            return $salesOrder;
+            app(InterCompanyService::class)->handleSalesOrderUpdated($salesOrder);
+
+            return $salesOrder->fresh();
         });
     }
 

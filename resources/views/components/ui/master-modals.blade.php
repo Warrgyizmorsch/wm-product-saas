@@ -434,12 +434,19 @@ $masterDefinitions = [
 
                             <x-ui.odoo-form-ui
                                 type="input"
+                                :label="__('crm.company_name')"
+                                name="company_name"
+                                placeholder="e.g. Acme Enterprises Pvt Ltd"
+                            />
+                            <x-ui.odoo-form-ui
+                                type="input"
                                 inputType="tel"
                                 :label="__('crm.phone_number')"
                                 name="phone"
                                 :placeholder="__('crm.company_phone_placeholder')"
                                 oninput="this.value = this.value.replace(/[^0-9]/g, '')"
                             />
+                            <x-inter-company.self-company-fields uid="customer_quick" addressField="billing_address" shippingAddressField="shipping_address" />
                         </div>
 
                         <!-- Column 2: Address Details -->
@@ -530,6 +537,7 @@ $masterDefinitions = [
                                 name="website"
                                 :placeholder="__('crm.website_placeholder')"
                             />
+                            <x-inter-company.self-company-fields uid="account_quick" companyNameField="name" streetField="street" />
                         </div>
 
                         <!-- Column 2: Primary Contact & Address Details -->

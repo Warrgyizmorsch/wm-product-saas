@@ -5,6 +5,7 @@ namespace App\Domains\Purchase\Models;
 use App\Core\Database\BaseModel;
 use App\Models\Concerns\BelongsToBranch;
 use App\Models\Concerns\BelongsToCompany;
+use App\Models\Concerns\HasInterCompanyOrder;
 use App\Models\User;
 use App\Domains\Inventory\Models\Vendor;
 use App\Domains\Inventory\Models\Warehouse;
@@ -15,7 +16,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 
 class PurchaseOrder extends BaseModel
 {
-    use BelongsToCompany, BelongsToBranch, HasFactory, SoftDeletes;
+    use BelongsToCompany, BelongsToBranch, HasFactory, SoftDeletes, HasInterCompanyOrder;
 
     protected ?string $rbacPermission = 'purchase.orders.view';
     protected ?string $rbacOwnerColumn = 'created_by';
@@ -68,6 +69,16 @@ class PurchaseOrder extends BaseModel
         'created_by',
         'reminder_count',
         'last_reminded_at',
+        'is_inter_company',
+        'inter_company_direction',
+        'inter_company_source_type',
+        'inter_company_source_id',
+        'inter_company_target_company_id',
+        'inter_company_target_company_name',
+        'inter_company_linked_order_id',
+        'inter_company_linked_order_number',
+        'inter_company_status',
+        'inter_company_warning',
     ];
 
     protected $casts = [
@@ -90,6 +101,10 @@ class PurchaseOrder extends BaseModel
         'grand_total' => 'decimal:2',
         'notes' => \App\Casts\SafeHtml::class,
         'terms_conditions' => \App\Casts\SafeHtml::class,
+        'is_inter_company' => 'boolean',
+        'inter_company_source_id' => 'integer',
+        'inter_company_target_company_id' => 'integer',
+        'inter_company_linked_order_id' => 'integer',
     ];
 
     public function getOrderNumberAttribute(): string

@@ -317,6 +317,8 @@
     <div class="row text-dark">
         <div class="col-12">
 
+            <x-inter-company.order-banner :order="$order" type="purchase_order" />
+
             <!-- Subcontract Alert Banner (If Applicable) -->
             @if($order->is_subcontract)
                 @php

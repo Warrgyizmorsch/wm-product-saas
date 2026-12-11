@@ -5,13 +5,14 @@ namespace App\Domains\Inventory\Models;
 use App\Core\Database\BaseModel;
 use App\Models\Concerns\BelongsToBranch;
 use App\Models\Concerns\BelongsToCompany;
+use App\Models\Concerns\HasSelfCompany;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use App\Models\Concerns\NormalizesTaxIdentity;
 
 class Vendor extends BaseModel
 {
-    use HasFactory, BelongsToCompany, BelongsToBranch, NormalizesTaxIdentity;
+    use HasFactory, BelongsToCompany, BelongsToBranch, NormalizesTaxIdentity, HasSelfCompany;
 
     protected $table = 'vendors';
 
@@ -37,6 +38,8 @@ class Vendor extends BaseModel
         'opening_balance_type',
         'opening_bills',
         'status',
+        'is_self_company',
+        'self_company_id',
         // TDS (see App\Domains\Accounting\Services\Tds\TdsCalculator)
         'tds_applicable',
         'tds_section_id',
@@ -55,6 +58,8 @@ class Vendor extends BaseModel
         'ldc_limit' => 'float',
         'ldc_valid_from' => 'date',
         'ldc_valid_to' => 'date',
+        'is_self_company' => 'boolean',
+        'self_company_id' => 'integer',
     ];
 
     public function operations(): HasMany

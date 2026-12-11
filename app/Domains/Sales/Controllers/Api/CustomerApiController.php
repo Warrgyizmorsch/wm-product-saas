@@ -13,6 +13,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\DB;
+use App\Services\InterCompany\InterCompanyService;
 use App\Services\TaxIdentityService;
 
 class CustomerApiController extends Controller
@@ -124,6 +125,8 @@ class CustomerApiController extends Controller
             'shipping_address' => ['nullable', 'string'],
             'opening_balance'  => ['nullable', 'numeric'],
             'opening_balance_type' => ['nullable', 'in:debit,credit'],
+            'is_self_company'  => ['nullable', 'boolean'],
+            'self_company_id'  => ['nullable', 'integer'],
         ], [
             'phone.regex' => 'Phone number must contain digits/numbers only (no special characters or letters).',
             'phone.max'   => 'Phone number cannot exceed 20 digits.',
@@ -140,6 +143,9 @@ class CustomerApiController extends Controller
         [$tenantId, $companyId, $branchId] = $this->resolveTenantContext();
         $validated = $validator->validated();
 
+        $interCompany = app(InterCompanyService::class);
+        $selfCompanyPrep = $interCompany->preparePartySelfCompanyData($tenantId, $validated);
+
         $customer = Customer::create([
             'tenant_id'        => $tenantId,
             'company_id'       => $companyId,
@@ -154,15 +160,19 @@ class CustomerApiController extends Controller
             'shipping_address' => $validated['shipping_address'] ?? null,
             'opening_balance'  => $validated['opening_balance'] ?? 0.00,
             'opening_balance_type' => $validated['opening_balance_type'] ?? 'debit',
+            'is_self_company'  => $selfCompanyPrep['attributes']['is_self_company'],
+            'self_company_id'  => $selfCompanyPrep['attributes']['self_company_id'],
         ]);
 
         // Previously saved on the customer only, never posted to the ledger.
         $openingWarning = app(\App\Domains\CRM\Services\CustomerOpeningBalanceService::class)->trySync($customer);
+        $warning = $interCompany->combineWarnings($openingWarning, $selfCompanyPrep['warning']);
 
         return response()->json([
             'success' => true,
             'message' => 'Customer created successfully',
-            'warning' => $openingWarning,
+            'warning' => $warning,
+            'self_company_status' => $interCompany->resolvePartyStatus($customer),
             'data'    => $customer,
         ], 201);
     }
@@ -275,6 +285,8 @@ class CustomerApiController extends Controller
             'shipping_address' => ['nullable', 'string'],
             'opening_balance'  => ['nullable', 'numeric'],
             'opening_balance_type' => ['nullable', 'in:debit,credit'],
+            'is_self_company'  => ['nullable', 'boolean'],
+            'self_company_id'  => ['nullable', 'integer'],
         ], [
             'phone.regex' => 'Phone number must contain digits/numbers only (no special characters or letters).',
             'phone.max'   => 'Phone number cannot exceed 20 digits.',
@@ -288,15 +300,42 @@ class CustomerApiController extends Controller
             ], 422);
         }
 
-        $customer->update($validator->validated());
+        $validated = $validator->validated();
+        $interCompany = app(InterCompanyService::class);
+        $selfWarning = null;
+        if (array_key_exists('is_self_company', $validated) || array_key_exists('self_company_id', $validated)) {
+            $mergedInput = array_merge([
+                'is_self_company' => $customer->is_self_company,
+                'self_company_id' => $customer->self_company_id,
+                'company_name' => $customer->company_name,
+                'name' => $customer->name,
+                'gstin' => $customer->gstin,
+                'email' => $customer->email,
+            ], $validated);
+            $prep = $interCompany->preparePartySelfCompanyData($tenantId, $mergedInput);
+            $validated = array_merge($validated, $prep['attributes']);
+            $selfWarning = $prep['warning'];
+        }
 
-        $openingWarning = app(\App\Domains\CRM\Services\CustomerOpeningBalanceService::class)->trySync($customer->fresh());
+        $customer->update($validated);
+        $freshCustomer = $customer->fresh();
+        if ($freshCustomer->crmAccount) {
+            $freshCustomer->crmAccount->update([
+                'is_self_company' => (bool) $freshCustomer->is_self_company,
+                'self_company_id' => $freshCustomer->self_company_id,
+            ]);
+        }
+
+        $openingWarning = app(\App\Domains\CRM\Services\CustomerOpeningBalanceService::class)->trySync($freshCustomer);
+        $selfStatus = $interCompany->resolvePartyStatus($freshCustomer);
+        $warning = $interCompany->combineWarnings($openingWarning, $selfWarning ?? $selfStatus['warning']);
 
         return response()->json([
             'success' => true,
             'message' => 'Customer updated successfully',
-            'warning' => $openingWarning,
-            'data'    => $customer->fresh(),
+            'warning' => $warning,
+            'self_company_status' => $selfStatus,
+            'data'    => $freshCustomer,
         ]);
     }
 

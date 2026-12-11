@@ -152,7 +152,13 @@
                             </td>
                             <td>
                                 <div>
-                                    <a href="{{ route('purchase.vendors.show', $vendor) }}" class="fw-bold text-dark hover-primary d-block">{{ $vendor->name }}</a>
+                                    <div class="d-flex align-items-center flex-wrap gap-1.5">
+                                        <a href="{{ route('purchase.vendors.show', $vendor) }}" class="fw-bold text-dark hover-primary">{{ $vendor->name }}</a>
+                                        <x-inter-company.party-badge :party="$vendor" :compact="true" />
+                                    </div>
+                                    @if($vendor->company_name && $vendor->company_name !== $vendor->name)
+                                        <div class="fs-11 text-muted">{{ $vendor->company_name }}</div>
+                                    @endif
                                     <div class="fs-11 text-muted">
                                         @if($vendor->code)
                                             <span class="font-monospace text-primary fw-semibold">{{ __('purchase.code_lbl') }} {{ $vendor->code }}</span>

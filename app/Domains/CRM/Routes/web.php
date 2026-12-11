@@ -230,6 +230,12 @@ Route::prefix('crm')
         Route::get('customers/{customer}/toggle-status', [CustomerController::class, 'toggleStatus'])
             ->name('customers.toggleStatus');
 
+        // Self-Company Live Database Check & Options (Tenant-scoped)
+        Route::get('self-companies/check', [\App\Http\Controllers\InterCompanyController::class, 'check'])
+            ->name('self-companies.check');
+        Route::get('self-companies/options', [\App\Http\Controllers\InterCompanyController::class, 'options'])
+            ->name('self-companies.options');
+
         Route::get('approvals/quotations', [QuotationController::class, 'approvalsIndex'])->name('approvals.quotations.index');
         Route::get('quotations', [QuotationController::class, 'index'])->name('quotations.index');
         Route::get('quotations/export', [QuotationController::class, 'export'])->name('quotations.export');

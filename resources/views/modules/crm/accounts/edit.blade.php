@@ -64,6 +64,8 @@
                         <option value="active" {{ old('status', $account->status) === 'active' ? 'selected' : '' }}>Active</option>
                         <option value="inactive" {{ old('status', $account->status) === 'inactive' ? 'selected' : '' }}>Inactive</option>
                     </x-ui.odoo-form-ui>
+
+                    <x-inter-company.self-company-fields uid="account_edit" :model="$account" :companies="$tenantCompanies ?? null" :status="$selfCompanyStatus ?? null" companyNameField="name" streetField="street" />
                 </div>
 
                 {{-- Right Column: Primary Contact & Address Details --}}

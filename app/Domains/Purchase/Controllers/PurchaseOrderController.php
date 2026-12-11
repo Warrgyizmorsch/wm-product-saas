@@ -12,6 +12,7 @@ use App\Domains\HRMS\Models\AssetCategory;
 use App\Domains\Inventory\Models\Product;
 use App\Domains\Inventory\Models\Vendor;
 use App\Domains\Inventory\Models\Warehouse;
+use App\Services\InterCompany\InterCompanyService;
 use Illuminate\Http\Request;
 use Barryvdh\DomPDF\Facade\Pdf;
 use App\Exports\PurchaseOrderExport;
@@ -70,6 +71,7 @@ class PurchaseOrderController extends Controller
         $tenantId = require_tenant_id();
 
         $vendors = Vendor::where('tenant_id', $tenantId)->where('status', 'active')->get();
+        $selfCompanyStatuses = app(InterCompanyService::class)->resolveStatusesForCollection($vendors, (int) $tenantId);
         $products = Product::where('tenant_id', $tenantId)->get();
         $warehouses = Warehouse::where('tenant_id', $tenantId)->get();
         $requisitions = PurchaseRequisition::where('tenant_id', $tenantId)->where('status', 'Approved')->get();
@@ -320,7 +322,8 @@ class PurchaseOrderController extends Controller
             'selectedVendorId',
             'prefilledReference',
             'prefilledSupplierQuoteNo',
-            'prefilledNotes'
+            'prefilledNotes',
+            'selfCompanyStatuses'
         ));
     }
 
@@ -460,8 +463,22 @@ class PurchaseOrderController extends Controller
 
         \App\Domains\Purchase\Services\PurchaseNotificationService::notifyOrderCreated($po);
 
-        return redirect()->route('purchase.orders.show', $po->id)
-            ->with('success', "Purchase Order {$po->po_number} created successfully.");
+        $redirect = redirect()->route('purchase.orders.show', $po->id);
+
+        if ($po->hasInterCompanyCompanyNotFoundWarning()) {
+            return $redirect
+                ->with('success', "Purchase Order {$po->purchase_order_number} created.")
+                ->with('error', $po->inter_company_warning);
+        }
+
+        if ($po->isInterCompanyReplicated()) {
+            return $redirect->with(
+                'success',
+                "Purchase Order {$po->purchase_order_number} created (held for approval) and Sales Order {$po->inter_company_linked_order_number} auto-generated in {$po->inter_company_target_company_name}!"
+            );
+        }
+
+        return $redirect->with('success', "Purchase Order {$po->po_number} created successfully.");
     }
 
     public function show(int $id)
@@ -490,11 +507,12 @@ class PurchaseOrderController extends Controller
         }
 
         $vendors = Vendor::where('tenant_id', $tenantId)->where('status', 'active')->get();
+        $selfCompanyStatuses = app(InterCompanyService::class)->resolveStatusesForCollection($vendors, (int) $tenantId);
         $products = Product::where('tenant_id', $tenantId)->get();
         $warehouses = Warehouse::where('tenant_id', $tenantId)->get();
         $requisitions = PurchaseRequisition::where('tenant_id', $tenantId)->where('status', 'Approved')->get();
 
-        return view('modules.purchase.orders.edit', compact('order', 'vendors', 'products', 'warehouses', 'requisitions'));
+        return view('modules.purchase.orders.edit', compact('order', 'vendors', 'products', 'warehouses', 'requisitions', 'selfCompanyStatuses'));
     }
 
     public function update(Request $request, int $id)
@@ -554,13 +572,27 @@ class PurchaseOrderController extends Controller
         ]);
 
         if (!empty($validated['items'])) {
-            $this->orderService->updateOrder($order, $validated);
+            $order = $this->orderService->updateOrder($order, $validated);
         } else {
             $this->orderRepo->update($order, $validated);
+            app(InterCompanyService::class)->handlePurchaseOrderUpdated($order->fresh());
+            $order->refresh();
         }
 
-        return redirect()->route('purchase.orders.show', $id)
-            ->with('success', 'Purchase Order updated successfully.');
+        $redirect = redirect()->route('purchase.orders.show', $id);
+        if ($order->hasInterCompanyCompanyNotFoundWarning()) {
+            return $redirect
+                ->with('success', 'Purchase Order updated successfully.')
+                ->with('error', $order->inter_company_warning);
+        }
+        if ($order->isInterCompanyReplicated()) {
+            return $redirect->with(
+                'success',
+                "Purchase Order updated and Sales Order {$order->inter_company_linked_order_number} auto-generated in {$order->inter_company_target_company_name}!"
+            );
+        }
+
+        return $redirect->with('success', 'Purchase Order updated successfully.');
     }
 
     public function confirm(int $id)

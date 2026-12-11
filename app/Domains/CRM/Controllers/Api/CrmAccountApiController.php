@@ -7,6 +7,7 @@ use App\Domains\CRM\Models\CrmAccount;
 use App\Domains\CRM\Models\CrmContact;
 use App\Domains\CRM\Models\Customer;
 use App\Models\User;
+use App\Services\InterCompany\InterCompanyService;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Validator;
@@ -169,6 +170,8 @@ class CrmAccountApiController extends Controller
             'billing_zip'     => 'nullable|string|regex:/^[0-9]+$/|max:10',
             'owner_id'        => ['nullable', 'integer', tenant_exists('users')],
             'status'          => 'nullable|string|in:active,inactive',
+            'is_self_company' => 'nullable|boolean',
+            'self_company_id' => 'nullable|integer',
             // Primary contact fields (flat from screen)
             'contact_name'    => 'nullable|string|max:255',
             'designation'     => 'nullable|string|max:255',
@@ -193,6 +196,8 @@ class CrmAccountApiController extends Controller
         }
 
         $validated = $validator->validated();
+        $interCompany = app(InterCompanyService::class);
+        $selfCompanyPrep = $interCompany->preparePartySelfCompanyData($tenantId, $validated);
         $ownerId = $validated['owner_id'] ?? (auth()->id() ?? User::where('tenant_id', $tenantId)->value('id') ?? 1);
 
         $industry = $validated['industry_type'] ?? ($validated['industry'] ?? null);
@@ -221,6 +226,8 @@ class CrmAccountApiController extends Controller
             'zip_code'        => $zipCode,
             'owner_id'        => $ownerId,
             'status'          => $validated['status'] ?? 'active',
+            'is_self_company' => $selfCompanyPrep['attributes']['is_self_company'],
+            'self_company_id' => $selfCompanyPrep['attributes']['self_company_id'],
         ]);
 
         if (!empty($validated['contact_name']) || !empty($validated['contact_email']) || !empty($validated['contact_phone'])) {
@@ -262,6 +269,8 @@ class CrmAccountApiController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'CRM Account created successfully.',
+            'warning' => $selfCompanyPrep['warning'],
+            'self_company_status' => $interCompany->resolvePartyStatus($account),
             'data'    => $account->load('contacts'),
         ], 201);
     }
@@ -346,6 +355,8 @@ class CrmAccountApiController extends Controller
             'billing_zip'     => 'nullable|string|regex:/^[0-9]+$/|max:10',
             'owner_id'        => ['nullable', 'integer', tenant_exists('users')],
             'status'          => 'nullable|string|in:active,inactive',
+            'is_self_company' => 'nullable|boolean',
+            'self_company_id' => 'nullable|integer',
         ], $this->accountValidationMessages());
 
         if ($validator->fails()) {
@@ -382,12 +393,37 @@ class CrmAccountApiController extends Controller
             unset($validated['billing_zip']);
         }
 
+        $interCompany = app(InterCompanyService::class);
+        $selfWarning = null;
+        if (array_key_exists('is_self_company', $validated) || array_key_exists('self_company_id', $validated)) {
+            $merged = array_merge([
+                'is_self_company' => $account->is_self_company,
+                'self_company_id' => $account->self_company_id,
+                'name' => $account->name,
+                'gstin' => $account->gstin,
+                'email' => $account->email,
+            ], $validated);
+            $prep = $interCompany->preparePartySelfCompanyData($tenantId, $merged);
+            $validated = array_merge($validated, $prep['attributes']);
+            $selfWarning = $prep['warning'];
+        }
+
         $account->update($validated);
+        $freshAccount = $account->fresh(['contacts', 'deals']);
+        if ($freshAccount->customer) {
+            $freshAccount->customer->update([
+                'is_self_company' => (bool) $freshAccount->is_self_company,
+                'self_company_id' => $freshAccount->self_company_id,
+            ]);
+        }
+        $selfStatus = $interCompany->resolvePartyStatus($freshAccount);
 
         return response()->json([
             'success' => true,
             'message' => 'CRM Account updated successfully.',
-            'data'    => $account->fresh(['contacts', 'deals']),
+            'warning' => $selfWarning ?? $selfStatus['warning'],
+            'self_company_status' => $selfStatus,
+            'data'    => $freshAccount,
         ]);
     }
 

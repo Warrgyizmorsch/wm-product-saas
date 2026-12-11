@@ -304,7 +304,10 @@
                         // Clear inputs
                         inputs.each(function () {
                             var el = $(this);
-                            if (el.attr('type') !== 'hidden' && el.attr('name') !== '_token') {
+                            var inputType = (el.attr('type') || '').toLowerCase();
+                            if (inputType === 'checkbox' || inputType === 'radio') {
+                                el.prop('checked', false).trigger('change');
+                            } else if (inputType !== 'hidden' && el.attr('name') !== '_token') {
                                 el.val('');
                             }
                         });
@@ -326,6 +329,14 @@
                             }
                             if (response.shipping_address) {
                                 optionEl.attr('data-shipping', response.shipping_address);
+                            }
+                            if (response.is_self_company) {
+                                optionEl.attr('data-is-self-company', '1');
+                                optionEl.attr('data-self-company-found', response.self_company_found ? '1' : '0');
+                                optionEl.attr('data-self-company-name', response.self_company_name || '');
+                                optionEl.attr('data-self-company-warning', response.self_company_warning || '');
+                            } else {
+                                optionEl.attr('data-is-self-company', '0');
                             }
 
                             // Append new DB option to dropdown

@@ -134,6 +134,7 @@
 @section('content')
     <div class="erp-single-panel bg-white p-4 rounded-3 border shadow-sm">
 
+        <x-inter-company.party-warning-banner :party="$account" />
 
         {{-- 1. Single Page Header: Account Profile Info --}}
         <div class="d-flex align-items-start justify-content-between flex-wrap gap-3 pb-3 border-bottom mb-4">
@@ -163,6 +164,7 @@
                                 <i class="feather-user-check me-1"></i>{{ __('crm.verified_customer') }}
                             </span>
                         @endif
+                        <x-inter-company.party-badge :party="$account" />
                     </div>
 
                     {{-- Clean Spaced 2-Row Contact & Location Meta --}}

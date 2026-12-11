@@ -186,6 +186,12 @@ Route::prefix('api/crm')
             Route::delete('/{customer}', [\App\Domains\Sales\Controllers\Api\CustomerApiController::class, 'destroy'])->name('destroy');
         });
 
+        // Self-Company Live Database Check & Options
+        Route::prefix('self-companies')->name('self-companies.')->group(function () {
+            Route::get('/check', [\App\Http\Controllers\InterCompanyController::class, 'check'])->name('check');
+            Route::get('/options', [\App\Http\Controllers\InterCompanyController::class, 'options'])->name('options');
+        });
+
         // ==========================================
         // 8. CRM QUOTATIONS & PROPOSALS
         // ==========================================

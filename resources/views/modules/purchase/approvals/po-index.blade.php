@@ -108,12 +108,18 @@
                             </td>
                             <td class="fw-bold">
                                 <a href="javascript:void(0)"
-                                   class="text-primary text-decoration-none po-view-btn"
+                                   class="text-primary text-decoration-none po-view-btn d-block"
                                    data-id="{{ $order->id }}">
                                     {{ $order->purchase_order_number }}
                                 </a>
+                                <x-inter-company.order-badge :order="$order" />
                             </td>
-                            <td>{{ $order->vendor->name ?? '—' }}</td>
+                            <td>
+                                <div>{{ $order->vendor->name ?? '—' }}</div>
+                                @if($order->vendor)
+                                    <div class="mt-0.5"><x-inter-company.party-badge :party="$order->vendor" :compact="true" /></div>
+                                @endif
+                            </td>
                             <td>
                                 @if($order->requisition)
                                     <a href="{{ route('purchase.requisitions.show', $order->purchase_requisition_id) }}" class="text-primary fw-medium">

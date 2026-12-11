@@ -5,6 +5,7 @@ namespace App\Domains\CRM\Models;
 use App\Core\Database\BaseModel;
 use App\Models\Concerns\BelongsToBranch;
 use App\Models\Concerns\BelongsToCompany;
+use App\Models\Concerns\HasSelfCompany;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -19,7 +20,7 @@ use App\Models\Concerns\NormalizesTaxIdentity;
 
 class CrmAccount extends BaseModel
 {
-    use HasFactory, SoftDeletes, BelongsToCompany, BelongsToBranch, NormalizesTaxIdentity;
+    use HasFactory, SoftDeletes, BelongsToCompany, BelongsToBranch, NormalizesTaxIdentity, HasSelfCompany;
 
     protected ?string $rbacPermission = 'crm.customers.view';
     protected ?string $rbacOwnerColumn = 'owner_id';
@@ -72,7 +73,14 @@ class CrmAccount extends BaseModel
         'country',
         'zip_code',
         'status',
+        'is_self_company',
+        'self_company_id',
         'owner_id',
+    ];
+
+    protected $casts = [
+        'is_self_company' => 'boolean',
+        'self_company_id' => 'integer',
     ];
 
     public function customer(): BelongsTo

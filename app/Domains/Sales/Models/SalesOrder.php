@@ -6,6 +6,7 @@ use App\Core\Database\BaseModel;
 use App\Models\Concerns\BelongsToBranch;
 use App\Models\Concerns\BelongsToCompany;
 use App\Models\Concerns\BelongsToTenant;
+use App\Models\Concerns\HasInterCompanyOrder;
 use App\Models\User;
 use App\Domains\CRM\Models\Customer;
 use App\Domains\CRM\Models\Quotation;
@@ -20,7 +21,7 @@ use Illuminate\Database\Eloquent\Builder;
 
 class SalesOrder extends BaseModel
 {
-    use BelongsToTenant, BelongsToCompany, BelongsToBranch, HasFactory, SoftDeletes;
+    use BelongsToTenant, BelongsToCompany, BelongsToBranch, HasFactory, SoftDeletes, HasInterCompanyOrder;
 
     protected ?string $rbacPermission = 'sales.orders.view';
 
@@ -85,6 +86,16 @@ class SalesOrder extends BaseModel
         'terms_conditions',
         'notes',
         'closure_reason',
+        'is_inter_company',
+        'inter_company_direction',
+        'inter_company_source_type',
+        'inter_company_source_id',
+        'inter_company_target_company_id',
+        'inter_company_target_company_name',
+        'inter_company_linked_order_id',
+        'inter_company_linked_order_number',
+        'inter_company_status',
+        'inter_company_warning',
     ];
 
     protected $casts = [
@@ -98,6 +109,10 @@ class SalesOrder extends BaseModel
         'adjustment'       => 'decimal:2',
         'total_amount'     => 'decimal:2',
         'terms_conditions' => \App\Casts\SafeHtml::class,
+        'is_inter_company' => 'boolean',
+        'inter_company_source_id' => 'integer',
+        'inter_company_target_company_id' => 'integer',
+        'inter_company_linked_order_id' => 'integer',
     ];
 
     public function getEffectiveTaxModeAttribute(): string

@@ -90,6 +90,8 @@
                                         <div class="invalid-feedback">{{ $message }}</div>
                                     @enderror
                                 </div>
+
+                                <x-inter-company.self-company-fields uid="customer_edit" :model="$customer" :companies="$tenantCompanies ?? null" :status="$selfCompanyStatus ?? null" addressField="billing_address" shippingAddressField="shipping_address" />
                             </div>
 
                             <!-- Right Column: Address Details -->

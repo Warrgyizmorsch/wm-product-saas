@@ -5,6 +5,7 @@ namespace App\Domains\CRM\Models;
 use App\Core\Database\BaseModel;
 use App\Models\Concerns\BelongsToBranch;
 use App\Models\Concerns\BelongsToCompany;
+use App\Models\Concerns\HasSelfCompany;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use App\Domains\Sales\Models\SalesOrder;
 use App\Domains\Sales\Models\Invoice;
@@ -15,7 +16,7 @@ use Illuminate\Database\Eloquent\Builder;
 
 class Customer extends BaseModel
 {
-    use HasFactory, BelongsToCompany, BelongsToBranch, NormalizesTaxIdentity;
+    use HasFactory, BelongsToCompany, BelongsToBranch, NormalizesTaxIdentity, HasSelfCompany;
 
     protected ?string $rbacPermission = 'crm.customers.view';
 
@@ -47,11 +48,15 @@ class Customer extends BaseModel
         'opening_balance',
         'opening_balance_type',
         'opening_bills',
+        'is_self_company',
+        'self_company_id',
     ];
 
     protected $casts = [
         'opening_balance' => 'float',
         'opening_bills' => 'array',
+        'is_self_company' => 'boolean',
+        'self_company_id' => 'integer',
     ];
 
     protected static function boot()
@@ -81,6 +86,8 @@ class Customer extends BaseModel
                     'billing_address' => $customer->billing_address ?? null,
                     'shipping_address' => $customer->shipping_address ?? null,
                     'status' => strtolower($customer->status ?: 'active') === 'active' ? 'active' : 'inactive',
+                    'is_self_company' => (bool) ($customer->is_self_company ?? false),
+                    'self_company_id' => $customer->self_company_id,
                     'owner_id' => auth()->id() ?? 1,
                 ]);
             }

@@ -8,6 +8,7 @@ use App\Domains\Purchase\Repositories\PurchaseOrderRepository;
 use App\Domains\Inventory\Models\Vendor;
 use App\Domains\HRMS\Models\Company;
 use App\Models\GstConfiguration;
+use App\Services\InterCompany\InterCompanyService;
 use Illuminate\Support\Facades\DB;
 
 class PurchaseOrderService
@@ -18,7 +19,10 @@ class PurchaseOrderService
 
     public function storeOrder(array $validated, int $tenantId): PurchaseOrder
     {
-        return DB::transaction(function () use ($validated, $tenantId) {
+        $skipInterCompany = ! empty($validated['skip_inter_company_replication']);
+        unset($validated['skip_inter_company_replication']);
+
+        return DB::transaction(function () use ($validated, $tenantId, $skipInterCompany) {
             $poNumber = $this->orderRepo->getNextPoNumber($tenantId);
 
             $calculatedSubtotal = 0;
@@ -180,6 +184,11 @@ class PurchaseOrderService
             // Sync PR ordered_qty ONLY if PO is directly created as Approved
             if ($po->status === 'Approved') {
                 $this->syncPrOrderedQtyOnApproval($po);
+            }
+
+            if (! $skipInterCompany) {
+                app(InterCompanyService::class)->handlePurchaseOrderCreated($po);
+                $po->refresh();
             }
 
             return $po;
@@ -361,7 +370,10 @@ class PurchaseOrderService
 
             $order->update($updateData);
 
-            return $order->fresh(['items', 'vendor']);
+            $freshPo = $order->fresh(['items', 'vendor']);
+            app(InterCompanyService::class)->handlePurchaseOrderUpdated($freshPo);
+
+            return $freshPo->fresh(['items', 'vendor']);
         });
     }
 

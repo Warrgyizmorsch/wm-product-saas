@@ -554,6 +554,8 @@
             $badgeClass = 'bg-soft-danger text-danger border border-danger-subtle';
     @endphp
 
+    <x-inter-company.order-banner :order="$order" type="sales_order" />
+
     <div class="card border-0 shadow-sm rounded-3 overflow-hidden bg-white print-area">
 
         <!-- ==================== TOP SHEET HEADER ==================== -->
@@ -574,16 +576,18 @@
                                 <i class="feather-map-pin me-1.5 text-muted"></i>{{ $order->branch->name }}
                             </span>
                         @endif
+                        <x-inter-company.order-badge :order="$order" />
                     </div>
 
                     <div class="d-flex align-items-center gap-3 flex-wrap text-muted fs-12">
                         @if($order->customer)
-                            <span>
+                            <span class="d-inline-flex align-items-center gap-1.5">
                                 <i class="feather-user me-1 text-primary"></i>
                                 <a href="{{ route('crm.customers.show', $order->customer_id) }}"
                                     class="text-dark fw-bold hover-underline">
                                     {{ $order->customer->name }}
                                 </a>
+                                <x-inter-company.party-badge :party="$order->customer" :compact="true" />
                             </span>
                             <span>&bull;</span>
                         @endif

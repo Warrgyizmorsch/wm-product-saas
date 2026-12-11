@@ -16,6 +16,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
+use App\Services\InterCompany\InterCompanyService;
 use App\Services\TaxIdentityService;
 
 class VendorController extends Controller
@@ -87,13 +88,15 @@ class VendorController extends Controller
         $query->orderBy($sort, $direction);
 
         $vendors = $query->paginate(15)->withQueryString();
+        $selfCompanyStatuses = app(InterCompanyService::class)->resolveStatusesForCollection($vendors->items(), (int) $tenantId);
 
         return view('modules.purchase.vendors.index', compact(
             'vendors',
             'totalCount',
             'activeCount',
             'inactiveCount',
-            'totalOutstandingPayable'
+            'totalOutstandingPayable',
+            'selfCompanyStatuses'
         ));
     }
 
@@ -107,8 +110,9 @@ class VendorController extends Controller
             ->where('is_active', true)
             ->orderBy('due_days', 'asc')
             ->get();
+        $tenantCompanies = app(InterCompanyService::class)->tenantCompanies((int) $tenantId);
 
-        return view('modules.purchase.vendors.create', compact('autoCode', 'paymentTerms'));
+        return view('modules.purchase.vendors.create', compact('autoCode', 'paymentTerms', 'tenantCompanies'));
     }
 
     public function store(Request $request): RedirectResponse
@@ -149,6 +153,8 @@ class VendorController extends Controller
             'opening_balance' => ['nullable', 'numeric', 'min:0'],
             'opening_balance_type' => ['nullable', 'in:debit,credit'],
             'status' => ['required', 'string', 'in:active,inactive,Active,Inactive'],
+            'is_self_company' => ['nullable', 'boolean'],
+            'self_company_id' => ['nullable', 'integer'],
             ...\App\Domains\Purchase\Services\VendorBillTdsService::vendorRules(),
         ], [
             'email.email'          => 'The email field must be a valid email address.',
@@ -162,6 +168,9 @@ class VendorController extends Controller
             $validated['code'] = $this->nextAutoCode((int) $tenantId);
         }
 
+        $interCompany = app(InterCompanyService::class);
+        $selfCompanyPrep = $interCompany->preparePartySelfCompanyData((int) $tenantId, $validated);
+
         $validated['tenant_id'] = $tenantId;
         $validated['company_id'] = $companyId;
         $validated['branch_id'] = $branchId;
@@ -169,15 +178,17 @@ class VendorController extends Controller
         $validated['opening_balance'] = isset($validated['opening_balance'])
             ? convert_to_base((float) $validated['opening_balance'])
             : 0.00;
+        $validated = array_merge($validated, $selfCompanyPrep['attributes']);
 
         $vendor = Vendor::create($validated);
 
         $openingWarning = app(\App\Domains\Purchase\Services\VendorOpeningBalanceService::class)->trySync($vendor);
+        $warning = $interCompany->combineWarnings($openingWarning, $selfCompanyPrep['warning']);
 
         return redirect()
             ->route('purchase.vendors.show', $vendor->id)
             ->with('success', "Vendor '{$vendor->name}' created successfully.")
-            ->with('warning', $openingWarning);
+            ->with('warning', $warning);
     }
 
     public function quickCreate(Request $request): JsonResponse
@@ -206,19 +217,27 @@ class VendorController extends Controller
             'phone' => ['nullable', 'string', 'regex:/^[0-9]+$/', 'max:20'],
             'gstin' => TaxIdentityService::gstinRules(false),
             'address' => ['nullable', 'string'],
+            'company_name' => ['nullable', 'string', 'max:255'],
+            'is_self_company' => ['nullable', 'boolean'],
+            'self_company_id' => ['nullable', 'integer'],
         ], [
             'email.email' => 'The email field must be a valid email address.',
             'phone.regex' => 'Phone number must contain digits/numbers only (no special characters or letters).',
             'phone.max'   => 'Phone number cannot exceed 20 digits.',
         ]);
 
+        $interCompany = app(InterCompanyService::class);
+        $selfCompanyPrep = $interCompany->preparePartySelfCompanyData((int) $tenantId, $validated);
+
         $validated['code'] = $this->nextAutoCode((int) $tenantId);
         $validated['tenant_id'] = $tenantId;
         $validated['company_id'] = $companyId;
         $validated['branch_id'] = $branchId;
         $validated['status'] = 'active';
+        $validated = array_merge($validated, $selfCompanyPrep['attributes']);
 
         $vendor = Vendor::create($validated);
+        $selfStatus = $interCompany->resolvePartyStatus($vendor);
 
         return response()->json([
             'id' => $vendor->id,
@@ -228,6 +247,11 @@ class VendorController extends Controller
             'phone' => $vendor->phone,
             'gstin' => $vendor->gstin,
             'address' => $vendor->address,
+            'is_self_company' => (bool) $vendor->is_self_company,
+            'self_company_id' => $vendor->self_company_id,
+            'self_company_found' => $selfStatus['found'],
+            'self_company_name' => $selfStatus['target_name'],
+            'self_company_warning' => $selfStatus['warning'],
         ]);
     }
 
@@ -361,6 +385,8 @@ class VendorController extends Controller
             $vendorAdvanceCredit = max($vendorAdvanceCredit, $availableAdvance);
         }
 
+        $selfCompanyStatus = app(InterCompanyService::class)->resolvePartyStatus($vendor);
+
         return view('modules.purchase.vendors.show', compact(
             'billCount',
             'statement',
@@ -376,7 +402,8 @@ class VendorController extends Controller
             'outstandingPayable',
             'vendorAdvanceCredit',
             'overdueAmount',
-            'ledgerWithBalance'
+            'ledgerWithBalance',
+            'selfCompanyStatus'
         ));
     }
 
@@ -403,8 +430,11 @@ class VendorController extends Controller
             ->where('is_active', true)
             ->orderBy('due_days', 'asc')
             ->get();
+        $interCompany = app(InterCompanyService::class);
+        $tenantCompanies = $interCompany->tenantCompanies((int) $tenantId);
+        $selfCompanyStatus = $interCompany->resolvePartyStatus($vendor, $tenantCompanies);
 
-        return view('modules.purchase.vendors.edit', compact('vendor', 'paymentTerms'));
+        return view('modules.purchase.vendors.edit', compact('vendor', 'paymentTerms', 'tenantCompanies', 'selfCompanyStatus'));
     }
 
     public function update(Request $request, Vendor $vendor): RedirectResponse
@@ -445,6 +475,8 @@ class VendorController extends Controller
             'opening_balance' => ['nullable', 'numeric', 'min:0'],
             'opening_balance_type' => ['nullable', 'in:debit,credit'],
             'status' => ['required', 'string', 'in:active,inactive,Active,Inactive'],
+            'is_self_company' => ['nullable', 'boolean'],
+            'self_company_id' => ['nullable', 'integer'],
             ...\App\Domains\Purchase\Services\VendorBillTdsService::vendorRules(),
         ], [
             'email.email'          => 'The email field must be a valid email address.',
@@ -460,14 +492,19 @@ class VendorController extends Controller
                 ? convert_to_base((float) $validated['opening_balance'])
                 : 0.00;
         }
+        $interCompany = app(InterCompanyService::class);
+        $selfCompanyPrep = $interCompany->preparePartySelfCompanyData((int) $tenantId, $validated);
+        $validated = array_merge($validated, $selfCompanyPrep['attributes']);
+
         $vendor->update($validated);
 
         $openingWarning = app(\App\Domains\Purchase\Services\VendorOpeningBalanceService::class)->trySync($vendor);
+        $warning = $interCompany->combineWarnings($openingWarning, $selfCompanyPrep['warning']);
 
         return redirect()
             ->route('purchase.vendors.show', $vendor->id)
             ->with('success', "Vendor '{$vendor->name}' updated successfully.")
-            ->with('warning', $openingWarning);
+            ->with('warning', $warning);
     }
 
     public function toggleStatus(Request $request, Vendor $vendor): RedirectResponse

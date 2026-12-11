@@ -13,6 +13,7 @@ use App\Domains\CRM\Models\Customer;
 use App\Domains\Inventory\Models\Product;
 use App\Domains\Inventory\Models\Warehouse;
 use App\Models\User;
+use App\Services\InterCompany\InterCompanyService;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Validator;
@@ -201,7 +202,10 @@ class SalesOrderApiController extends Controller
         [$tenantId, $companyId, $branchId] = $this->resolveTenantContext();
         $validated = $validator->validated();
 
-        $order = DB::transaction(function () use ($validated, $tenantId, $companyId, $branchId) {
+        $customerForCheck = Customer::withoutGlobalScopes()->where('tenant_id', $tenantId)->find($validated['customer_id']);
+        $forceDraft = $customerForCheck && ($customerForCheck->is_self_company || $customerForCheck->crmAccount?->is_self_company);
+
+        $order = DB::transaction(function () use ($validated, $tenantId, $companyId, $branchId, $forceDraft) {
             // Auto generate SO number
             $lastId   = (SalesOrder::where('tenant_id', $tenantId)->max('id') ?? 0) + 1;
             $soNumber = 'SO-' . str_pad((string)$lastId, 5, '0', STR_PAD_LEFT);
@@ -275,7 +279,7 @@ class SalesOrderApiController extends Controller
                 'sales_order_number' => $soNumber,
                 'order_date'         => $validated['order_date'],
                 'shipment_date'      => $validated['shipment_date'] ?? null,
-                'status'             => $validated['status'] ?? 'Draft',
+                'status'             => $forceDraft ? 'Draft' : ($validated['status'] ?? 'Draft'),
                 'billing_address'    => $validated['billing_address'] ?? null,
                 'shipping_address'   => $validated['shipping_address'] ?? null,
                 'payment_terms'      => $validated['payment_terms'] ?? null,
@@ -303,9 +307,21 @@ class SalesOrderApiController extends Controller
             return $so->load(['items.product', 'customer', 'salesPerson']);
         });
 
+        $interCompanyResult = app(InterCompanyService::class)->handleSalesOrderCreated($order);
+        $order = $order->fresh(['items.product', 'customer', 'salesPerson']);
+
         return response()->json([
             'success' => true,
             'message' => 'Sales Order created successfully',
+            'warning' => $order->inter_company_warning,
+            'inter_company' => $interCompanyResult ? [
+                'status' => $interCompanyResult['status'],
+                'warning' => $interCompanyResult['warning'],
+                'linked_order_id' => $order->inter_company_linked_order_id,
+                'linked_order_number' => $order->inter_company_linked_order_number,
+                'target_company_id' => $order->inter_company_target_company_id,
+                'target_company_name' => $order->inter_company_target_company_name,
+            ] : null,
             'data'    => $order,
         ], 201);
     }

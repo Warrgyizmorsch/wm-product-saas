@@ -119,7 +119,13 @@
                                         $accId = $customer->crmAccount?->id;
                                         $accRoute = $accId ? route('crm.accounts.show', $accId) : route('crm.customers.show', $customer);
                                     @endphp
-                                    <a href="{{ $accRoute }}" class="fw-bold text-dark hover-primary d-block">{{ $customer->name }}</a>
+                                    <div class="d-flex align-items-center flex-wrap gap-1.5">
+                                        <a href="{{ $accRoute }}" class="fw-bold text-dark hover-primary">{{ $customer->name }}</a>
+                                        <x-inter-company.party-badge :party="$customer" :compact="true" />
+                                    </div>
+                                    @if($customer->company_name && $customer->company_name !== $customer->name)
+                                        <span class="fs-11 text-muted d-block">{{ $customer->company_name }}</span>
+                                    @endif
                                     @if($customer->gstin)
                                         <span class="fs-10 font-monospace text-muted">GST: {{ $customer->gstin }}</span>
                                     @endif

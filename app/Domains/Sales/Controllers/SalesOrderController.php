@@ -13,6 +13,7 @@ use App\Domains\Inventory\Models\Warehouse;
 use App\Domains\Platform\Models\PaymentTerm;
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Services\InterCompany\InterCompanyService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -83,6 +84,8 @@ class SalesOrderController extends Controller
         }
 
         $customers = Customer::query()->orderBy('name')->get();
+        $tenantId = tenant_id() ?? auth()->user()?->tenant_id ?? 1;
+        $selfCompanyStatuses = app(InterCompanyService::class)->resolveStatusesForCollection($customers, (int) $tenantId);
         $products = Product::query()->where('status', 'active')->get();
         $salesReps = User::query()->orderBy('name')->get();
 
@@ -106,6 +109,7 @@ class SalesOrderController extends Controller
             'paymentTerms' => $paymentTerms,
             'prefillQuotation' => $prefillQuotation,
             'nextOrderNumber' => $this->salesOrders->getNextSalesOrderNumber(),
+            'selfCompanyStatuses' => $selfCompanyStatuses,
         ]);
     }
 
@@ -163,7 +167,22 @@ class SalesOrderController extends Controller
         // Trigger Notification Master Rules & Pusher Alerts
         \App\Domains\Sales\Services\SalesNotificationService::notifyOrderCreated($order);
 
-        return redirect()->route('sales.orders.show', $order->id)->with('success', 'Sales Order successfully created!');
+        $redirect = redirect()->route('sales.orders.show', $order->id);
+
+        if ($order->hasInterCompanyCompanyNotFoundWarning()) {
+            return $redirect
+                ->with('success', "Sales Order {$order->sales_order_number} created.")
+                ->with('error', $order->inter_company_warning);
+        }
+
+        if ($order->isInterCompanyReplicated()) {
+            return $redirect->with(
+                'success',
+                "Sales Order {$order->sales_order_number} created (held for approval) and Purchase Order {$order->inter_company_linked_order_number} auto-generated in {$order->inter_company_target_company_name}!"
+            );
+        }
+
+        return $redirect->with('success', 'Sales Order successfully created!');
     }
 
     public function show(int|string $id): View
@@ -211,13 +230,15 @@ class SalesOrderController extends Controller
         $this->authorize('update', $order);
 
         $customers = Customer::query()->orderBy('name')->get();
+        $tenantId = $order->tenant_id ?? tenant_id() ?? auth()->user()?->tenant_id ?? 1;
+        $selfCompanyStatuses = app(InterCompanyService::class)->resolveStatusesForCollection($customers, (int) $tenantId);
         $products = Product::query()->where('status', 'active')->get();
         $salesReps = User::query()->orderBy('name')->get();
         $quotations = Quotation::query()->where('is_current', true)->whereIn('status', ['Approved', 'Accepted'])->latest()->get();
         $warehouses = Warehouse::query()->orderBy('name')->get();
         $paymentTerms = PaymentTerm::query()->where('is_active', true)->orderBy('due_days')->get();
 
-        return view('modules.sales.orders.edit', compact('order', 'customers', 'products', 'warehouses', 'salesReps', 'quotations', 'paymentTerms'));
+        return view('modules.sales.orders.edit', compact('order', 'customers', 'products', 'warehouses', 'salesReps', 'quotations', 'paymentTerms', 'selfCompanyStatuses'));
     }
 
     public function update(Request $request, int|string $id): RedirectResponse
@@ -273,9 +294,22 @@ class SalesOrderController extends Controller
             'items.*.product_id.exists' => 'The selected product does not exist in inventory.',
         ]);
 
-        $this->salesOrders->update($order, $validated, $request->input('items', []));
+        $updatedOrder = $this->salesOrders->update($order, $validated, $request->input('items', []));
 
-        return redirect()->route('sales.orders.show', $order->id)->with('success', 'Sales Order successfully updated!');
+        $redirect = redirect()->route('sales.orders.show', $order->id);
+        if ($updatedOrder->hasInterCompanyCompanyNotFoundWarning()) {
+            return $redirect
+                ->with('success', 'Sales Order updated.')
+                ->with('error', $updatedOrder->inter_company_warning);
+        }
+        if ($updatedOrder->isInterCompanyReplicated()) {
+            return $redirect->with(
+                'success',
+                "Sales Order updated and Purchase Order {$updatedOrder->inter_company_linked_order_number} auto-generated in {$updatedOrder->inter_company_target_company_name}!"
+            );
+        }
+
+        return $redirect->with('success', 'Sales Order successfully updated!');
     }
 
     public function confirm(int|string $id): RedirectResponse
