@@ -16,6 +16,7 @@ use App\Domains\Purchase\Services\PurchaseOrderService;
 use App\Domains\Purchase\Services\VendorBillService;
 use App\Domains\Purchase\Services\VendorPaymentService;
 use App\Models\Tenant;
+use Database\Seeders\Support\MineralCatalog;
 use Database\Seeders\Support\MineralOrg;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\Seeder;
@@ -187,9 +188,9 @@ class MineralPurchaseFlowSeeder extends Seeder
     // ------------------------------------------------------------------ scenarios
 
     /**
-     * lines: [group, number, quantity] (RM raw material, FG finished goods, FFG final finished goods); adj = rate change in percent
+     * lines: [group, number, quantity in Kg (pieces for FFG), turned into bags] (RM raw material, FG finished goods, FFG final finished goods); adj = rate change in percent
      * on the product's cost price (rounded to whole rupees); stage = draft | approved | (default) goes on to the receipts.
-     * receipts: date; frac (share of each ordered quantity) or rest (everything still open); reject = [product key => rejected qty];
+     * receipts: date; frac (share of each ordered quantity) or rest (everything still open); reject = [product key => rejected bags];
      * bill = [date, days (credit days, due = bill date + days), pay = [[date, method, pct, ref]]].
      */
     private function scenarios(): array
@@ -204,7 +205,7 @@ class MineralPurchaseFlowSeeder extends Seeder
                         'pay' => [['2026-11-25', 'Bank Transfer', 100, 'UTR-APM-20261125-01']]]]]],
             ['key' => 'MPF-APM-2', 'org' => 'APM', 'slot' => 'B', 'date' => '2026-11-11', 'adj' => 2,
                 'note' => 'Purchase demo: partly received in two goods receipts, a bill for each, part payment on the first.',
-                'lines' => [['RM', 6, 3000], ['RM', 8, 1500], ['FFG', 6, 20]],
+                'lines' => [['RM', 9, 3000], ['RM', 11, 1500], ['FFG', 9, 20]],
                 'receipts' => [
                     ['date' => '2026-11-18', 'frac' => 0.6, 'challan' => 'MSQ/DC/771', 'vehicle' => 'RJ27GB1180',
                         'bill' => ['date' => '2026-11-19', 'days' => 30, 'invoice' => 'MSQ/2026/311',
@@ -222,7 +223,7 @@ class MineralPurchaseFlowSeeder extends Seeder
                 'lines' => [['FG', 2, 800], ['RM', 4, 3000]], 'receipts' => []],
             ['key' => 'MPF-APM-5', 'org' => 'APM', 'slot' => 'B', 'date' => '2026-12-07', 'adj' => 0, 'stage' => 'draft',
                 'note' => 'Purchase demo: Draft, not yet approved.',
-                'lines' => [['RM', 9, 2000], ['RM', 10, 1000]], 'receipts' => []],
+                'lines' => [['RM', 12, 2000], ['RM', 13, 1000]], 'receipts' => []],
 
             // ---- Anand Plaza Infra ----
             ['key' => 'MPF-API-1', 'org' => 'API', 'slot' => 'A', 'date' => '2026-11-05', 'adj' => 0,
@@ -232,25 +233,25 @@ class MineralPurchaseFlowSeeder extends Seeder
                     'bill' => ['date' => '2026-11-10', 'days' => 30, 'invoice' => 'DIM/26-27/0877',
                         'pay' => [['2026-11-30', 'UPI', 100, 'UPI-API-20261130-01']]]]]],
             ['key' => 'MPF-API-2', 'org' => 'API', 'slot' => 'B', 'date' => '2026-11-12', 'adj' => 2,
-                'note' => 'Purchase demo: received in full with 250 Kg of raw material 7 rejected; billed for the accepted quantity and paid.',
-                'lines' => [['RM', 7, 4000], ['RM', 9, 1200], ['FFG', 7, 12]],
-                'receipts' => [['date' => '2026-11-17', 'rest' => true, 'reject' => ['RM7' => 250], 'challan' => 'VQS/DC/2204', 'vehicle' => 'MH31CN9086',
+                'note' => 'Purchase demo: received in full with 5 bags (250 Kg) of one raw material rejected; billed for the accepted quantity and paid.',
+                'lines' => [['RM', 10, 4000], ['RM', 12, 1200], ['FFG', 10, 12]],
+                'receipts' => [['date' => '2026-11-17', 'rest' => true, 'reject' => ['RM10' => 5], 'challan' => 'VQS/DC/2204', 'vehicle' => 'MH31CN9086',
                     'bill' => ['date' => '2026-11-18', 'days' => 30, 'invoice' => 'VQS/2026/0640',
                         'pay' => [['2026-12-02', 'Cheque', 100, 'CHQ-004512']]]]]],
             ['key' => 'MPF-API-3', 'org' => 'API', 'slot' => 'C', 'date' => '2026-11-20', 'adj' => 0,
                 'note' => 'Purchase demo: partly received in one goods receipt, billed for it, part payment (out-of-state vendor, IGST).',
-                'lines' => [['RM', 1, 5000], ['RM', 6, 2000], ['FFG', 2, 10]],
+                'lines' => [['RM', 1, 5000], ['RM', 9, 2000], ['FFG', 2, 10]],
                 'receipts' => [['date' => '2026-12-01', 'frac' => 0.6, 'challan' => 'KSE/DC/3391', 'vehicle' => 'KA05MN2210',
                     'bill' => ['date' => '2026-12-02', 'days' => 30, 'invoice' => 'KSE/26-27/0415',
                         'pay' => [['2026-12-08', 'Bank Transfer', 40, 'UTR-API-20261208-03']]]]]],
             ['key' => 'MPF-API-4', 'org' => 'API', 'slot' => 'A', 'date' => '2026-11-24', 'adj' => 3,
                 'note' => 'Purchase demo: received in full and billed; the bill is unpaid but not yet due.',
-                'lines' => [['RM', 11, 3000], ['RM', 12, 1000], ['FFG', 11, 5]],
+                'lines' => [['RM', 17, 3000], ['RM', 18, 1000], ['FFG', 17, 5]],
                 'receipts' => [['date' => '2026-12-02', 'rest' => true, 'challan' => 'DIM/CH/1215', 'vehicle' => 'MH12QR3345',
                     'bill' => ['date' => '2026-12-03', 'days' => 30, 'invoice' => 'DIM/26-27/0931', 'pay' => []]]]],
             ['key' => 'MPF-API-5', 'org' => 'API', 'slot' => 'C', 'date' => '2026-12-03', 'adj' => 0,
                 'note' => 'Purchase demo: small order, received, billed and paid in cash.',
-                'lines' => [['RM', 3, 800], ['RM', 8, 600]],
+                'lines' => [['RM', 3, 800], ['RM', 11, 600]],
                 'receipts' => [['date' => '2026-12-05', 'rest' => true, 'challan' => 'KSE/DC/3420', 'vehicle' => 'KA05MN2210',
                     'bill' => ['date' => '2026-12-06', 'days' => 0, 'invoice' => 'KSE/26-27/0447',
                         'pay' => [['2026-12-06', 'Cash', 100, 'CASH-API-20261206-05']]]]]],
@@ -308,7 +309,7 @@ class MineralPurchaseFlowSeeder extends Seeder
             $p = $products[$group.$n] ?? throw new RuntimeException("{$branch['code']} has no product {$group} {$n}.");
             $rate = round((float) $p->cost_price * (1 + $s['adj'] / 100)); // whole rupees keep every GST amount at 2 decimals
             $keyOf[$p->id] = $group.$n;
-            $items[] = ['line_type' => 'stock', 'product_id' => $p->id, 'description' => $p->name, 'quantity' => $qty, 'rate' => $rate, 'tax_rate' => (float) ($p->gst_rate ?: 18)];
+            $items[] = ['line_type' => 'stock', 'product_id' => $p->id, 'description' => $p->name, 'quantity' => MineralCatalog::bags($group, $n, $qty), 'rate' => $rate, 'tax_rate' => (float) ($p->gst_rate ?: 18)];
         }
 
         $po = $this->orders->storeOrder([
@@ -334,7 +335,7 @@ class MineralPurchaseFlowSeeder extends Seeder
             foreach ($po->items as $pi) {
                 $ordered = (float) $pi->quantity;
                 $left = $ordered - ($received[$pi->id] ?? 0.0);
-                $qty = isset($r['rest']) ? $left : min($left, round($ordered * $r['frac'], 4));
+                $qty = isset($r['rest']) ? $left : min($left, max(1.0, round($ordered * $r['frac']))); // whole bags
                 if ($qty <= 0) {
                     continue;
                 }

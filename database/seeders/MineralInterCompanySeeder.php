@@ -11,6 +11,7 @@ use App\Domains\Purchase\Services\PurchaseOrderService;
 use App\Domains\Sales\Services\SalesOrderService;
 use App\Models\Tenant;
 use App\Models\User;
+use Database\Seeders\Support\MineralCatalog;
 use Database\Seeders\Support\MineralOrg;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
@@ -160,7 +161,7 @@ class MineralInterCompanySeeder extends Seeder
                 continue;
             }
             $p = $products[$l[0].$l[1]] ?? throw new RuntimeException("{$branch['code']} has no product {$l[0]} {$l[1]}.");
-            $lines[] = ['p' => $p, 'qty' => $l[2], 'desc' => $l[3] ?? null];
+            $lines[] = ['p' => $p, 'qty' => MineralCatalog::bags($l[0], $l[1], $l[2]), 'desc' => $l[3] ?? null];
         }
 
         if ($s['type'] === 'SO') {
@@ -197,10 +198,10 @@ class MineralInterCompanySeeder extends Seeder
     /**
      * type SO (sales order to a customer) or PO (purchase order to a vendor); from = the issuing company (APM / API);
      * slot = its branch (A first, B second, C third); party = sister (a real company) / ghost (no such company).
-     * Lines are [group, number, qty, optional description]: RM raw material, FG finished goods, FFG final finished goods;
-     * or ['TEXT', name, qty, rate] for a line without a product. Both companies' first branch (A) carries products 1-5 of each
-     * group; API's also 11-12 (RM, FG) and FFG 11; branch B carries 6-10; branch C raw material and final finished goods 1-10.
-     * The counter order is made in the target's first branch (A), so products 6-10 (and API-only 11-12) are never found there.
+     * Lines are [group, number, qty in Kg (pieces for FFG, turned into bags), optional description]: RM raw material, FG finished goods, FFG final finished goods;
+     * or ['TEXT', name, qty, rate] for a line without a product. Both companies' first branch (A) carries products 1-8 (variants 1-2) of each
+     * group; API's also 17-20 (variant 5); branch B carries 9-16 (variants 3-4); branch C raw material and final finished goods 1-16.
+     * The counter order is made in the target's first branch (A), so products 9-16 (and API-only 17-20) are never found there.
      */
     private function scenarios(): array
     {
@@ -220,20 +221,20 @@ class MineralInterCompanySeeder extends Seeder
                 'lines' => [['RM', 2, 2500, 'Grade A lumps, 40 mm, moisture below 2%'], ['TEXT', 'Loading and unloading charges', 1, 12000]]],
 
             // ---- mixed: some products found, the rest created without a product and flagged ----
-            ['type' => 'SO', 'from' => 'APM', 'slot' => 'C', 'party' => 'sister', 'days' => 8, 'note' => 'Inter-company demo: one product found, one not (raw material 8 is not in the other first branch).',
-                'lines' => [['RM', 2, 6000], ['RM', 8, 4000]]],
-            ['type' => 'SO', 'from' => 'API', 'slot' => 'A', 'party' => 'sister', 'days' => 7, 'note' => 'Inter-company demo: API-only products (11) are not found at the other company.',
-                'lines' => [['RM', 4, 5000], ['RM', 11, 3000], ['FG', 11, 800, 'Special sizing 0-5 mm']]],
-            ['type' => 'PO', 'from' => 'API', 'slot' => 'A', 'party' => 'sister', 'days' => 6, 'note' => 'Inter-company demo: raw material 12 exists only at API, so it is not found at the other company.',
-                'lines' => [['FG', 3, 1500], ['RM', 12, 2000]]],
+            ['type' => 'SO', 'from' => 'APM', 'slot' => 'C', 'party' => 'sister', 'days' => 8, 'note' => 'Inter-company demo: one product found, one not (a raw material bag from variant 3 is not in the other first branch).',
+                'lines' => [['RM', 2, 6000], ['RM', 11, 4000]]],
+            ['type' => 'SO', 'from' => 'API', 'slot' => 'A', 'party' => 'sister', 'days' => 7, 'note' => 'Inter-company demo: API-only products (variant 5) are not found at the other company.',
+                'lines' => [['RM', 4, 5000], ['RM', 17, 3000], ['FG', 17, 800, 'Special sizing 0-5 mm']]],
+            ['type' => 'PO', 'from' => 'API', 'slot' => 'A', 'party' => 'sister', 'days' => 6, 'note' => 'Inter-company demo: a variant 5 raw material exists only at API, so it is not found at the other company.',
+                'lines' => [['FG', 3, 1500], ['RM', 18, 2000]]],
 
             // ---- product error: no line finds its product ----
-            ['type' => 'SO', 'from' => 'APM', 'slot' => 'B', 'party' => 'sister', 'days' => 5, 'note' => 'Inter-company demo: second branch products (6-10) are not in the other first branch.',
-                'lines' => [['FG', 7, 900], ['FFG', 9, 30]]],
-            ['type' => 'SO', 'from' => 'API', 'slot' => 'B', 'party' => 'sister', 'days' => 4, 'note' => 'Inter-company demo: second branch products (6-10) are not in the other first branch.',
-                'lines' => [['RM', 9, 7000], ['FFG', 7, 45, 'Showroom range, polished']]],
-            ['type' => 'PO', 'from' => 'APM', 'slot' => 'C', 'party' => 'sister', 'days' => 3, 'note' => 'Inter-company demo: third branch products 6-10 are not in the other first branch.',
-                'lines' => [['RM', 7, 9000], ['FFG', 6, 35]]],
+            ['type' => 'SO', 'from' => 'APM', 'slot' => 'B', 'party' => 'sister', 'days' => 5, 'note' => 'Inter-company demo: second branch products (variants 3 and 4) are not in the other first branch.',
+                'lines' => [['FG', 10, 900], ['FFG', 12, 30]]],
+            ['type' => 'SO', 'from' => 'API', 'slot' => 'B', 'party' => 'sister', 'days' => 4, 'note' => 'Inter-company demo: second branch products (variants 3 and 4) are not in the other first branch.',
+                'lines' => [['RM', 12, 7000], ['FFG', 10, 45, 'Showroom range, polished']]],
+            ['type' => 'PO', 'from' => 'APM', 'slot' => 'C', 'party' => 'sister', 'days' => 3, 'note' => 'Inter-company demo: third branch products of variants 3 and 4 are not in the other first branch.',
+                'lines' => [['RM', 10, 9000], ['FFG', 9, 35]]],
 
             // ---- company errors: no counter order at all ----
             ['type' => 'SO', 'from' => 'APM', 'slot' => 'A', 'party' => 'ghost', 'days' => 2, 'note' => 'Inter-company demo: the self company does not exist.',

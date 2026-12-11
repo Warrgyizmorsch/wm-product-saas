@@ -13,6 +13,7 @@ use App\Domains\Inventory\Models\StockTransferItem;
 use App\Domains\Inventory\Services\StockService;
 use App\Models\Tenant;
 use App\Models\User;
+use Database\Seeders\Support\MineralCatalog;
 use Database\Seeders\Support\MineralOrg;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
@@ -26,11 +27,11 @@ use RuntimeException;
  *
  * Quantities (each product goes into its own branch's warehouse at its own cost price). The sales demo orders are sized so
  * that branches A and B can always be served and branch C cannot always:
- *   Branch A and B (both companies): Raw Material 40000 Kg, Finished Goods 15000 Kg (Kg ones) or 800 NOS, Final Finished Goods 700 NOS
- *   Branch C (both companies): only products 1-5, Raw Material 12000 Kg and Final Finished Goods 120 NOS; products 6-10 get none
- *   Extra Infra head office products 11-12: no stock
+ *   Branch A and B (both companies): every product, written in Kg and booked as bags: Raw Material 40000 Kg, Finished Goods 15000 Kg, Final Finished Goods 700 pieces of 25 Kg
+ *   Branch C (both companies): only products 1-5, Raw Material 12000 Kg and Final Finished Goods 120 pieces of 25 Kg; products 6-16 get none
+ *   Extra Infra head office products 17-20 (variant 5): no stock
  *
- * Transfer: per company, 3000 Kg of raw material from the head office warehouse (branch A) to the branch C warehouse, made the
+ * Transfer: per company, 3000 Kg of raw material (in bags) from the head office warehouse (branch A) to the branch C warehouse, made the
  * way the Stock Transfer screen does it (reserve, dispatch, receive), status Completed, dated early December.
  *
  * Safe to run twice (a product that already has an Opening Stock entry in its warehouse is skipped). purge() undoes everything:
@@ -115,7 +116,7 @@ class MineralOpeningStockSeeder extends Seeder
             if (! preg_match('/^MIN-([A-Z]+)-0*(\d+)-/', $p->sku, $m)) {
                 continue;
             }
-            $qty = $this->quantity($b['slot'], $m[1], (int) $m[2], (string) $p->uom);
+            $qty = $this->quantity($b['slot'], $m[1], (int) $m[2]);
             if ($qty === null) {
                 $noStock++;
 
@@ -139,11 +140,11 @@ class MineralOpeningStockSeeder extends Seeder
         return [$done, $skipped, $noStock];
     }
 
-    /** Opening quantity of a product, or null when it gets none. */
-    private function quantity(string $slot, string $group, int $number, string $uom): ?float
+    /** Opening quantity (bags) of a product, or null when it gets none. Written in Kg (pieces for final finished goods), then turned into bags. */
+    private function quantity(string $slot, string $group, int $number): ?float
     {
-        if ($number > 10) {
-            return null; // the extra Infra head office products
+        if ($number > 16) {
+            return null; // the extra Infra head office products (variant 5)
         }
         if ($slot === 'C') {
             if ($number > 5) {
@@ -151,16 +152,16 @@ class MineralOpeningStockSeeder extends Seeder
             }
 
             return match ($group) {
-                'RM' => 12000.0,
-                'FFG' => 120.0,
+                'RM' => MineralCatalog::bags($group, $number, 12000),
+                'FFG' => MineralCatalog::bags($group, $number, 120),
                 default => null,
             };
         }
 
         return match ($group) {
-            'RM' => 40000.0,
-            'FG' => strcasecmp($uom, 'Kg') === 0 ? 15000.0 : 800.0,
-            'FFG' => 700.0,
+            'RM' => MineralCatalog::bags($group, $number, 40000),
+            'FG' => MineralCatalog::bags($group, $number, 15000),
+            'FFG' => MineralCatalog::bags($group, $number, 700),
             default => null,
         };
     }
@@ -174,17 +175,18 @@ class MineralOpeningStockSeeder extends Seeder
         $from = collect($org['branches'])->firstWhere('slot', 'A');
         $to = collect($org['branches'])->firstWhere('slot', 'C');
         $number = self::TRANSFER_PREFIX.$org['prefix'].'-001';
-        $qty = 3000.0;
+        $n = $org['prefix'] === 'APM' ? 1 : 2;
+        $qty = MineralCatalog::bags('RM', $n, 3000); // 3000 Kg of raw material, in bags
 
         if (StockTransfer::withoutGlobalScopes()->where('tenant_id', $this->tenantId)->where('transfer_number', $number)->exists()) {
             return;
         }
 
-        $sku = sprintf('MIN-RM-%02d-%s', $org['prefix'] === 'APM' ? 1 : 2, $from['code']);
+        $sku = sprintf('MIN-RM-%02d-%s', $n, $from['code']);
         $product = DB::table('products')->where('tenant_id', $this->tenantId)->where('sku', $sku)->whereNull('deleted_at')->first();
         $onHand = $product ? (float) DB::table('product_warehouse_stocks')->where('product_id', $product->id)->where('warehouse_id', $from['warehouse_id'])->value('quantity') : 0.0;
         if (! $product || $onHand < $qty) {
-            $this->command?->warn("Transfer {$number} skipped: {$sku} has no stock of {$qty} in {$from['code']}.");
+            $this->command?->warn("Transfer {$number} skipped: {$sku} has no stock of {$qty} bags in {$from['code']}.");
 
             return;
         }
@@ -213,7 +215,7 @@ class MineralOpeningStockSeeder extends Seeder
         $item->update(['received_quantity' => $qty]);
         $transfer->update(['status' => 'Completed', 'received_by' => $userId]);
 
-        $this->command?->info("Transfer {$number}: {$qty} Kg of {$sku} {$from['code']} -> {$to['code']} (Completed).");
+        $this->command?->info("Transfer {$number}: {$qty} bags of {$sku} {$from['code']} -> {$to['code']} (Completed).");
     }
 
     /** @return list<int> ids of the mineral products of the two demo companies */

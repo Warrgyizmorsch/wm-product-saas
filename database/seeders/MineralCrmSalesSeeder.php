@@ -14,6 +14,7 @@ use App\Domains\Inventory\Models\Product;
 use App\Domains\Sales\Services\SalesOrderService;
 use App\Models\Tenant;
 use App\Models\User;
+use Database\Seeders\Support\MineralCatalog;
 use Database\Seeders\Support\MineralOrg;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
@@ -124,7 +125,7 @@ class MineralCrmSalesSeeder extends Seeder
             [$group, $n, $qty] = $line;
             $p = $products[$group.$n] ?? throw new RuntimeException("{$branch['code']} has no product {$group} {$n}.");
 
-            return ['p' => $p, 'qty' => $qty, 'price' => $p->selling_price];
+            return ['p' => $p, 'group' => $group, 'n' => $n, 'qty' => MineralCatalog::bags($group, $n, $qty), 'price' => $p->selling_price];
         })->values();
 
         $lead = Lead::create([
@@ -251,7 +252,7 @@ class MineralCrmSalesSeeder extends Seeder
     {
         foreach ($rev['revisions'] as $k => [$discount, $qtyChanges]) {
             $lines = $lines->map(fn ($l, $i) => array_merge($l, [
-                'qty' => $qtyChanges[$i] ?? $l['qty'],
+                'qty' => isset($qtyChanges[$i]) ? MineralCatalog::bags($l['group'], $l['n'], $qtyChanges[$i]) : $l['qty'],
                 'price' => round($l['p']->selling_price * (1 - $discount / 100), 2),
             ]))->values();
 
@@ -288,7 +289,7 @@ class MineralCrmSalesSeeder extends Seeder
             'narmada@APM' => [[3, []], [6, [1 => 3000]]],     // sent: two rounds, still open at R2
             'himalaya@APM' => [[3, []]],                      // draft: revised once, not sent yet
             // Anand Plaza Infra
-            'deccan@API' => [[5, [0 => 450]]],                // order: one round
+            'deccan@API' => [[5, [0 => 4500]]],               // order: one round
             'sagar@API' => [[4, []]],                         // rejected after one round
             'coastal@API' => [[3, [1 => 6000]]],              // sent: one round
         ];
@@ -296,8 +297,8 @@ class MineralCrmSalesSeeder extends Seeder
 
     /**
      * 5 leads per branch slot. Items are [group, number, quantity]: RM raw material, FG finished goods (semi-finished),
-     * FFG final finished goods. Numbers only use what the slot's branch carries (A 1-5, B 6-10, C raw material and final
-     * finished goods 1-10). Row: slug, company, contact, designation, city, state, source, priority, segment, industry,
+     * FFG final finished goods. Quantities are written in Kg (pieces for FFG) and become bags. Numbers only use what the slot's branch carries (A 1-8, B 9-16, C raw material and final
+     * finished goods 1-16). Row: slug, company, contact, designation, city, state, source, priority, segment, industry,
      * requirement, days ago, outcome, items.
      */
     private function leads(): array
@@ -313,31 +314,31 @@ class MineralCrmSalesSeeder extends Seeder
                 ['narmada', 'Narmada Granite Exports', 'Hitesh Patel', 'Export Manager', 'Vadodara', 'Gujarat', 'Cold Call', 'Medium', 'Enterprise', 'Exports',
                     'Premium final finished goods plus finished goods for an export lot', 18, 'sent', [['FFG', 5, 60], ['FG', 3, 2500]]],
                 ['bharat', 'Bharat Minerals Trading', 'Kavita Menon', 'Trader', 'Kochi', 'Kerala', 'Website Form', 'Medium', 'SMB', 'Trading',
-                    'Enquiry for raw material 5 and finished goods 1', 3, 'new', [['RM', 5, 6000], ['FG', 1, 2000]]],
+                    'Enquiry for raw material and finished goods bags', 3, 'new', [['RM', 5, 6000], ['FG', 1, 2000]]],
             ],
             'B' => [
                 ['vindhya', 'Vindhya Stone Crafts', 'Priyanka Tiwari', 'Owner', 'Jabalpur', 'Madhya Pradesh', 'Trade Show', 'Medium', 'SMB', 'Stone Crafts',
-                    'Final finished mineral products for retail range', 33, 'order', [['FFG', 8, 150], ['FFG', 9, 80]]],
+                    'Final finished mineral products for retail range', 33, 'order', [['FFG', 11, 150], ['FFG', 12, 80]]],
                 ['deccan', 'Deccan Infra Projects', 'Venkat Reddy', 'Project Manager', 'Hyderabad', 'Telangana', 'Website Form', 'Urgent', 'Enterprise', 'Infrastructure',
-                    'Mineral finished goods for highway project', 26, 'order', [['FG', 9, 400], ['FG', 10, 250]]],
+                    'Mineral finished goods for highway project', 26, 'order', [['FG', 12, 4000], ['FG', 13, 2500]]],
                 ['himalaya', 'Himalaya Build Mart', 'Deepak Sharma', 'Store Manager', 'Dehradun', 'Uttarakhand', 'Web Search', 'Low', 'SMB', 'Building Materials',
-                    'Trial order of final finished goods, quotation being prepared', 12, 'draft', [['FFG', 6, 120]]],
+                    'Trial order of final finished goods, quotation being prepared', 12, 'draft', [['FFG', 9, 120]]],
                 ['sagar', 'Sagar Ceramics Ltd', 'Nilesh Desai', 'Purchase Manager', 'Morbi', 'Gujarat', 'Referral', 'Medium', 'Enterprise', 'Ceramics',
-                    'Raw mineral for ceramic body mix', 30, 'rejected', [['RM', 7, 8000], ['RM', 9, 4000]]],
+                    'Raw mineral for ceramic body mix', 30, 'rejected', [['RM', 10, 8000], ['RM', 12, 4000]]],
                 ['rajputana', 'Rajputana Stoneworks', 'Mahendra Singh', 'Proprietor', 'Jaipur', 'Rajasthan', 'Referral', 'High', 'SMB', 'Stone Crafts',
-                    'Needs final finished goods 7 for showroom, qualified on call', 6, 'qualified', [['FFG', 7, 50]]],
+                    'Needs final finished goods bags for showroom, qualified on call', 6, 'qualified', [['FFG', 10, 50]]],
             ],
             'C' => [
                 ['malwa', 'Malwa Glass Industries', 'Rakesh Jain', 'Purchase Head', 'Indore', 'Madhya Pradesh', 'IndiaMART', 'High', 'Enterprise', 'Glass',
-                    'Raw minerals for glass batch', 38, 'order', [['RM', 2, 15000], ['RM', 8, 9000]]],
+                    'Raw minerals for glass batch', 38, 'order', [['RM', 2, 15000], ['RM', 11, 9000]]],
                 ['easterntiles', 'Eastern Tiles Corporation', 'Soma Banerjee', 'Director', 'Kolkata', 'West Bengal', 'Trade Show', 'Medium', 'Mid-Market', 'Tiles',
-                    'Final finished goods for showroom range', 31, 'order', [['FFG', 3, 90], ['FFG', 10, 40]]],
+                    'Final finished goods for showroom range', 31, 'order', [['FFG', 3, 90], ['FFG', 13, 40]]],
                 ['coastal', 'Coastal Lime Products', 'Joseph Fernandes', 'Manager', 'Goa', 'Goa', 'Cold Call', 'Medium', 'SMB', 'Lime',
-                    'Raw minerals for lime kiln', 15, 'sent', [['RM', 6, 12000], ['RM', 10, 5000]]],
+                    'Raw minerals for lime kiln', 15, 'sent', [['RM', 9, 12000], ['RM', 13, 5000]]],
                 ['gujaratquartz', 'Gujarat Quartz Exports', 'Imran Shaikh', 'Export Head', 'Surat', 'Gujarat', 'Referral', 'Medium', 'Enterprise', 'Exports',
                     'Final finished goods for export, lost on rate', 25, 'rejected', [['FFG', 4, 70]]],
                 ['telangana', 'Telangana Stone Mart', 'Lakshmi Rao', 'Owner', 'Warangal', 'Telangana', 'Website Form', 'Low', 'SMB', 'Stone Crafts',
-                    'Enquiry for raw material 4 and final finished goods 9', 2, 'new', [['RM', 4, 7000], ['FFG', 9, 30]]],
+                    'Enquiry for raw material and final finished goods bags', 2, 'new', [['RM', 4, 7000], ['FFG', 12, 30]]],
             ],
         ];
     }

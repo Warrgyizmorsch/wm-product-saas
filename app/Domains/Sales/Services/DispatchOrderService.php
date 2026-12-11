@@ -299,7 +299,6 @@ class DispatchOrderService
             'driver_name' => $validated['driver_name'] ?? null,
             'driver_phone' => $validated['driver_phone'] ?? null,
             'notes' => $validated['notes'] ?? null,
-            'created_by' => $userId,
         ];
 
         return DB::transaction(function () use ($dispatchData, $validated, $tenantId) {
@@ -369,7 +368,6 @@ class DispatchOrderService
                     ]);
                 }
 
-                $item->update(['status' => 'Reserved']);
 
                 // Sync allocated_qty on linked SalesOrderItem
                 $soItem = $item->salesOrderItem;
@@ -510,10 +508,6 @@ class DispatchOrderService
         }
 
         return DB::transaction(function () use ($dispatch) {
-            foreach ($dispatch->items as $item) {
-                $item->update(['status' => 'Confirmed']);
-            }
-
             $dispatch->update(['status' => 'Confirmed']);
 
             $this->syncFulfillmentStatuses((int)$dispatch->sales_order_id, $dispatch->material_requirement_id ? (int)$dispatch->material_requirement_id : null);
@@ -590,7 +584,6 @@ class DispatchOrderService
                     $serialNumbers
                 );
 
-                $item->update(['status' => 'Shipped']);
 
                 // Sync sales_order_items line
                 $soItem = $item->salesOrderItem;
@@ -691,7 +684,6 @@ class DispatchOrderService
                     $soItem->refreshStatus();
                 }
 
-                $item->update(['status' => 'Cancelled']);
             }
 
             $dispatch->update([
