@@ -189,7 +189,7 @@ class TaskController extends Controller
 
         if ($linkedProduct) {
             $supplierMethod = strtolower(trim($linkedProduct->supplier_method ?? ''));
-            if ($supplierMethod === 'manufacture') {
+            if (in_array($supplierMethod, ['manufacture', 'both'], true)) {
                 $isManufacturedItem = true;
             } else {
                 $isTradeItem = true;

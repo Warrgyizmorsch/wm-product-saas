@@ -86,6 +86,7 @@ return array (
   'buy' => 'ट्रेड (Trade)',
   'trade' => 'ट्रेड (Trade)',
   'manufacture' => 'निर्माण (Manufacture)',
+  'both' => 'Both (Purchase or Manufacture)',
   'stock' => 'स्टॉक (Stock)',
   'material_type' => 'सामग्री का प्रकार',
   'raw_material' => 'कच्चा माल',

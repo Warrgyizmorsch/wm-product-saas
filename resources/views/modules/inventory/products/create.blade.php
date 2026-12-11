@@ -269,6 +269,7 @@
                         <span class="custom-radio-label">{{ __('inventory.supplier_method') }} <span class="text-danger">*</span></span>
                         <x-ui.radio name="supplier_method" value="trade" :label="__('inventory.buy')" :checked="in_array(old('supplier_method', 'trade'), ['trade', 'buy'], true)" />
                         <x-ui.radio name="supplier_method" value="manufacture" :label="__('inventory.manufacture')" :checked="old('supplier_method') === 'manufacture'" />
+                        <x-ui.radio name="supplier_method" value="both" :label="__('inventory.both')" :checked="old('supplier_method') === 'both'" />
                     </div>
 
                     <div class="row g-4 mb-4 fs-13 text-dark">

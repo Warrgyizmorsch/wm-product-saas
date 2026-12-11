@@ -1007,9 +1007,13 @@
                                                                 class="badge bg-soft-info text-info px-2 py-0.5 fs-10 fw-semibold rounded-pill"><i
                                                                     class="feather-zap me-0.5"
                                                                     style="font-size: 8px;"></i>Service</span>
-                                                        @elseif ($method === 'manufacture')
+                                                        @elseif (in_array($method, ['manufacture', 'both'], true))
                                                             <span
                                                                 class="badge bg-soft-warning text-warning px-2 py-0.5 fs-10 fw-semibold rounded-pill">Manufacture</span>
+                                                            @if ($method === 'both')
+                                                                <span
+                                                                    class="badge bg-soft-success text-success px-2 py-0.5 fs-10 fw-semibold rounded-pill">Trade</span>
+                                                            @endif
                                                             @php
                                                                 $linkedMo = $order->productionOrders->firstWhere('sales_order_item_id', $item->id);
                                                             @endphp

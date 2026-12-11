@@ -271,7 +271,7 @@
                                         </tr>
                                         <tr>
                                             <td class="text-muted">{{ __('inventory.supplier_method') }}</td>
-                                            <td class="fw-semibold text-capitalize">{{ strtolower($product->supplier_method ?? '') === 'buy' || strtolower($product->supplier_method ?? '') === 'trade' || empty($product->supplier_method) ? __('inventory.trade') : (strtolower($product->supplier_method ?? '') === 'manufacture' ? __('inventory.manufacture') : ucfirst($product->supplier_method)) }}</td>
+                                            <td class="fw-semibold text-capitalize">{{ strtolower($product->supplier_method ?? '') === 'buy' || strtolower($product->supplier_method ?? '') === 'trade' || empty($product->supplier_method) ? __('inventory.trade') : (strtolower($product->supplier_method ?? '') === 'manufacture' ? __('inventory.manufacture') : (strtolower($product->supplier_method ?? '') === 'both' ? __('inventory.both') : ucfirst($product->supplier_method))) }}</td>
                                         </tr>
                                         <tr>
                                             <td class="text-muted">{{ __('inventory.brand') }}</td>

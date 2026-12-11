@@ -110,6 +110,7 @@ $masterDefinitions = [
             ['component' => 'select', 'props' => ['label' => 'Supplier Method / Source', 'name' => 'supplier_method', 'required' => true, 'selected' => 'buy', 'options' => [
                 'buy'          => 'Trade (Purchase / Procurement)',
                 'manufacture'  => 'Manufacture (Produce)',
+                'both'         => 'Both (Purchase or Manufacture)',
             ]]],
             ['component' => 'select', 'props' => ['label' => 'Unit of Measure (UOM)',  'name' => 'uom_id',    'required' => true, 'options' => $uomOptions]],
             ['component' => 'select', 'props' => ['label' => 'Valuation Method',       'name' => 'inventory_valuation_method', 'required' => true, 'selected' => 'FIFO', 'options' => [
@@ -254,6 +255,7 @@ $masterDefinitions = [
                             >
                                 <option value="buy" selected>{{ __('crm.trade_buy_opt') }}</option>
                                 <option value="manufacture">{{ __('crm.manufacture_produce_opt') }}</option>
+                                <option value="both">Both (Purchase or Manufacture)</option>
                             </x-ui.odoo-form-ui>
 
                             <x-ui.odoo-form-ui

@@ -2027,7 +2027,7 @@
                                         @endphp
                                         @foreach($displayReservations as $res)
                                             @php
-                                                $isSemiFinished = ($res->product->type === 'semi_finished' || $res->product->supplier_method === 'manufacture');
+                                                $isSemiFinished = ($res->product->type === 'semi_finished' || in_array($res->product->supplier_method, ['manufacture', 'both'], true));
                                                 $totalDemand = (float) $res->quantity_planned + (float) ($res->quantity_additional_requested ?? 0);
 
                                                 // Line level store status

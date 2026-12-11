@@ -61,7 +61,7 @@ class MineralInventorySeeder extends Seeder
                             'branch_id' => $branch['id'],
                             'name' => MineralCatalog::name($group, $n),
                             'type' => $type,
-                            'supplier_method' => $type === 'raw_material' ? 'trade' : 'manufacture',
+                            'supplier_method' => $type === 'raw_material' ? 'trade' : 'both', // raw material is bought; the rest can be bought or made
                             'item_type' => 'Goods',
                             'variation_type' => 'Single',
                             'uom_id' => $bag->id,

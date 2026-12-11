@@ -721,7 +721,7 @@ class ProductImportMapperService
                 $supplierMethod = $type === 'finished_good' ? 'manufacture' : 'buy';
                 if (!empty($supplierMethodRaw)) {
                     $cleanSupp = strtolower(trim($supplierMethodRaw));
-                    if (in_array($cleanSupp, ['buy', 'manufacture', 'trade', 'subcontract'], true)) {
+                    if (in_array($cleanSupp, ['buy', 'manufacture', 'trade', 'both', 'subcontract'], true)) {
                         $supplierMethod = $cleanSupp;
                     }
                 }

@@ -73,7 +73,7 @@ class ProductionOrderController extends Controller
             $salesOrder = SalesOrder::with(['items.product'])->find($salesOrderId);
             if ($salesOrder) {
                 $salesOrderItems = $salesOrder->items->filter(function ($item) {
-                    return $item->product && $item->product->supplier_method === 'manufacture';
+                    return $item->product && in_array($item->product->supplier_method, ['manufacture', 'both'], true);
                 });
                 $products = $salesOrderItems->map(fn($item) => $item->product)->unique('id');
             } else {
@@ -453,7 +453,7 @@ class ProductionOrderController extends Controller
 
         $salesOrder = $order->sales_order_id ? SalesOrder::with(['items.product'])->find($order->sales_order_id) : null;
         $salesOrderItems = $salesOrder
-            ? $salesOrder->items->filter(fn ($item) => $item->product && $item->product->supplier_method === 'manufacture')
+            ? $salesOrder->items->filter(fn ($item) => $item->product && in_array($item->product->supplier_method, ['manufacture', 'both'], true))
             : collect();
 
         $project = $order->project_id

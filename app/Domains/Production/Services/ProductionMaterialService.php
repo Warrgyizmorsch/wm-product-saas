@@ -959,7 +959,7 @@ class ProductionMaterialService
         }
 
         $isManufactured = in_array($product->type, ['semi_finished', 'semi_finished_goods', 'finished_good', 'finished_goods'])
-            || $product->supplier_method === 'manufacture';
+            || in_array($product->supplier_method, ['manufacture', 'both'], true);
 
         if ($isManufactured) {
             $bom = ProductionBom::where('tenant_id', $tenantId)

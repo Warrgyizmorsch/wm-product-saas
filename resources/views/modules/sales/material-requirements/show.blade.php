@@ -514,7 +514,10 @@
 
                                         {{-- Method --}}
                                         <td class="text-center">
-                                            @if ($method === 'manufacture')
+                                            @if ($method === 'both')
+                                                <x-ui.badge :soft="true" variant="warning" class="fs-11 px-2 py-1 fw-bold"><i class="feather-cpu me-1"></i>Mfg</x-ui.badge>
+                                                <x-ui.badge :soft="true" variant="success" class="fs-11 px-2 py-1 fw-bold"><i class="feather-shopping-cart me-1"></i>Trade</x-ui.badge>
+                                            @elseif ($method === 'manufacture')
                                                 <x-ui.badge :soft="true" variant="warning" class="fs-11 px-2 py-1 fw-bold">
                                                     <i class="feather-cpu me-1"></i>Mfg
                                                 </x-ui.badge>
@@ -620,7 +623,7 @@
                                                             ><i class="feather-archive me-1"></i>{{ __('crm.reserve') }}</button>
                                                         </div>
 
-                                                        @if ($method === 'buy' || $method === 'trade')
+                                                        @if ($method === 'buy' || $method === 'trade' || $method === 'both')
                                                             @php
                                                                 $prRaised = (float)($item->quantity_pr_raised ?? 0);
                                                                 $remainingPrQty = $item->remaining_pr_qty;
@@ -653,7 +656,8 @@
                                                                     ><i class="feather-file-text me-1"></i>{{ __('crm.indent') }}</button>
                                                                 </div>
                                                             @endif
-                                                        @elseif ($method === 'manufacture')
+                                                        @endif
+                                                        @if (in_array($method, ['manufacture', 'both'], true))
                                                             @php
                                                                 $hasShortage = $availableQty < $pendingQty;
                                                             @endphp
@@ -662,7 +666,7 @@
                                                                     <i class="feather-clock me-1"></i>{{ __('crm.mo_raised') }}
                                                                 </x-ui.badge>
                                                             @else
-                                                                <div id="indent-btn-wrap-{{ $item->id }}" data-pending="{{ (int)$pendingQty }}" class="w-100 {{ $hasShortage ? '' : 'd-none' }}" style="{{ $hasShortage ? '' : 'display: none;' }}">
+                                                                <div id="indent-btn-wrap-{{ $item->id }}-mo" data-pending="{{ (int)$pendingQty }}" class="w-100 {{ $hasShortage ? '' : 'd-none' }}" style="{{ $hasShortage ? '' : 'display: none;' }}">
                                                                     <button
                                                                         type="button"
                                                                         class="btn btn-sm btn-soft-danger px-2 py-1 fs-11 fw-bold w-100"
@@ -719,7 +723,7 @@
             $shortageQty  = max(0, $pendingQty - $availableQty);
         @endphp
 
-        @if (($method === 'buy' || $method === 'trade' || $method === 'manufacture') && $pendingQty > 0)
+        @if (($method === 'buy' || $method === 'trade' || $method === 'manufacture' || $method === 'both') && $pendingQty > 0)
 
             {{-- Reserve Stock Modal --}}
             <x-ui.modal
@@ -817,7 +821,7 @@
                 $remainingPrQty = $item->remaining_pr_qty;
             @endphp
 
-            @if (($method === 'buy' || $method === 'trade') && $item->status !== 'Waiting Purchase' && $remainingPrQty > 0)
+            @if (($method === 'buy' || $method === 'trade' || $method === 'both') && $item->status !== 'Waiting Purchase' && $remainingPrQty > 0)
                 {{-- Create Indent Modal --}}
                 <x-ui.modal
                     id="indentModal-{{ $item->id }}"
@@ -907,7 +911,7 @@
                 </x-ui.modal>
             @endif
 
-        @if ($method === 'manufacture' && $item->status !== 'Waiting Production')
+        @if (in_array($method, ['manufacture', 'both'], true) && $item->status !== 'Waiting Production')
 
             {{-- Generate MO Modal --}}
             <x-ui.modal
@@ -1170,7 +1174,7 @@
             }
 
             // Dynamically show or hide the Indent / Gen MO button based on shortage
-            const $indentWrap = $(`#indent-btn-wrap-${itemId}`);
+            const $indentWrap = $(`#indent-btn-wrap-${itemId}, #indent-btn-wrap-${itemId}-mo`);
             const $input = $(`#reserve-qty-input-${itemId}`);
             const pending = $indentWrap.length 
                 ? (parseInt($indentWrap.data('pending')) || 0) 

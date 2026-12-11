@@ -17,7 +17,7 @@ use InvalidArgumentException;
 /**
  * PO-IMPL-03 — Production Order Create engineering resolution (PO-01, PO-02, PO-04, PO-06, PO-07, PO-08, PO-10).
  *
- *  - requiresEngineering(): BOM / Routing are needed only for products made in-house (supplier_method = manufacture).
+ *  - requiresEngineering(): BOM / Routing are needed only for products made in-house (supplier_method = manufacture or both).
  *  - resolveAndValidate(): active BOM → its Routing (ProductionBom::routing(), never routings.product_id), blocking
  *    checks (BOM / sub-BOM / Routing status + dates, cost status, live resource health) and the Tab 1 selection
  *    (one operation per stage, one material per slot of every chosen operation).
@@ -41,7 +41,7 @@ class ProductionOrderEngineeringService
 
     public function requiresEngineering(Product $product): bool
     {
-        return strtolower((string) $product->supplier_method) === 'manufacture';
+        return in_array(strtolower((string) $product->supplier_method), ['manufacture', 'both'], true);
     }
 
     // ------------------------------------------------------------------ PO-04

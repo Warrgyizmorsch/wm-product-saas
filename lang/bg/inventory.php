@@ -84,6 +84,7 @@ return array (
   'buy' => 'Търговия (Trade)',
   'trade' => 'Търговия (Trade)',
   'manufacture' => 'Производство (Manufacture)',
+  'both' => 'Both (Purchase or Manufacture)',
   'stock' => 'Запас (Stock)',
   'material_type' => 'Тип материал',
   'raw_material' => 'Суровина',

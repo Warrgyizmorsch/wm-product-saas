@@ -97,9 +97,9 @@ class ProductImport implements ToModel, WithHeadingRow, WithValidation, SkipsEmp
             ? (strcasecmp($variationInput, 'Variant') === 0 ? 'Variant' : 'Single')
             : ($parentId ? 'Single' : 'Single');
 
-        // Supplier Method normalization (buy, trade, manufacture)
+        // Supplier Method normalization (buy, trade, manufacture, both)
         $supplierMethodInput = strtolower(trim($row['supplier_method'] ?? ($row['supplier'] ?? ($row['sourcing_method'] ?? 'buy'))));
-        $supplierMethod = in_array($supplierMethodInput, ['buy', 'trade', 'manufacture']) ? $supplierMethodInput : 'buy';
+        $supplierMethod = in_array($supplierMethodInput, ['buy', 'trade', 'manufacture', 'both']) ? $supplierMethodInput : 'buy';
 
         // Auto-resolve UOM / Unit
         $uomInput = $row['unit_uom'] ?? ($row['uom'] ?? ($row['unit'] ?? null));

@@ -86,6 +86,7 @@ return array (
   'buy' => 'Trade',
   'trade' => 'Trade',
   'manufacture' => 'Manufacture',
+  'both' => 'Both (Purchase or Manufacture)',
   'stock' => 'Stock',
   'material_type' => 'Material Type',
   'raw_material' => 'Raw Material',
