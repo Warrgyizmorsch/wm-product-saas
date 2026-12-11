@@ -28,6 +28,15 @@
                     </span>
                 </div>
             </div>
+            @if($order->inter_company_warning)
+                <div class="alert alert-danger border border-danger-subtle d-flex align-items-center gap-3 mb-4 py-2.5 px-3 rounded-3 d-print-none" role="alert">
+                    <i class="feather-alert-triangle fs-18 text-danger flex-shrink-0"></i>
+                    <div class="fs-12">
+                        <strong class="d-block">Action needed: Product Not Found</strong>
+                        <span>{{ $order->inter_company_warning }}</span>
+                    </div>
+                </div>
+            @endif
         @else
             <div class="alert alert-info border border-info-subtle d-flex align-items-center gap-3 mb-4 py-2.5 px-3 rounded-3 d-print-none" role="alert">
                 <i class="feather-repeat fs-18 text-info flex-shrink-0"></i>

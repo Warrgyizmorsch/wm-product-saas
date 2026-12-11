@@ -64,6 +64,8 @@
             <option value="">-- Match automatically by Company Name / GSTIN --</option>
             @foreach($tenantCompanies as $co)
                 @php $isCurrent = $activeCompanyId !== null && (int) $activeCompanyId === (int) $co->id; @endphp
+                {{-- A company cannot be its own sister: hide the current one (unless a saved record already points at it). --}}
+                @continue($isCurrent && (string) $selectedCompanyId !== (string) $co->id)
                 <option value="{{ $co->id }}"
                         data-company-name="{{ $co->company_name }}"
                         data-legal-name="{{ $co->legal_name }}"

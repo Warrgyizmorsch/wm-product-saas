@@ -6,6 +6,7 @@ use App\Core\Tenant\TenantContext;
 use App\Domains\CRM\Models\CrmAccount;
 use App\Domains\CRM\Models\Customer;
 use App\Domains\CRM\Models\Lead;
+use App\Domains\CRM\Models\Quotation;
 use App\Domains\CRM\Repositories\LeadRepository;
 use App\Domains\CRM\Services\LeadService;
 use App\Domains\CRM\Services\QuotationService;
@@ -28,6 +29,10 @@ use RuntimeException;
  * numbers, totals, deal stages and lead statuses are what the screens would produce.
  *
  * Outcome: new | qualified | draft | sent | rejected | accepted (no order yet) | order (accepted + sales order)
+ *
+ * Revisions: a few leads (see revisions()) get price-negotiation revisions of their quotation, made with QuotationService::update,
+ * so the numbers run QT-2026-0001 -> QT-2026-0001-R1 -> ...-R2. Only the last revision is the current one and the one that is
+ * sent / accepted / converted; the sales order links to it and uses its (negotiated) prices and quantities.
  */
 class MineralCrmSalesSeeder extends Seeder
 {
@@ -44,6 +49,9 @@ class MineralCrmSalesSeeder extends Seeder
     private int $tenantId;
 
     private int $leadNo = 0;
+
+    /** Leads whose quotation was revised, for the closing table. */
+    private array $revised = [];
 
     public function run(): void
     {
@@ -80,6 +88,24 @@ class MineralCrmSalesSeeder extends Seeder
         });
 
         $this->command?->info($this->leadNo.' leads (with deals, quotations and sales orders) seeded across 6 branches.');
+        $this->reportRevisions();
+    }
+
+    /** Prints each revised quotation chain with its current revision and status. */
+    private function reportRevisions(): void
+    {
+        $rows = [];
+        foreach ($this->revised as $r) {
+            $chain = Quotation::withoutGlobalScopes()->where(fn ($q) => $q->where('id', $r['root'])->orWhere('parent_id', $r['root']))
+                ->orderBy('revision_number')->get();
+            $current = $chain->firstWhere('is_current', true) ?? $chain->last();
+            $rows[] = [
+                $r['company'].' ('.$r['prefix'].')', $r['branch'], $r['outcome'],
+                $chain->pluck('quotation_number')->implode(' -> '), $current->quotation_number, $current->status,
+            ];
+        }
+        $this->command?->info(count($rows).' quotations were revised (negotiation):');
+        $this->command?->table(['Lead company', 'Branch', 'Outcome', 'Quotation chain', 'Current', 'Status'], $rows);
     }
 
     private function seedLead(array $org, array $branch, $products, array $d): void
@@ -91,13 +117,14 @@ class MineralCrmSalesSeeder extends Seeder
         $this->leadNo++;
         $ownerId = $this->owners[$this->leadNo % count($this->owners)];
         $phone = '98200'.sprintf('%05d', $this->leadNo);
+        $revisions = $this->revisions()[$slug.'@'.$org['prefix']] ?? [];
         $slug .= '-'.strtolower($org['prefix']); // keeps e-mails unique per company
 
         $items = collect($spec)->map(function ($line) use ($products, $branch) {
             [$group, $n, $qty] = $line;
             $p = $products[$group.$n] ?? throw new RuntimeException("{$branch['code']} has no product {$group} {$n}.");
 
-            return ['p' => $p, 'qty' => $qty];
+            return ['p' => $p, 'qty' => $qty, 'price' => $p->selling_price];
         })->values();
 
         $lead = Lead::create([
@@ -139,12 +166,22 @@ class MineralCrmSalesSeeder extends Seeder
             'product_id' => $l['p']->id, 'quantity' => $l['qty'], 'unit_price' => $l['p']->selling_price, 'tax_rate' => 18,
         ])->all());
 
+        if ($revisions) {
+            $this->revised[] = ['company' => $company, 'prefix' => $org['prefix'], 'branch' => $branch['code'], 'outcome' => $outcome, 'root' => $quotation->id];
+        }
+        $rev = ['revisions' => $revisions, 'daysAgo' => $daysAgo, 'phone' => $phone, 'companyId' => $companyId, 'branchId' => $branchId, 'leadId' => $lead->id];
+
         if ($outcome === 'draft') {
+            $this->reviseQuotation($quotation, $items, $rev, 'Draft');
+
             return;
         }
 
         $quotation->update(['status' => 'Sent']);
         $this->quotes->handleQuotationStatusChange($quotation, 'Sent', $lead->id); // deal -> Proposal
+
+        // Price negotiation: each revision is a new quotation row (R1, R2 ...), sent again; the deal moves to Negotiation.
+        [$quotation, $items] = $this->reviseQuotation($quotation, $items, $rev, 'Sent');
 
         if ($outcome === 'sent') {
             return;
@@ -198,11 +235,63 @@ class MineralCrmSalesSeeder extends Seeder
             'tax_mode' => 'exclusive', 'tax_type' => 'item_wise_tax', 'discount_type' => 'without_discount',
             'gst_type' => 'cgst_sgst',
         ], $items->map(fn ($l) => [
-            'product_id' => $l['p']->id, 'quantity' => $l['qty'], 'unit_price' => $l['p']->selling_price, 'tax_rate' => 18,
+            'product_id' => $l['p']->id, 'quantity' => $l['qty'], 'unit_price' => $l['price'], 'tax_rate' => 18,
             'warehouse_id' => $branch['warehouse_id'],
         ])->all());
         $order->update(['quotation_id' => $quotation->id]);
         $quotation->update(['status' => 'Converted']);
+    }
+
+    /**
+     * Runs the negotiation rounds of one lead through QuotationService::update (each round = a new revision row, the old rows
+     * keep their status). Returns [latest revision, lines as finally agreed]. Without revisions it returns the input untouched.
+     * The service does not copy company / branch / phone to a revision, so they are set right after.
+     */
+    private function reviseQuotation(Quotation $quotation, $lines, array $rev, string $status): array
+    {
+        foreach ($rev['revisions'] as $k => [$discount, $qtyChanges]) {
+            $lines = $lines->map(fn ($l, $i) => array_merge($l, [
+                'qty' => $qtyChanges[$i] ?? $l['qty'],
+                'price' => round($l['p']->selling_price * (1 - $discount / 100), 2),
+            ]))->values();
+
+            $on = now()->subDays(max($rev['daysAgo'] - 3 - 2 * ($k + 1), 0));
+            $quotation = $this->quotes->update($quotation, [
+                'quotation_date' => $on->toDateString(), 'expiry_date' => $on->copy()->addDays(30)->toDateString(),
+                'status' => $status,
+                'terms_conditions' => 'Payment: 30 days from invoice. Delivery: ex-works. Prices valid for 30 days.',
+                'notes' => 'Revised after price negotiation: '.$discount.'% off list rate'.($qtyChanges ? ', quantity changed.' : '.'),
+            ], $lines->map(fn ($l) => [
+                'product_id' => $l['p']->id, 'quantity' => $l['qty'], 'unit_price' => $l['price'], 'tax_rate' => 18,
+            ])->all());
+            $quotation->update(['company_id' => $rev['companyId'], 'branch_id' => $rev['branchId'], 'phone' => $rev['phone']]);
+
+            if ($status === 'Sent') {
+                $this->quotes->handleQuotationStatusChange($quotation, 'Sent', $rev['leadId']); // deal -> Negotiation (revision)
+            }
+        }
+
+        return [$quotation, $lines];
+    }
+
+    /**
+     * Quotation revisions per lead, keyed "slug@company prefix" (slug = first element of the lead row). Each revision is
+     * [discount % off the list rate, [line index => new quantity]]; the discount is against the list rate each time (R2 is
+     * the final rate, not a further cut on R1). Leads without an entry keep their single quotation.
+     */
+    private function revisions(): array
+    {
+        return [
+            // Anand Plaza Minerals
+            'anandplaza@APM' => [[4, []], [7, [0 => 220]]],   // order: two rounds, bigger quantity at the best rate
+            'konark@APM' => [[5, [0 => 18000]]],              // accepted: one round, smaller raw material lot
+            'narmada@APM' => [[3, []], [6, [1 => 3000]]],     // sent: two rounds, still open at R2
+            'himalaya@APM' => [[3, []]],                      // draft: revised once, not sent yet
+            // Anand Plaza Infra
+            'deccan@API' => [[5, [0 => 450]]],                // order: one round
+            'sagar@API' => [[4, []]],                         // rejected after one round
+            'coastal@API' => [[3, [1 => 6000]]],              // sent: one round
+        ];
     }
 
     /**

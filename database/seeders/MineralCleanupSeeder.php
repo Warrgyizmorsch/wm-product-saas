@@ -23,6 +23,12 @@ class MineralCleanupSeeder extends Seeder
         }
         $tenantId = $tenant->id;
 
+        // The flow seeders go first, newest document type first (payments before invoices before stock), because they hang
+        // off the orders, vendors, customers and products removed below. Each purge is limited to the two mineral companies.
+        MineralSalesFlowSeeder::purge($tenantId);
+        MineralPurchaseFlowSeeder::purge($tenantId);
+        MineralOpeningStockSeeder::purge($tenantId);
+
         DB::transaction(function () use ($tenantId) {
             $like = '%mineral-demo.test';
             $leadIds = DB::table('leads')->where('tenant_id', $tenantId)->where('company_email', 'like', $like)->pluck('id');
@@ -31,6 +37,14 @@ class MineralCleanupSeeder extends Seeder
             $dealIds = DB::table('leads')->whereIn('id', $leadIds)->whereNotNull('crm_deal_id')->pluck('crm_deal_id')
                 ->merge(DB::table('quotations')->whereIn('id', $quoteIds)->whereNotNull('crm_deal_id')->pluck('crm_deal_id'))->unique();
             $orderIds = DB::table('sales_orders')->where('tenant_id', $tenantId)->whereIn('customer_id', $customerIds)->pluck('id');
+
+            // Inter-company demo: vendors by the same e-mail rule (the vendors the app creates for a sister company carry that
+            // company's e-mail, so they match too), and the purchase orders raised against them.
+            $vendorIds = DB::table('vendors')->where('tenant_id', $tenantId)->where('email', 'like', $like)->pluck('id');
+            $poIds = DB::table('purchase_orders')->where('tenant_id', $tenantId)->whereIn('vendor_id', $vendorIds)->pluck('id');
+            DB::table('purchase_order_items')->whereIn('purchase_order_id', $poIds)->delete();
+            DB::table('purchase_orders')->whereIn('id', $poIds)->delete();
+            DB::table('vendors')->whereIn('id', $vendorIds)->delete();
 
             DB::table('sales_order_items')->whereIn('sales_order_id', $orderIds)->delete();
             DB::table('sales_orders')->whereIn('id', $orderIds)->delete();

@@ -444,6 +444,8 @@ class InterCompanyService
      */
     public function handleSalesOrderUpdated(SalesOrder $salesOrder): ?array
     {
+        $this->refreshProductWarning($salesOrder);
+
         if (self::$isReplicating || $salesOrder->inter_company_linked_order_id) {
             return null;
         }
@@ -470,6 +472,8 @@ class InterCompanyService
      */
     public function handlePurchaseOrderUpdated(PurchaseOrder $purchaseOrder): ?array
     {
+        $this->refreshProductWarning($purchaseOrder);
+
         if (self::$isReplicating || $purchaseOrder->inter_company_linked_order_id) {
             return null;
         }
@@ -488,6 +492,54 @@ class InterCompanyService
         $purchaseOrder->is_inter_company = false;
 
         return $this->handlePurchaseOrderCreated($purchaseOrder);
+    }
+
+    /**
+     * An auto-created (incoming) order carries a "product not found" warning while some of its lines still have no product.
+     * After the user edits the order, rebuild the warning from the lines that are still without a product, or clear it.
+     */
+    private function refreshProductWarning(SalesOrder|PurchaseOrder $order): void
+    {
+        if (! $order->is_inter_company
+            || $order->inter_company_direction !== 'incoming'
+            || $order->inter_company_status !== 'synced'
+            || empty($order->inter_company_warning)) {
+            return;
+        }
+
+        $names = [];
+        foreach ($order->items()->get() as $item) {
+            if (empty($item->product_id)) {
+                $names[] = trim((string) ($item->description ?: $item->getAttribute('item_name')));
+            }
+        }
+
+        $warning = $this->productWarning($names);
+        $order->newQueryWithoutScopes()->where('id', $order->id)->update(['inter_company_warning' => $warning]);
+        $order->forceFill(['inter_company_warning' => $warning]);
+    }
+
+    /** Text of the "product not found" flag on an auto-created order, or null when every line has its product. */
+    private function productWarning(array $names): ?string
+    {
+        $names = array_values(array_unique(array_filter($names)));
+        if ($names === []) {
+            return null;
+        }
+
+        return 'Product not found for: '.implode('; ', $names).'. These lines were created without a product; the name the sending company used is in each line\'s description. Edit this order and select the matching product on each line.';
+    }
+
+    /** The product name the sending company used on a line (the line text when that product is not visible to it). */
+    private function sourceLineName(object $item): string
+    {
+        return trim((string) ($this->sourceProduct($item)?->name ?: ($item->getAttribute('item_name') ?: $item->description)));
+    }
+
+    /** The line's product as the sending company sees it (looked up without the active company/branch filter). */
+    private function sourceProduct(object $item): ?Product
+    {
+        return $item->product_id ? Product::withoutGlobalScopes()->find($item->product_id) : null;
     }
 
     private function clearInterCompanyFields(SalesOrder|PurchaseOrder $order): void
@@ -545,6 +597,7 @@ class InterCompanyService
                     $discountType = $this->normalizeOrderDiscountType($salesOrder->discount_type);
 
                     $itemsPayload = [];
+                    $unmatchedNames = [];
                     foreach ($salesOrder->items as $item) {
                         $taxRate = ($taxType === 'item_wise_tax') ? (float) ($item->tax_rate ?? 0) : 0.0;
                         $unitBase = (float) ($item->unit_price ?? 0);
@@ -556,8 +609,18 @@ class InterCompanyService
                             $discBase = round($discBase / $factor, 4);
                         }
 
-                        $targetProductId = $this->resolveProductForCompany($tenantId, $targetCompany->id, $item->product);
-                        $description = $item->description ?: $item->item_name;
+                        $targetProductId = $item->product_id
+                            ? $this->resolveProductForCompany($tenantId, $targetCompany->id, $targetBranch?->id, $this->sourceProduct($item))
+                            : null;
+                        $sourceName = $this->sourceLineName($item);
+                        $unmatched = $item->product_id && $targetProductId === null;
+                        if ($unmatched) {
+                            $unmatchedNames[] = $sourceName;
+                        }
+                        // No description -> show the product name the sending company used. A line left without a product always names it.
+                        $description = $unmatched
+                            ? ($item->description ? "{$sourceName} - {$item->description}" : $sourceName)
+                            : ($item->description ?: $sourceName);
 
                         $itemsPayload[] = [
                             'line_type' => $targetProductId ? 'stock' : 'expense',
@@ -576,6 +639,7 @@ class InterCompanyService
                         $orderDiscountBase = round($orderDiscountBase / (1 + ((float) $salesOrder->order_tax_rate / 100)), 4);
                     }
 
+                    $productWarning = $this->productWarning($unmatchedNames);
                     $sourceName = $sourceCompany?->company_name ?: 'Sister Company';
                     $poNotes = trim(implode("\n", array_filter([
                         "Auto-generated from Inter-Company Sales Order {$salesOrder->sales_order_number} ({$sourceName}). Held for approval.",
@@ -617,7 +681,7 @@ class InterCompanyService
                         'inter_company_linked_order_id' => $salesOrder->id,
                         'inter_company_linked_order_number' => $salesOrder->sales_order_number,
                         'inter_company_status' => 'synced',
-                        'inter_company_warning' => null,
+                        'inter_company_warning' => $productWarning,
                     ]);
 
                     SalesOrder::withoutGlobalScopes()
@@ -689,15 +753,26 @@ class InterCompanyService
                     $discountType = $this->normalizeOrderDiscountType($purchaseOrder->discount_type);
 
                     $itemsPayload = [];
+                    $unmatchedNames = [];
                     foreach ($purchaseOrder->items as $item) {
-                        $targetProductId = $this->resolveProductForCompany($tenantId, $targetCompany->id, $item->product);
-                        $itemName = $item->product?->name ?: ($item->description ?: 'Item');
+                        $targetProductId = $item->product_id
+                            ? $this->resolveProductForCompany($tenantId, $targetCompany->id, $targetBranch?->id, $this->sourceProduct($item))
+                            : null;
+                        $itemName = $this->sourceLineName($item) ?: 'Item';
+                        $unmatched = $item->product_id && $targetProductId === null;
+                        if ($unmatched) {
+                            $unmatchedNames[] = $itemName;
+                        }
+                        // No description -> show the product name the sending company used. A line left without a product always names it.
+                        $description = $unmatched
+                            ? ($item->description ? "{$itemName} - {$item->description}" : $itemName)
+                            : ($item->description ?: $itemName);
 
                         $itemsPayload[] = [
                             'product_id' => $targetProductId,
                             'warehouse_id' => $warehouse?->id,
                             'item_name' => $itemName,
-                            'description' => $item->description,
+                            'description' => $description,
                             'quantity' => max(1, (int) round((float) $item->quantity)),
                             'unit_price' => convert_from_base((float) ($item->rate ?? 0)),
                             'tax_rate' => ($taxType === 'item_wise_tax') ? (float) ($item->tax_percent ?? 0) : 0.0,
@@ -713,6 +788,7 @@ class InterCompanyService
                         }
                     }
 
+                    $productWarning = $this->productWarning($unmatchedNames);
                     $sourceName = $sourceCompany?->company_name ?: 'Sister Company';
                     $soNotes = trim(implode("\n", array_filter([
                         "Auto-generated from Inter-Company Purchase Order {$purchaseOrder->purchase_order_number} ({$sourceName}). Held for approval.",
@@ -756,7 +832,7 @@ class InterCompanyService
                         'inter_company_linked_order_id' => $purchaseOrder->id,
                         'inter_company_linked_order_number' => $purchaseOrder->purchase_order_number,
                         'inter_company_status' => 'synced',
-                        'inter_company_warning' => null,
+                        'inter_company_warning' => $productWarning,
                     ]);
 
                     PurchaseOrder::withoutGlobalScopes()
@@ -854,32 +930,42 @@ class InterCompanyService
             ->first();
     }
 
-    private function resolveProductForCompany(int $tenantId, int $companyId, ?Product $sourceProduct): ?int
+    /**
+     * The product of the target company (in the target branch, where the new order lands) that matches the sender's product:
+     * the same product when it is shared, else the same SKU, else the same name (ignoring case and spacing).
+     * Returns null when there is none. It never falls back to the sender's own product: that one belongs to another
+     * company / branch, which the target company cannot see.
+     */
+    private function resolveProductForCompany(int $tenantId, int $companyId, ?int $branchId, ?Product $sourceProduct): ?int
     {
         if (! $sourceProduct) {
             return null;
         }
 
-        // Shared product (company_id is null) or owned by target company -> use directly.
-        if ($sourceProduct->company_id === null || (int) $sourceProduct->company_id === $companyId) {
-            return $sourceProduct->id;
-        }
-
-        // Otherwise try finding a matching SKU/name visible to target company.
-        $match = Product::withoutGlobalScopes()
+        $name = mb_strtolower(trim((string) $sourceProduct->name));
+        $candidates = Product::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->whereNull('deleted_at')
+            ->where(fn ($q) => $q->where('status', 'active')->orWhereNull('status'))
             ->where(fn ($q) => $q->where('company_id', $companyId)->orWhereNull('company_id'))
-            ->where(function ($q) use ($sourceProduct) {
+            ->when($branchId, fn ($q) => $q->where(fn ($b) => $b->where('branch_id', $branchId)->orWhereNull('branch_id')))
+            ->where(function ($q) use ($sourceProduct, $name) {
+                $q->where('id', $sourceProduct->id);
                 if (! empty($sourceProduct->sku)) {
-                    $q->where('sku', $sourceProduct->sku);
-                } else {
-                    $q->where('name', $sourceProduct->name);
+                    $q->orWhere('sku', $sourceProduct->sku);
+                }
+                if ($name !== '') {
+                    $q->orWhereRaw('LOWER(TRIM(name)) = ?', [$name]);
                 }
             })
-            ->first();
+            ->orderBy('id')
+            ->get();
 
-        return $match?->id ?? $sourceProduct->id;
+        $match = $candidates->firstWhere('id', $sourceProduct->id)
+            ?? (! empty($sourceProduct->sku) ? $candidates->firstWhere('sku', $sourceProduct->sku) : null)
+            ?? $candidates->first(fn ($p) => mb_strtolower(trim((string) $p->name)) === $name);
+
+        return $match?->id;
     }
 
     private function findOrCreateCounterpartyVendor(
