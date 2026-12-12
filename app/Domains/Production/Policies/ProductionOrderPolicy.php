@@ -91,9 +91,25 @@ class ProductionOrderPolicy
             && ($user->hasProductionPermission('production.order.update', $order->tenant_id) || ($user->role === 'admin' && $user->tenant_id === $order->tenant_id));
     }
 
+    /** P2-01: approve or reject a one-time composition. Example permission only for the demo (admin / super admin always pass). */
+    public function approveComposition(User $user, ProductionOrder $order): bool
+    {
+        return $order->awaitsCompositionDecision()
+            && ($user->hasProductionPermission('production.order.approve_composition', $order->tenant_id) || ($user->role === 'admin' && $user->tenant_id === $order->tenant_id));
+    }
+
+    /** P2-01: after a rejection the user revises the composition (a new version). */
+    public function reviseComposition(User $user, ProductionOrder $order): bool
+    {
+        return $order->compositionRejected()
+            && ($user->hasProductionPermission('production.order.create', $order->tenant_id) || ($user->role === 'admin' && $user->tenant_id === $order->tenant_id));
+    }
+
     public function cancel(User $user, ProductionOrder $order): bool
     {
-        return !$order->isClosed()
+        // P2-01: while the manager has not decided, the order is locked — no cancel either
+        return !$order->awaitsCompositionDecision()
+            && !$order->isClosed()
             && !$order->isCompleted()
             && !$order->isCancelled()
             && ($user->hasProductionPermission('production.order.cancel', $order->tenant_id) || ($user->role === 'admin' && $user->tenant_id === $order->tenant_id));

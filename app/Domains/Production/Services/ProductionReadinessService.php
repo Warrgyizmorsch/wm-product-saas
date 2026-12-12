@@ -311,6 +311,8 @@ class ProductionReadinessService
     private function evaluateMaterialDimension(ProductionOrderOperation $op, int $tenantId, float $orderQty): array
     {
         $order = $op->order;
+        // P2-01: an order made from a one-time composition has no BOM material rows to follow — its reservations (the composition) are the requirement
+        $customComposition = (bool) ($order->has_custom_composition ?? false);
         $reservations = ProductionOrderReservation::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->where('production_order_id', $order->id)
@@ -330,7 +332,7 @@ class ProductionReadinessService
         }
 
         $bomItems = collect();
-        if ($op->source_bom_id) {
+        if ($op->source_bom_id && ! $customComposition) {
             // PO-IMPL-02: production_bom_items.is_alternative was dropped (master rows = one per material)
             $bomItems = ProductionBomItem::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
@@ -339,7 +341,7 @@ class ProductionReadinessService
         }
 
         $routingOpMaterials = collect();
-        if ($op->routing_operation_id) {
+        if ($op->routing_operation_id && ! $customComposition) {
             // PO-IMPL-02 (PO-12): this BOM's allocations only, limited to the materials chosen on the order
             $routingOpMaterials = \App\Domains\Production\Models\RoutingOperationMaterial::withoutGlobalScopes()
                 ->where('routing_operation_id', $op->routing_operation_id)
@@ -354,7 +356,7 @@ class ProductionReadinessService
 
         // Check if the routing defines operation material assignments
         $hasRoutingAllocations = false;
-        if ($op->source_routing_id) {
+        if ($op->source_routing_id && ! $customComposition) {
             $hasRoutingAllocations = \App\Domains\Production\Models\RoutingOperationMaterial::withoutGlobalScopes()
                 ->when($op->source_bom_id, fn ($q) => $q->where('bom_id', $op->source_bom_id))
                 ->whereHas('routingOperation', function ($q) use ($op) {
@@ -366,7 +368,7 @@ class ProductionReadinessService
             // PX-01..06 / D-02: BOM-linked orders use the pooled, issued-material check (see evaluateMaterialDimensionPooled).
             return $this->evaluateMaterialDimensionPooled($op, $tenantId, $orderQty);
         } else {
-            if ($op->source_bom_id) {
+            if ($op->source_bom_id && ! $customComposition) {
                 $bomMaterialIds = $bomItems->pluck('material_id')->all();
                 $reservations = $reservations->filter(fn($r) => in_array($r->product_id, $bomMaterialIds, true) && !in_array($r->product_id, $sfgProductIds, true));
             } else {

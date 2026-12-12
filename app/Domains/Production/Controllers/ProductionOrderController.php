@@ -169,14 +169,26 @@ class ProductionOrderController extends Controller
             $data = $request->validated();
             $this->assertJointTarget($data);
             // Separate packing: the packing orders are created with the production order, all or nothing
-            $order = \Illuminate\Support\Facades\DB::transaction(function () use ($data, $tenantId) {
+            $order = \Illuminate\Support\Facades\DB::transaction(function () use ($data, $tenantId, $request) {
                 $order = $this->orderService->createDirect($data, $tenantId, Auth::id());
+                // P2-01: a one-time composition was asked — the order waits for its approval before it becomes a draft
+                if (! empty($data['composition']) && $request->boolean('use_composition')) {
+                    $data['composition']['quantity'] = $data['quantity_ordered'];
+                    app(\App\Domains\Production\Services\ProductionCompositionService::class)->submit($order, $data['composition'], Auth::id());
+                    $order->refresh();
+                }
                 if (($data['packing_mode'] ?? 'joint') === 'separate') {
                     app(PackingOrderService::class)->createForSource($order, $data['packing'] ?? [], $data['packing_warehouse_id'] ?? null, Auth::id());
                 }
 
                 return $order;
             });
+
+            if ($order->isCompositionPending()) {
+                return redirect()
+                    ->route('production.orders.show', $order->id)
+                    ->with('success', __('production.composition_submitted_msg', ['number' => $order->order_number]));
+            }
 
             return redirect()
                 ->route('production.orders.show', ['order' => $order->id, 'tab' => 'vtab-reservations'])
@@ -198,6 +210,8 @@ class ProductionOrderController extends Controller
             'branch_id'  => 'nullable|integer',
             'quantity'   => 'nullable|numeric|min:0',
             'order_id'   => 'nullable|integer', // M-34: the Edit screen sends the order it edits
+            'stock_ids'   => 'nullable|array', // P2-01: branch stock of the products of a one-time composition
+            'stock_ids.*' => 'integer',
         ]);
 
         if ($request->filled('order_id')) {
@@ -208,6 +222,11 @@ class ProductionOrderController extends Controller
         $tenantId = require_tenant_id();
         $product = Product::withoutGlobalScopes()->where('tenant_id', $tenantId)->findOrFail($request->integer('product_id'));
         $branchId = $request->filled('branch_id') ? $request->integer('branch_id') : (branch_id() ?? app(\App\Core\Branch\BranchContext::class)->id());
+
+        if ($request->filled('stock_ids')) {
+            return response()->json(['stock' => app(\App\Domains\Production\Services\ProductionOrderEngineeringService::class)
+                ->getBranchAvailableStockMap($tenantId, $branchId, (array) $request->input('stock_ids'))]);
+        }
 
         return response()->json(
             app(\App\Domains\Production\Services\ProductionOrderEngineeringService::class)

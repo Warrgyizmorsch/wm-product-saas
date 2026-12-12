@@ -18,7 +18,12 @@ class StoreProductionOrderRequest extends FormRequest
 
     public function rules(): array
     {
-        return [
+        // P2-01: a one-time composition asked on the Add form (the hidden use_composition flag is posted only when it was applied)
+        $composition = $this->boolean('use_composition')
+            ? \App\Domains\Production\Controllers\ProductionCompositionController::payloadRules()
+            : ['composition' => 'nullable|array'];
+
+        return $composition + [
             'product_id' => 'required|exists:products,id',
             'production_order_request_id' => 'nullable|exists:production_order_requests,id',
             'bom_id' => 'nullable|exists:production_boms,id',

@@ -204,7 +204,7 @@
             {{-- Grouped Header Actions Dropdown --}}
             <x-ui.action-dropdown id="headerActionsDropdownDraft">
                 {{-- M-35 / M-36: edit and delete follow the same rule — both are closed once material is requested from the store AND reserved --}}
-                @if($order->isDraft() && !$order->materialsRequestedAndReserved())
+                @if($order->isDraft() && !$order->has_custom_composition && !$order->materialsRequestedAndReserved())
                     <li>
                         <a href="{{ $order->isPacking() ? route('production.packing.edit', $order->id) : route('production.orders.edit', $order->id) }}" class="dropdown-item py-1.5 fs-12">
                             <i class="feather-edit me-2 text-primary fs-12"></i>{{ __('production.edit_order') }}
@@ -223,7 +223,7 @@
                 @else
                     {{-- Locked (a material request was sent) or requested + reserved — no edit, no delete; only cancel (or release) is left --}}
                     <li>
-                        <span class="dropdown-item-text py-1.5 fs-11 text-muted"><i class="feather-lock me-2"></i>{{ $order->isLocked() ? __('production.locked_order_note') : __('production.edit_blocked_material_reserved') }}</span>
+                        <span class="dropdown-item-text py-1.5 fs-11 text-muted"><i class="feather-lock me-2"></i>{{ $order->has_custom_composition ? __('production.composition_no_edit_note') : ($order->isLocked() ? __('production.locked_order_note') : __('production.edit_blocked_material_reserved')) }}</span>
                     </li>
                     <li><hr class="dropdown-divider my-1"></li>
                     <li>
@@ -237,6 +237,15 @@
                     </li>
                 @endif
             </x-ui.action-dropdown>
+        @endif
+
+        {{-- P2-01: a rejected composition — the order can be cancelled (Revise is in the composition panel); while pending it is locked --}}
+        @if($order->compositionRejected() && !$order->isCancelled())
+            <form method="POST" action="{{ route('production.orders.cancel', $order->id) }}"
+                onsubmit="return confirm('{{ __('production.confirm_cancel_order') }}');">
+                @csrf
+                <button type="submit" class="btn btn-sm btn-outline-danger"><i class="feather-slash me-1"></i>{{ __('production.cancel_order') }}</button>
+            </form>
         @endif
 
         @if($order->isReleased() || $order->isInProgress())
@@ -328,6 +337,9 @@
 @endsection
 
 @section('content')
+
+    {{-- P2-01: the one-time composition(s) of this order --}}
+    @include('modules.production.orders.partials.composition-panel')
 
     {{-- ── Workflow Next Step Guidance Component (Placed outside panel, matching mockup) ── --}}
     <x-ui.workflow-guide :title="__('production.whats_next')">

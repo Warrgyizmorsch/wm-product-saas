@@ -209,6 +209,7 @@
                             <label class="form-label fw-bold fs-11 text-uppercase text-muted mb-1">{{ __('production.status') }}</label>
                             <x-ui.odoo-form-ui type="select" name="status">
                                 <option value="">{{ __('production.all_statuses') }}</option>
+                                <option value="composition_pending" {{ request('status') === 'composition_pending' ? 'selected' : '' }}>{{ __('production.composition_pending_status') }}</option>
                                 <option value="draft" {{ request('status') === 'draft' ? 'selected' : '' }}>{{ __('production.draft') }}</option>
                                 <option value="locked" {{ request('status') === 'locked' ? 'selected' : '' }}>{{ __('production.locked') }}</option>
                                 <option value="released" {{ request('status') === 'released' ? 'selected' : '' }}>{{ __('production.released') }}</option>
@@ -386,7 +387,9 @@
                             @endif
                         </td>
                         <td>
-                            @if($order->isDraft())
+                            @if($order->isCompositionPending())
+                                <span class="badge bg-soft-warning text-dark"><i class="feather-sliders me-1"></i>{{ $order->compositionRejected() ? __('production.composition_status_rejected') : __('production.composition_pending_status') }}</span>
+                            @elseif($order->isDraft())
                                 <span class="erp-badge-draft">{{ __('production.draft') }}</span>
                             @elseif($order->isLocked())
                                 <span class="badge bg-soft-warning text-dark" title="{{ __('production.locked_order_note') }}"><i class="feather-lock me-1"></i>{{ __('production.locked') }}</span>

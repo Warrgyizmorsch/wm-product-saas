@@ -768,11 +768,14 @@ class ProductionExecutionService
             // ── Step 4: Post inventory inflow (authoritative step) ────────────
             // StockService::recordInflow() returns the StockTransaction record.
             // For batch-tracked products, it also creates/updates the Inventory::Batch record.
-            $unitCost = (float) ($order->product?->unit_cost ?? $order->product?->cost_price ?? 0);
+            // P2-04: a stock correction can change the product this order receives (made B instead of A)
+            $receivedProductId = (int) ($order->output_product_id ?: $order->product_id);
+            $receivedProduct = $receivedProductId === (int) $order->product_id ? $order->product : \App\Domains\Inventory\Models\Product::withoutGlobalScopes()->find($receivedProductId);
+            $unitCost = (float) ($receivedProduct?->unit_cost ?? $receivedProduct?->cost_price ?? 0);
 
             $transaction = StockService::recordInflow(
                 $order->tenant_id,
-                $order->product_id,
+                $receivedProductId,
                 $warehouseId,
                 $quantity,
                 $unitCost,
@@ -812,7 +815,7 @@ class ProductionExecutionService
                 'company_id' => $order->company_id ?? company_id(),
                 'branch_id' => $order->branch_id ?? branch_id(),
                 'production_order_id' => $order->id,
-                'product_id' => $order->product_id,
+                'product_id' => $receivedProductId,
                 'warehouse_id' => $warehouseId,
                 'inventory_batch_id' => $inventoryBatchId,
                 'serial_numbers' => $serialSnapshot,

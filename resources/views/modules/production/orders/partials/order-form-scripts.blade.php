@@ -90,6 +90,27 @@
                 },
                 onQty(v) { this.qty = Number(v) || 0; this.recompute(); },
 
+                // P2-01: a one-time composition replaces the BOM materials — the BOM workspace hides, the roll-up reads the composition
+                comp: { applied: false, rows: [], stock: {} },
+                async onComposition(d) {
+                    this.comp.applied = !!(d && d.applied);
+                    this.comp.rows = this.comp.applied ? d.rows : [];
+                    this.comp.stock = {};
+                    if (!this.comp.applied || !this.comp.rows.length) return;
+                    try {
+                        const params = new URLSearchParams({ product_id: this.productId || this.comp.rows[0].product_id });
+                        this.comp.rows.forEach((r) => params.append('stock_ids[]', r.product_id));
+                        const res = await fetch(this.url + '?' + params, { headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' } });
+                        if (res.ok) this.comp.stock = (await res.json()).stock || {};
+                    } catch (e) { /* stock is only informative */ }
+                },
+                get compRows() {
+                    return this.comp.rows.map((r) => {
+                        const a = Number(this.comp.stock[r.product_id] || 0);
+                        return { ...r, avail: a, shortage: Math.max(0, r.qty - a) };
+                    });
+                },
+
                 async load(pid) {
                     this.productId = pid || null;
                     this.data = null; this.loadError = null; this.openRows = {}; this.modalStack = [];
@@ -280,7 +301,7 @@
 
                 onSubmit(e) {
                     this.submitTried = true;
-                    if (!this.requiresEngineering) return;
+                    if (!this.requiresEngineering || this.comp.applied) return;
                     if (this.blocked || this.missing.length > 0) {
                         e.preventDefault();
                         this.tab = 'tab1';

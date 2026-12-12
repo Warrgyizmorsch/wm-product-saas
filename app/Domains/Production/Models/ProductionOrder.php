@@ -77,6 +77,9 @@ class ProductionOrder extends BaseModel
 
     public const TYPE_PACKING = 'packing';
 
+    /** P2-01: a one-time composition was asked for this order and is waiting for a decision (or was rejected, waiting for Revise). Before draft. */
+    public const STATUS_COMPOSITION_PENDING = 'composition_pending';
+
     public const STATUS_DRAFT = 'draft';
 
     /** UR-12 (M-24): a draft whose first material request has been sent — it can no longer be edited or deleted, only cancelled or released. */
@@ -93,6 +96,7 @@ class ProductionOrder extends BaseModel
     public const STATUS_CANCELLED = 'cancelled';
 
     public const STATUSES = [
+        self::STATUS_COMPOSITION_PENDING,
         self::STATUS_DRAFT,
         self::STATUS_LOCKED,
         self::STATUS_RELEASED,
@@ -155,9 +159,13 @@ class ProductionOrder extends BaseModel
         'project_milestone_id',
         'project_task_id',
         'sub_assembly_plan',
+        'has_custom_composition',
+        'current_composition_id',
+        'output_product_id',
     ];
 
     protected $casts = [
+        'has_custom_composition' => 'boolean',
         'sub_assembly_plan' => 'array',
         'quantity_ordered' => 'float',
         'quantity_produced' => 'float',
@@ -266,6 +274,18 @@ class ProductionOrder extends BaseModel
         return $this->hasMany(ProductionOrderReservation::class, 'production_order_id');
     }
 
+    /** P2-01: every version of the one-time composition asked for this order, newest first. */
+    public function compositions(): HasMany
+    {
+        return $this->hasMany(ProductionOrderComposition::class, 'production_order_id')->orderByDesc('version');
+    }
+
+    /** P2-01: the version in force (the newest one). */
+    public function currentComposition(): BelongsTo
+    {
+        return $this->belongsTo(ProductionOrderComposition::class, 'current_composition_id');
+    }
+
     public function issues(): HasMany
     {
         return $this->hasMany(ProductionOrderIssue::class, 'production_order_id');
@@ -360,6 +380,24 @@ class ProductionOrder extends BaseModel
         return $this->status === self::STATUS_LOCKED;
     }
 
+    /** P2-01: waiting for the composition decision, or rejected and waiting for Revise. */
+    public function isCompositionPending(): bool
+    {
+        return $this->status === self::STATUS_COMPOSITION_PENDING;
+    }
+
+    /** P2-01: the manager has not decided yet — the order and its composition are locked (no edit, no cancel, no withdraw). */
+    public function awaitsCompositionDecision(): bool
+    {
+        return $this->isCompositionPending() && $this->currentComposition?->isPending() === true;
+    }
+
+    /** P2-01: rejected — the user can Revise (a new version) or cancel the order. */
+    public function compositionRejected(): bool
+    {
+        return $this->isCompositionPending() && $this->currentComposition?->isRejected() === true;
+    }
+
     public function isPacking(): bool
     {
         return $this->type === self::TYPE_PACKING;
@@ -399,6 +437,7 @@ class ProductionOrder extends BaseModel
     public function isFrozen(): bool
     {
         return in_array($this->status, [
+            self::STATUS_COMPOSITION_PENDING,
             self::STATUS_LOCKED,
             self::STATUS_RELEASED,
             self::STATUS_IN_PROGRESS,
@@ -434,6 +473,13 @@ class ProductionOrder extends BaseModel
      */
     public function editBlockReason(string $action = 'edited'): ?string
     {
+        // P2-01: an order that carries a one-time composition (asked, rejected or approved) is never deleted — the record shows the operator
+        // tried it — and its material list is the composition, so the Add form cannot rebuild it either.
+        if ($this->has_custom_composition) {
+            return $action === 'deleted'
+                ? 'This order has a one-time composition on record, so it cannot be deleted (it can still be cancelled).'
+                : 'This order uses a one-time composition, so it cannot be edited.';
+        }
         if ($this->isLocked()) {
             return "This order is locked (a material request was sent): it can no longer be {$action} — only cancelled or released.";
         }

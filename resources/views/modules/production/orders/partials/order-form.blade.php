@@ -31,6 +31,7 @@
               x-data="poCreateWorkspace({ url: @js(route('production.orders.engineering-status')), orderId: @js($editOrder?->id), productId: @js($selectedProductId ?? null), qty: @js(old('quantity_ordered', $selectedQty ?? 1)), oldOps: @js(array_values((array) old('selected_operation_ids', $editOps ?? []))), oldMats: @js(array_values((array) old('selected_material_ids', $editMats ?? []))), t: @js($poT) })"
               @po-product.window="onProduct($event.detail)"
               @po-qty.window="onQty($event.detail)"
+              @po-composition.window="onComposition($event.detail)"
               @submit="onSubmit($event)">
             @csrf
             @if($isEdit)
@@ -244,6 +245,16 @@
                     </div>
                 </div>
 
+                {{-- P2-01: a one-time composition instead of the BOM template (Add only) --}}
+                @if(!$isEdit)
+                    <div class="card border mt-4">
+                        <div class="card-body py-2">
+                            <div class="fs-12 text-muted mb-2">{{ __('production.composition_form_hint') }}</div>
+                            @include('modules.production.orders.partials.composition-modal', ['compMode' => 'create'])
+                        </div>
+                    </div>
+                @endif
+
                 @if($showPackingTabs)
                     @include('modules.production.orders.partials.packing-separate')
                 @endif
@@ -272,7 +283,46 @@
                 </template>
 
                 {{-- PO-05: read-only 2-tab engineering workspace --}}
-                <div class="po-ws card border mt-4" x-show="requiresEngineering && data && data.bom && stages.length" x-cloak>
+                {{-- P2-01: with a one-time composition the BOM materials are not used — show the composition roll-up instead --}}
+                <div class="card border mt-4" x-show="comp.applied" x-cloak>
+                    <div class="card-header bg-light py-2 d-flex justify-content-between align-items-center">
+                        <span class="fw-semibold"><i class="feather-sliders me-1"></i>{{ __('production.po_tab_rollup') }} — {{ __('production.composition_title') }}</span>
+                        <span class="fs-11 text-muted">{{ __('production.po_branch_stock_note') }}</span>
+                    </div>
+                    <div class="card-body">
+                        <div class="table-responsive">
+                            <table class="table table-sm table-hover mb-0 fs-12">
+                                <thead class="text-muted text-uppercase fs-11">
+                                    <tr>
+                                        <th>{{ __('production.component_name') }}</th>
+                                        <th class="text-end">{{ __('production.po_total_req') }}</th>
+                                        <th>{{ __('production.uom') }}</th>
+                                        <th class="text-end">kg</th>
+                                        <th class="text-end">{{ __('production.po_branch_avail') }}</th>
+                                        <th>{{ __('production.po_status_action') }}</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <template x-for="r in compRows" :key="r.product_id">
+                                        <tr>
+                                            <td><span class="fw-semibold text-dark" x-text="r.name"></span> <span class="fs-11 text-muted" x-text="r.sku"></span></td>
+                                            <td class="po-num fw-bold" x-text="fmt(r.qty)"></td>
+                                            <td x-text="r.unit"></td>
+                                            <td class="po-num" x-text="fmt(r.kg)"></td>
+                                            <td class="po-num" x-text="fmt(r.avail)"></td>
+                                            <td>
+                                                <span class="text-danger fw-semibold" x-show="r.shortage > 0">⚠ <span x-text="@js(__('production.po_short')).replace(':qty', fmt(r.shortage))"></span></span>
+                                                <span class="text-success" x-show="r.shortage <= 0">✔ {{ __('production.po_sufficient') }}</span>
+                                            </td>
+                                        </tr>
+                                    </template>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="po-ws card border mt-4" x-show="!comp.applied && requiresEngineering && data && data.bom && stages.length" x-cloak>
                     <div class="card-header bg-light py-2 d-flex flex-wrap gap-2 justify-content-between align-items-center">
                         <ul class="nav nav-tabs card-header-tabs">
                             <li class="nav-item"><a href="#" class="nav-link" :class="tab === 'tab1' && 'active'" @click.prevent="tab = 'tab1'"><i class="feather-layers me-1"></i>{{ __('production.po_tab_components') }}</a></li>

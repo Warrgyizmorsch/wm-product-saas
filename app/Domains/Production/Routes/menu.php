@@ -15,6 +15,7 @@ return [
         'children' => [
             ['label' => 'production.production_orders', 'default' => 'Production Orders', 'route' => 'production.orders.index', 'active_routes' => ['production.orders.*']],
             ['label' => 'production.packing_orders', 'default' => 'Packing Orders', 'route' => 'production.packing.index', 'active_routes' => ['production.packing.*']],
+            ['label' => 'production.composition_approvals', 'default' => 'Composition Approvals', 'route' => 'production.compositions.index', 'active_routes' => ['production.compositions.*']],
             ['label' => 'production.shop_floor_mes', 'default' => 'Shop Floor (MES)', 'route' => 'production.mes.dashboard', 'permission' => 'production.mes.execute', 'active_routes' => ['production.mes.dashboard']],
             ['label' => 'production.work_in_progress_wip', 'default' => 'Work-in-Progress (WIP)', 'route' => 'production.wip.index', 'permission' => 'production.mes.execute', 'active_routes' => ['production.wip.*']],
             ['label' => 'production.job_cards_operations', 'default' => 'Job Cards / Operations', 'route' => 'production.mes.operator.my-operations', 'permission' => 'production.mes.execute', 'active_routes' => ['production.mes.operator.my-operations', 'production.mes.operator.execution']],

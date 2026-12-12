@@ -617,7 +617,7 @@ class ProductionOrderService
      *
      * @param array<string, mixed> $resolution the result of resolveOrderEngineering()
      */
-    private function persistOrderPlan(ProductionOrder $order, array $resolution, float $quantity, ?int $userId): void
+    private function persistOrderPlan(ProductionOrder $order, array $resolution, float $quantity, ?int $userId, bool $withMaterials = true): void
     {
         $bom = $resolution['bom'];
         $routing = $resolution['routing'];
@@ -631,7 +631,9 @@ class ProductionOrderService
                 $order->tenant_id,
                 $order->branch_id
             );
-            $this->persistPlannedMaterials($order, $plan['consolidated_materials']);
+            if ($withMaterials) {
+                $this->persistPlannedMaterials($order, $plan['consolidated_materials']);
+            }
             $this->snapshotPlannedOperations($order, $plan['snapshot_tree_operations'], $userId, [
                 'stock' => $plan['stock_snapshot'],
                 'demands' => $plan['demands'],
@@ -641,6 +643,54 @@ class ProductionOrderService
             // Temp no-BOM flow: operations come from the optional routing, no materials are planned.
             $this->snapshotTempFlowOperations($order, $routing, $userId);
         }
+    }
+
+    /**
+     * P2-01 — the material list of an order made from an approved one-time composition: the reservations (the single source the material
+     * requests, issues and readiness read) are replaced by the composition's lines. Called by ProductionCompositionService on approval.
+     *
+     * @param iterable<\App\Domains\Production\Models\ProductionOrderCompositionItem> $items
+     */
+    public function applyCompositionReservations(ProductionOrder $order, iterable $items): void
+    {
+        $this->releaseInventoryReservations($order);
+        $order->reservations()->delete();
+
+        foreach ($items as $item) {
+            $this->accumulateReservation($order, (int) $item->material_id, (float) $item->quantity, $item->uom_id ? (int) $item->uom_id : null, null);
+        }
+    }
+
+    /**
+     * P2-01 — the quantity of an order waiting for its composition changed (Revise): the operations are built again for the new quantity,
+     * with the operation choices saved on the order. No material is planned here — the composition is the material list.
+     */
+    public function rebuildPlanForQuantity(ProductionOrder $order, float $quantity, ?int $userId = null): void
+    {
+        if (abs((float) $order->quantity_ordered - $quantity) <= 0.00005) {
+            return;
+        }
+
+        $this->assertPlanCanBeRebuilt($order);
+
+        $data = ['bom_id' => $order->bom_id, 'routing_id' => $order->routing_id];
+        if ($order->bom_id) {
+            $own = $order->operations()->where('bom_level', 1)->get(['routing_operation_id', 'selected_routing_material_ids']);
+            $data['engineering_selection_submitted'] = 1;
+            $data['selected_operation_ids'] = $own->pluck('routing_operation_id')->filter()->map(fn ($v) => (int) $v)->unique()->values()->all();
+            $data['selected_material_ids'] = $own->flatMap(fn ($op) => (array) $op->selected_routing_material_ids)->map(fn ($v) => (int) $v)->unique()->values()->all();
+        }
+
+        $product = Product::withoutGlobalScopes()->where('tenant_id', $order->tenant_id)->findOrFail($order->product_id);
+        $resolution = $this->resolveOrderEngineering($data, $product, (int) $order->tenant_id);
+
+        ProductionOrderOperationDependency::where('production_order_id', $order->id)->delete();
+        $order->operations()->delete();
+        $order->sub_assembly_plan = null;
+        $order->quantity_ordered = $quantity;
+        $order->save();
+
+        $this->persistOrderPlan($order->refresh(), $resolution, $quantity, $userId, false);
     }
 
     /**
@@ -1174,6 +1224,9 @@ class ProductionOrderService
 
         if ($order->isClosed() || $order->isCompleted()) {
             throw new InvalidArgumentException('Closed or completed orders cannot be cancelled.');
+        }
+        if ($order->awaitsCompositionDecision()) {
+            throw new InvalidArgumentException('This order is waiting for the decision on its one-time composition, so it cannot be cancelled now.');
         }
 
         $this->assertNoOpenSubcontractDocuments($order, 'cancelled');

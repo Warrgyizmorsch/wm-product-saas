@@ -239,6 +239,11 @@ Route::prefix('production')
         Route::put('cost-adjustments/{adjustment}', [\App\Domains\Production\Controllers\ProductionCostAdjustmentController::class, 'update'])->name('cost-adjustments.update');
         Route::delete('cost-adjustments/{adjustment}', [\App\Domains\Production\Controllers\ProductionCostAdjustmentController::class, 'destroy'])->name('cost-adjustments.destroy');
         Route::get('cost-adjustments/{adjustment}/download', [\App\Domains\Production\Controllers\ProductionCostAdjustmentController::class, 'downloadAttachment'])->name('cost-adjustments.download');
+        // P2-01: one-time compositions (approval list, approve / reject, revise)
+        Route::get('compositions', [\App\Domains\Production\Controllers\ProductionCompositionController::class, 'index'])->name('compositions.index');
+        Route::post('compositions/{composition}/approve', [\App\Domains\Production\Controllers\ProductionCompositionController::class, 'approve'])->name('compositions.approve');
+        Route::post('compositions/{composition}/reject', [\App\Domains\Production\Controllers\ProductionCompositionController::class, 'reject'])->name('compositions.reject');
+        Route::post('orders/{order}/composition/revise', [\App\Domains\Production\Controllers\ProductionCompositionController::class, 'revise'])->name('orders.composition.revise');
         Route::resource('orders', ProductionOrderController::class);
 
         // ── Work-in-Progress (WIP) Management ───────────────────────────────
