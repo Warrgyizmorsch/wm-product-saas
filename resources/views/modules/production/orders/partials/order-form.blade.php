@@ -306,10 +306,10 @@
                                     <template x-for="r in compRows" :key="r.product_id">
                                         <tr>
                                             <td><span class="fw-semibold text-dark" x-text="r.name"></span> <span class="fs-11 text-muted" x-text="r.sku"></span></td>
-                                            <td class="po-num fw-bold" x-text="fmt(r.qty)"></td>
+                                            <td class="text-end fw-bold text-nowrap" x-text="fmt(r.qty)"></td>
                                             <td x-text="r.unit"></td>
-                                            <td class="po-num" x-text="fmt(r.kg)"></td>
-                                            <td class="po-num" x-text="fmt(r.avail)"></td>
+                                            <td class="text-end text-nowrap" x-text="fmt(r.kg)"></td>
+                                            <td class="text-end text-nowrap" x-text="fmt(r.avail)"></td>
                                             <td>
                                                 <span class="text-danger fw-semibold" x-show="r.shortage > 0">⚠ <span x-text="@js(__('production.po_short')).replace(':qty', fmt(r.shortage))"></span></span>
                                                 <span class="text-success" x-show="r.shortage <= 0">✔ {{ __('production.po_sufficient') }}</span>

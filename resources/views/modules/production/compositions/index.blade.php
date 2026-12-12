@@ -45,8 +45,8 @@
                                 <div>{{ $it->material?->name ?? '#' . $it->material_id }} — {{ $it->percentage !== null ? $q4($it->percentage) . '%' : $q4($it->quantity) }}</div>
                             @endforeach
                         </td>
-                        <td style="max-width:240px">{{ $c->reason }}</td>
-                        <td>{{ $c->submitter?->name }}<br><span class="text-muted">{{ $c->submitted_at?->format('d M Y H:i') }}</span></td>
+                        <td><div style="min-width:200px;max-width:280px;white-space:normal;word-break:break-word">{{ $c->reason }}</div></td>
+                        <td class="text-nowrap">{{ $c->submitter?->name }}<br><span class="text-muted">{{ $c->submitted_at?->format('d M Y H:i') }}</span></td>
                         <td><span class="badge bg-{{ ['pending' => 'warning', 'approved' => 'success', 'rejected' => 'danger'][$c->status] ?? 'secondary' }}">{{ __('production.composition_status_' . $c->status) }}</span></td>
                         <td class="text-nowrap">
                             <a href="{{ route('production.orders.show', $c->production_order_id) }}#composition-panel" class="btn btn-xs btn-light border">{{ __('production.view') ?: 'View' }}</a>

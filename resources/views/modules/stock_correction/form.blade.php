@@ -78,16 +78,21 @@
                     <input type="text" class="form-control form-control-sm bg-light" readonly :value="fromProduct ? fromProduct.name : '—'">
                 </template>
                 <template x-if="type === 'product' && sourceType === 'purchase_order'">
-                    <select class="form-select form-select-sm" x-model="fromId" @change="onFrom()">
-                        <option value="">—</option>
-                        <template x-for="i in poItems" :key="'i' + i.product_id"><option :value="i.product_id" x-text="i.name + ' — ' + fmt(i.received) + ' / ' + fmt(i.quantity)"></option></template>
-                    </select>
+                    {{-- the wrapper div goes away with the template, so the searchable-select box is removed with it --}}
+                    <div>
+                        <select class="form-select form-select-sm" x-model="fromId" @change="onFrom()">
+                            <option value="">—</option>
+                            <template x-for="i in poItems" :key="'i' + i.product_id"><option :value="i.product_id" x-text="i.name + ' — ' + fmt(i.received) + ' / ' + fmt(i.quantity)"></option></template>
+                        </select>
+                    </div>
                 </template>
                 <template x-if="type === 'repack'">
-                    <select class="form-select form-select-sm" x-model="fromId" @change="onFrom()">
-                        <option value="">—</option>
-                        <template x-for="p in products.filter(p => p.family)" :key="'f' + p.id"><option :value="p.id" x-text="p.name"></option></template>
-                    </select>
+                    <div>
+                        <select class="form-select form-select-sm" x-model="fromId" @change="onFrom()">
+                            <option value="">—</option>
+                            <template x-for="p in products.filter(p => p.family)" :key="'f' + p.id"><option :value="p.id" x-text="p.name"></option></template>
+                        </select>
+                    </div>
                 </template>
             </div>
 
