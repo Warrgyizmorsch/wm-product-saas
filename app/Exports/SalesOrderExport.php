@@ -3,22 +3,30 @@
 namespace App\Exports;
 
 use App\Domains\Sales\Models\SalesOrder;
-use Maatwebsite\Excel\Concerns\FromCollection;
+use Maatwebsite\Excel\Concerns\FromQuery;
+use Maatwebsite\Excel\Concerns\WithCustomChunkSize;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithMapping;
 use Maatwebsite\Excel\Concerns\ShouldAutoSize;
 
-class SalesOrderExport implements FromCollection, WithHeadings, WithMapping, ShouldAutoSize
+class SalesOrderExport implements FromQuery, WithCustomChunkSize, WithHeadings, WithMapping, ShouldAutoSize
 {
+    use \App\Exports\Concerns\SanitizesExportValues;
     public function __construct(
         private readonly int $tenantId,
         private readonly array $filters = []
     ) {}
 
-    public function collection()
+    public function chunkSize(): int
+    {
+        return 500;
+    }
+
+    public function query()
     {
         $query = SalesOrder::where('tenant_id', $this->tenantId)
-            ->with(['customer', 'salesPerson', 'quotation', 'invoices', 'dispatches']);
+            ->with(['customer', 'salesPerson', 'quotation'])
+            ->withCount(['invoices', 'dispatches']);
 
         $currentUser = auth()->user();
         if ($currentUser && !app(\App\Services\Access\AccessService::class)->allows($currentUser, 'sales.orders.view', ['tenant_id' => $this->tenantId])) {
@@ -85,7 +93,7 @@ class SalesOrderExport implements FromCollection, WithHeadings, WithMapping, Sho
                   ->orderBy('id', 'desc');
         }
 
-        return $query->get();
+        return $query;
     }
 
     public static function availableColumns(): array
@@ -157,8 +165,8 @@ class SalesOrderExport implements FromCollection, WithHeadings, WithMapping, Sho
             'freight_amount'     => (float)($order->freight_amount ?? 0),
             'total_amount'       => (float)($order->total_amount ?? 0),
             'status'             => ucfirst((string)$order->status),
-            'invoiced_count'     => $order->invoices?->count() ?? 0,
-            'dispatched_count'   => $order->dispatches?->count() ?? 0,
+            'invoiced_count'     => $order->invoices_count ?? 0,
+            'dispatched_count'   => $order->dispatches_count ?? 0,
             'billing_address'    => $order->billing_address ?? '—',
             'shipping_address'   => $order->shipping_address ?? '—',
             'notes'              => $order->notes ?? '—',
@@ -167,7 +175,7 @@ class SalesOrderExport implements FromCollection, WithHeadings, WithMapping, Sho
 
         $output = [];
         foreach ($this->getActiveColumns() as $col) {
-            $output[] = $values[$col] ?? '';
+            $output[] = $this->sanitizeExportCell($values[$col] ?? '');
         }
 
         return $output;

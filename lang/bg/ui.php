@@ -22,6 +22,7 @@ return [
     'confirm_title' => 'Сигурни ли сте?',
     'confirm_yes' => 'Да, продължи',
     'confirm_cancel' => 'Отказ',
+    'cancel' => 'Отказ',
     'configure_number_series' => 'Настройка на номерация',
     'create_new' => 'Създай нов',
     'crm' => 'CRM',

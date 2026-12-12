@@ -222,25 +222,28 @@ class SalesReturnController extends Controller
                 ])->id;
             }
 
+            $tenantId = require_tenant_id();
             $items = $request->input('items');
             foreach ($items as &$it) {
-                if (empty($it['warehouse_id']) || !Warehouse::where('id', $it['warehouse_id'])->exists()) {
+                if (empty($it['warehouse_id'])) {
                     $it['warehouse_id'] = $defaultWhId;
                 }
             }
             $request->merge(['items' => $items]);
         }
 
+        $tenantId = require_tenant_id();
+
         $validated = $request->validate([
-            'customer_id'    => ['required', 'exists:customers,id'],
-            'sales_order_id' => ['nullable', 'exists:sales_orders,id'],
-            'invoice_id'     => ['nullable', 'exists:invoices,id'],
-            'return_number'  => ['required', 'string', 'max:255', 'unique:sales_returns,return_number'],
+            'customer_id'    => ['required', \Illuminate\Validation\Rule::exists('customers', 'id')->where('tenant_id', $tenantId)],
+            'sales_order_id' => ['nullable', \Illuminate\Validation\Rule::exists('sales_orders', 'id')->where('tenant_id', $tenantId)],
+            'invoice_id'     => ['nullable', \Illuminate\Validation\Rule::exists('invoices', 'id')->where('tenant_id', $tenantId)],
+            'return_number'  => ['required', 'string', 'max:255', \Illuminate\Validation\Rule::unique('sales_returns', 'return_number')->where('tenant_id', $tenantId)],
             'return_date'    => ['required', 'date'],
             'reason'         => ['nullable', 'string'],
             'items'          => ['required', 'array', 'min:1'],
-            'items.*.product_id'   => ['required', 'exists:products,id'],
-            'items.*.warehouse_id' => ['required', 'exists:warehouses,id'],
+            'items.*.product_id'   => ['required', \Illuminate\Validation\Rule::exists('products', 'id')->where('tenant_id', $tenantId)],
+            'items.*.warehouse_id' => ['required', \Illuminate\Validation\Rule::exists('warehouses', 'id')->where('tenant_id', $tenantId)],
             'items.*.quantity'     => ['required', 'numeric', 'min:0.0001'],
             'items.*.unit_price'   => ['required', 'numeric', 'min:0'],
             'items.*.serial_numbers' => ['nullable', 'string'],
@@ -330,6 +333,52 @@ class SalesReturnController extends Controller
                             'returned' => $alreadyReturnedQty
                         ]));
                     }
+
+                    if (!empty($item['serial_numbers'])) {
+                        $serials = array_values(array_filter(array_map('trim', preg_split('/[\r\n,;]+/', (string) $item['serial_numbers']))));
+                        if (count(array_unique($serials)) !== count($serials)) {
+                            throw \Illuminate\Validation\ValidationException::withMessages([
+                                'items' => ["Duplicate serial numbers are not allowed for '{$prodName}'."]
+                            ]);
+                        }
+                        if (!empty($serials)) {
+                            $validSoldSerials = \App\Domains\Inventory\Models\SerialNumber::query()
+                                ->where('tenant_id', $tenantId)
+                                ->where('product_id', $prodId)
+                                ->where('status', 'Sold')
+                                ->whereIn('serial_number', $serials)
+                                ->pluck('serial_number')
+                                ->all();
+
+                            $invalidSerials = array_diff($serials, $validSoldSerials);
+                            if (!empty($invalidSerials)) {
+                                throw \Illuminate\Validation\ValidationException::withMessages([
+                                    'items' => ["Serial number(s) not found or not sold for '{$prodName}': " . implode(', ', $invalidSerials) . "."]
+                                ]);
+                            }
+
+                            $dispatchedSerialStrings = (clone $dispQuery)->pluck('serial_numbers')->filter()->all();
+                            if (!empty($dispatchedSerialStrings)) {
+                                $dispatchedSerials = [];
+                                foreach ($dispatchedSerialStrings as $rawSn) {
+                                    foreach (preg_split('/[\r\n,;]+/', (string) $rawSn) as $sn) {
+                                        $sn = trim($sn);
+                                        if ($sn !== '') {
+                                            $dispatchedSerials[] = $sn;
+                                        }
+                                    }
+                                }
+                                if (!empty($dispatchedSerials)) {
+                                    $notOnOrder = array_diff($serials, array_unique($dispatchedSerials));
+                                    if (!empty($notOnOrder)) {
+                                        throw \Illuminate\Validation\ValidationException::withMessages([
+                                            'items' => ["Serial number(s) were not dispatched on the referenced order/invoice for '{$prodName}': " . implode(', ', $notOnOrder) . "."]
+                                        ]);
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -409,8 +458,13 @@ class SalesReturnController extends Controller
             return redirect()->back()->with('error', 'Only Pending or Draft Sales Returns can be approved.');
         }
 
-        DB::transaction(function () use ($returnOrder) {
-            $tenantId = $returnOrder->tenant_id ?: (tenant_id() ?? 1);
+        $approved = DB::transaction(function () use ($returnOrder) {
+            $lockedReturn = \App\Domains\Sales\Models\SalesReturn::where('id', $returnOrder->id)->lockForUpdate()->firstOrFail();
+            if (!in_array($lockedReturn->status, ['Pending', 'Draft'], true)) {
+                return false;
+            }
+
+            $tenantId = $lockedReturn->tenant_id ?: (tenant_id() ?? 1);
 
             foreach ($returnOrder->items as $item) {
                 $serials = [];
@@ -489,10 +543,10 @@ class SalesReturnController extends Controller
                 );
             }
 
-            if ($returnOrder->invoice_id) {
-                $invoice = \App\Domains\Sales\Models\Invoice::find($returnOrder->invoice_id);
+            if ($lockedReturn->invoice_id) {
+                $invoice = \App\Domains\Sales\Models\Invoice::where('tenant_id', $tenantId)->lockForUpdate()->find($lockedReturn->invoice_id);
                 if ($invoice) {
-                    $apply = min((float) $returnOrder->total_refund_amount, (float) $invoice->balance_due);
+                    $apply = min((float) $lockedReturn->total_refund_amount, (float) $invoice->balance_due);
                     $invoice->balance_due = max(0, (float) $invoice->balance_due - $apply);
                     if ($invoice->balance_due <= 0) {
                         $invoice->status = (float) $invoice->amount_paid > 0 ? 'Paid' : 'Credited';
@@ -503,8 +557,14 @@ class SalesReturnController extends Controller
                 }
             }
 
-            $returnOrder->update(['status' => 'Completed']);
+            $lockedReturn->update(['status' => 'Completed']);
+
+            return true;
         });
+
+        if (!$approved) {
+            return redirect()->back()->with('error', 'Only Pending or Draft Sales Returns can be approved.');
+        }
 
         event(new \App\Domains\Sales\Events\SalesReturnApproved($returnOrder));
 

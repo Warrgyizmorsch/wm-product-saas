@@ -37,7 +37,7 @@ class PurchaseRequisitionController extends Controller
     public function export(Request $request)
     {
         $this->authorize('viewAny', PurchaseRequisition::class);
-        $tenantId = tenant_id() ?? auth()->user()?->tenant_id ?? 1;
+        $tenantId = require_tenant_id();
 
         return Excel::download(
             new PurchaseRequisitionExport($tenantId, $request->all()),

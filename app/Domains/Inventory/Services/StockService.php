@@ -179,6 +179,51 @@ class StockService
     }
 
     /**
+     * Release reserved warehouse stock and mark active DispatchOrder reservations as Completed before outflow.
+     */
+    public static function releaseDispatchReservations(
+        int $tenantId,
+        int $productId,
+        int $warehouseId,
+        float $qty,
+        int $dispatchOrderId
+    ): void {
+        DB::transaction(function () use ($tenantId, $productId, $warehouseId, $qty, $dispatchOrderId) {
+            $whStock = ProductWarehouseStock::query()
+                ->where('tenant_id', $tenantId)
+                ->where('product_id', $productId)
+                ->where('warehouse_id', $warehouseId)
+                ->lockForUpdate()
+                ->first();
+
+            if ($whStock && (float) $whStock->reserved_qty > 0) {
+                $consumeReserved = min($qty, (float) $whStock->reserved_qty);
+                $newReserved = max(0.0, (float) $whStock->reserved_qty - $consumeReserved);
+                $whStock->update([
+                    'reserved_qty' => $newReserved,
+                    'available_qty' => max(0.0, (float) $whStock->quantity - $newReserved),
+                ]);
+            }
+
+            $reservations = StockReservation::query()
+                ->where('tenant_id', $tenantId)
+                ->where('product_id', $productId)
+                ->where('reference_type', 'DispatchOrder')
+                ->where('reference_id', $dispatchOrderId)
+                ->where('status', 'Active')
+                ->lockForUpdate()
+                ->get();
+
+            foreach ($reservations as $res) {
+                $res->update([
+                    'reserved_qty' => 0,
+                    'status' => 'Completed',
+                ]);
+            }
+        });
+    }
+
+    /**
      * Release previously reserved stock (e.g. order cancelled or fulfilled).
      */
     public static function releaseStock(
@@ -824,6 +869,10 @@ class StockService
                                 'stock_transaction_id_out' => $transaction->id,
                             ]);
                             $serialIds[] = $snRecord->id;
+                        } else {
+                            throw ValidationException::withMessages([
+                                'serial_numbers' => "Serial number '{$snString}' does not exist or is not available for product '{$product->name}'.",
+                            ]);
                         }
                     }
                 } else {

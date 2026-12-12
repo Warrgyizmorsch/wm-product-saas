@@ -56,7 +56,7 @@ class GoodsReceiptNoteRepository
             ->findOrFail($id);
     }
 
-    public function getNextGrnNumber(int $tenantId): string
+    public function previewNextGrnNumber(int $tenantId): string
     {
         $year = now()->format('Y');
         $prefix = "GRN-{$year}-";
@@ -76,6 +76,25 @@ class GoodsReceiptNoteRepository
             $nextNum++;
             $candidate = $prefix . str_pad($nextNum, 6, '0', STR_PAD_LEFT);
         }
+        return $candidate;
+    }
+
+    public function getNextGrnNumber(int $tenantId): string
+    {
+        $year = now()->format('Y');
+        $prefix = "GRN-{$year}-";
+
+        do {
+            $nextNum = \App\Support\TenantSequence::next($tenantId, "grn:{$year}", fn () => \App\Support\TenantSequence::highestSuffix(
+                GoodsReceiptNote::withoutGlobalScopes()
+                    ->withTrashed()
+                    ->where('tenant_id', $tenantId)
+                    ->where('grn_number', 'like', "{$prefix}%")
+                    ->pluck('grn_number')
+            ));
+            $candidate = $prefix . str_pad((string) $nextNum, 6, '0', STR_PAD_LEFT);
+        } while (GoodsReceiptNote::withoutGlobalScopes()->withTrashed()->where('tenant_id', $tenantId)->where('grn_number', $candidate)->exists());
+
         return $candidate;
     }
 

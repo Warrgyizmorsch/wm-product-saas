@@ -218,6 +218,10 @@ class MaterialRequirementService
 
     public function startPicking(MaterialRequirement $delivery): void
     {
+        if (in_array($delivery->status, ['Picked', 'Packed', 'Dispatched', 'Partially Dispatched', 'Shipped', 'Delivered', 'Partially Delivered', 'Cancelled'], true)) {
+            throw new \InvalidArgumentException("Cannot start picking for a Material Requirement with status '{$delivery->status}'.");
+        }
+
         DB::transaction(function () use ($delivery) {
             $delivery->update(['status' => 'Picked']);
             foreach ($delivery->items as $item) {
@@ -255,11 +259,13 @@ class MaterialRequirementService
 
                 $tenantId = $delivery->tenant_id;
                 $productId = $doItem->product_id;
-                $warehouseId = $doItem->warehouse_id;
-                $qty = (float) $doItem->quantity_ordered;
+                $warehouseId = $doItem->warehouse_id ?? $delivery->warehouse_id;
+                $qty = (float) ($doItem->quantity_ordered > 0 ? $doItem->quantity_ordered : $doItem->quantity);
 
-                StockService::releaseStock($tenantId, $productId, $warehouseId, $qty, 'DeliveryOrder', $delivery->id, $doItem->id);
-                StockService::recordOutflow($tenantId, $productId, $warehouseId, $qty, 'DeliveryOrder', $delivery->id, []);
+                if ($warehouseId && $qty > 0) {
+                    StockService::releaseStock($tenantId, $productId, (int) $warehouseId, $qty, 'DeliveryOrder', $delivery->id, $doItem->id);
+                    StockService::recordOutflow($tenantId, $productId, (int) $warehouseId, $qty, 'DeliveryOrder', $delivery->id, []);
+                }
             }
 
             $delivery->salesOrder()->withoutGlobalScopes()->first()?->update(['status' => 'Shipped']);
@@ -280,9 +286,23 @@ class MaterialRequirementService
     public function ship(MaterialRequirement $delivery, array $allocations): void
     {
         DB::transaction(function () use ($delivery, $allocations) {
+            $alreadyDispatched = $delivery->status === 'Dispatched';
             $delivery->update(['status' => 'Shipped']);
             foreach ($delivery->items as $item) {
                 $item->update(['status' => 'Shipped']);
+
+                if ($alreadyDispatched || !$item->product_id || $item->product?->type === 'Service') {
+                    continue;
+                }
+
+                $warehouseId = $item->warehouse_id ?? $delivery->warehouse_id;
+                $qty = (float) ($item->quantity_ordered > 0 ? $item->quantity_ordered : $item->quantity);
+
+                if ($warehouseId && $qty > 0) {
+                    $itemAlloc = $allocations[$item->id] ?? [];
+                    StockService::releaseStock((int) $delivery->tenant_id, (int) $item->product_id, (int) $warehouseId, $qty, 'DeliveryOrder', $delivery->id, $item->id);
+                    StockService::recordOutflow((int) $delivery->tenant_id, (int) $item->product_id, (int) $warehouseId, $qty, 'DeliveryOrder', $delivery->id, $itemAlloc);
+                }
             }
             $delivery->salesOrder()->withoutGlobalScopes()->first()?->update(['status' => 'Shipped']);
         });
@@ -389,9 +409,31 @@ class MaterialRequirementService
     public function cancel(MaterialRequirement $delivery): void
     {
         DB::transaction(function () use ($delivery) {
+            $activeReservations = \App\Domains\Inventory\Models\StockReservation::query()
+                ->where('tenant_id', $delivery->tenant_id)
+                ->where('reference_id', $delivery->id)
+                ->whereIn('reference_type', ['DeliveryOrder', 'MaterialRequirement'])
+                ->where('status', 'Active')
+                ->get();
+
+            foreach ($activeReservations as $res) {
+                StockService::releaseStock(
+                    (int) $res->tenant_id,
+                    (int) $res->product_id,
+                    (int) $res->warehouse_id,
+                    (float) $res->reserved_qty,
+                    (string) $res->reference_type,
+                    (int) $res->reference_id,
+                    $res->reference_item_id ? (int) $res->reference_item_id : null
+                );
+            }
+
             $delivery->update(['status' => 'Cancelled']);
             foreach ($delivery->items as $item) {
-                $item->update(['status' => 'Cancelled']);
+                $item->update([
+                    'status'            => 'Cancelled',
+                    'quantity_reserved' => 0,
+                ]);
             }
         });
     }

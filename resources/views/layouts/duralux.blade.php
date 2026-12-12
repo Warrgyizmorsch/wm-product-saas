@@ -4,16 +4,30 @@
 <head>
     @include('layouts.partials.head')
     <style>
-        @media (max-width: 767.98px) {
+        @media (max-width: 991.98px), (pointer: coarse) {
             .nxl-content .btn,
             .nxl-content .action-dropdown-btn,
             .nxl-content .erp-icon-btn,
             .nxl-content .page-link {
-                min-width: 44px;
-                min-height: 44px;
+                min-width: 44px !important;
+                min-height: 44px !important;
                 display: inline-flex;
                 align-items: center;
                 justify-content: center;
+            }
+            .nxl-content .form-control,
+            .nxl-content .form-select,
+            .nxl-content .odoo-form-control,
+            .nxl-content .odoo-table-input,
+            .nxl-content .odoo-table-select,
+            .nxl-content .select2-container--bootstrap-5 .select2-selection--single,
+            .nxl-content textarea.form-control {
+                min-height: 44px !important;
+            }
+            .nxl-content .form-check-input {
+                min-width: 24px;
+                min-height: 24px;
+                padding: 10px;
             }
         }
         @media print {

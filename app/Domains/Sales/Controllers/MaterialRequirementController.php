@@ -67,7 +67,8 @@ class MaterialRequirementController extends Controller
             'carrier' => ['nullable', 'string', 'max:255'],
             'tracking_number' => ['nullable', 'string', 'max:255'],
             'notes' => ['nullable', 'string'],
-            'items' => ['required', 'array'],
+            'items' => ['required', 'array', 'min:1'],
+            'items.*.product_id' => ['required', 'integer', \Illuminate\Validation\Rule::exists('products', 'id')->where(fn($q) => $q->where('tenant_id', $tenantId))],
             'items.*.quantity' => ['required', 'numeric', 'min:0'],
             'items.*.warehouse_id' => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('warehouses', 'id')->where(fn($q) => $q->where('tenant_id', $tenantId))],
             'items.*.batch_id' => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('batches', 'id')->where(fn($q) => $q->where('tenant_id', $tenantId))],
@@ -76,8 +77,11 @@ class MaterialRequirementController extends Controller
         try {
             $delivery = $this->deliveryService->create($validated, $request->input('items', []));
             return redirect()->route('inventory.material-requirements.show', $delivery->id)->with('success', 'Material Requirement successfully created!');
-        } catch (\Exception $e) {
+        } catch (\InvalidArgumentException|\DomainException $e) {
             return back()->withErrors([$e->getMessage()])->withInput();
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::error('MaterialRequirementController::store failed: ' . $e->getMessage());
+            return back()->withErrors(['Unable to create Material Requirement. Please verify your line items and try again.'])->withInput();
         }
     }
 
@@ -157,7 +161,7 @@ class MaterialRequirementController extends Controller
     {
         $item = MaterialRequirementItem::with('materialRequirement')->findOrFail($itemId);
         if ($item->materialRequirement) {
-            $this->authorize('view', $item->materialRequirement);
+            $this->authorize('ship', $item->materialRequirement);
         }
         $qtyToRequest = (float) $request->input('quantity_request');
         if ($qtyToRequest <= 0) return back()->with('error', 'Quantity to request must be greater than 0.');
@@ -180,7 +184,7 @@ class MaterialRequirementController extends Controller
             ->findOrFail($itemId);
 
         if ($item->materialRequirement) {
-            $this->authorize('view', $item->materialRequirement);
+            $this->authorize('ship', $item->materialRequirement);
         }
 
         $orderedQty = (float) ($item->quantity_ordered > 0 ? $item->quantity_ordered : $item->quantity);
@@ -199,12 +203,20 @@ class MaterialRequirementController extends Controller
         }
     }
 
-    public function startPicking(int $id)
+    public function startPicking(int $id, Request $request)
     {
         $delivery = MaterialRequirement::findOrFail($id);
         $this->authorize('ship', $delivery);
-        $this->deliveryService->startPicking($delivery);
-        return back()->with('success', 'Picking process started. Status set to Picked.');
+
+        try {
+            $this->deliveryService->startPicking($delivery);
+            return back()->with('success', 'Picking process started. Status set to Picked.');
+        } catch (\Exception $e) {
+            if ($request->wantsJson() || $request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+            }
+            return back()->withErrors([$e->getMessage()]);
+        }
     }
 
     public function pack(int $id)

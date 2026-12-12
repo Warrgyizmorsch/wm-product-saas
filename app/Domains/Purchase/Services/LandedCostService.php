@@ -33,27 +33,14 @@ class LandedCostService
             $year = now()->format('Y');
             $prefix = "LCV-{$year}-";
 
-            $allNumbers = DB::table('landed_cost_vouchers')
-                ->where('voucher_number', 'like', "{$prefix}%")
-                ->pluck('voucher_number');
-
-            $maxNum = 0;
-            foreach ($allNumbers as $vNum) {
-                $numStr = str_replace($prefix, '', $vNum);
-                $n = (int) $numStr;
-                if ($n > $maxNum) {
-                    $maxNum = $n;
-                }
-            }
-
-            $nextNum = $maxNum + 1;
             do {
-                $voucherNumber = $prefix . str_pad($nextNum, 6, '0', STR_PAD_LEFT);
-                $exists = DB::table('landed_cost_vouchers')->where('voucher_number', $voucherNumber)->exists();
-                if ($exists) {
-                    $nextNum++;
-                }
-            } while ($exists);
+                $nextNum = \App\Support\TenantSequence::next($tenantId, "landed_cost:{$year}", fn () => \App\Support\TenantSequence::highestSuffix(
+                    DB::table('landed_cost_vouchers')
+                        ->where('voucher_number', 'like', "{$prefix}%")
+                        ->pluck('voucher_number')
+                ));
+                $voucherNumber = $prefix . str_pad((string) $nextNum, 6, '0', STR_PAD_LEFT);
+            } while (DB::table('landed_cost_vouchers')->where('voucher_number', $voucherNumber)->exists());
 
             $voucher = LandedCostVoucher::create([
                 'tenant_id'       => $tenantId,

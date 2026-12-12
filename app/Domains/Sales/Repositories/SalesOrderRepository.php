@@ -20,18 +20,18 @@ class SalesOrderRepository
     public function findWithDetails(int $id): SalesOrder
     {
         return SalesOrder::withoutGlobalScope('rbac_scope')->with([
-            'customer', 
-            'salesPerson', 
-            'quotation', 
-            'items.product', 
+            'customer',
+            'salesPerson',
+            'quotation',
+            'items.product',
             'items.warehouse',
-            'materialRequirements.items', 
-            'dispatches.items.product',
+            'materialRequirements',
+            'dispatches.items',
             'dispatches.transporter',
-            'invoices.items', 
-            'allocations.payment', 
-            'returns.items',
-            'productionOrders.product',
+            'invoices',
+            'allocations.payment',
+            'returns',
+            'productionOrders',
         ])->findOrFail($id);
     }
 
@@ -121,6 +121,17 @@ class SalesOrderRepository
      */
     public function confirmOrder(SalesOrder $order, string $nextRequirementNumber = ''): ?MaterialRequirement
     {
+        $companyId = $order->company_id ?: (company_id() ?: current_company_id());
+        if ($companyId) {
+            $company = \App\Domains\HRMS\Models\Company::withoutGlobalScopes()
+                ->where('tenant_id', $order->tenant_id)
+                ->find($companyId);
+
+            if (!$company || !$company->status) {
+                throw new \InvalidArgumentException('Cannot confirm Sales Order because the associated company is inactive.');
+            }
+        }
+
         return DB::transaction(function () use ($order, $nextRequirementNumber) {
             $order->update([
                 'status' => 'Confirmed',
@@ -201,9 +212,10 @@ class SalesOrderRepository
             }
 
             // Cancel any active Material Requirements & release MR reservations
+            $mrService = app(\App\Domains\Sales\Services\MaterialRequirementService::class);
             foreach ($order->materialRequirements as $mr) {
                 if ($mr->status !== 'Cancelled') {
-                    $mr->update(['status' => 'Cancelled']);
+                    $mrService->cancel($mr);
                 }
             }
 

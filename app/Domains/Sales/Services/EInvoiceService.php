@@ -31,6 +31,17 @@ class EInvoiceService
             ];
         }
 
+        if ($gstinError = $this->validateBuyerGstin($invoice)) {
+            $invoice->update([
+                'einvoice_status' => 'Failed',
+                'einvoice_error'  => $gstinError,
+            ]);
+            return [
+                'success' => false,
+                'message' => $gstinError,
+            ];
+        }
+
         $gstConfig = GstConfiguration::getForCurrentContext(
             $invoice->company_id ?? null,
             $invoice->branch_id ?? null
@@ -48,6 +59,11 @@ class EInvoiceService
             ];
         }
 
+        if (strtolower((string) $gstConfig->provider) === 'sandbox') {
+            $payload = $this->buildEInvoicePayload($invoice, $gstConfig);
+            return $this->generateSandboxEInvoice($invoice, $payload);
+        }
+
         $apiUrl = $gstConfig->api_base_url ?: (config('services.einvoice.api_url') ?: env('EINVOICE_BASE_URL'));
         $clientId = $gstConfig->client_id ?: (config('services.einvoice.client_id') ?: env('EINVOICE_GSP_CLIENT_ID'));
         $clientSecret = $gstConfig->client_secret ?: (config('services.einvoice.client_secret') ?: env('EINVOICE_GSP_CLIENT_SECRET'));
@@ -62,6 +78,17 @@ class EInvoiceService
             return [
                 'success' => false,
                 'message' => $errorMsg,
+            ];
+        }
+
+        if ($urlError = \App\Support\SafeOutboundUrl::validateHttpsPublicUrl($apiUrl)) {
+            $invoice->update([
+                'einvoice_status' => 'Failed',
+                'einvoice_error'  => $urlError,
+            ]);
+            return [
+                'success' => false,
+                'message' => $urlError,
             ];
         }
 
@@ -133,24 +160,28 @@ class EInvoiceService
         $apiUrl = $gstConfig?->api_base_url ?: (config('services.einvoice.api_url') ?: env('EINVOICE_BASE_URL'));
 
         if (!empty($apiUrl) && ($gstConfig?->provider ?? 'sandbox') !== 'sandbox') {
-            try {
-                $headers = ['Content-Type' => 'application/json'];
-                if (!empty($gstConfig?->api_token)) {
-                    $headers['Authorization'] = 'Bearer ' . $gstConfig->api_token;
-                    $headers['x-api-key'] = $gstConfig->api_token;
-                }
-                if (!empty($gstConfig?->client_id)) {
-                    $headers['client_id'] = $gstConfig->client_id;
-                    $headers['client_secret'] = $gstConfig->client_secret;
-                }
+            if ($urlError = \App\Support\SafeOutboundUrl::validateHttpsPublicUrl($apiUrl)) {
+                Log::warning('Blocked unsafe E-Invoice cancel URL: ' . $urlError, ['invoice_id' => $invoice->id]);
+            } else {
+                try {
+                    $headers = ['Content-Type' => 'application/json'];
+                    if (!empty($gstConfig?->api_token)) {
+                        $headers['Authorization'] = 'Bearer ' . $gstConfig->api_token;
+                        $headers['x-api-key'] = $gstConfig->api_token;
+                    }
+                    if (!empty($gstConfig?->client_id)) {
+                        $headers['client_id'] = $gstConfig->client_id;
+                        $headers['client_secret'] = $gstConfig->client_secret;
+                    }
 
-                Http::withHeaders($headers)->post("{$apiUrl}/einvoice/cancel", [
-                    'Irn'    => $invoice->irn,
-                    'CnlRsn' => $reason,
-                    'CnlRem' => $remarks ?: 'Cancelled by user',
-                ]);
-            } catch (\Exception $e) {
-                Log::warning('E-Invoice cancel API call failed: ' . $e->getMessage());
+                    Http::withHeaders($headers)->post("{$apiUrl}/einvoice/cancel", [
+                        'Irn'    => $invoice->irn,
+                        'CnlRsn' => $reason,
+                        'CnlRem' => $remarks ?: 'Cancelled by user',
+                    ]);
+                } catch (\Exception $e) {
+                    Log::warning('E-Invoice cancel API call failed: ' . $e->getMessage());
+                }
             }
         }
 
@@ -168,6 +199,27 @@ class EInvoiceService
     /**
      * Build GST Standard Compliant Payload (JSON Schema 1.03)
      */
+    /**
+     * Validate that the invoice's buyer has a non-empty, structurally valid GSTIN.
+     */
+    public function validateBuyerGstin(Invoice $invoice): ?string
+    {
+        $invoice->loadMissing(['customer', 'salesOrder.customer']);
+        $customer = $invoice->customer ?: $invoice->salesOrder?->customer;
+        $rawGstin = $customer?->gstin;
+        $normalized = \App\Services\TaxIdentityService::normalizeGstin($rawGstin);
+
+        if (!$normalized) {
+            return 'Buyer GSTIN is required to generate an e-Invoice or NIC JSON. Please update the customer GSTIN first.';
+        }
+
+        if (!\App\Services\TaxIdentityService::isValidGstin($normalized)) {
+            return "Invalid Buyer GSTIN '{$rawGstin}'. Please enter a valid 15-character GSTIN (e.g., 27AABCU9603R1ZM) on the customer record.";
+        }
+
+        return null;
+    }
+
     public function buildEInvoicePayload(Invoice $invoice, ?GstConfiguration $gstConfig = null): array
     {
         $tenant = tenant();
@@ -185,8 +237,14 @@ class EInvoiceService
         $sellerEmail = $comp?->email ?: ($gstConfig?->contact_email ?: ($tenant?->billing_email ?: ''));
         $sellerPhone = $comp?->phone ?: ($gstConfig?->contact_phone ?: ($tenant?->billing_phone ?: ''));
 
-        $buyerGstin = $customer?->gstin ?: '27AABCU9603R1ZM';
-        $buyerStateCode = substr($buyerGstin, 0, 2) ?: '27';
+        if ($gstinError = $this->validateBuyerGstin($invoice)) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'gstin' => [$gstinError],
+            ]);
+        }
+
+        $buyerGstin = \App\Services\TaxIdentityService::normalizeGstin($customer?->gstin);
+        $buyerStateCode = \App\Services\TaxIdentityService::extractStateCode($buyerGstin);
         $buyerName = $customer?->name ?: 'Valued Customer';
         $buyerCompany = $customer?->company_name ?: $buyerName;
         $buyerAddr1 = $customer?->address_line1 ?: ($invoice->salesOrder?->billing_address ? explode("\n", $invoice->salesOrder->billing_address)[0] : 'Commercial Complex, Main Road');

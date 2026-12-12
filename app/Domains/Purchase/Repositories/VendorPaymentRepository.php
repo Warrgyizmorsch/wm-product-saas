@@ -42,21 +42,17 @@ class VendorPaymentRepository
     {
         $year = now()->format('Y');
         $prefix = "PAY-{$year}-";
-        $lastPay = VendorPayment::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('payment_number', 'like', "{$prefix}%")
-            ->orderBy('id', 'desc')
-            ->first();
-        $nextNum = 1;
-        if ($lastPay) {
-            $lastNumStr = str_replace($prefix, '', $lastPay->payment_number);
-            $nextNum = ((int) $lastNumStr) + 1;
-        }
-        $candidate = $prefix . str_pad($nextNum, 6, '0', STR_PAD_LEFT);
-        while (VendorPayment::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('payment_number', $candidate)->exists()) {
-            $nextNum++;
-            $candidate = $prefix . str_pad($nextNum, 6, '0', STR_PAD_LEFT);
-        }
+
+        do {
+            $nextNum = \App\Support\TenantSequence::next($tenantId, "vendor_payment:{$year}", fn () => \App\Support\TenantSequence::highestSuffix(
+                VendorPayment::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('payment_number', 'like', "{$prefix}%")
+                    ->pluck('payment_number')
+            ));
+            $candidate = $prefix . str_pad((string) $nextNum, 6, '0', STR_PAD_LEFT);
+        } while (VendorPayment::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('payment_number', $candidate)->exists());
+
         return $candidate;
     }
 

@@ -143,32 +143,36 @@ class CustomerController extends Controller
 
         $customer->load(['crmAccount.contacts', 'crmAccount.owner']);
 
-        $invoices = $customer->invoices()->with(['salesOrder.quotation.deal', 'customer'])->latest()->get();
-        $payments = $customer->payments()->with(['allocations.invoice', 'allocations.salesOrder'])->latest()->get();
-        $salesOrders = $customer->salesOrders()->with(['quotation.deal', 'items'])->latest()->get();
-        $salesReturns = \App\Domains\Sales\Models\SalesReturn::where('customer_id', $customer->id)
-            ->with(['salesOrder.quotation.deal'])
-            ->latest()
-            ->get();
-
-        $totalBilled = $invoices->where('status', '!=', 'cancelled')->sum('total_amount');
-        $totalPaid = $invoices->where('status', '!=', 'cancelled')->sum('amount_paid');
-        if ($totalPaid == 0 && $payments->isNotEmpty()) {
-            $totalPaid = $payments->where('status', 'completed')->sum('amount');
+        $invoicesBase = $customer->invoices();
+        $totalBilled = (float) (clone $invoicesBase)->where('status', '!=', 'cancelled')->sum('total_amount');
+        $totalPaid = (float) (clone $invoicesBase)->where('status', '!=', 'cancelled')->sum('amount_paid');
+        if ($totalPaid == 0 && $customer->payments()->exists()) {
+            $totalPaid = (float) $customer->payments()->where('status', 'completed')->sum('amount');
         }
-        $totalReturns = $salesReturns->where('status', '!=', 'cancelled')->sum(function ($r) {
-            return floatval($r->total_amount ?: $r->total_refund_amount);
-        });
+        $totalReturns = (float) \App\Domains\Sales\Models\SalesReturn::where('customer_id', $customer->id)
+            ->where('status', '!=', 'cancelled')
+            ->selectRaw('COALESCE(SUM(COALESCE(NULLIF(total_amount, 0), total_refund_amount)), 0) as agg')
+            ->value('agg');
 
         $openingBalance = $customer->signedOpeningBalance();
         $netOutstanding = $openingBalance + $totalBilled - $totalPaid - $totalReturns;
         $outstandingBalance = max(0, $netOutstanding);
         $customerCreditBalance = $netOutstanding < 0 ? abs($netOutstanding) : 0;
 
-        $overdueAmount = $invoices->where('status', 'unpaid')
-            ->filter(function ($inv) {
-                return $inv->due_date && \Carbon\Carbon::parse($inv->due_date)->isPast();
-            })->sum('balance_due');
+        $overdueAmount = (float) (clone $invoicesBase)
+            ->where('status', 'unpaid')
+            ->whereNotNull('due_date')
+            ->whereDate('due_date', '<', now()->toDateString())
+            ->sum('balance_due');
+
+        $invoices = $customer->invoices()->with(['salesOrder.quotation.deal', 'customer'])->latest()->paginate(25, ['*'], 'invoices_page')->withQueryString();
+        $payments = $customer->payments()->with(['allocations.invoice', 'allocations.salesOrder'])->latest()->paginate(25, ['*'], 'payments_page')->withQueryString();
+        $salesOrders = $customer->salesOrders()->with(['quotation.deal', 'items'])->latest()->paginate(25, ['*'], 'orders_page')->withQueryString();
+        $salesReturns = \App\Domains\Sales\Models\SalesReturn::where('customer_id', $customer->id)
+            ->with(['salesOrder.quotation.deal'])
+            ->latest()
+            ->paginate(25, ['*'], 'returns_page')
+            ->withQueryString();
 
         // With Accounting, the figures come from the books, so this page agrees
         // with Party Ledger, ageing and Bill Settlement (opening dues, receipt

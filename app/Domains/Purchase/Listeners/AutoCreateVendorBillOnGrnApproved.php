@@ -19,7 +19,7 @@ class AutoCreateVendorBillOnGrnApproved
     public function handle(GoodsReceiptNoteApproved $event): void
     {
         $grn = $event->grn;
-        $tenantId = $grn->tenant_id ?: (tenant_id() ?? 1);
+        $tenantId = $grn->tenant_id ?: require_tenant_id();
 
         // Check if bill already exists for this GRN
         $existing = VendorBill::where('goods_receipt_note_id', $grn->id)

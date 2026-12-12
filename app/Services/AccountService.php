@@ -82,12 +82,20 @@ class AccountService
     }
 
     /**
-     * Update the user's password.
+     * Update the user's password and invalidate other active sessions.
      */
-    public function updatePassword(User $user, string $newPassword): void
+    public function updatePassword(User $user, string $newPassword, ?string $currentSessionId = null): void
     {
         $user->password = $newPassword;
+        $user->setRememberToken(\Illuminate\Support\Str::random(60));
         $user->save();
+
+        if (config('session.driver') === 'database') {
+            DB::table(config('session.table', 'sessions'))
+                ->where('user_id', $user->id)
+                ->when($currentSessionId, fn ($q) => $q->where('id', '!=', $currentSessionId))
+                ->delete();
+        }
     }
 
     /**

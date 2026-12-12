@@ -33,6 +33,17 @@
                     </div>
                 </div>
 
+                @if ($errors->any())
+                    <div class="alert alert-danger border-0 shadow-sm mb-4" role="alert">
+                        <div class="fw-bold mb-1"><i class="feather-alert-circle me-1"></i>Please fix the following errors:</div>
+                        <ul class="mb-0 ps-3 fs-12">
+                            @foreach ($errors->all() as $error)
+                                <li>{{ $error }}</li>
+                            @endforeach
+                        </ul>
+                    </div>
+                @endif
+
                 @php
                     $activeInvoicingPolicy = $invoicingPolicy ?? 'both';
                 @endphp
@@ -63,7 +74,7 @@
 
                         @if ($mode === 'sales_order')
                             <!-- Mode 1: Sales Order Dropdown -->
-                            <x-ui.odoo-form-ui type="select" :label="__('crm.sales_order_reference')" name="sales_order_id" id="salesOrderSelect" class="odoo-select2" :required="true">
+                            <x-ui.odoo-form-ui type="select" :label="__('crm.sales_order_reference')" name="sales_order_id" id="salesOrderSelect" class="odoo-select2" :required="true" :errorText="$errors->first('sales_order_id')">
                                 <option value="">{{ __('crm.select_sales_order_ph') }}</option>
                                 @if ($salesOrders->isEmpty())
                                     <option value="" disabled>{{ __('crm.no_unbilled_sales_orders') }}</option>
@@ -82,7 +93,7 @@
 
                         @elseif ($mode === 'dispatch_order')
                             <!-- Mode 2: Dispatch Order Dropdown -->
-                            <x-ui.odoo-form-ui type="select" :label="__('crm.dispatch_order_reference')" name="dispatch_order_id" id="dispatchOrderSelect" class="odoo-select2" :required="true">
+                            <x-ui.odoo-form-ui type="select" :label="__('crm.dispatch_order_reference')" name="dispatch_order_id" id="dispatchOrderSelect" class="odoo-select2" :required="true" :errorText="$errors->first('dispatch_order_id')">
                                 <option value="">{{ __('crm.select_dispatch_order_ph') }}</option>
                                 @foreach ($dispatchOrders as $do)
                                     <option value="{{ $do->id }}" 
@@ -101,7 +112,7 @@
 
                         @else
                             <!-- Mode 3: Direct Customer Dropdown -->
-                            <x-ui.odoo-form-ui type="select" :label="__('crm.customer')" name="customer_id" id="directCustomerSelect" class="odoo-select2" :required="true">
+                            <x-ui.odoo-form-ui type="select" :label="__('crm.customer')" name="customer_id" id="directCustomerSelect" class="odoo-select2" :required="true" :errorText="$errors->first('customer_id')">
                                 <option value="">{{ __('crm.select_customer_ph') }}</option>
                                 @foreach ($customers as $c)
                                     <option value="{{ $c->id }}" 
@@ -114,11 +125,11 @@
                             </x-ui.odoo-form-ui>
                         @endif
 
-                        <x-ui.odoo-form-ui type="input" :label="__('crm.invoice_number')" name="invoice_number" :value="old('invoice_number', $nextInvoiceNumber)" :required="true" style="font-weight: bold; color: #495057;" />
+                        <x-ui.odoo-form-ui type="input" :label="__('crm.invoice_number')" name="invoice_number" :value="old('invoice_number', $nextInvoiceNumber)" :required="true" :errorText="$errors->first('invoice_number')" style="font-weight: bold; color: #495057;" />
 
-                        <x-ui.odoo-form-ui type="input" inputType="date" :label="__('crm.invoice_date')" name="invoice_date" :value="old('invoice_date', date('Y-m-d'))" :required="true" />
+                        <x-ui.odoo-form-ui type="input" inputType="date" :label="__('crm.invoice_date')" name="invoice_date" :value="old('invoice_date', date('Y-m-d'))" :required="true" :errorText="$errors->first('invoice_date')" />
 
-                        <x-ui.odoo-form-ui type="input" inputType="date" :label="__('crm.due_date')" name="due_date" :value="old('due_date', date('Y-m-d', strtotime('+15 days')))" />
+                        <x-ui.odoo-form-ui type="input" inputType="date" :label="__('crm.due_date')" name="due_date" :value="old('due_date', date('Y-m-d', strtotime('+15 days')))" :errorText="$errors->first('due_date')" />
 
                         @php
                             $selectedPt = old('payment_terms', $salesOrder?->payment_terms ?: $dispatchOrder?->salesOrder?->payment_terms);

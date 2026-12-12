@@ -503,7 +503,7 @@ class PurchaseOrderService
             return 'cgst_sgst';
         }
 
-        $tenantId ??= $vendor->tenant_id ?? (tenant_id() ?? auth()->user()?->tenant_id ?? 1);
+        $tenantId ??= $vendor->tenant_id ?? require_tenant_id();
 
         $company = null;
         if ($companyId) {

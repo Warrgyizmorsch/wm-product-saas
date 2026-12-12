@@ -3,16 +3,33 @@
 namespace App\Domains\Sales\Controllers;
 
 use App\Http\Controllers\Controller;
-use App\Domains\Sales\Models\SalesOrder;
+use App\Services\Access\AccessService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
 
 class SalesSettingsController extends Controller
 {
-    public function index(): View
+    private function authorizeSettingsManage(Request $request): void
     {
-        $this->authorize('viewAny', SalesOrder::class);
+        $user = $request->user() ?? auth()->user();
+        $access = app(AccessService::class);
+
+        if (
+            !$user || (
+                !$user->is_super_admin
+                && !$user->hasRole('super_admin')
+                && !$user->can('platform.settings.manage')
+                && !$access->allows($user, 'platform.settings.manage', ['tenant_id' => $user->tenant_id])
+            )
+        ) {
+            abort(403, 'Unauthorized. Managing sales settings requires platform.settings.manage permission.');
+        }
+    }
+
+    public function index(Request $request): View
+    {
+        $this->authorizeSettingsManage($request);
 
         $tenant = tenant();
         $settings = is_array($tenant?->settings) ? $tenant->settings : [];
@@ -27,7 +44,7 @@ class SalesSettingsController extends Controller
 
     public function updateInvoicingPolicy(Request $request): RedirectResponse
     {
-        $this->authorize('create', SalesOrder::class);
+        $this->authorizeSettingsManage($request);
 
         $validated = $request->validate([
             'invoicing_policy' => ['required', 'string', 'in:sales_order,dispatch_order,both'],

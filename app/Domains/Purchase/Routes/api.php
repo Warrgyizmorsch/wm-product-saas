@@ -21,7 +21,7 @@ use App\Domains\Purchase\Controllers\Api\PurchaseReturnApiController;
 |--------------------------------------------------------------------------
 */
 
-Route::prefix('api/purchase')->name('api.purchase.')->group(function () {
+Route::prefix('api/purchase')->name('api.purchase.')->middleware('throttle:60,1')->group(function () {
 
     // Vendor APIs
     Route::prefix('vendors')->name('vendors.')->group(function () {

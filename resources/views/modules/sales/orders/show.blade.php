@@ -675,7 +675,7 @@
                                 </span>
                             </div>
                             <div class="text-muted fs-11">
-                                {{ $order->dispatches->count() }} Delivery Challan(s) / DO
+                                {{ $order->dispatches->count() }} {{ __('crm.delivery_challan') }} (DO)
                                 @if ($totalServiceQty > 0)
                                     &bull; <span class="text-primary font-monospace">{{ (float) $totalServiceQty }} Service (Direct
                                         Bill)</span>

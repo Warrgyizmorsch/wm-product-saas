@@ -64,7 +64,12 @@ class AccessService
      */
     public function allows(User $user, string $permissionName, array $context = []): bool
     {
-        $cacheKey = $user->id . '|' . $permissionName . '|' . ($context['tenant_id'] ?? $user->tenant_id ?? '') . '|' . ($context['company_id'] ?? $user->company_id ?? '') . '|' . ($context['branch_id'] ?? $user->branch_id ?? '') . '|' . ($context['department_id'] ?? $user->department_id ?? '') . '|' . ($context['owner_id'] ?? '');
+        $cacheKey = $user->id . '|' . $permissionName
+            . '|' . (array_key_exists('tenant_id', $context) ? ($context['tenant_id'] ?? 'null') : 'missing')
+            . '|' . (array_key_exists('company_id', $context) ? ($context['company_id'] ?? 'null') : 'missing')
+            . '|' . (array_key_exists('branch_id', $context) ? ($context['branch_id'] ?? 'null') : 'missing')
+            . '|' . (array_key_exists('department_id', $context) ? ($context['department_id'] ?? 'null') : 'missing')
+            . '|' . (array_key_exists('owner_id', $context) ? ($context['owner_id'] ?? 'null') : 'missing');
 
         if (array_key_exists($cacheKey, $this->decisionCache)) {
             return $this->decisionCache[$cacheKey];

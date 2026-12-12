@@ -34,6 +34,14 @@ class EInvoiceApiController extends Controller
             return response()->json(['success' => false, 'message' => 'Cannot generate E-Invoice for a cancelled invoice.'], 422);
         }
 
+        if ($gstinError = $this->eInvoiceService->validateBuyerGstin($invoice)) {
+            return response()->json([
+                'success' => false,
+                'message' => $gstinError,
+                'errors'  => ['gstin' => [$gstinError]],
+            ], 422);
+        }
+
         $result = $this->eInvoiceService->generate($invoice);
 
         return response()->json($result, $result['success'] ? 200 : 422);
@@ -156,6 +164,14 @@ class EInvoiceApiController extends Controller
             ], 404);
         }
         $this->authorize('view', $invoice);
+
+        if ($gstinError = $this->eInvoiceService->validateBuyerGstin($invoice)) {
+            return response()->json([
+                'success' => false,
+                'message' => $gstinError,
+                'errors'  => ['gstin' => [$gstinError]],
+            ], 422);
+        }
 
         $jsonData = $this->eInvoiceService->buildNicGeppJson($invoice);
 

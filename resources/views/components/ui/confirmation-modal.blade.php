@@ -74,7 +74,7 @@
 @endonce
 
 @once('confirm-modal-html-' . $id)
-<div class="modal fade erp-confirm-modal" id="{{ $id }}" tabindex="-1" aria-labelledby="{{ $id }}Label" aria-hidden="true" data-bs-backdrop="static">
+<div class="modal fade erp-confirm-modal" id="{{ $id }}" tabindex="-1" aria-labelledby="{{ $id }}Title" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-sm" style="max-width: 420px;">
         <div class="modal-content">
             <div class="modal-body">
@@ -122,6 +122,8 @@
         let message = '';
         let callback = null;
         let opts = {};
+        const activeEl = document.activeElement;
+        const triggerEl = (activeEl && activeEl !== document.body && activeEl !== document.documentElement) ? activeEl : null;
 
         if (typeof messageOrOptions === 'object' && messageOrOptions !== null) {
             opts = messageOrOptions;
@@ -248,6 +250,10 @@
                 if (!isConfirmed) {
                     if (typeof opts.onCancel === 'function') {
                         opts.onCancel();
+                    }
+                    const targetFocus = opts.triggerEl || triggerEl;
+                    if (targetFocus && typeof targetFocus.focus === 'function' && document.contains(targetFocus)) {
+                        targetFocus.focus();
                     }
                     resolve({ isConfirmed: false });
                 }

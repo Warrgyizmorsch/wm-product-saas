@@ -374,6 +374,12 @@
                         <td style="color: #64748b;">Return Date:</td>
                         <td style="font-weight: bold; color: #0f172a;">{{ date('d-M-Y', strtotime($return->return_date)) }}</td>
                     </tr>
+                    @if ($return->invoice)
+                        <tr>
+                            <td style="color: #64748b;">Original Invoice:</td>
+                            <td style="font-weight: bold; color: #0f172a;">{{ $return->invoice->invoice_number }}</td>
+                        </tr>
+                    @endif
                     @if ($return->salesOrder)
                         <tr>
                             <td style="color: #64748b;">Sales Order:</td>
@@ -441,6 +447,14 @@
                             {!! $currencySymbol !!}{{ number_format((float) convert_from_base($displayRefundTotal), 2) }}
                         </td>
                     </tr>
+                    @if ($return->invoice)
+                        <tr>
+                            <td style="padding: 4px 0; color: #64748b; font-size: 10px; border-bottom: 1px solid #e2e8f0;">Original Invoice:</td>
+                            <td style="padding: 4px 0; font-weight: bold; color: #0f172a; text-align: right; border-bottom: 1px solid #e2e8f0;">
+                                {{ $return->invoice->invoice_number }}
+                            </td>
+                        </tr>
+                    @endif
                     @if ($return->salesOrder)
                         <tr>
                             <td style="padding: 4px 0; color: #64748b; font-size: 10px; border-bottom: 1px solid #e2e8f0;">Sales Order:</td>

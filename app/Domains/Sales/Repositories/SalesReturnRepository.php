@@ -30,7 +30,7 @@ class SalesReturnRepository
 
     public function find(int $id): ?SalesReturn
     {
-        return SalesReturn::withoutGlobalScope('rbac_scope')->with(['customer', 'salesOrder', 'items.product', 'items.warehouse'])->find($id);
+        return SalesReturn::withoutGlobalScope('rbac_scope')->with(['customer', 'salesOrder', 'invoice', 'items.product', 'items.warehouse'])->find($id);
     }
 
     public function create(array $data): SalesReturn

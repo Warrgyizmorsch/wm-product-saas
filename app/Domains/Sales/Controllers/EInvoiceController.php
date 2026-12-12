@@ -33,6 +33,17 @@ class EInvoiceController extends Controller
             return redirect()->back()->with('error', $msg);
         }
 
+        if ($gstinError = $this->eInvoiceService->validateBuyerGstin($invoice)) {
+            if ($request->wantsJson() || $request->ajax() || $request->expectsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => $gstinError,
+                    'errors'  => ['gstin' => [$gstinError]],
+                ], 422);
+            }
+            return redirect()->back()->with('error', $gstinError);
+        }
+
         $result = $this->eInvoiceService->generate($invoice);
 
         if ($request->wantsJson() || $request->ajax()) {
@@ -141,6 +152,17 @@ class EInvoiceController extends Controller
     {
         $invoice = Invoice::with(['items.product', 'customer', 'salesOrder.customer'])->findOrFail($id);
         $this->authorize('view', $invoice);
+
+        if ($gstinError = $this->eInvoiceService->validateBuyerGstin($invoice)) {
+            if ($request->wantsJson() || $request->ajax() || $request->expectsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => $gstinError,
+                    'errors'  => ['gstin' => [$gstinError]],
+                ], 422);
+            }
+            return redirect()->back()->with('error', $gstinError);
+        }
 
         $jsonData = $this->eInvoiceService->buildNicGeppJson($invoice);
         $jsonString = json_encode($jsonData, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);

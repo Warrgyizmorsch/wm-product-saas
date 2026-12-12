@@ -15,6 +15,7 @@
 
         <form action="{{ route('sales.orders.store') }}" method="POST" id="salesOrderForm">
             @csrf
+            <input type="hidden" name="items_json" id="salesOrderItemsJson" value="">
         
         <x-ui.odoo-form-ui type="sheet">
             <div class="d-flex align-items-center mb-4 border-bottom pb-3">
@@ -28,6 +29,17 @@
                     </div>
                 </div>
             </div>
+
+            @if ($errors->any())
+                <div class="alert alert-danger border-0 shadow-sm mb-4" role="alert">
+                    <div class="fw-bold mb-1"><i class="feather-alert-circle me-1"></i>Please fix the following errors:</div>
+                    <ul class="mb-0 ps-3 fs-12">
+                        @foreach ($errors->all() as $error)
+                            <li>{{ $error }}</li>
+                        @endforeach
+                    </ul>
+                </div>
+            @endif
 
             <div class="row g-4 mb-4 fs-13 text-dark">
                 <!-- Column 1: Customer, Sales Rep & Dates -->
@@ -45,7 +57,7 @@
                             $companyGstPrefix = substr($companyCleanGst, 0, 2);
                             $companyState = strtolower(trim((string) ($activeCompany?->state ?? '')));
                         @endphp
-                        <x-ui.odoo-form-ui type="select" :label="__('crm.customer')" name="customer_id" id="customerSelect" :required="true" data-company-gst-prefix="{{ $companyGstPrefix }}" data-company-state="{{ $companyState }}">
+                        <x-ui.odoo-form-ui type="select" :label="__('crm.customer')" name="customer_id" id="customerSelect" :required="true" :errorText="$errors->first('customer_id')" data-company-gst-prefix="{{ $companyGstPrefix }}" data-company-state="{{ $companyState }}">
                         <option value="">{{ __('crm.select_customer') }}</option>
                         <option value="__ADD_NEW__" class="fw-bold text-primary" data-master="customer">{{ __('crm.add_new_customer') }}</option>
                         @foreach ($customers as $c)
@@ -75,7 +87,7 @@
                         @endforeach
                     </x-ui.odoo-form-ui>
 
-                    <x-ui.odoo-form-ui type="select" :label="__('crm.quotation_ref')" name="quotation_id" id="quotationSelect">
+                    <x-ui.odoo-form-ui type="select" :label="__('crm.quotation_ref')" name="quotation_id" id="quotationSelect" :errorText="$errors->first('quotation_id')">
                         <option value="">{{ __('crm.select_quotation_ref') }}</option>
                         @foreach ($quotations as $q)
                             <option value="{{ $q->id }}" @selected(old('quotation_id', $prefillQuotation?->id) == $q->id)>
@@ -93,11 +105,11 @@
                         @endforeach
                     </x-ui.odoo-form-ui>
 
-                    <x-ui.odoo-form-ui type="input" :label="__('crm.order_number')" name="sales_order_number" :value="old('sales_order_number', $nextOrderNumber)" :readonly="true" :required="true" style="font-weight: bold; color: #495057;" />
+                    <x-ui.odoo-form-ui type="input" :label="__('crm.order_number')" name="sales_order_number" :value="old('sales_order_number', $nextOrderNumber)" :readonly="true" :required="true" :errorText="$errors->first('sales_order_number')" style="font-weight: bold; color: #495057;" />
 
-                    <x-ui.odoo-form-ui type="input" inputType="date" :label="__('crm.order_date')" name="order_date" :value="old('order_date', date('Y-m-d'))" :required="true" />
+                    <x-ui.odoo-form-ui type="input" inputType="date" :label="__('crm.order_date')" name="order_date" :value="old('order_date', date('Y-m-d'))" :required="true" :errorText="$errors->first('order_date')" />
 
-                    <x-ui.odoo-form-ui type="input" inputType="date" :label="__('crm.shipment_date')" name="shipment_date" :value="old('shipment_date')" />
+                    <x-ui.odoo-form-ui type="input" inputType="date" :label="__('crm.shipment_date')" name="shipment_date" :value="old('shipment_date')" :errorText="$errors->first('shipment_date')" />
 
                     <x-ui.odoo-form-ui type="select" :label="__('crm.payment_terms')" name="payment_terms" id="paymentTermsSelect">
                         <option value="">{{ __('crm.choose_payment_terms') }}</option>
@@ -246,37 +258,37 @@
                         <div class="p-3 bg-white text-dark">
                             <!-- 1. Subtotal (Excl. Tax) -->
                             <div class="d-flex justify-content-between align-items-center mb-3" id="summarySubtotalRow">
-                                <span class="text-muted fs-13 fw-semibold" id="summarySubtotalLabel">{{ __('crm.subtotal_excl_tax') }}</span>
+                                <label for="calcSubtotal" class="text-muted fs-13 fw-semibold mb-0" id="summarySubtotalLabel">{{ __('crm.subtotal_excl_tax') }}</label>
                                 <input type="text" id="calcSubtotal" class="form-control form-control-sm text-end fw-bold" style="width: 150px; height: 34px; border: 1px solid #cbd5e1; border-radius: 4px; color: #334155; background-color: #f8fafc;" readonly value="0.00">
                             </div>
 
                             <!-- 2. Less: Item Discounts -->
                             <div class="d-flex justify-content-between align-items-center mb-3 d-none" id="summaryDiscountRow">
-                                <span class="text-muted fs-13 fw-semibold" id="summaryDiscountLabel">{{ __('crm.less_item_discounts') }}</span>
+                                <label for="calcDiscountDisplay" class="text-muted fs-13 fw-semibold mb-0" id="summaryDiscountLabel">{{ __('crm.less_item_discounts') }}</label>
                                 <input type="text" id="calcDiscountDisplay" class="form-control form-control-sm text-end fw-bold text-danger" style="width: 150px; height: 34px; border: 1px solid #cbd5e1; border-radius: 4px; background-color: #f8fafc;" readonly value="-0.00">
-                                <input type="number" name="discount" id="discountInput" class="form-control form-control-sm text-end fw-bold text-danger d-none" style="width: 150px; height: 34px; border: 1px solid #cbd5e1; border-radius: 4px;" value="{{ old('discount', $prefillQuotation ? round(convert_from_base($prefillQuotation->discount), 2) : 0) }}" step="0.01">
+                                <input type="number" name="discount" id="discountInput" aria-label="{{ __('crm.less_item_discounts') }}" class="form-control form-control-sm text-end fw-bold text-danger d-none" style="width: 150px; height: 34px; border: 1px solid #cbd5e1; border-radius: 4px;" value="{{ old('discount', $prefillQuotation ? round(convert_from_base($prefillQuotation->discount), 2) : 0) }}" step="0.01">
                             </div>
 
                             <!-- 3. Items Taxable Value -->
                             <div class="d-flex justify-content-between align-items-center mb-3" id="calcTaxableRow">
-                                <span class="text-muted fs-13 fw-semibold" id="calcTaxableLabel">{{ __('crm.items_taxable_value') }}</span>
+                                <label for="calcTaxableAmount" class="text-muted fs-13 fw-semibold mb-0" id="calcTaxableLabel">{{ __('crm.items_taxable_value') }}</label>
                                 <input type="text" id="calcTaxableAmount" class="form-control form-control-sm text-end fw-bold" style="width: 150px; height: 34px; border: 1px solid #cbd5e1; border-radius: 4px; color: #334155; background-color: #f8fafc;" readonly value="0.00">
                             </div>
 
                             <!-- 4. Order Tax Rate (%) -->
                             <div class="d-flex justify-content-between align-items-center mb-3 d-none" id="summaryOrderTaxRow">
-                                <span class="text-muted fs-13 fw-semibold">{{ __('crm.order_tax_rate') }}</span>
+                                <label for="orderTaxInput" class="text-muted fs-13 fw-semibold mb-0">{{ __('crm.order_tax_rate') }}</label>
                                 <input type="number" name="order_tax_rate" id="orderTaxInput" class="form-control form-control-sm text-end fw-bold" style="width: 150px; height: 34px; border: 1px solid #cbd5e1; border-radius: 4px;" value="{{ old('order_tax_rate', 18) }}" min="0" max="100" step="0.01">
                             </div>
 
                             <!-- 5. CGST (Central Tax) & SGST (State Tax) -->
                             <div id="cgstSgstRows" style="display: none;">
                                 <div class="d-flex justify-content-between align-items-center mb-3">
-                                    <span class="text-muted fs-13 fw-semibold cgst-label">{{ __('crm.add_cgst') }}</span>
+                                    <label for="calcCgst" class="text-muted fs-13 fw-semibold mb-0 cgst-label">{{ __('crm.add_cgst') }}</label>
                                     <input type="text" id="calcCgst" class="form-control form-control-sm text-end font-monospace text-muted" style="width: 150px; height: 34px; border: 1px solid #cbd5e1; border-radius: 4px; background-color: #f8fafc;" readonly value="+0.00">
                                 </div>
                                 <div class="d-flex justify-content-between align-items-center mb-3">
-                                    <span class="text-muted fs-13 fw-semibold sgst-label">{{ __('crm.add_sgst') }}</span>
+                                    <label for="calcSgst" class="text-muted fs-13 fw-semibold mb-0 sgst-label">{{ __('crm.add_sgst') }}</label>
                                     <input type="text" id="calcSgst" class="form-control form-control-sm text-end font-monospace text-muted" style="width: 150px; height: 34px; border: 1px solid #cbd5e1; border-radius: 4px; background-color: #f8fafc;" readonly value="+0.00">
                                 </div>
                             </div>
@@ -284,32 +296,32 @@
                             <!-- 6. IGST (Integrated Tax) -->
                             <div id="igstRow" style="display: none;">
                                 <div class="d-flex justify-content-between align-items-center mb-3">
-                                    <span class="text-muted fs-13 fw-semibold igst-label">{{ __('crm.add_igst') }}</span>
+                                    <label for="calcIgst" class="text-muted fs-13 fw-semibold mb-0 igst-label">{{ __('crm.add_igst') }}</label>
                                     <input type="text" id="calcIgst" class="form-control form-control-sm text-end font-monospace text-muted" style="width: 150px; height: 34px; border: 1px solid #cbd5e1; border-radius: 4px; background-color: #f8fafc;" readonly value="+0.00">
                                 </div>
                             </div>
 
                             <!-- 7. Billed Items Total (Incl. GST) -->
                             <div class="d-flex justify-content-between align-items-center mb-3 fw-bold text-dark" id="calcItemsTotalRow">
-                                <span class="fs-13">{{ __('crm.billed_items_total') }}</span>
+                                <label for="calcItemsTotalInclGst" class="fs-13 mb-0">{{ __('crm.billed_items_total') }}</label>
                                 <input type="text" id="calcItemsTotalInclGst" class="form-control form-control-sm text-end fw-bold text-dark" style="width: 150px; height: 34px; border: 1px solid #cbd5e1; border-radius: 4px; background-color: #f1f5f9;" readonly value="0.00">
                             </div>
 
                             <!-- 8. Freight Charges -->
                             <div class="d-flex justify-content-between align-items-center mb-3">
-                                <span class="text-muted fs-13 fw-semibold">{{ __('crm.freight_charges') }}</span>
+                                <label for="freightAmountDisplay" class="text-muted fs-13 fw-semibold mb-0">{{ __('crm.freight_charges') }}</label>
                                 <input type="number" name="freight_amount_display" id="freightAmountDisplay" class="form-control form-control-sm text-end fw-bold text-primary" style="width: 150px; height: 34px; border: 1px solid #cbd5e1; border-radius: 4px; background-color: #f8fafc;" readonly value="0.00">
                             </div>
 
                             <!-- 9. Adjustment -->
                             <div class="d-flex justify-content-between align-items-center mb-3">
-                                <span class="text-muted fs-13 fw-semibold">{{ __('crm.adjustment') }}</span>
+                                <label for="adjustmentInput" class="text-muted fs-13 fw-semibold mb-0">{{ __('crm.adjustment') }}</label>
                                 <input type="number" name="adjustment" id="adjustmentInput" class="form-control form-control-sm text-end fw-bold" style="width: 150px; height: 34px; border: 1px solid #cbd5e1; border-radius: 4px;" value="{{ old('adjustment', 0) }}" step="0.01">
                             </div>
 
                             <!-- 10. Grand Total -->
                             <div class="d-flex justify-content-between align-items-center pt-3 border-top mt-3">
-                                <span class="fw-bold text-primary fs-13">{{ __('crm.grand_total') }}</span>
+                                <label for="calcTotal" class="fw-bold text-primary fs-13 mb-0">{{ __('crm.grand_total') }}</label>
                                 <input type="text" id="calcTotal" class="form-control form-control-sm text-end fw-bold" style="width: 150px; height: 36px; border: 1.5px solid #2563eb; border-radius: 4px; background-color: #eff6ff; color: #2563eb; font-size: 14px; font-weight: 800;" readonly value="0.00">
                             </div>                  </div>
 
@@ -323,7 +335,7 @@
                 <a href="{{ route('sales.orders.index') }}" class="btn btn-light border px-4 py-2 fs-13 fw-semibold">
                     {{ __('crm.cancel') }}
                 </a>
-                <button type="submit" form="salesOrderForm" class="btn btn-primary px-4 py-2 fs-13 fw-bold shadow-sm">
+                <button type="submit" form="salesOrderForm" id="saveSalesOrderBtn" class="btn btn-primary px-4 py-2 fs-13 fw-bold shadow-sm">
                     <i class="feather-check-circle me-1.5"></i>{{ __('crm.save_sales_order') }}
                 </button>
             </div>
@@ -419,34 +431,34 @@
                 return `
                     <tr class="item-row" data-row-id="${index}">
                         <td style="width: 38%; min-width: 200px; vertical-align: top; padding: 8px 8px 8px 12px;">
-                            <select name="items[${index}][product_id]" class="form-select odoo-table-select item-name-input" data-master="product" required style="width: 100%;">
+                            <select name="items[${index}][product_id]" aria-label="Row ${index + 1} Product" class="form-select odoo-table-select item-name-input" data-master="product" required style="width: 100%;">
                                 ${buildProductOptions(selectedId)}
                             </select>
                             <div class="description-container mt-2" id="desc-container-${index}" style="display: none;">
-                                <textarea name="items[${index}][description]" class="form-control odoo-table-input" placeholder="Scope/details..." style="width: 100%;"></textarea>
+                                <textarea name="items[${index}][description]" aria-label="Row ${index + 1} Description" class="form-control odoo-table-input" placeholder="Scope/details..." style="width: 100%;"></textarea>
                             </div>
                             <a href="javascript:void(0)" class="toggle-desc-btn text-primary fs-11 mt-1 d-inline-block" data-row-id="${index}">
                                 <i class="feather-plus me-1"></i>Add Description
                             </a>
                         </td>
                         <td style="width: 9%; text-align: right; vertical-align: middle; padding: 8px 6px;">
-                            <input type="number" name="items[${index}][quantity]" class="odoo-table-input text-end qty-input" value="1" min="1" required style="width: 100%; max-width: 90px; margin-left: auto; display: block;">
+                            <input type="number" name="items[${index}][quantity]" aria-label="Row ${index + 1} Quantity" class="odoo-table-input text-end qty-input" value="1" min="1" required style="width: 100%; max-width: 90px; margin-left: auto; display: block;">
                         </td>
                         <td style="width: 13%; text-align: right; vertical-align: middle; padding: 8px 6px;">
-                            <input type="number" name="items[${index}][unit_price]" class="odoo-table-input text-end price-input" value="0.00" min="0" step="0.01" required style="width: 100%; max-width: 120px; margin-left: auto; display: block;">
+                            <input type="number" name="items[${index}][unit_price]" aria-label="Row ${index + 1} Unit Price" class="odoo-table-input text-end price-input" value="0.00" min="0" step="0.01" required style="width: 100%; max-width: 120px; margin-left: auto; display: block;">
                         </td>
                         <td class="col-discount" style="width: 11%; text-align: right; vertical-align: middle; padding: 8px 6px;">
-                            <input type="number" name="items[${index}][discount]" class="odoo-table-input text-end line-discount-input" value="0.00" min="0" step="0.01" style="width: 100%; max-width: 100px; margin-left: auto; display: block;">
+                            <input type="number" name="items[${index}][discount]" aria-label="Row ${index + 1} Discount" class="odoo-table-input text-end line-discount-input" value="0.00" min="0" step="0.01" style="width: 100%; max-width: 100px; margin-left: auto; display: block;">
                         </td>
                         <td class="col-tax" style="width: 11%; text-align: right; vertical-align: middle; padding: 8px 6px;">
-                            <input type="number" name="items[${index}][tax_rate]" class="odoo-table-input text-end tax-input" value="18.00" min="0" max="100" step="0.01" style="width: 100%; max-width: 90px; margin-left: auto; display: block;">
+                            <input type="number" name="items[${index}][tax_rate]" aria-label="Row ${index + 1} Tax Rate" class="odoo-table-input text-end tax-input" value="18.00" min="0" max="100" step="0.01" style="width: 100%; max-width: 90px; margin-left: auto; display: block;">
                         </td>
                         <td style="width: 13%; text-align: right; vertical-align: middle; padding: 8px 12px 8px 6px;" class="fw-bold text-dark amount-display">
                             {{ active_currency_symbol() }}0.00
                         </td>
                         <td style="width: 5%; text-align: center; vertical-align: middle; padding: 8px 6px;">
-                            <button type="button" class="btn btn-icon btn-sm btn-soft-danger remove-row-btn">
-                                <i class="feather-trash-2"></i>
+                            <button type="button" class="btn btn-icon btn-sm btn-soft-danger remove-row-btn" aria-label="Remove item row" title="Remove item row">
+                                <i class="feather-trash-2" aria-hidden="true"></i>
                             </button>
                         </td>
                     </tr>
@@ -889,6 +901,32 @@
             $('#fastBarcodeScanBtn').on('click', function(e) {
                 e.preventDefault();
                 handleOrderBarcodeScan();
+            });
+
+            // Serialize line items into a single JSON field and prevent double-submission
+            $('#salesOrderForm').on('submit', function(e) {
+                const $submitBtn = $('#saveSalesOrderBtn');
+                if ($submitBtn.prop('disabled')) {
+                    e.preventDefault();
+                    return false;
+                }
+                $submitBtn.prop('disabled', true).addClass('disabled');
+
+                const serializedItems = [];
+                $(this).find('[name^="items["]').each(function() {
+                    const name = $(this).attr('name');
+                    const match = name && name.match(/^items\[(\d+)\]\[([^\]]+)\]$/);
+                    if (!match) return;
+                    const idx = parseInt(match[1], 10);
+                    const field = match[2];
+                    if (!serializedItems[idx]) serializedItems[idx] = {};
+                    serializedItems[idx][field] = $(this).val();
+                    $(this).prop('disabled', true);
+                });
+                const compactItems = serializedItems.filter(Boolean);
+                if (compactItems.length > 0) {
+                    $('#salesOrderItemsJson').val(JSON.stringify(compactItems));
+                }
             });
         });
     </script>

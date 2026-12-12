@@ -19,7 +19,7 @@ use App\Domains\Sales\Controllers\Api\EInvoiceApiController;
 |--------------------------------------------------------------------------
 */
 
-Route::prefix('api/sales')->name('api.sales.')->group(function () {
+Route::prefix('api/sales')->name('api.sales.')->middleware('token.ability:sales')->group(function () {
 
     // Sales Module Settings APIs
     Route::prefix('settings')->name('settings.')->group(function () {
@@ -76,11 +76,13 @@ Route::prefix('api/sales')->name('api.sales.')->group(function () {
         Route::delete('/{id}', [InvoiceApiController::class, 'destroy'])->name('destroy');
 
         // E-Invoice & E-Way Bill
-        Route::post('/{id}/einvoice/generate', [EInvoiceApiController::class, 'generateEInvoice'])->name('einvoice.generate');
-        Route::post('/{id}/einvoice/cancel', [EInvoiceApiController::class, 'cancelEInvoice'])->name('einvoice.cancel');
+        Route::middleware('throttle:10,1')->group(function () {
+            Route::post('/{id}/einvoice/generate', [EInvoiceApiController::class, 'generateEInvoice'])->name('einvoice.generate');
+            Route::post('/{id}/einvoice/cancel', [EInvoiceApiController::class, 'cancelEInvoice'])->name('einvoice.cancel');
+            Route::post('/{id}/eway-bill/generate', [EInvoiceApiController::class, 'generateEWayBill'])->name('eway-bill.generate');
+            Route::post('/{id}/eway-bill/cancel', [EInvoiceApiController::class, 'cancelEWayBill'])->name('eway-bill.cancel');
+        });
         Route::get('/{id}/einvoice/export-json', [EInvoiceApiController::class, 'exportJson'])->name('einvoice.export-json');
-        Route::post('/{id}/eway-bill/generate', [EInvoiceApiController::class, 'generateEWayBill'])->name('eway-bill.generate');
-        Route::post('/{id}/eway-bill/cancel', [EInvoiceApiController::class, 'cancelEWayBill'])->name('eway-bill.cancel');
     });
 
     // Customer Payments APIs
@@ -105,11 +107,11 @@ Route::prefix('api/sales')->name('api.sales.')->group(function () {
         Route::post('/', [DispatchOrderApiController::class, 'store'])->name('store');
         Route::get('/{id}', [DispatchOrderApiController::class, 'show'])->name('show');
         Route::get('/{id}/download-pdf', [DispatchOrderApiController::class, 'downloadPdf'])->name('download-pdf');
-        Route::patch('/{id}/status', [DispatchOrderApiController::class, 'updateStatus'])->name('status');
         Route::post('/{id}/confirm', [DispatchOrderApiController::class, 'confirm'])->name('confirm');
         Route::post('/{id}/ship', [DispatchOrderApiController::class, 'ship'])->name('ship');
         Route::post('/{id}/cancel', [DispatchOrderApiController::class, 'cancel'])->name('cancel');
         Route::post('/{id}/update-tracking', [DispatchOrderApiController::class, 'updateTracking'])->name('update-tracking');
+        Route::get('/{id}/pod', [DispatchOrderApiController::class, 'downloadPod'])->name('pod.download');
         Route::post('/{id}/pod', [DispatchOrderApiController::class, 'uploadPod'])->name('pod');
     });
 

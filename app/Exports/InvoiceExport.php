@@ -3,22 +3,33 @@
 namespace App\Exports;
 
 use App\Domains\Sales\Models\Invoice;
-use Maatwebsite\Excel\Concerns\FromCollection;
+use Maatwebsite\Excel\Concerns\FromQuery;
+use Maatwebsite\Excel\Concerns\WithCustomChunkSize;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithMapping;
 use Maatwebsite\Excel\Concerns\ShouldAutoSize;
 
-class InvoiceExport implements FromCollection, WithHeadings, WithMapping, ShouldAutoSize
+class InvoiceExport implements FromQuery, WithCustomChunkSize, WithHeadings, WithMapping, ShouldAutoSize
 {
+    use \App\Exports\Concerns\SanitizesExportValues;
+    /** @var array<string, string> */
+    private array $paymentTermLabels = [];
+
     public function __construct(
         private readonly int $tenantId,
         private readonly array $filters = []
     ) {}
 
-    public function collection()
+    public function chunkSize(): int
+    {
+        return 500;
+    }
+
+    public function query()
     {
         $query = Invoice::where('tenant_id', $this->tenantId)
-            ->with(['customer', 'salesOrder', 'allocations']);
+            ->with(['customer', 'salesOrder'])
+            ->withSum('allocations', 'allocated_amount');
 
         $currentUser = auth()->user();
         if ($currentUser && !app(\App\Services\Access\AccessService::class)->allows($currentUser, 'sales.invoices.view', ['tenant_id' => $this->tenantId])) {
@@ -84,7 +95,7 @@ class InvoiceExport implements FromCollection, WithHeadings, WithMapping, Should
             $query->orderBy('created_at', 'desc');
         }
 
-        return $query->get();
+        return $query;
     }
 
     public static function availableColumns(): array
@@ -137,8 +148,13 @@ class InvoiceExport implements FromCollection, WithHeadings, WithMapping, Should
 
     public function map($invoice): array
     {
-        $totalPaid = (float)($invoice->amount_paid ?: $invoice->allocations->sum('allocated_amount'));
+        $totalPaid = (float)($invoice->amount_paid ?: ($invoice->allocations_sum_allocated_amount ?? 0));
         $balanceDue = max(0, (float)$invoice->total_amount - $totalPaid);
+        $rawTerm = $invoice->payment_terms ?: $invoice->salesOrder?->payment_terms;
+        $termKey = (string) ($rawTerm ?? '');
+        if (!array_key_exists($termKey, $this->paymentTermLabels)) {
+            $this->paymentTermLabels[$termKey] = \App\Domains\Platform\Models\PaymentTerm::getLabel($rawTerm);
+        }
 
         $values = [
             'invoice_number'   => $invoice->invoice_number,
@@ -147,7 +163,7 @@ class InvoiceExport implements FromCollection, WithHeadings, WithMapping, Should
             'customer_gstin'   => $invoice->customer?->gstin ?? '—',
             'invoice_date'     => $invoice->invoice_date ? date('Y-m-d', strtotime($invoice->invoice_date)) : '—',
             'due_date'         => $invoice->due_date ? date('Y-m-d', strtotime($invoice->due_date)) : '—',
-            'payment_terms'    => \App\Domains\Platform\Models\PaymentTerm::getLabel($invoice->payment_terms ?: $invoice->salesOrder?->payment_terms),
+            'payment_terms'    => $this->paymentTermLabels[$termKey],
             'gst_type'         => $invoice->gst_type === 'igst' ? 'IGST (Inter-State)' : 'CGST + SGST (Intra-State)',
             'taxable_amount'   => (float)($invoice->subtotal ?? 0),
             'tax_amount'       => (float)($invoice->tax_amount ?? 0),
@@ -165,7 +181,7 @@ class InvoiceExport implements FromCollection, WithHeadings, WithMapping, Should
 
         $output = [];
         foreach ($this->getActiveColumns() as $col) {
-            $output[] = $values[$col] ?? '';
+            $output[] = $this->sanitizeExportCell($values[$col] ?? '');
         }
 
         return $output;

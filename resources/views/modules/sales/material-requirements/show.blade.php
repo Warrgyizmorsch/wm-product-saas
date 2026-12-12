@@ -316,15 +316,19 @@
                     <div>
                         <i class="feather-shopping-bag text-primary me-1.5"></i>
                         <span class="text-muted">{{ __('crm.sales_order') }}:</span>
-                        <a href="{{ route('sales.orders.show', $delivery->sales_order_id) }}" class="fw-bold text-primary hover-underline font-monospace">
-                            {{ $delivery->salesOrder->sales_order_number }}
-                        </a>
+                        @if($delivery->salesOrder)
+                            <a href="{{ route('sales.orders.show', $delivery->sales_order_id) }}" class="fw-bold text-primary hover-underline font-monospace">
+                                {{ $delivery->salesOrder->sales_order_number }}
+                            </a>
+                        @else
+                            <span class="fw-bold text-dark font-monospace">{{ $delivery->sales_order_id ? 'SO #' . $delivery->sales_order_id : 'N/A' }}</span>
+                        @endif
                     </div>
                     <span>&bull;</span>
                     <div>
                         <i class="feather-user text-muted me-1.5"></i>
                         <span class="text-muted">{{ __('crm.customer') }}:</span>
-                        <strong class="text-dark">{{ $delivery->salesOrder->customer?->name ?? 'Walk-in Customer' }}</strong>
+                        <strong class="text-dark">{{ $delivery->salesOrder?->customer?->name ?? 'Walk-in Customer' }}</strong>
                     </div>
                     <span>&bull;</span>
                     <div>
@@ -332,7 +336,7 @@
                         <span class="text-muted">{{ __('crm.date') }}:</span>
                         <strong class="text-dark">{{ $delivery->requirement_date ? $delivery->requirement_date->format('d M Y') : $delivery->created_at->format('d M Y') }}</strong>
                     </div>
-                    @if($delivery->salesOrder->branch)
+                    @if($delivery->salesOrder?->branch)
                         <span>&bull;</span>
                         <div>
                             <i class="feather-map-pin text-muted me-1.5"></i>
@@ -1016,7 +1020,7 @@
                             </div>
                             <div>
                                 <h6 class="modal-title fw-bold text-dark mb-0 fs-15" id="releaseForDispatchModalLabel">Release for Dispatch — Stock Allocation Review</h6>
-                                <span class="text-muted fs-11 font-monospace">{{ $delivery->requirement_number }} &bull; {{ $delivery->salesOrder->sales_order_number }}</span>
+                                <span class="text-muted fs-11 font-monospace">{{ $delivery->requirement_number }} &bull; {{ $delivery->salesOrder?->sales_order_number ?? ($delivery->sales_order_id ? 'SO #' . $delivery->sales_order_id : 'N/A') }}</span>
                             </div>
                         </div>
                         <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>

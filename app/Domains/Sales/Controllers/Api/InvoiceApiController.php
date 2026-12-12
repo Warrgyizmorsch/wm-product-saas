@@ -110,16 +110,7 @@ class InvoiceApiController extends Controller
         $perPage  = min((int)$request->input('per_page', 15), 100);
         $invoices = $query->paginate($perPage);
 
-        return response()->json([
-            'success' => true,
-            'data'    => $invoices->items(),
-            'meta'    => [
-                'current_page' => $invoices->currentPage(),
-                'last_page'    => $invoices->lastPage(),
-                'per_page'     => $invoices->perPage(),
-                'total'        => $invoices->total(),
-            ],
-        ]);
+        return $this->paginatedJson($invoices);
     }
 
     /**
@@ -129,9 +120,11 @@ class InvoiceApiController extends Controller
     {
         $this->authorize('create', Invoice::class);
 
+        [$tenantId] = $this->resolveTenantContext();
+
         $validator = Validator::make($request->all(), [
-            'customer_id'       => ['required', 'integer'],
-            'sales_order_id'    => ['nullable', 'integer'],
+            'customer_id'       => ['required', 'integer', \Illuminate\Validation\Rule::exists('customers', 'id')->where('tenant_id', $tenantId)],
+            'sales_order_id'    => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('sales_orders', 'id')->where('tenant_id', $tenantId)],
             'invoice_date'      => ['required', 'date'],
             'due_date'          => ['nullable', 'date'],
             'payment_terms'     => ['nullable', 'string'],
@@ -143,7 +136,7 @@ class InvoiceApiController extends Controller
             'adjustment'        => ['nullable', 'numeric'],
             'notes'             => ['nullable', 'string'],
             'items'             => ['required', 'array', 'min:1'],
-            'items.*.product_id'  => ['nullable', 'integer'],
+            'items.*.product_id'  => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('products', 'id')->where('tenant_id', $tenantId)],
             'items.*.item_name'   => ['required', 'string', 'max:255'],
             'items.*.quantity'    => ['required', 'numeric', 'min:0.01'],
             'items.*.unit_price'  => ['required', 'numeric', 'min:0'],
@@ -164,8 +157,21 @@ class InvoiceApiController extends Controller
         $validated = $validator->validated();
 
         $invoice = DB::transaction(function () use ($validated, $tenantId, $companyId, $branchId) {
-            $lastId    = (Invoice::where('tenant_id', $tenantId)->max('id') ?? 0) + 1;
-            $invNumber = 'INV-' . str_pad((string)$lastId, 5, '0', STR_PAD_LEFT);
+            $seq = \App\Support\TenantSequence::next(
+                (int) $tenantId,
+                'invoice:api',
+                fn () => \App\Support\TenantSequence::highestSuffix(
+                    Invoice::withoutGlobalScopes()
+                        ->where('tenant_id', $tenantId)
+                        ->where('invoice_number', 'like', 'INV-%')
+                        ->pluck('invoice_number')
+                )
+            );
+            $invNumber = 'INV-' . str_pad((string) $seq, 5, '0', STR_PAD_LEFT);
+            while (Invoice::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('invoice_number', $invNumber)->exists()) {
+                $seq = \App\Support\TenantSequence::next((int) $tenantId, 'invoice:api', fn () => $seq);
+                $invNumber = 'INV-' . str_pad((string) $seq, 5, '0', STR_PAD_LEFT);
+            }
 
             $subtotal    = 0;
             $totalTax    = 0;
@@ -472,22 +478,28 @@ class InvoiceApiController extends Controller
         }
 
         $validator = Validator::make($request->all(), [
-            'status' => ['required', 'string', 'in:Draft,Sent,Partial,Paid,Overdue,Void'],
+            'status' => ['required', 'string', 'in:Draft,Sent,Overdue,Void'],
         ]);
 
         if ($validator->fails()) {
             return response()->json([
                 'success' => false,
-                'message' => 'Validation error',
+                'message' => in_array($request->input('status'), ['Paid', 'Partial', 'Partially Paid'], true)
+                    ? 'Manual status transition to Paid or Partial is not allowed. Record a customer payment or apply an advance instead.'
+                    : 'Validation error',
                 'errors'  => $validator->errors(),
             ], 422);
         }
 
-        $invoice->status = $request->input('status');
-        if ($invoice->status === 'Paid') {
-            $invoice->amount_paid = $invoice->total_amount;
-            $invoice->balance_due = 0;
+        $targetStatus = $request->input('status');
+        if (in_array($invoice->status, ['Paid', 'Cancelled', 'Void'], true) && $targetStatus !== $invoice->status) {
+            return response()->json([
+                'success' => false,
+                'message' => "Cannot transition invoice from terminal status '{$invoice->status}' to '{$targetStatus}'.",
+            ], 422);
         }
+
+        $invoice->status = $targetStatus;
         $invoice->save();
 
         return response()->json([
@@ -567,6 +579,13 @@ class InvoiceApiController extends Controller
         }
 
         $this->authorize('update', $invoice);
+
+        if ($invoice->status !== 'Draft') {
+            return response()->json([
+                'success' => false,
+                'message' => "Cannot post invoice {$invoice->invoice_number} because its status is '{$invoice->status}'. Only Draft invoices can be posted.",
+            ], 422);
+        }
 
         $invoice->status = 'Posted';
         $invoice->save();
@@ -721,14 +740,14 @@ class InvoiceApiController extends Controller
         $ownerId = $invoice->salesOrder?->sales_person_id
             ?? $invoice->customer?->crmAccount?->owner_id;
 
-        if ($authUser && !app(\App\Services\Access\AccessService::class)->allows($authUser, 'sales.invoices.view', [
+        if ($authUser && !app(\App\Services\Access\AccessService::class)->allows($authUser, 'sales.invoices.send', [
             'tenant_id' => $tenantId,
             'owner_id'  => $ownerId,
         ])) {
-            return response()->json(['success' => false, 'message' => 'Unauthorized to view this invoice.'], 403);
+            return response()->json(['success' => false, 'message' => 'Unauthorized to send this invoice.'], 403);
         }
 
-        $this->authorize('view', $invoice);
+        $this->authorize('send', $invoice);
 
         $validator = Validator::make($request->all(), [
             'to_email'   => 'required|email',
@@ -782,14 +801,14 @@ class InvoiceApiController extends Controller
         $ownerId = $invoice->salesOrder?->sales_person_id
             ?? $invoice->customer?->crmAccount?->owner_id;
 
-        if ($authUser && !app(\App\Services\Access\AccessService::class)->allows($authUser, 'sales.invoices.view', [
+        if ($authUser && !app(\App\Services\Access\AccessService::class)->allows($authUser, 'sales.invoices.send', [
             'tenant_id' => $tenantId,
             'owner_id'  => $ownerId,
         ])) {
-            return response()->json(['success' => false, 'message' => 'Unauthorized to view this invoice.'], 403);
+            return response()->json(['success' => false, 'message' => 'Unauthorized to send this invoice.'], 403);
         }
 
-        $this->authorize('view', $invoice);
+        $this->authorize('send', $invoice);
 
         $validator = Validator::make($request->all(), [
             'phone'      => 'required|string',
@@ -1205,6 +1224,13 @@ class InvoiceApiController extends Controller
         }
 
         $this->authorize('view', $invoice);
+
+        if ($invoice->items()->count() > 10000) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Invoice has too many line items for PDF generation (> 10,000). Please use XLSX/CSV export.',
+            ], 422);
+        }
 
         $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('modules.sales.invoices.pdf', compact('invoice'));
         return $pdf->download("Invoice_{$invoice->invoice_number}.pdf");

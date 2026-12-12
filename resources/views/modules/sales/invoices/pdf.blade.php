@@ -664,7 +664,7 @@
                 
                 @if($invoice->salesOrder)
                     <div class="ref-row">
-                        <span class="ref-label">Sales Order Ref:</span>
+                        <span class="ref-label">{{ __('crm.sales_order_ref') }}:</span>
                         <span class="ref-val" style="color: #2563eb;">{{ $invoice->salesOrder->sales_order_number }}</span>
                     </div>
                 @endif
@@ -725,7 +725,13 @@
             </tr>
         </thead>
         <tbody>
-            @foreach($invoice->items as $idx => $item)
+            @php
+                $pdfMaxLines = 250;
+                $totalItemCount = $invoice->items->count();
+                $displayItems = $invoice->items->take($pdfMaxLines);
+                $omittedItemCount = max(0, $totalItemCount - $pdfMaxLines);
+            @endphp
+            @foreach($displayItems as $idx => $item)
                 @php
                     $lineTotal = ($item->total_amount > 0)
                         ? $item->total_amount
@@ -743,11 +749,18 @@
                         @endif
                     </td>
                     <td style="text-align: right; font-weight: 600;">{{ (float)$item->quantity }}</td>
-                    <td style="text-align: right;">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($item->unit_price), 2) }}</td>
+                    <td style="text-align: right;">{!! $currencySymbol !!}{{ format_currency($item->unit_price, 2, false) }}</td>
                     <td style="text-align: right; color: #64748b;">{{ (float)$item->tax_rate }}%</td>
-                    <td style="text-align: right; font-weight: bold; color: #0f172a;">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($lineTotal), 2) }}</td>
+                    <td style="text-align: right; font-weight: bold; color: #0f172a;">{!! $currencySymbol !!}{{ format_currency($lineTotal, 2, false) }}</td>
                 </tr>
             @endforeach
+            @if($omittedItemCount > 0)
+                <tr>
+                    <td colspan="6" style="text-align: center; padding: 10px; background: #f8fafc; color: #475569; font-style: italic; font-size: 11px;">
+                        Showing first {{ $pdfMaxLines }} of {{ number_format($totalItemCount) }} line items ({{ number_format($omittedItemCount) }} additional line item(s) omitted for PDF performance). Please export XLSX/CSV for the complete line-item breakdown. Totals below reflect all {{ number_format($totalItemCount) }} items.
+                    </td>
+                </tr>
+            @endif
         </tbody>
     </table>
 
@@ -851,25 +864,25 @@
                 <div class="summary-box">
                     <div class="summary-line">
                         <span class="summary-lbl">{{ $taxMode === 'inclusive' ? 'Subtotal (Incl. GST):' : 'Subtotal (Excl. Tax):' }}</span>
-                        <span class="summary-num">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($grossSubtotal), 2) }}</span>
+                        <span class="summary-num">{!! $currencySymbol !!}{{ format_currency($grossSubtotal, 2, false) }}</span>
                     </div>
 
                     @if($invoice->discount_type !== 'without_discount' && $effectiveDiscount > 0)
                         <div class="summary-line" style="color: #dc2626;">
                             <span class="summary-lbl" style="color: #dc2626;">Less: Discounts:</span>
-                            <span class="summary-num" style="color: #dc2626;">-{!! $currencySymbol !!}{{ number_format((float) convert_from_base($effectiveDiscount), 2) }}</span>
+                            <span class="summary-num" style="color: #dc2626;">-{!! $currencySymbol !!}{{ format_currency($effectiveDiscount, 2, false) }}</span>
                         </div>
                     @endif
 
                     <div class="summary-line" style="color: #475569;">
                         <span class="summary-lbl">{{ $taxMode === 'inclusive' ? 'Taxable Value (Excl. Tax):' : 'Items Taxable Value:' }}</span>
-                        <span class="summary-num">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($taxableBase), 2) }}</span>
+                        <span class="summary-num">{!! $currencySymbol !!}{{ format_currency($taxableBase, 2, false) }}</span>
                     </div>
 
                     @if($freightAmount > 0)
                         <div class="summary-line">
                             <span class="summary-lbl">Freight Charges:</span>
-                            <span class="summary-num">+{!! $currencySymbol !!}{{ number_format((float) convert_from_base($freightAmount), 2) }}</span>
+                            <span class="summary-num">+{!! $currencySymbol !!}{{ format_currency($freightAmount, 2, false) }}</span>
                         </div>
                     @endif
 
@@ -877,16 +890,16 @@
                         @if($gstType === 'cgst_sgst')
                             <div class="summary-line">
                                 <span class="summary-lbl">CGST (Central Tax) {{ $taxMode === 'inclusive' ? '(Included)' : '' }}:</span>
-                                <span class="summary-num">{{ ($taxMode === 'inclusive' ? '' : '+') }}{!! $currencySymbol !!}{{ number_format((float) convert_from_base($totalInvoiceTaxAmount / 2), 2) }}</span>
+                                <span class="summary-num">{{ ($taxMode === 'inclusive' ? '' : '+') }}{!! $currencySymbol !!}{{ format_currency($totalInvoiceTaxAmount / 2, 2, false) }}</span>
                             </div>
                             <div class="summary-line">
                                 <span class="summary-lbl">SGST (State Tax) {{ $taxMode === 'inclusive' ? '(Included)' : '' }}:</span>
-                                <span class="summary-num">{{ ($taxMode === 'inclusive' ? '' : '+') }}{!! $currencySymbol !!}{{ number_format((float) convert_from_base($totalInvoiceTaxAmount / 2), 2) }}</span>
+                                <span class="summary-num">{{ ($taxMode === 'inclusive' ? '' : '+') }}{!! $currencySymbol !!}{{ format_currency($totalInvoiceTaxAmount / 2, 2, false) }}</span>
                             </div>
                         @else
                             <div class="summary-line">
                                 <span class="summary-lbl">IGST (Integrated Tax) {{ $taxMode === 'inclusive' ? '(Included)' : '' }}:</span>
-                                <span class="summary-num">{{ ($taxMode === 'inclusive' ? '' : '+') }}{!! $currencySymbol !!}{{ number_format((float) convert_from_base($totalInvoiceTaxAmount), 2) }}</span>
+                                <span class="summary-num">{{ ($taxMode === 'inclusive' ? '' : '+') }}{!! $currencySymbol !!}{{ format_currency($totalInvoiceTaxAmount, 2, false) }}</span>
                             </div>
                         @endif
                     @endif
@@ -894,25 +907,25 @@
                     @if($adjustment != 0)
                         <div class="summary-line">
                             <span class="summary-lbl">Adjustment:</span>
-                            <span class="summary-num">{{ $adjustment > 0 ? '+' : '' }}{!! $currencySymbol !!}{{ number_format((float) convert_from_base($adjustment), 2) }}</span>
+                            <span class="summary-num">{{ $adjustment > 0 ? '+' : '' }}{!! $currencySymbol !!}{{ format_currency($adjustment, 2, false) }}</span>
                         </div>
                     @endif
 
                     <div class="total-payable-box">
                         <span class="total-payable-lbl">Grand Total:</span>
-                        <span class="total-payable-num">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($grandTotal), 2) }}</span>
+                        <span class="total-payable-num">{!! $currencySymbol !!}{{ format_currency($grandTotal, 2, false) }}</span>
                     </div>
 
                     @if($totalPaid > 0)
                         <div class="summary-line" style="color: #16a34a; font-weight: 600; margin-top: 4px;">
                             <span class="summary-lbl" style="color: #16a34a;">Payments Received:</span>
-                            <span class="summary-num" style="color: #16a34a;">-{!! $currencySymbol !!}{{ number_format((float) convert_from_base($totalPaid), 2) }}</span>
+                            <span class="summary-num" style="color: #16a34a;">-{!! $currencySymbol !!}{{ format_currency($totalPaid, 2, false) }}</span>
                         </div>
                     @endif
 
                     <div class="summary-line" style="border-top: 1px dashed #cbd5e1; margin-top: 3px; padding-top: 3px;">
                         <span class="summary-lbl" style="font-weight: bold; color: {{ $balDue > 0 ? '#dc2626' : '#16a34a' }};">Balance Due:</span>
-                        <span class="summary-num" style="font-size: 11px; color: {{ $balDue > 0 ? '#dc2626' : '#16a34a' }};">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($balDue), 2) }}</span>
+                        <span class="summary-num" style="font-size: 11px; color: {{ $balDue > 0 ? '#dc2626' : '#16a34a' }};">{!! $currencySymbol !!}{{ format_currency($balDue, 2, false) }}</span>
                     </div>
                 </div>
             </td>
@@ -975,9 +988,9 @@
                             @php $totIgst += $itemsTaxAmount; @endphp
                             <tr>
                                 <td style="font-weight: bold; text-align: left;">GST {{ $orderTaxRate }}% (Order Level)</td>
-                                <td class="text-right">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($taxableBase), 2) }}</td>
-                                <td class="text-right" style="font-weight: bold; color: #0f172a;">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($itemsTaxAmount), 2) }}</td>
-                                <td class="text-right">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($itemsTaxAmount), 2) }}</td>
+                                <td class="text-right">{!! $currencySymbol !!}{{ format_currency($taxableBase, 2, false) }}</td>
+                                <td class="text-right" style="font-weight: bold; color: #0f172a;">{!! $currencySymbol !!}{{ format_currency($itemsTaxAmount, 2, false) }}</td>
+                                <td class="text-right">{!! $currencySymbol !!}{{ format_currency($itemsTaxAmount, 2, false) }}</td>
                             </tr>
                         @else
                             @php
@@ -987,10 +1000,10 @@
                             @endphp
                             <tr>
                                 <td style="font-weight: bold; text-align: left;">GST {{ $orderTaxRate }}% (Order Level)</td>
-                                <td class="text-right">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($taxableBase), 2) }}</td>
-                                <td class="text-right" style="font-weight: bold; color: #0f172a;">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($itemsTaxAmount), 2) }}</td>
-                                <td class="text-right">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($oCgst), 2) }}</td>
-                                <td class="text-right">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($oSgst), 2) }}</td>
+                                <td class="text-right">{!! $currencySymbol !!}{{ format_currency($taxableBase, 2, false) }}</td>
+                                <td class="text-right" style="font-weight: bold; color: #0f172a;">{!! $currencySymbol !!}{{ format_currency($itemsTaxAmount, 2, false) }}</td>
+                                <td class="text-right">{!! $currencySymbol !!}{{ format_currency($oCgst, 2, false) }}</td>
+                                <td class="text-right">{!! $currencySymbol !!}{{ format_currency($oSgst, 2, false) }}</td>
                             </tr>
                         @endif
                     @else
@@ -1012,9 +1025,9 @@
                                 @endphp
                                 <tr>
                                     <td style="font-weight: bold; text-align: left;">GST {{ $rate }}%</td>
-                                    <td class="text-right">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($grpTaxable), 2) }}</td>
-                                    <td class="text-right" style="font-weight: bold; color: #0f172a;">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($grpTax), 2) }}</td>
-                                    <td class="text-right">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($grpIgst), 2) }}</td>
+                                    <td class="text-right">{!! $currencySymbol !!}{{ format_currency($grpTaxable, 2, false) }}</td>
+                                    <td class="text-right" style="font-weight: bold; color: #0f172a;">{!! $currencySymbol !!}{{ format_currency($grpTax, 2, false) }}</td>
+                                    <td class="text-right">{!! $currencySymbol !!}{{ format_currency($grpIgst, 2, false) }}</td>
                                 </tr>
                             @else
                                 @php
@@ -1024,10 +1037,10 @@
                                 @endphp
                                 <tr>
                                     <td style="font-weight: bold; text-align: left;">GST {{ $rate }}%</td>
-                                    <td class="text-right">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($grpTaxable), 2) }}</td>
-                                    <td class="text-right" style="font-weight: bold; color: #0f172a;">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($grpTax), 2) }}</td>
-                                    <td class="text-right">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($grpCgst), 2) }}</td>
-                                    <td class="text-right">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($grpSgst), 2) }}</td>
+                                    <td class="text-right">{!! $currencySymbol !!}{{ format_currency($grpTaxable, 2, false) }}</td>
+                                    <td class="text-right" style="font-weight: bold; color: #0f172a;">{!! $currencySymbol !!}{{ format_currency($grpTax, 2, false) }}</td>
+                                    <td class="text-right">{!! $currencySymbol !!}{{ format_currency($grpCgst, 2, false) }}</td>
+                                    <td class="text-right">{!! $currencySymbol !!}{{ format_currency($grpSgst, 2, false) }}</td>
                                 </tr>
                             @endif
                         @endforeach
@@ -1042,9 +1055,9 @@
                             @php $totIgst += $freightTax; @endphp
                             <tr style="background-color: #f1f5f9;">
                                 <td style="font-weight: bold; color: #1e40af; text-align: left;">Freight / Shipping ({{ $freightTaxRatePercent }}%)</td>
-                                <td class="text-right" style="color: #1e40af;">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($freightAmount), 2) }}</td>
-                                <td class="text-right" style="font-weight: bold; color: #1e40af;">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($freightTax), 2) }}</td>
-                                <td class="text-right" style="color: #1e40af;">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($freightTax), 2) }}</td>
+                                <td class="text-right" style="color: #1e40af;">{!! $currencySymbol !!}{{ format_currency($freightAmount, 2, false) }}</td>
+                                <td class="text-right" style="font-weight: bold; color: #1e40af;">{!! $currencySymbol !!}{{ format_currency($freightTax, 2, false) }}</td>
+                                <td class="text-right" style="color: #1e40af;">{!! $currencySymbol !!}{{ format_currency($freightTax, 2, false) }}</td>
                             </tr>
                         @else
                             @php
@@ -1054,10 +1067,10 @@
                             @endphp
                             <tr style="background-color: #f1f5f9;">
                                 <td style="font-weight: bold; color: #1e40af; text-align: left;">Freight / Shipping ({{ $freightTaxRatePercent }}%)</td>
-                                <td class="text-right" style="color: #1e40af;">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($freightAmount), 2) }}</td>
-                                <td class="text-right" style="font-weight: bold; color: #1e40af;">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($freightTax), 2) }}</td>
-                                <td class="text-right" style="color: #1e40af;">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($fCgst), 2) }}</td>
-                                <td class="text-right" style="color: #1e40af;">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($fSgst), 2) }}</td>
+                                <td class="text-right" style="color: #1e40af;">{!! $currencySymbol !!}{{ format_currency($freightAmount, 2, false) }}</td>
+                                <td class="text-right" style="font-weight: bold; color: #1e40af;">{!! $currencySymbol !!}{{ format_currency($freightTax, 2, false) }}</td>
+                                <td class="text-right" style="color: #1e40af;">{!! $currencySymbol !!}{{ format_currency($fCgst, 2, false) }}</td>
+                                <td class="text-right" style="color: #1e40af;">{!! $currencySymbol !!}{{ format_currency($fSgst, 2, false) }}</td>
                             </tr>
                         @endif
                     @endif
@@ -1065,13 +1078,13 @@
                 <tfoot>
                     <tr style="background-color: #f8fafc; font-weight: bold;">
                         <td style="text-align: left;">Total</td>
-                        <td class="text-right">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($totTaxable), 2) }}</td>
-                        <td class="text-right" style="color: #1e40af;">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($totTax), 2) }}</td>
+                        <td class="text-right">{!! $currencySymbol !!}{{ format_currency($totTaxable, 2, false) }}</td>
+                        <td class="text-right" style="color: #1e40af;">{!! $currencySymbol !!}{{ format_currency($totTax, 2, false) }}</td>
                         @if($gstType === 'igst')
-                            <td class="text-right">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($totIgst), 2) }}</td>
+                            <td class="text-right">{!! $currencySymbol !!}{{ format_currency($totIgst, 2, false) }}</td>
                         @else
-                            <td class="text-right">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($totCgst), 2) }}</td>
-                            <td class="text-right">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($totSgst), 2) }}</td>
+                            <td class="text-right">{!! $currencySymbol !!}{{ format_currency($totCgst, 2, false) }}</td>
+                            <td class="text-right">{!! $currencySymbol !!}{{ format_currency($totSgst, 2, false) }}</td>
                         @endif
                     </tr>
                 </tfoot>

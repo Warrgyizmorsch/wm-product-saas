@@ -92,16 +92,7 @@ class DispatchOrderApiController extends Controller
         $perPage    = min((int)$request->input('per_page', 15), 100);
         $dispatches = $query->orderBy('id', 'desc')->paginate($perPage);
 
-        return response()->json([
-            'success' => true,
-            'data'    => $dispatches->items(),
-            'meta'    => [
-                'current_page' => $dispatches->currentPage(),
-                'last_page'    => $dispatches->lastPage(),
-                'per_page'     => $dispatches->perPage(),
-                'total'        => $dispatches->total(),
-            ],
-        ]);
+        return $this->paginatedJson($dispatches);
     }
 
     /**
@@ -110,13 +101,14 @@ class DispatchOrderApiController extends Controller
     public function store(Request $request): JsonResponse
     {
         $this->authorize('create', DispatchOrder::class);
+        [$tenantId] = $this->resolveTenantContext();
 
         $validator = Validator::make($request->all(), [
-            'sales_order_id'          => ['nullable', 'exists:sales_orders,id'],
-            'material_requirement_id' => ['nullable', 'exists:material_requirements,id'],
-            'invoice_id'              => ['nullable', 'exists:invoices,id'],
-            'customer_id'             => ['nullable', 'exists:customers,id'],
-            'transporter_id'          => ['nullable', 'exists:transporters,id'],
+            'sales_order_id'          => ['nullable', \Illuminate\Validation\Rule::exists('sales_orders', 'id')->where('tenant_id', $tenantId)],
+            'material_requirement_id' => ['nullable', \Illuminate\Validation\Rule::exists('material_requirements', 'id')->where('tenant_id', $tenantId)],
+            'invoice_id'              => ['nullable', \Illuminate\Validation\Rule::exists('invoices', 'id')->where('tenant_id', $tenantId)],
+            'customer_id'             => ['nullable', \Illuminate\Validation\Rule::exists('customers', 'id')->where('tenant_id', $tenantId)],
+            'transporter_id'          => ['nullable', \Illuminate\Validation\Rule::exists('transporters', 'id')->where('tenant_id', $tenantId)],
             'carrier'                 => ['nullable', 'string', 'max:255'],
             'tracking_number'         => ['nullable', 'string', 'max:255'],
             'eway_bill_number'        => ['nullable', 'string', 'max:50'],
@@ -136,10 +128,10 @@ class DispatchOrderApiController extends Controller
             'dispatch_date'           => ['required', 'date'],
             'notes'                   => ['nullable', 'string'],
             'items'                   => ['required', 'array', 'min:1'],
-            'items.*.material_requirement_item_id' => ['nullable', 'exists:material_requirement_items,id'],
-            'items.*.invoice_item_id' => ['nullable', 'exists:invoice_items,id'],
-            'items.*.product_id'      => ['required', 'exists:products,id'],
-            'items.*.warehouse_id'    => ['required', 'exists:warehouses,id'],
+            'items.*.material_requirement_item_id' => ['nullable', \Illuminate\Validation\Rule::exists('material_requirement_items', 'id')->where('tenant_id', $tenantId)],
+            'items.*.invoice_item_id' => ['nullable', \Illuminate\Validation\Rule::exists('invoice_items', 'id')->where('tenant_id', $tenantId)],
+            'items.*.product_id'      => ['required', \Illuminate\Validation\Rule::exists('products', 'id')->where('tenant_id', $tenantId)],
+            'items.*.warehouse_id'    => ['required', \Illuminate\Validation\Rule::exists('warehouses', 'id')->where('tenant_id', $tenantId)],
             'items.*.quantity'        => ['required', 'numeric', 'min:0.0001'],
             'items.*.serial_numbers'  => ['nullable', 'string'],
             'items.*.batch_number'    => ['nullable', 'string'],
@@ -154,6 +146,44 @@ class DispatchOrderApiController extends Controller
         }
 
         $data = $validator->validated();
+
+        foreach ($data['items'] as $itemData) {
+            $product = \App\Domains\Inventory\Models\Product::find($itemData['product_id']);
+            if ($product && $product->track_serial_number) {
+                $rawSn = $itemData['serial_numbers'] ?? '';
+                $serials = is_array($rawSn) ? $rawSn : array_values(array_filter(array_map('trim', preg_split('/[\r\n,;]+/', (string) $rawSn))));
+                $qty = (float) $itemData['quantity'];
+                if (count($serials) < $qty) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => "Product '{$product->name}' is serial-tracked. Please enter all " . (int) $qty . " serial number(s) (currently entered: " . count($serials) . ").",
+                    ], 422);
+                }
+                if (count(array_unique($serials)) !== count($serials)) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => "Duplicate serial numbers are not allowed for product '{$product->name}'.",
+                    ], 422);
+                }
+
+                $validSerials = \App\Domains\Inventory\Models\SerialNumber::query()
+                    ->where('tenant_id', $tenantId)
+                    ->where('product_id', $product->id)
+                    ->when(!empty($itemData['warehouse_id']), fn ($q) => $q->where('warehouse_id', (int) $itemData['warehouse_id']))
+                    ->whereIn('status', ['Available', 'Reserved'])
+                    ->whereIn('serial_number', $serials)
+                    ->pluck('serial_number')
+                    ->all();
+
+                $missingSerials = array_diff($serials, $validSerials);
+                if (!empty($missingSerials)) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => "Invalid or unavailable serial number(s) for '{$product->name}': " . implode(', ', $missingSerials) . ".",
+                    ], 422);
+                }
+            }
+        }
 
         if (!empty($data['sales_order_id'])) {
             $so = \App\Domains\Sales\Models\SalesOrder::find($data['sales_order_id']);
@@ -397,7 +427,7 @@ class DispatchOrderApiController extends Controller
         ];
 
         if ($request->hasFile('pod_file')) {
-            $updateData['pod_attachment_path'] = $request->file('pod_file')->storeTenantFile('pods', 'public');
+            $updateData['pod_attachment_path'] = $request->file('pod_file')->storeTenantFile('pods', 'local');
         }
 
         $dispatch->update($updateData);
@@ -411,10 +441,43 @@ class DispatchOrderApiController extends Controller
     }
 
     /**
+     * GET /api/sales/dispatches/{id}/pod
+     */
+    public function downloadPod(int $id)
+    {
+        [$tenantId] = $this->resolveTenantContext();
+        $dispatch   = DispatchOrder::where('tenant_id', $tenantId)->find($id);
+
+        if (!$dispatch || empty($dispatch->pod_attachment_path)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'POD attachment not found',
+            ], 404);
+        }
+
+        $this->authorize('view', $dispatch);
+
+        $path = $dispatch->pod_attachment_path;
+        $disk = \Illuminate\Support\Facades\Storage::disk('local')->exists($path)
+            ? 'local'
+            : (\Illuminate\Support\Facades\Storage::disk('public')->exists($path) ? 'public' : null);
+
+        if (!$disk) {
+            return response()->json([
+                'success' => false,
+                'message' => 'POD file not found',
+            ], 404);
+        }
+
+        return \Illuminate\Support\Facades\Storage::disk($disk)->response($path);
+    }
+
+    /**
      * GET /api/sales/dispatches/available-serials
      */
     public function getAvailableSerials(Request $request): JsonResponse
     {
+        $this->authorize('viewAny', DispatchOrder::class);
         [$tenantId] = $this->resolveTenantContext();
         $productId   = $request->input('product_id');
         $warehouseId = $request->input('warehouse_id');
@@ -436,6 +499,7 @@ class DispatchOrderApiController extends Controller
      */
     public function getAvailableBatches(Request $request): JsonResponse
     {
+        $this->authorize('viewAny', DispatchOrder::class);
         [$tenantId] = $this->resolveTenantContext();
         $productId   = $request->input('product_id');
         $warehouseId = $request->input('warehouse_id');

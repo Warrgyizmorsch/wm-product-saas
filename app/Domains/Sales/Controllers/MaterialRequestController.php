@@ -22,9 +22,40 @@ class MaterialRequestController extends Controller
         private readonly MaterialRequestService $requestService,
     ) {}
 
+    private function authorizeMaterialRequest(array $permissions, int $tenantId): void
+    {
+        $user = auth()->user();
+        if (!$user) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        $access = app(\App\Services\Access\AccessService::class);
+        $context = [
+            'tenant_id'     => $tenantId,
+            'owner_id'      => $user->id,
+            'branch_id'     => $user->branch_id,
+            'department_id' => $user->department_id,
+            'company_id'    => $user->company_id,
+        ];
+
+        foreach ($permissions as $perm) {
+            if ($access->allows($user, $perm, $context)) {
+                return;
+            }
+        }
+
+        abort(403, 'Unauthorized action.');
+    }
+
     public function index(Request $request)
     {
         $tenantId = require_tenant_id();
+        $this->authorizeMaterialRequest([
+            'sales.material_requirements.view',
+            'inventory.material_requirements.view',
+            'inventory.warehouses.manage',
+            'inventory.products.view',
+        ], $tenantId);
         $slips = $this->requestRepo->getPaginatedSlips($tenantId, $request->all(), 15);
 
         return view('modules.sales.material-requests.index', compact('slips'));
@@ -36,6 +67,12 @@ class MaterialRequestController extends Controller
     public function export(Request $request)
     {
         $tenantId = require_tenant_id();
+        $this->authorizeMaterialRequest([
+            'sales.material_requirements.view',
+            'inventory.material_requirements.view',
+            'inventory.warehouses.manage',
+            'inventory.products.view',
+        ], $tenantId);
 
         return Excel::download(
             new MaterialRequestExport($tenantId, $request->all()),
@@ -46,6 +83,12 @@ class MaterialRequestController extends Controller
     public function show(int $id)
     {
         $tenantId = require_tenant_id();
+        $this->authorizeMaterialRequest([
+            'sales.material_requirements.view',
+            'inventory.material_requirements.view',
+            'inventory.warehouses.manage',
+            'inventory.products.view',
+        ], $tenantId);
         $slip = ProductionRequisitionSlip::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->with(['order.product', 'maintenanceWorkOrder.machine.workCenter', 'items.product', 'items.uom', 'items.warehouse'])
@@ -86,12 +129,18 @@ class MaterialRequestController extends Controller
 
     public function reserve(Request $request, int $itemId)
     {
+        $tenantId = require_tenant_id();
+        $this->authorizeMaterialRequest([
+            'sales.material_requirements.ship',
+            'inventory.material_requirements.ship',
+            'inventory.warehouses.manage',
+            'inventory.products.update',
+        ], $tenantId);
+
         $request->validate([
             'quantity'     => 'required|numeric|min:0.0001',
-            'warehouse_id' => 'nullable|integer|exists:warehouses,id',
+            'warehouse_id' => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('warehouses', 'id')->where('tenant_id', $tenantId)],
         ]);
-
-        $tenantId = require_tenant_id();
 
         try {
             $reserved = $this->requestService->reserve(
@@ -108,13 +157,19 @@ class MaterialRequestController extends Controller
 
     public function issue(Request $request, int $itemId)
     {
+        $tenantId = require_tenant_id();
+        $this->authorizeMaterialRequest([
+            'sales.material_requirements.ship',
+            'inventory.material_requirements.ship',
+            'inventory.warehouses.manage',
+            'inventory.products.update',
+        ], $tenantId);
+
         $request->validate([
             'quantity'     => 'required|numeric|min:0.0001',
             'warehouse_id' => 'nullable|integer',
             'remarks'      => 'nullable|string',
         ]);
-
-        $tenantId = require_tenant_id();
 
         try {
             $issued = $this->requestService->issue(
@@ -133,6 +188,12 @@ class MaterialRequestController extends Controller
     public function createPurchaseRequisition(Request $request, int $itemId)
     {
         $tenantId = require_tenant_id();
+        $this->authorizeMaterialRequest([
+            'sales.material_requirements.ship',
+            'inventory.material_requirements.ship',
+            'inventory.warehouses.manage',
+            'purchase.requisitions.create',
+        ], $tenantId);
 
         try {
             $item = ProductionRequisitionSlipItem::findOrFail($itemId);
@@ -157,6 +218,14 @@ class MaterialRequestController extends Controller
 
     public function bulkAction(Request $request, int $id)
     {
+        $tenantId = require_tenant_id();
+        $this->authorizeMaterialRequest([
+            'sales.material_requirements.ship',
+            'inventory.material_requirements.ship',
+            'inventory.warehouses.manage',
+            'inventory.products.update',
+        ], $tenantId);
+
         $request->validate([
             'action_type'   => 'required|string|in:reserve,issue,indent',
             'warehouse_id'  => 'nullable|integer',
@@ -166,8 +235,6 @@ class MaterialRequestController extends Controller
             'remarks'       => 'nullable|string',
             'notes'         => 'nullable|string',
         ]);
-
-        $tenantId    = require_tenant_id();
         $actionType  = $request->input('action_type');
         $warehouseId = $request->input('warehouse_id') ? (int) $request->input('warehouse_id') : null;
         $itemIds     = $request->input('item_ids', []);

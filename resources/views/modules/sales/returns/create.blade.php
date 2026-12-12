@@ -39,6 +39,17 @@
                     <span class="fs-12 text-muted">{{ __('crm.record_customer_return_subtitle') }}</span>
                 </div>
 
+                @if ($errors->any())
+                    <div class="alert alert-danger border-0 shadow-sm mb-4" role="alert">
+                        <div class="fw-bold mb-1"><i class="feather-alert-circle me-1"></i>Please fix the following errors:</div>
+                        <ul class="mb-0 ps-3 fs-12">
+                            @foreach ($errors->all() as $error)
+                                <li>{{ $error }}</li>
+                            @endforeach
+                        </ul>
+                    </div>
+                @endif
+
                 <!-- Mode Switcher Bar -->
                 <div class="mb-4 bg-light p-3 rounded border">
                     <label class="form-label fw-bold fs-11 text-uppercase text-muted d-block mb-2">{{ __('crm.return_creation_mode') }}</label>
@@ -65,7 +76,7 @@
                         
                         <!-- SO Selector (SO Mode) -->
                         <div id="soSelectBlock">
-                            <x-ui.odoo-form-ui type="select" :label="__('crm.sales_order_ref')" name="sales_order_id" id="salesOrderSelect" class="odoo-select2">
+                            <x-ui.odoo-form-ui type="select" :label="__('crm.sales_order_ref')" name="sales_order_id" id="salesOrderSelect" class="odoo-select2" :errorText="$errors->first('sales_order_id')">
                                 <option value="">{{ __('crm.select_sales_order_placeholder') }}</option>
                                 @foreach ($salesOrders as $so)
                                     @if (!$so->hasOnlyServices())
@@ -77,7 +88,7 @@
                             </x-ui.odoo-form-ui>
 
                             <div id="invoiceSelectWrapper" class="mt-3">
-                                <x-ui.odoo-form-ui type="select" :label="__('crm.invoice_ref')" name="invoice_id" id="invoiceSelect" class="odoo-select2">
+                                <x-ui.odoo-form-ui type="select" :label="__('crm.invoice_ref')" name="invoice_id" id="invoiceSelect" class="odoo-select2" :errorText="$errors->first('invoice_id')">
                                     <option value="">{{ __('crm.select_invoice_option') }}</option>
                                 </x-ui.odoo-form-ui>
                             </div>
@@ -85,7 +96,7 @@
 
                         <!-- Customer Selector (Direct Mode) -->
                         <div id="customerSelectBlock" style="display: none;">
-                            <x-ui.odoo-form-ui type="select" :label="__('crm.customer_name')" name="customer_id" id="customerSelect" class="odoo-select2">
+                            <x-ui.odoo-form-ui type="select" :label="__('crm.customer_name')" name="customer_id" id="customerSelect" class="odoo-select2" :errorText="$errors->first('customer_id')">
                                 <option value="">{{ __('crm.select_customer') }}</option>
                                 @foreach($customers as $c)
                                     <option value="{{ $c->id }}" @selected(old('customer_id', $prefillCustomerId) == $c->id)>
@@ -101,9 +112,9 @@
                     <!-- Column 2: Date & Return Code -->
                     <div class="col-md-6 ps-md-4">
                         <h6 class="fw-bold text-primary mb-3"><i class="feather-calendar me-2"></i>{{ __('crm.return_details') }}</h6>
-                        <x-ui.odoo-form-ui type="input" :label="__('crm.return_number')" name="return_number" :value="old('return_number', $nextReturnNumber)" :readonly="true" :required="true" style="font-weight: bold;" />
+                        <x-ui.odoo-form-ui type="input" :label="__('crm.return_number')" name="return_number" :value="old('return_number', $nextReturnNumber)" :readonly="true" :required="true" :errorText="$errors->first('return_number')" style="font-weight: bold;" />
 
-                        <x-ui.odoo-form-ui type="input" inputType="date" :label="__('crm.return_date')" name="return_date" :value="old('return_date', date('Y-m-d'))" :required="true" />
+                        <x-ui.odoo-form-ui type="input" inputType="date" :label="__('crm.return_date')" name="return_date" :value="old('return_date', date('Y-m-d'))" :required="true" :errorText="$errors->first('return_date')" />
                     </div>
                 </div>
 

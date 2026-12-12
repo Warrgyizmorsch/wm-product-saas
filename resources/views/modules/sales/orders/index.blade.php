@@ -4,6 +4,15 @@
 @section('page-title', __('crm.sales_orders'))
 @section('breadcrumb', __('crm.sales') . ' / ' . __('crm.sales_orders'))
 
+@push('styles')
+    <style>
+        .text-success { color: #15803d !important; }
+        .bg-soft-success.text-success { color: #166534 !important; }
+        .app-skin-dark .text-success { color: #4ade80 !important; }
+        .app-skin-dark .bg-soft-success.text-success { color: #86efac !important; }
+    </style>
+@endpush
+
 @section('page-actions')
     <div class="d-flex align-items-center gap-2">
         <x-ui.import-export-dropdown 
@@ -115,7 +124,7 @@
                 <thead>
                     <tr>
                         <th style="width: 3%" class="text-center">
-                            <input type="checkbox" class="form-check-input">
+                            <input type="checkbox" class="form-check-input" aria-label="Select all sales orders">
                         </th>
                         <th>{{ __('crm.reference_num') }}</th>
                         <th>{{ __('crm.customer_name') }}</th>
@@ -151,7 +160,7 @@
                         @endphp
                         <tr>
                             <td class="text-center">
-                                <input type="checkbox" class="form-check-input">
+                                <input type="checkbox" class="form-check-input" aria-label="Select sales order {{ $order->sales_order_number }}">
                             </td>
                             <td class="fw-bold font-monospace text-primary">
                                 <a href="{{ route('sales.orders.show', $order->id) }}" class="text-decoration-none text-primary">{{ $order->sales_order_number }}</a>

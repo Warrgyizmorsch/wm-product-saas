@@ -132,7 +132,7 @@
                         <span class="text-muted fs-11 fw-bold text-uppercase d-block mb-1"><i
                                 class="feather-file-text me-1 text-primary"></i>{{ __('crm.total_lifetime_billed') }}</span>
                         <h4 class="fw-bold text-primary mb-0 fs-18">{{ format_currency($totalBilled) }}</h4>
-                        <span class="fs-11 text-muted">{{ $invoices->count() }} {{ __('crm.invoices_issued') }}</span>
+                        <span class="fs-11 text-muted">{{ method_exists($invoices, 'total') ? $invoices->total() : $invoices->count() }} {{ __('crm.invoices_issued') }}</span>
                     </div>
                     <div class="col-md-3 border-end">
                         <span class="text-muted fs-11 fw-bold text-uppercase d-block mb-1"><i
@@ -164,7 +164,7 @@
                             href="#invoices-pane" role="tab">
                             <i class="feather-file-text me-1.5 text-primary"></i>{{ __('crm.invoices') }}
                             <span
-                                class="badge bg-soft-primary text-primary ms-1 px-1.5 rounded-pill">{{ $invoices->count() }}</span>
+                                class="badge bg-soft-primary text-primary ms-1 px-1.5 rounded-pill">{{ method_exists($invoices, 'total') ? $invoices->total() : $invoices->count() }}</span>
                         </a>
                     </li>
                     <li class="nav-item">
@@ -172,7 +172,7 @@
                             href="#payments-pane" role="tab">
                             <i class="feather-dollar-sign me-1.5 text-success"></i>{{ __('crm.payments') }}
                             <span
-                                class="badge bg-soft-success text-success ms-1 px-1.5 rounded-pill">{{ $payments->count() }}</span>
+                                class="badge bg-soft-success text-success ms-1 px-1.5 rounded-pill">{{ method_exists($payments, 'total') ? $payments->total() : $payments->count() }}</span>
                         </a>
                     </li>
                     <li class="nav-item">
@@ -180,7 +180,7 @@
                             href="#orders-pane" role="tab">
                             <i class="feather-shopping-cart me-1.5 text-info"></i>{{ __('crm.sales_orders') }}
                             <span
-                                class="badge bg-soft-info text-info ms-1 px-1.5 rounded-pill">{{ $salesOrders->count() }}</span>
+                                class="badge bg-soft-info text-info ms-1 px-1.5 rounded-pill">{{ method_exists($salesOrders, 'total') ? $salesOrders->total() : $salesOrders->count() }}</span>
                         </a>
                     </li>
                     <li class="nav-item">

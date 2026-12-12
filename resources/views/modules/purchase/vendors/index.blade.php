@@ -222,7 +222,7 @@
         @if($vendors->hasPages())
             <div class="pt-3 border-top d-flex justify-content-between align-items-center">
                 <span class="fs-12 text-muted">{{ __('purchase.showing_suppliers', ['from' => $vendors->firstItem(), 'to' => $vendors->lastItem(), 'total' => $vendors->total()]) }}</span>
-                {{ $vendors->links() }}
+                {{ $vendors->links('pagination::bootstrap-5') }}
             </div>
         @endif
     </div>

@@ -2313,5 +2313,17 @@ return array (
   'linked_to_crm_account' => 'Свързан с CRM профил',
   'update_customer' => 'Обнови клиент',
   'update' => 'Обнови',
+  'select_country' => 'Изберете държава',
+  'select_state' => 'Изберете област',
+  'select_city' => 'Изберете град',
+  'my_meetings_sidebar' => 'Моите срещи',
+  'crm_settings' => 'CRM настройки',
+  'sales_settings' => 'Настройки за продажби',
+  'configure_quotation_approval_subtext' => 'Конфигурирайте правилата за одобрение на оферти',
+  'status_converted' => 'Конвертиран',
+  'generate_einvoice' => 'Генерирай е-фактура',
+  'generate_eway_bill' => 'Генерирай е-товарителница',
+  'export_json' => 'Експортирай JSON',
+  'sales_order_ref' => 'Поръчка за продажба №',
 );
 

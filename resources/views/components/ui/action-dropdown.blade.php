@@ -78,7 +78,8 @@
 <div {{ $attributes->class(['hstack gap-2', 'justify-content-' . ($align ?? 'center')]) }}>
     @if($viewUrl)
         <a href="{{ $viewUrl }}" class="action-dropdown-btn" title="View Details" aria-label="View Details" data-bs-toggle="tooltip">
-            <i class="feather {{ $viewIcon }}"></i>
+            <i class="feather {{ $viewIcon }}" aria-hidden="true"></i>
+            <span class="visually-hidden">View Details</span>
         </a>
     @endif
 
@@ -90,7 +91,8 @@
         <div class="dropdown action-dropdown-wrapper" id="{{ $dropdownId }}">
             <a href="javascript:void(0)" class="action-dropdown-btn dropdown-toggle-custom" data-offset="{{ $offset }}"
                 title="More Actions" aria-label="More Actions">
-                <i class="feather feather-more-horizontal"></i>
+                <i class="feather feather-more-horizontal" aria-hidden="true"></i>
+                <span class="visually-hidden">More Actions</span>
             </a>
             <ul class="dropdown-menu dropdown-menu-end" style="margin: 0;">
                 {{ $slot }}

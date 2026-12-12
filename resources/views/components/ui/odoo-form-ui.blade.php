@@ -348,6 +348,13 @@
                 height: 100% !important;
                 max-height: 100% !important;
             }
+            .odoo-editor-wrapper .ql-editor:focus,
+            .odoo-editor-wrapper .ql-toolbar button:focus,
+            .odoo-editor-wrapper .ql-toolbar .ql-picker-label:focus {
+                outline: 2px solid #2563eb !important;
+                outline-offset: 1px;
+                box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.22) !important;
+            }
 
             /* Premium styled tag pills in Select2 multiple choices */
             .select2-container--bootstrap-5 .select2-selection--multiple {
@@ -664,11 +671,56 @@
                                     ['bold', 'italic', 'underline', 'strike'],
                                     [{ 'list': 'ordered'}, { 'list': 'bullet' }],
                                     ['link', 'clean']
-                                ]
+                                ],
+                                keyboard: {
+                                    bindings: {
+                                        tab: {
+                                            key: 9,
+                                            handler: function() {
+                                                return true;
+                                            }
+                                        },
+                                        'shift tab': {
+                                            key: 9,
+                                            shiftKey: true,
+                                            handler: function() {
+                                                return true;
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         });
                         
                         container.addClass('quill-initialized');
+
+                        var toolbar = container.prev('.ql-toolbar');
+                        var toolbarLabels = {
+                            'ql-bold': 'Bold',
+                            'ql-italic': 'Italic',
+                            'ql-underline': 'Underline',
+                            'ql-strike': 'Strikethrough',
+                            'ql-link': 'Insert link',
+                            'ql-clean': 'Clear formatting'
+                        };
+                        toolbar.find('button').each(function() {
+                            var btn = $(this);
+                            if (btn.attr('aria-label')) return;
+                            var label = '';
+                            if (btn.hasClass('ql-list')) {
+                                label = btn.val() === 'ordered' ? 'Ordered list' : 'Bullet list';
+                            } else {
+                                $.each(toolbarLabels, function(cls, text) {
+                                    if (btn.hasClass(cls)) { label = text; return false; }
+                                });
+                            }
+                            if (label) btn.attr('aria-label', label);
+                        });
+                        toolbar.find('.ql-picker-label').each(function() {
+                            if (!$(this).attr('aria-label')) {
+                                $(this).attr('aria-label', 'Text format');
+                            }
+                        });
                         
                         quill.on('text-change', function() {
                             var html = quill.root.innerHTML;

@@ -4,6 +4,15 @@
 @section('page-title', __('crm.customer_payments'))
 @section('breadcrumb', __('crm.sales') . ' / ' . __('crm.payments'))
 
+@push('styles')
+    <style>
+        .text-success { color: #15803d !important; }
+        .bg-soft-success.text-success { color: #166534 !important; }
+        .app-skin-dark .text-success { color: #4ade80 !important; }
+        .app-skin-dark .bg-soft-success.text-success { color: #86efac !important; }
+    </style>
+@endpush
+
 @section('page-actions')
     <div class="d-flex align-items-center gap-2">
         <x-ui.import-export-dropdown 

@@ -155,7 +155,8 @@ class SalesAndDispatchOrderSyncTest extends TestCase
         $this->assertEquals(0, (float) $soItem->dispatched_qty);
         $this->assertEquals(6, (float) $soItem->open_allocatable_qty);
 
-        // 3. Ship the Dispatch Order
+        // 3. Confirm and ship the Dispatch Order
+        $dispatchService->confirmDispatchOrder($dispatch);
         $dispatchService->shipDispatchOrder($dispatch);
         $dispatch->refresh();
         $this->assertEquals('Shipped', $dispatch->status);
@@ -286,6 +287,7 @@ class SalesAndDispatchOrderSyncTest extends TestCase
 
         // 1. Dispatch 100% of physical goods
         $dispatch = $dispatchService->createDispatchOrder($doData, $this->user->id);
+        $dispatchService->confirmDispatchOrder($dispatch);
         $dispatchService->shipDispatchOrder($dispatch);
 
         $order->refresh();

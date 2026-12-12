@@ -15,6 +15,7 @@ use App\Http\Controllers\Controller;
 use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 use Barryvdh\DomPDF\Facade\Pdf;
 use App\Exports\SalesOrderExport;
@@ -109,14 +110,26 @@ class SalesOrderController extends Controller
         ]);
     }
 
+    private function decodeItemsJsonIfPresent(Request $request): void
+    {
+        if ($request->filled('items_json') && is_string($request->input('items_json'))) {
+            $decoded = json_decode($request->input('items_json'), true);
+            if (is_array($decoded)) {
+                $request->merge(['items' => $decoded]);
+            }
+        }
+    }
+
     public function store(Request $request): RedirectResponse
     {
         $this->authorize('create', SalesOrder::class);
+        $tenantId = require_tenant_id();
+        $this->decodeItemsJsonIfPresent($request);
 
         $validated = $request->validate([
-            'customer_id' => ['required', 'exists:customers,id'],
-            'quotation_id' => ['nullable', 'exists:quotations,id'],
-            'sales_person_id' => ['nullable', 'exists:users,id'],
+            'customer_id' => ['required', Rule::exists('customers', 'id')->where('tenant_id', $tenantId)],
+            'quotation_id' => ['nullable', Rule::exists('quotations', 'id')->where('tenant_id', $tenantId)],
+            'sales_person_id' => ['nullable', Rule::exists('users', 'id')->where('tenant_id', $tenantId)],
             'sales_order_number' => ['required', 'string', 'max:255'],
             'order_date' => ['required', 'date'],
             'shipment_date' => ['nullable', 'date', 'after_or_equal:order_date'],
@@ -136,8 +149,8 @@ class SalesOrderController extends Controller
             'adjustment' => ['nullable', 'numeric'],
             'terms_conditions' => ['nullable', 'string'],
             'notes' => ['nullable', 'string'],
-            'items.*.product_id' => ['required', 'integer', 'exists:products,id'],
-            'items.*.warehouse_id' => ['nullable', 'integer', 'exists:warehouses,id'],
+            'items.*.product_id' => ['required', 'integer', Rule::exists('products', 'id')->where('tenant_id', $tenantId)],
+            'items.*.warehouse_id' => ['nullable', 'integer', Rule::exists('warehouses', 'id')->where('tenant_id', $tenantId)],
             'items.*.item_name' => ['nullable', 'string', 'max:255'],
             'items.*.description' => ['nullable', 'string'],
             'items.*.quantity' => ['required', 'integer', 'min:1'],
@@ -236,11 +249,13 @@ class SalesOrderController extends Controller
         }
 
         $this->authorize('update', $order);
+        $tenantId = require_tenant_id();
+        $this->decodeItemsJsonIfPresent($request);
 
         $validated = $request->validate([
-            'customer_id' => ['required', 'exists:customers,id'],
-            'quotation_id' => ['nullable', 'exists:quotations,id'],
-            'sales_person_id' => ['nullable', 'exists:users,id'],
+            'customer_id' => ['required', Rule::exists('customers', 'id')->where('tenant_id', $tenantId)],
+            'quotation_id' => ['nullable', Rule::exists('quotations', 'id')->where('tenant_id', $tenantId)],
+            'sales_person_id' => ['nullable', Rule::exists('users', 'id')->where('tenant_id', $tenantId)],
             'sales_order_number' => ['required', 'string', 'max:255'],
             'order_date' => ['required', 'date'],
             'shipment_date' => ['nullable', 'date', 'after_or_equal:order_date'],
@@ -260,8 +275,8 @@ class SalesOrderController extends Controller
             'adjustment' => ['nullable', 'numeric'],
             'terms_conditions' => ['nullable', 'string'],
             'notes' => ['nullable', 'string'],
-            'items.*.product_id' => ['required', 'integer', 'exists:products,id'],
-            'items.*.warehouse_id' => ['nullable', 'integer', 'exists:warehouses,id'],
+            'items.*.product_id' => ['required', 'integer', Rule::exists('products', 'id')->where('tenant_id', $tenantId)],
+            'items.*.warehouse_id' => ['nullable', 'integer', Rule::exists('warehouses', 'id')->where('tenant_id', $tenantId)],
             'items.*.item_name' => ['nullable', 'string', 'max:255'],
             'items.*.description' => ['nullable', 'string'],
             'items.*.quantity' => ['required', 'integer', 'min:1'],
@@ -278,7 +293,7 @@ class SalesOrderController extends Controller
         return redirect()->route('sales.orders.show', $order->id)->with('success', 'Sales Order successfully updated!');
     }
 
-    public function confirm(int|string $id): RedirectResponse
+    public function confirm(Request $request, int|string $id): RedirectResponse|\Illuminate\Http\JsonResponse
     {
         $id = (int) $id;
         if ($id <= 0)
@@ -290,12 +305,24 @@ class SalesOrderController extends Controller
         $this->authorize('confirm', $order);
 
         if ($order->status !== 'Draft') {
-            return back()->withErrors(['status' => 'Only Draft Sales Orders can be confirmed.']);
+            $msg = 'Only Draft Sales Orders can be confirmed.';
+            if ($request->wantsJson() || $request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => $msg], 422);
+            }
+            return back()->withErrors(['status' => $msg]);
         }
 
         $isServiceOnly = $order->hasOnlyServices();
         $nextRequirementNumber = $isServiceOnly ? '' : $this->materialRequirementService->getNextRequirementNumber();
-        $delivery = $this->orderRepo->confirmOrder($order, $nextRequirementNumber);
+
+        try {
+            $delivery = $this->orderRepo->confirmOrder($order, $nextRequirementNumber);
+        } catch (\Exception $e) {
+            if ($request->wantsJson() || $request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+            }
+            return back()->withErrors(['company' => $e->getMessage()]);
+        }
 
         // Trigger Notification Master Rules & Pusher Alerts
         \App\Domains\Sales\Services\SalesNotificationService::notifyOrderConfirmed($order);
@@ -388,13 +415,15 @@ class SalesOrderController extends Controller
             return back()->withErrors(['conversion' => 'A Delivery Project has already been created for this Sales Order.']);
         }
 
+        $tenantId = require_tenant_id();
+
         $validated = $request->validate([
             'project_name' => 'nullable|string|max:255',
-            'manager_id' => 'nullable|integer|exists:users,id',
+            'manager_id' => ['nullable', 'integer', Rule::exists('users', 'id')->where('tenant_id', $tenantId)],
             'start_date' => 'nullable|date',
             'end_date' => 'nullable|date|after_or_equal:start_date',
             'budget_amount' => 'nullable|numeric|min:0',
-            'cost_center_id' => 'nullable|integer|exists:cost_centers,id',
+            'cost_center_id' => ['nullable', 'integer', Rule::exists('cost_centers', 'id')->where('tenant_id', $tenantId)],
         ]);
 
         $customData = array_filter([

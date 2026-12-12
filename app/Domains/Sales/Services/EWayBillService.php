@@ -49,6 +49,10 @@ class EWayBillService
             ];
         }
 
+        if (strtolower((string) $gstConfig->provider) === 'sandbox') {
+            return $this->generateSandboxEWayBill($invoice, $transportData);
+        }
+
         $apiUrl = $gstConfig->api_base_url ?: (config('services.ewaybill.api_url') ?: env('EWAYBILL_API_URL'));
         $clientId = $gstConfig->client_id ?: (config('services.ewaybill.client_id') ?: env('EWAYBILL_CLIENT_ID'));
         $clientSecret = $gstConfig->client_secret ?: (config('services.ewaybill.client_secret') ?: env('EWAYBILL_CLIENT_SECRET'));

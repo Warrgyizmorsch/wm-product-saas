@@ -423,7 +423,7 @@
                 </div>
             </td>
             <td style="vertical-align: top; width: 42%; text-align: right;">
-                <div class="doc-title">SALES ORDER</div>
+                <div class="doc-title">{{ mb_strtoupper(__('crm.sales_order')) }}</div>
                 <div class="doc-number"># {{ $order->sales_order_number }}</div>
                 
                 <table class="meta-table">
@@ -466,6 +466,11 @@
                         @if($order->customer?->phone)
                             {{ $order->customer->phone }}
                         @endif
+                    </div>
+                @endif
+                @if($order->customer?->gstin)
+                    <div class="client-contact" style="margin-top: 2px;">
+                        <strong>GSTIN:</strong> {{ $order->customer->gstin }}
                     </div>
                 @endif
 
@@ -568,6 +573,9 @@
                         @if($item->product?->sku)
                             <div class="item-desc"><strong>SKU:</strong> {{ $item->product->sku }}</div>
                         @endif
+                        @if($item->product?->hsn_code)
+                            <div class="item-desc"><strong>HSN:</strong> {{ $item->product->hsn_code }}</div>
+                        @endif
                         @if($item->description)
                             <div class="item-desc">{{ $item->description }}</div>
                         @endif
@@ -576,9 +584,9 @@
                         {{ $item->warehouse?->name ?: '—' }}
                     </td>
                     <td style="text-align: right; font-weight: 600;">{{ $item->quantity }}</td>
-                    <td style="text-align: right;">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($item->unit_price), 2) }}</td>
+                    <td style="text-align: right;">{!! $currencySymbol !!}{{ format_currency($item->unit_price, 2, false) }}</td>
                     @if($hasItemDiscount)
-                        <td style="text-align: right; color: #dc2626;">{{ ($item->discount ?? 0) > 0 ? '-' . number_format((float) convert_from_base($item->discount), 2) : '—' }}</td>
+                        <td style="text-align: right; color: #dc2626;">{{ ($item->discount ?? 0) > 0 ? '-' . format_currency($item->discount, 2, false) : '—' }}</td>
                     @endif
                     <td style="text-align: right;">{{ number_format((float)$item->tax_rate, 2) }}%</td>
                     <td style="text-align: right; font-weight: bold; color: #0f172a;">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($item->amount ?: ($item->quantity * $item->unit_price)), 2) }}</td>
@@ -629,61 +637,61 @@
                 <div class="summary-box">
                     <div class="summary-line">
                         <span class="summary-lbl">{{ $order->effective_tax_mode === 'inclusive' ? 'Subtotal (Incl. GST):' : 'Subtotal:' }}</span>
-                        <span class="summary-num">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($order->subtotal), 2) }}</span>
+                        <span class="summary-num">{!! $currencySymbol !!}{{ format_currency($order->subtotal, 2, false) }}</span>
                     </div>
 
                     @if($order->discount > 0)
                         <div class="summary-line" style="color: #dc2626;">
                             <span class="summary-lbl" style="color: #dc2626;">Discount:</span>
-                            <span class="summary-num" style="color: #dc2626;">-{!! $currencySymbol !!}{{ number_format((float) convert_from_base($order->discount), 2) }}</span>
+                            <span class="summary-num" style="color: #dc2626;">-{!! $currencySymbol !!}{{ format_currency($order->discount, 2, false) }}</span>
                         </div>
                     @endif
 
                     <div class="summary-line" style="color: #475569;">
                         <span class="summary-lbl">{{ $order->effective_tax_mode === 'inclusive' ? 'Taxable Value (Excl. Tax):' : 'Taxable Amount:' }}</span>
-                        <span class="summary-num">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($order->taxable_amount), 2) }}</span>
+                        <span class="summary-num">{!! $currencySymbol !!}{{ format_currency($order->taxable_amount, 2, false) }}</span>
                     </div>
 
                     @if($order->tax_type !== 'without_tax' && $order->tax > 0)
                         @if(($order->gst_type ?? 'cgst_sgst') === 'cgst_sgst')
                             <div class="summary-line">
                                 <span class="summary-lbl">CGST {{ $order->effective_tax_mode === 'inclusive' ? '(Included)' : '' }}:</span>
-                                <span class="summary-num">{{ ($order->effective_tax_mode === 'inclusive' ? '' : '+') }}{!! $currencySymbol !!}{{ number_format((float) convert_from_base($order->tax / 2), 2) }}</span>
+                                <span class="summary-num">{{ ($order->effective_tax_mode === 'inclusive' ? '' : '+') }}{!! $currencySymbol !!}{{ format_currency($order->tax / 2, 2, false) }}</span>
                             </div>
                             <div class="summary-line">
                                 <span class="summary-lbl">SGST {{ $order->effective_tax_mode === 'inclusive' ? '(Included)' : '' }}:</span>
-                                <span class="summary-num">{{ ($order->effective_tax_mode === 'inclusive' ? '' : '+') }}{!! $currencySymbol !!}{{ number_format((float) convert_from_base($order->tax / 2), 2) }}</span>
+                                <span class="summary-num">{{ ($order->effective_tax_mode === 'inclusive' ? '' : '+') }}{!! $currencySymbol !!}{{ format_currency($order->tax / 2, 2, false) }}</span>
                             </div>
                         @else
                             <div class="summary-line">
                                 <span class="summary-lbl">IGST {{ $order->effective_tax_mode === 'inclusive' ? '(Included)' : '' }}:</span>
-                                <span class="summary-num">{{ ($order->effective_tax_mode === 'inclusive' ? '' : '+') }}{!! $currencySymbol !!}{{ number_format((float) convert_from_base($order->tax), 2) }}</span>
+                                <span class="summary-num">{{ ($order->effective_tax_mode === 'inclusive' ? '' : '+') }}{!! $currencySymbol !!}{{ format_currency($order->tax, 2, false) }}</span>
                             </div>
                         @endif
 
                         <div class="summary-line">
                             <span class="summary-lbl">Total Tax {{ $order->effective_tax_mode === 'inclusive' ? '(Included)' : '' }}:</span>
-                            <span class="summary-num">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($order->tax), 2) }}</span>
+                            <span class="summary-num">{!! $currencySymbol !!}{{ format_currency($order->tax, 2, false) }}</span>
                         </div>
                     @endif
 
                     @if($order->shipping_charges > 0)
                         <div class="summary-line">
                             <span class="summary-lbl">Shipping / Freight:</span>
-                            <span class="summary-num">+{!! $currencySymbol !!}{{ number_format((float) convert_from_base($order->shipping_charges), 2) }}</span>
+                            <span class="summary-num">+{!! $currencySymbol !!}{{ format_currency($order->shipping_charges, 2, false) }}</span>
                         </div>
                     @endif
 
                     @if($order->adjustment != 0)
                         <div class="summary-line">
                             <span class="summary-lbl">Adjustment:</span>
-                            <span class="summary-num">{{ $order->adjustment > 0 ? '+' : '' }}{!! $currencySymbol !!}{{ number_format((float) convert_from_base($order->adjustment), 2) }}</span>
+                            <span class="summary-num">{{ $order->adjustment > 0 ? '+' : '' }}{!! $currencySymbol !!}{{ format_currency($order->adjustment, 2, false) }}</span>
                         </div>
                     @endif
 
                     <div class="total-payable-box">
                         <span class="total-payable-lbl">Total Payable:</span>
-                        <span class="total-payable-num">{!! $currencySymbol !!}{{ number_format((float) convert_from_base($order->total_amount), 2) }}</span>
+                        <span class="total-payable-num">{!! $currencySymbol !!}{{ format_currency($order->total_amount, 2, false) }}</span>
                     </div>
                 </div>
             </td>

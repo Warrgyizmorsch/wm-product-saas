@@ -37,7 +37,7 @@ class CustomerPaymentApiController extends Controller
             'success' => true,
             'data' => [
                 'payment_methods' => ['Cash', 'Bank Transfer', 'Cheque', 'UPI / QR', 'Credit Card', 'Debit Card', 'Online Gateway'],
-                'statuses' => ['Received', 'Pending', 'Cleared', 'Failed', 'Refunded'],
+                'statuses' => ['Posted', 'Pending', 'Cleared', 'Failed', 'Refunded'],
                 'customers' => $customers,
             ],
         ]);
@@ -98,9 +98,11 @@ class CustomerPaymentApiController extends Controller
     {
         $this->authorize('create', CustomerPayment::class);
 
+        [$tenantId, $companyId, $branchId] = $this->resolveTenantContext();
+
         $validator = Validator::make($request->all(), [
-            'customer_id' => ['required', 'integer'],
-            'invoice_id' => ['nullable', 'integer'],
+            'customer_id' => ['required', 'integer', \Illuminate\Validation\Rule::exists('customers', 'id')->where('tenant_id', $tenantId)],
+            'invoice_id' => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('invoices', 'id')->where('tenant_id', $tenantId)],
             'payment_date' => ['required', 'date'],
             'amount' => ['required', 'numeric', 'min:0.01'],
             'payment_method' => ['required', 'string'],
@@ -109,7 +111,7 @@ class CustomerPaymentApiController extends Controller
             'bank_account_id' => ['nullable', 'integer'],
             'tds_amount' => ['nullable', 'numeric', 'min:0'],
             'allocations' => ['nullable', 'array'],
-            'allocations.*.invoice_id' => ['required_with:allocations', 'integer'],
+            'allocations.*.invoice_id' => ['required_with:allocations', 'integer', \Illuminate\Validation\Rule::exists('invoices', 'id')->where('tenant_id', $tenantId)],
             'allocations.*.amount' => ['nullable', 'numeric', 'min:0.01'],
             'allocations.*.allocated_amount' => ['nullable', 'numeric', 'min:0.01'],
         ]);
@@ -122,7 +124,6 @@ class CustomerPaymentApiController extends Controller
             ], 422);
         }
 
-        [$tenantId, $companyId, $branchId] = $this->resolveTenantContext();
         $validated = $validator->validated();
 
         // Normalize allocation keys
@@ -148,8 +149,7 @@ class CustomerPaymentApiController extends Controller
         // Balance due validation for linked invoice
         $targetInvoiceId = $validated['invoice_id'] ?? ($validated['allocations'][0]['invoice_id'] ?? null);
         if ($targetInvoiceId) {
-            $targetInvoice = Invoice::withoutGlobalScopes()->where('tenant_id', $tenantId)->find($targetInvoiceId)
-                ?? Invoice::withoutGlobalScopes()->find($targetInvoiceId);
+            $targetInvoice = Invoice::withoutGlobalScopes()->where('tenant_id', $tenantId)->find($targetInvoiceId);
             if ($targetInvoice) {
                 $maxPayable = (float) $targetInvoice->balance_due;
                 if ($maxPayable <= 0 && (float) $targetInvoice->total_amount > (float) $targetInvoice->amount_paid) {
@@ -171,11 +171,22 @@ class CustomerPaymentApiController extends Controller
             }
         }
 
-        // Also check if any individual allocation exceeds its invoice's balance_due
+        // Also check total allocations <= receipt amount + tds_amount and per-invoice balance_due
         if (!empty($validated['allocations'])) {
+            $totalAllocated = array_sum(array_map(fn ($a) => (float) ($a['amount'] ?? 0), $validated['allocations']));
+            $maxReceipt = (float) $validated['amount'] + (float) ($validated['tds_amount'] ?? 0);
+            if ($totalAllocated > ($maxReceipt + 0.01)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => "Total allocated amount (" . format_currency($totalAllocated) . ") cannot exceed payment receipt amount (" . format_currency($maxReceipt) . ").",
+                    'errors'  => [
+                        'allocations' => ["Total allocated amount cannot exceed payment receipt amount of " . format_currency($maxReceipt) . "."]
+                    ]
+                ], 422);
+            }
+
             foreach ($validated['allocations'] as $alloc) {
-                $inv = Invoice::withoutGlobalScopes()->where('tenant_id', $tenantId)->find($alloc['invoice_id'])
-                    ?? Invoice::withoutGlobalScopes()->find($alloc['invoice_id']);
+                $inv = Invoice::withoutGlobalScopes()->where('tenant_id', $tenantId)->find($alloc['invoice_id']);
                 if ($inv) {
                     $invMax = (float) $inv->balance_due;
                     if ($invMax <= 0 && (float) $inv->total_amount > (float) $inv->amount_paid) {
@@ -196,11 +207,20 @@ class CustomerPaymentApiController extends Controller
         }
 
         $payment = DB::transaction(function () use ($validated, $tenantId, $companyId, $branchId) {
-            $lastId = (CustomerPayment::withoutGlobalScopes()->where('tenant_id', $tenantId)->max('id') ?? 0) + 1;
-            $payNumber = 'PAY-' . str_pad((string) $lastId, 4, '0', STR_PAD_LEFT);
+            $seq = \App\Support\TenantSequence::next(
+                (int) $tenantId,
+                'customer_payment:api',
+                fn () => \App\Support\TenantSequence::highestSuffix(
+                    CustomerPayment::withoutGlobalScopes()
+                        ->where('tenant_id', $tenantId)
+                        ->where('payment_number', 'like', 'PAY-%')
+                        ->pluck('payment_number')
+                )
+            );
+            $payNumber = 'PAY-' . str_pad((string) $seq, 4, '0', STR_PAD_LEFT);
             while (CustomerPayment::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('payment_number', $payNumber)->exists()) {
-                $lastId++;
-                $payNumber = 'PAY-' . str_pad((string) $lastId, 4, '0', STR_PAD_LEFT);
+                $seq = \App\Support\TenantSequence::next((int) $tenantId, 'customer_payment:api', fn () => $seq);
+                $payNumber = 'PAY-' . str_pad((string) $seq, 4, '0', STR_PAD_LEFT);
             }
 
             $pay = CustomerPayment::create([
@@ -215,14 +235,13 @@ class CustomerPaymentApiController extends Controller
                 'bank_account_id' => $validated['bank_account_id'] ?? null,
                 'tds_amount' => $validated['tds_amount'] ?? 0,
                 'reference_no' => $validated['reference_no'] ?? null,
-                'status' => 'Received',
+                'status' => 'Posted',
                 'notes' => $validated['notes'] ?? null,
             ]);
 
             if (!empty($validated['allocations'])) {
                 foreach ($validated['allocations'] as $alloc) {
-                    $invoice = Invoice::withoutGlobalScopes()->where('tenant_id', $tenantId)->find($alloc['invoice_id'])
-                        ?? Invoice::withoutGlobalScopes()->find($alloc['invoice_id']);
+                    $invoice = Invoice::withoutGlobalScopes()->where('tenant_id', $tenantId)->lockForUpdate()->find($alloc['invoice_id']);
                     if ($invoice) {
                         $allocatedAmt = min((float) $alloc['amount'], (float) $invoice->balance_due);
                         PaymentAllocation::create([
@@ -237,7 +256,7 @@ class CustomerPaymentApiController extends Controller
 
                         $invoice->amount_paid += $allocatedAmt;
                         $invoice->balance_due = max(0, (float) $invoice->total_amount - (float) $invoice->amount_paid);
-                        $invoice->status = $invoice->balance_due <= 0 ? 'Paid' : 'Partial';
+                        $invoice->status = $invoice->balance_due <= 0 ? 'Paid' : 'Partially Paid';
                         $invoice->save();
                     }
                 }
@@ -304,11 +323,11 @@ class CustomerPaymentApiController extends Controller
         $authUser = auth()->user();
         $ownerId = $payment->customer?->crmAccount?->owner_id;
 
-        if ($authUser && !app(\App\Services\Access\AccessService::class)->allows($authUser, 'sales.payments.view', [
+        if ($authUser && !app(\App\Services\Access\AccessService::class)->allows($authUser, 'sales.payments.create', [
             'tenant_id' => $tenantId,
             'owner_id'  => $ownerId,
         ])) {
-            return response()->json(['success' => false, 'message' => 'Unauthorized to view this payment.'], 403);
+            return response()->json(['success' => false, 'message' => 'Unauthorized to confirm this payment.'], 403);
         }
 
         $payment->update(['status' => 'Posted']);
@@ -340,24 +359,44 @@ class CustomerPaymentApiController extends Controller
         $authUser = auth()->user();
         $ownerId = $payment->customer?->crmAccount?->owner_id;
 
-        if ($authUser && !app(\App\Services\Access\AccessService::class)->allows($authUser, 'sales.payments.view', [
+        if ($authUser && !app(\App\Services\Access\AccessService::class)->allows($authUser, 'sales.payments.create', [
             'tenant_id' => $tenantId,
             'owner_id'  => $ownerId,
         ])) {
-            return response()->json(['success' => false, 'message' => 'Unauthorized to view this payment.'], 403);
+            return response()->json(['success' => false, 'message' => 'Unauthorized to delete this payment.'], 403);
         }
 
-        DB::transaction(function () use ($payment) {
+        DB::transaction(function () use ($payment, $tenantId) {
             foreach ($payment->allocations as $alloc) {
-                $inv = Invoice::find($alloc->invoice_id);
+                $inv = Invoice::where('tenant_id', $tenantId)->lockForUpdate()->find($alloc->invoice_id);
                 if ($inv) {
-                    $inv->amount_paid = max(0, (float) $inv->amount_paid - (float) $alloc->amount);
+                    $allocated = (float) ($alloc->allocated_amount ?? $alloc->amount ?? 0);
+                    $inv->amount_paid = max(0, (float) $inv->amount_paid - $allocated);
                     $inv->balance_due = max(0, (float) $inv->total_amount - (float) $inv->amount_paid);
-                    $inv->status = $inv->amount_paid <= 0 ? 'Sent' : 'Partial';
+                    $inv->status = $inv->balance_due <= 0 ? 'Paid' : ($inv->amount_paid > 0 ? 'Partially Paid' : 'Posted');
                     $inv->save();
                 }
                 $alloc->delete();
             }
+
+            $activeJournals = \App\Domains\Accounting\Models\Journal::query()
+                ->where('tenant_id', $tenantId)
+                ->where('reference_type', 'customer_payment')
+                ->where('reference_id', $payment->id)
+                ->where('status', 'posted')
+                ->get();
+
+            if ($activeJournals->isNotEmpty()) {
+                $journalService = app(\App\Domains\Accounting\Services\JournalService::class);
+                foreach ($activeJournals as $journal) {
+                    $journalService->reverse(
+                        $journal->id,
+                        "Customer payment {$payment->payment_number} deleted",
+                        auth()->id()
+                    );
+                }
+            }
+
             $payment->delete();
         });
 

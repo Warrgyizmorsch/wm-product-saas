@@ -97,7 +97,15 @@ class ProfileController extends Controller
             'password'         => ['required', 'string', 'min:8', 'confirmed', Password::default()],
         ]);
 
-        $this->accountService->updatePassword($user, $validated['password']);
+        $this->accountService->updatePassword($user, $validated['password'], $request->session()->getId());
+
+        if ($request->hasSession()) {
+            $request->session()->put(
+                'password_hash_' . \Illuminate\Support\Facades\Auth::getDefaultDriver(),
+                $user->getAuthPassword()
+            );
+            $request->session()->regenerate();
+        }
 
         return redirect()->route('profile.show', ['tab' => 'security'])
             ->with('success', __('Password changed successfully.'));

@@ -21,16 +21,25 @@
             max-width: 100% !important;
         }
 
-        /* Fix scrollbar by enforcing fixed layout that fits container width */
-        #poItemsTable {
-            table-layout: fixed;
-            width: 100% !important;
-        }
-
-        /* Hide horizontal scrollbar on desktops when space is sufficient */
+        /* Desktop: fixed layout fits container width without horizontal scrollbar */
         @media (min-width: 992px) {
+            #poItemsTable {
+                table-layout: fixed;
+                width: 100% !important;
+            }
             .table-responsive {
                 overflow-x: hidden !important;
+            }
+        }
+
+        /* Mobile/Tablet: keep line-item table columns readable inside horizontal scroll container */
+        @media (max-width: 991.98px) {
+            #poItemsTable {
+                min-width: 780px;
+                table-layout: auto;
+            }
+            #poItemsTable th {
+                white-space: nowrap;
             }
         }
         
@@ -39,6 +48,49 @@
         }
         .summary-input-group {
             width: 180px;
+        }
+
+        /* WCAG 2.4.7 Focus Visible: ensure every keyboard Tab stop has a visible focus indicator */
+        #createPoForm input:focus,
+        #createPoForm select:focus,
+        #createPoForm textarea:focus,
+        #createPoForm button:focus,
+        #createPoForm a:focus,
+        #createPoForm .select2-selection:focus,
+        #createPoForm .ql-editor:focus,
+        #createPoForm .ql-picker-label:focus {
+            outline: 2px solid #2563eb !important;
+            outline-offset: 2px;
+            box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.25) !important;
+        }
+
+        /* Mobile touch target minimum (WCAG / A11Y-01: >= 44px on narrow viewports) */
+        @media (max-width: 767.98px) {
+            #createPoForm .form-control,
+            #createPoForm .form-select,
+            #createPoForm .form-control-sm,
+            #createPoForm .form-select-sm,
+            #createPoForm .btn,
+            #createPoForm button {
+                min-height: 44px;
+            }
+            #createPoForm .btn,
+            #createPoForm button {
+                min-width: 44px;
+            }
+            #createPoForm .select2-container .select2-selection--single {
+                min-height: 44px !important;
+                height: auto !important;
+                display: flex;
+                align-items: center;
+            }
+            #createPoForm .select2-container .select2-selection--single .select2-selection__arrow {
+                height: 42px !important;
+            }
+            #fastBarcodeScanInput {
+                min-height: 44px;
+                min-width: 140px;
+            }
         }
     </style>
 @endpush
@@ -208,13 +260,13 @@
 
                     <!-- Items Table -->
                     <div class="mt-5">
-                        <div class="d-flex align-items-center justify-content-between mb-3 pb-2 border-bottom">
+                        <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3 pb-2 border-bottom">
                             <h5 class="fw-bold text-dark mb-0 fs-14"><i class="feather-layers text-primary me-2"></i>{{ __('purchase.po_line_items') }}</h5>
-                            <div class="d-flex align-items-center gap-2" style="width: 420px;">
+                            <div class="d-flex align-items-center gap-2" style="width: 100%; max-width: 420px;">
                                 <div class="input-group input-group-sm shadow-2xs rounded overflow-hidden" style="border: 1px solid #cbd5e1 !important;">
                                     <span class="input-group-text bg-primary text-white border-0 px-3 fw-semibold"><i class="feather-camera me-1"></i> {{ __('purchase.barcode') }}</span>
-                                    <input type="text" id="fastBarcodeScanInput" class="form-control border-0 bg-white" placeholder="{{ __('purchase.scan_barcode_sku') }}" autocomplete="off" style="font-size: 13px;">
-                                    <button type="button" class="btn btn-primary border-0 px-3" id="fastBarcodeScanBtn"><i class="feather-search"></i></button>
+                                    <input type="text" id="fastBarcodeScanInput" class="form-control border-0 bg-white" placeholder="{{ __('purchase.scan_barcode_sku') }}" aria-label="{{ __('purchase.scan_barcode_sku') }}" autocomplete="off" style="font-size: 13px;">
+                                    <button type="button" class="btn btn-primary border-0 px-3" id="fastBarcodeScanBtn" aria-label="Scan barcode or SKU"><i class="feather-search"></i></button>
                                 </div>
                             </div>
                         </div>
@@ -246,7 +298,7 @@
                                         @foreach(old('items') as $idx => $item)
                                             <tr class="item-row" data-index="{{ $idx }}">
                                                 <td>
-                                                    <select name="items[{{ $idx }}][line_type]" class="odoo-table-select line-type-select" data-row="{{ $idx }}">
+                                                    <select name="items[{{ $idx }}][line_type]" class="odoo-table-select line-type-select" data-row="{{ $idx }}" aria-label="Line type">
                                                         <option value="stock" @selected(($item['line_type'] ?? 'stock') === 'stock')>{{ __('purchase.stock') }}</option>
                                                         <option value="asset" @selected(($item['line_type'] ?? 'stock') === 'asset')>{{ __('purchase.asset') }}</option>
                                                         <option value="expense" @selected(($item['line_type'] ?? 'stock') === 'expense')>{{ __('purchase.expense') }}</option>
@@ -309,7 +361,7 @@
                                                     <x-ui.odoo-form-ui type="input" inputType="number" name="items[{{ $idx }}][total_amount]" class="text-end total-amount-input" step="0.01" readonly="true" value="{{ $item['quantity'] * $item['rate'] }}" />
                                                 </td>
                                                 <td class="text-center">
-                                                    <button type="button" class="btn btn-sm btn-link text-danger remove-row-btn p-1 border-0"><i class="feather-trash-2 fs-14"></i></button>
+                                                    <button type="button" class="btn btn-sm btn-link text-danger remove-row-btn p-1 border-0" aria-label="Remove line"><i class="feather-trash-2 fs-14"></i></button>
                                                 </td>
                                             </tr>
                                         @endforeach
@@ -317,7 +369,7 @@
                                         @foreach($prefilledItems as $idx => $item)
                                             <tr class="item-row" data-index="{{ $idx }}">
                                                 <td>
-                                                    <select name="items[{{ $idx }}][line_type]" class="odoo-table-select line-type-select" data-row="{{ $idx }}">
+                                                    <select name="items[{{ $idx }}][line_type]" class="odoo-table-select line-type-select" data-row="{{ $idx }}" aria-label="Line type">
                                                         <option value="stock" selected>{{ __('purchase.stock') }}</option>
                                                         <option value="asset">{{ __('purchase.asset') }}</option>
                                                         <option value="expense">{{ __('purchase.expense') }}</option>
@@ -380,7 +432,7 @@
                                                     <x-ui.odoo-form-ui type="input" inputType="number" name="items[{{ $idx }}][total_amount]" class="text-end total-amount-input" step="0.01" readonly="true" value="{{ $item['quantity'] * $item['rate'] }}" />
                                                 </td>
                                                 <td class="text-center">
-                                                    <button type="button" class="btn btn-sm btn-link text-danger remove-row-btn p-1 border-0"><i class="feather-trash-2 fs-14"></i></button>
+                                                    <button type="button" class="btn btn-sm btn-link text-danger remove-row-btn p-1 border-0" aria-label="Remove line"><i class="feather-trash-2 fs-14"></i></button>
                                                 </td>
                                             </tr>
                                         @endforeach
@@ -388,7 +440,7 @@
                                         <!-- One blank row template -->
                                         <tr class="item-row" data-index="0">
                                             <td>
-                                                <select name="items[0][line_type]" class="odoo-table-select line-type-select" data-row="0">
+                                                <select name="items[0][line_type]" class="odoo-table-select line-type-select" data-row="0" aria-label="Line type">
                                                     <option value="stock" selected>{{ __('purchase.stock') }}</option>
                                                     <option value="asset">{{ __('purchase.asset') }}</option>
                                                     <option value="expense">{{ __('purchase.expense') }}</option>
@@ -449,7 +501,7 @@
                                                 <x-ui.odoo-form-ui type="input" inputType="number" name="items[0][total_amount]" class="text-end total-amount-input" step="0.01" readonly="true" placeholder="0.00" />
                                             </td>
                                             <td class="text-center">
-                                                <button type="button" class="btn btn-sm btn-link text-danger remove-row-btn p-1 border-0" disabled><i class="feather-trash-2 fs-14"></i></button>
+                                                <button type="button" class="btn btn-sm btn-link text-danger remove-row-btn p-1 border-0" disabled aria-label="Remove line"><i class="feather-trash-2 fs-14"></i></button>
                                             </td>
                                         </tr>
                                     @endif
@@ -481,27 +533,27 @@
                                 <div class="p-3 bg-white text-dark">
                                     <!-- Items Subtotal (Gross) -->
                                     <div class="d-flex justify-content-between align-items-center mb-3" id="summaryItemsSubtotalRow">
-                                        <span class="text-muted fs-13 fw-semibold">{{ __('purchase.items_subtotal') }}:</span>
+                                        <label for="summaryItemsSubtotalText" class="text-muted fs-13 fw-semibold mb-0">{{ __('purchase.items_subtotal') }}:</label>
                                         <input type="text" id="summaryItemsSubtotalText" class="form-control form-control-sm text-end fw-bold" style="width: 140px; height: 32px; border: 1px solid #cbd5e1; border-radius: 4px; color: #334155; background-color: #f8fafc;" readonly value="0.00">
                                         <input type="hidden" name="subtotal" id="summarySubtotal" value="0.00">
                                     </div>
 
                                     <!-- Total Discount -->
                                     <div class="d-flex justify-content-between align-items-center mb-3" id="summaryDiscountRow">
-                                        <span class="text-muted fs-13 fw-semibold" id="summaryDiscountLabel">{{ __('purchase.discount_amount') }}</span>
+                                        <label for="summaryDiscount" class="text-muted fs-13 fw-semibold mb-0" id="summaryDiscountLabel">{{ __('purchase.discount_amount') }}</label>
                                         <input type="number" name="discount_amount" id="summaryDiscount" class="form-control form-control-sm text-end fw-bold" style="width: 140px; height: 32px; border: 1px solid #cbd5e1; border-radius: 4px; color: #334155;" step="0.01" value="0.00">
                                     </div>
 
                                     <!-- Taxable Subtotal -->
                                     <div class="d-flex justify-content-between align-items-center mb-3" id="summaryTaxableSubtotalRow">
-                                        <span class="text-muted fs-13 fw-semibold">{{ __('purchase.taxable_subtotal') }}</span>
+                                        <label for="summarySubtotalText" class="text-muted fs-13 fw-semibold mb-0">{{ __('purchase.taxable_subtotal') }}</label>
                                         <input type="text" id="summarySubtotalText" class="form-control form-control-sm text-end fw-bold" style="width: 140px; height: 32px; border: 1px solid #cbd5e1; border-radius: 4px; color: #334155; background-color: #f8fafc;" readonly value="0.00">
                                         <input type="text" id="summaryGrossText" class="d-none" readonly value="0.00">
                                     </div>
 
                                     <!-- Tax Rate (Percent) -->
                                     <div class="d-flex justify-content-between align-items-center mb-3" id="orderTaxPercentRow">
-                                        <span class="text-muted fs-13 fw-semibold">{{ __('purchase.tax_rate_percent') }}</span>
+                                        <label for="orderTaxPercent" class="text-muted fs-13 fw-semibold mb-0">{{ __('purchase.tax_rate_percent') }}</label>
                                         <input type="number" id="orderTaxPercent" class="form-control form-control-sm text-end fw-bold" style="width: 140px; height: 32px; border: 1px solid #cbd5e1; border-radius: 4px; color: #334155;" min="0" step="0.01" value="0.00">
                                     </div>
 
@@ -512,20 +564,20 @@
 
                                     <!-- Tax Amount -->
                                     <div class="d-flex justify-content-between align-items-center mb-3" id="summaryTaxRow">
-                                        <span class="text-muted fs-13 fw-semibold">{{ __('purchase.tax_amount') }}</span>
+                                        <label for="summaryTaxText" class="text-muted fs-13 fw-semibold mb-0">{{ __('purchase.tax_amount') }}</label>
                                         <input type="text" id="summaryTaxText" class="form-control form-control-sm text-end fw-bold" style="width: 140px; height: 32px; border: 1px solid #cbd5e1; border-radius: 4px; color: #334155; background-color: #f8fafc;" readonly value="0.00">
                                         <input type="hidden" name="tax_amount" id="summaryTax" value="0.00">
                                     </div>
 
                                     <!-- Freight Charges -->
                                     <div class="d-flex justify-content-between align-items-center mb-3" id="summaryFreightRow">
-                                        <span class="text-muted fs-13 fw-semibold">{{ __('purchase.freight_charges') }}</span>
+                                        <label for="summaryFreightText" class="text-muted fs-13 fw-semibold mb-0">{{ __('purchase.freight_charges') }}</label>
                                         <input type="text" id="summaryFreightText" class="form-control form-control-sm text-end fw-bold" style="width: 140px; height: 32px; border: 1px solid #cbd5e1; border-radius: 4px; color: #334155; background-color: #f8fafc;" readonly value="0.00">
                                     </div>
 
                                     <!-- Grand Total -->
                                     <div class="d-flex justify-content-between align-items-center pt-2 border-top">
-                                        <span class="fw-bold fs-13" style="color: #2563eb;">{{ __('purchase.grand_total') }}</span>
+                                        <label for="summaryGrandtotalText" class="fw-bold fs-13 mb-0" style="color: #2563eb;">{{ __('purchase.grand_total') }}</label>
                                         <input type="text" id="summaryGrandtotalText" class="form-control form-control-sm text-end fw-extrabold" style="width: 140px; height: 32px; border: 1px solid #2563eb; border-radius: 4px; background-color: #eff6ff; color: #2563eb;" readonly value="0.00">
                                         <input type="hidden" name="grand_total" id="summaryGrandtotal" value="0.00">
                                     </div>
@@ -921,7 +973,7 @@
                 const newRow = `
                     <tr class="item-row" data-index="${rowIdx}">
                         <td>
-                            <select name="items[${rowIdx}][line_type]" class="odoo-table-select line-type-select" data-row="${rowIdx}">
+                            <select name="items[${rowIdx}][line_type]" class="odoo-table-select line-type-select" data-row="${rowIdx}" aria-label="Line type">
                                 <option value="stock" selected>{{ __('purchase.stock') }}</option>
                                 <option value="asset">{{ __('purchase.asset') }}</option>
                                 <option value="expense">{{ __('purchase.expense') }}</option>
@@ -982,7 +1034,7 @@
                             <input type="number" name="items[${rowIdx}][total_amount]" class="odoo-table-input text-end total-amount-input" step="0.01" readonly placeholder="0.00">
                         </td>
                         <td class="text-center">
-                            <button type="button" class="btn btn-sm btn-link text-danger remove-row-btn p-1 border-0"><i class="feather-trash-2 fs-14"></i></button>
+                            <button type="button" class="btn btn-sm btn-link text-danger remove-row-btn p-1 border-0" aria-label="Remove line"><i class="feather-trash-2 fs-14"></i></button>
                         </td>
                     </tr>
                 `;
@@ -1039,7 +1091,7 @@
                                 const trMarkup = `
                                     <tr class="item-row" data-index="${rowIdx}">
                                         <td>
-                                            <select name="items[${rowIdx}][line_type]" class="odoo-table-select line-type-select" data-row="${rowIdx}">
+                                            <select name="items[${rowIdx}][line_type]" class="odoo-table-select line-type-select" data-row="${rowIdx}" aria-label="Line type">
                                                 <option value="stock" selected>Stock</option>
                                                 <option value="asset">Asset</option>
                                                 <option value="expense">Expense</option>
@@ -1100,7 +1152,7 @@
                                             <input type="number" name="items[${rowIdx}][total_amount]" class="odoo-table-input text-end total-amount-input" step="0.01" readonly value="${(item.quantity * item.rate).toFixed(2)}">
                                         </td>
                                         <td class="text-center">
-                                            <button type="button" class="btn btn-sm btn-link text-danger remove-row-btn p-1 border-0"><i class="feather-trash-2 fs-14"></i></button>
+                                            <button type="button" class="btn btn-sm btn-link text-danger remove-row-btn p-1 border-0" aria-label="Remove line"><i class="feather-trash-2 fs-14"></i></button>
                                         </td>
                                     </tr>
                                 `;

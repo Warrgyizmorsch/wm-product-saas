@@ -153,7 +153,6 @@ Route::prefix('inventory')
         Route::get('dispatches/sales-order-invoices', [DispatchOrderController::class, 'getSalesOrderInvoices'])->name('dispatches.sales-order-invoices');
         Route::get('dispatches/available-serials', [DispatchOrderController::class, 'getAvailableSerials'])->name('dispatches.available-serials');
         Route::get('dispatches/available-batches', [DispatchOrderController::class, 'getAvailableBatches'])->name('dispatches.available-batches');
-        Route::get('dispatches/warehouse/{warehouse}/address', [DispatchOrderController::class, 'warehouseAddress'])->name('dispatches.warehouse-address');
         Route::get('dispatches/{dispatch}/pdf', [DispatchOrderController::class, 'downloadChallan'])->name('dispatches.download-challan');
         Route::post('dispatches/{dispatch}/pod', [DispatchOrderController::class, 'uploadPod'])->name('dispatches.upload-pod');
         Route::get('dispatches/{dispatch}', [DispatchOrderController::class, 'show'])->name('dispatches.show');
