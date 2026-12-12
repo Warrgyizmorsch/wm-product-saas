@@ -11,7 +11,7 @@ interface ProductionOrderRepositoryInterface
 {
     public function paginateWithFilters(array $filters, int $perPage = 15): LengthAwarePaginator;
 
-    public function getStatusCounts(): array;
+    public function getStatusCounts(string $type = 'production'): array;
 
     public function find(int $id): ?ProductionOrder;
 

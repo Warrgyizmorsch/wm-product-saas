@@ -36,6 +36,14 @@ class StoreProductionOrderRequest extends FormRequest
             'start_date' => 'required|date',
             'end_date' => 'required|date|after_or_equal:start_date',
             'description' => 'nullable|string|max:1000',
+            // Separate packing (mineral demo): packing orders created together with this order, one per pack size
+            'packing_mode' => 'nullable|string|in:joint,separate',
+            'packing_warehouse_id' => 'nullable|exists:warehouses,id',
+            'packing' => 'nullable|array',
+            'packing.*.id' => 'nullable|integer',
+            'packing.*.product_id' => 'nullable|exists:products,id',
+            'packing.*.bags' => 'nullable|numeric|min:0',
+            'packing.*.bag_product_id' => 'nullable|exists:products,id',
         ] + $this->engineeringSelectionRules(); // PO-IMPL-05
     }
 

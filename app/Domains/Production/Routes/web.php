@@ -211,6 +211,12 @@ Route::prefix('production')
         Route::post('plans/{plan}/create-order', [ProductionOrderController::class, 'createFromPlan'])->name('plans.create-order');
         Route::get('orders/ajax-engineering-status', [ProductionOrderController::class, 'getEngineeringStatus'])->name('orders.engineering-status'); // PO-IMPL-05
         Route::post('orders/bulk-action', [ProductionOrderController::class, 'bulkAction'])->name('orders.bulk-action');
+        // ── Packing Orders (production orders of type packing) ────────────────
+        Route::get('packing-orders', [\App\Domains\Production\Controllers\PackingOrderController::class, 'index'])->name('packing.index');
+        Route::get('packing-orders/create', [\App\Domains\Production\Controllers\PackingOrderController::class, 'create'])->name('packing.create');
+        Route::post('packing-orders', [\App\Domains\Production\Controllers\PackingOrderController::class, 'store'])->name('packing.store');
+        Route::get('packing-orders/{order}/edit', [\App\Domains\Production\Controllers\PackingOrderController::class, 'edit'])->name('packing.edit');
+        Route::put('packing-orders/{order}', [\App\Domains\Production\Controllers\PackingOrderController::class, 'update'])->name('packing.update');
         // SF-6: "Raise PR / PO" for one outsourced operation (follows Subcontract Settings)
         Route::post('orders/{order}/generate-subcontract-pr/{operation}', [ProductionOrderController::class, 'generateSubcontractPr'])->name('orders.generate-subcontract-pr');
         Route::post('orders/{order}/release', [ProductionOrderController::class, 'release'])->name('orders.release');

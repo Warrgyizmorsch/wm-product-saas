@@ -11,7 +11,8 @@ class ProductionOrderRepository implements ProductionOrderRepositoryInterface
 {
     public function paginateWithFilters(array $filters, int $perPage = 15): LengthAwarePaginator
     {
-        $query = ProductionOrder::with(['product', 'bom', 'routing', 'project', 'projectTask']);
+        $query = ProductionOrder::with(['product', 'bom', 'routing', 'project', 'projectTask'])
+            ->where('type', $filters['type'] ?? ProductionOrder::TYPE_PRODUCTION); // packing orders have their own screen
 
         if (!empty($filters['search'])) {
             $search = '%' . $filters['search'] . '%';
@@ -52,9 +53,10 @@ class ProductionOrderRepository implements ProductionOrderRepositoryInterface
         return $query->paginate($perPage);
     }
 
-    public function getStatusCounts(): array
+    public function getStatusCounts(string $type = ProductionOrder::TYPE_PRODUCTION): array
     {
         return ProductionOrder::selectRaw('status, count(*) as total')
+            ->where('type', $type)
             ->groupBy('status')
             ->pluck('total', 'status')
             ->toArray();

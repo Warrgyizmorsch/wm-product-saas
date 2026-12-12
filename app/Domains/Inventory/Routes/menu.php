@@ -25,6 +25,7 @@ return [
         'label' => 'ui.inventory', 'default' => 'Inventory', 'icon' => 'feather-box',
         'children' => [
             ['label' => 'inventory.products', 'default' => 'Products', 'route' => 'inventory.products.index', 'permission' => 'inventory.products.view'],
+            ['label' => 'inventory.product_families', 'default' => 'Product Families', 'route' => 'inventory.families.index', 'permission' => 'inventory.products.view', 'active_routes' => ['inventory.families.*']],
             ['label' => 'inventory.warehouses', 'default' => 'Warehouses', 'route' => 'inventory.warehouses.index', 'permission' => 'inventory.warehouses.manage'],
             ['label' => 'inventory.serial_numbers', 'default' => 'Serial Numbers', 'route' => 'inventory.serial-numbers.index', 'permission' => ['inventory.serials.view', 'inventory.warehouses.manage']],
             ['label' => 'inventory.batches_fefo', 'default' => 'Batches (FEFO)', 'route' => 'inventory.batches.index', 'permission' => ['inventory.batches.view', 'inventory.warehouses.manage']],

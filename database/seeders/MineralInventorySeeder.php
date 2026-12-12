@@ -4,6 +4,7 @@ namespace Database\Seeders;
 
 use App\Core\Tenant\TenantContext;
 use App\Domains\Inventory\Models\Product;
+use App\Domains\Inventory\Models\ProductFamily;
 use App\Domains\Inventory\Models\Uom;
 use App\Models\Tenant;
 use Database\Seeders\Support\MineralCatalog;
@@ -25,6 +26,9 @@ use Illuminate\Database\Seeder;
  *   Mineral Raw Material N (x kg bag)        raw_material
  *   Mineral Finished Goods N (x kg bag)      semi_finished
  *   Mineral Final Finished Goods N (x kg bag) finished_good
+ * Also per branch (for packing): one unpacked kg product per Finished Goods / Final Finished Goods variant (SKU MIN-UFG-n / MIN-UFFG-n,
+ * unit Kg, supplier method manufacture) and 5 empty packing bags (SKU MIN-PB-*, 1 universal + 25 / 50 / 500 / 1000 kg, trade).
+ * Every product carries a family key (RM-1, FG-1, FFG-1, PB) shared by the pack sizes of one material.
  * No opening stock. Safe to run again (matched on SKU). Run through MineralDemoSeeder.
  */
 class MineralInventorySeeder extends Seeder
@@ -46,12 +50,16 @@ class MineralInventorySeeder extends Seeder
         app(TenantContext::class)->set($tenant);
 
         $bag = $this->uom($tenant->id, 'BAG', 'Bags');
+        $kg = $this->uom($tenant->id, 'KG', 'Kilogram');
 
+        $families = [ProductFamily::BAG_CODE => 'Packing bags']; // code => name, filled while the products are made
         $count = 0;
         foreach (MineralOrg::load($tenant->id) as $org) {
             foreach ($org['branches'] as $branch) {
-                foreach ($this->catalog($org['prefix'], $branch['slot']) as [$group, $n]) {
+                $rows = $this->catalog($org['prefix'], $branch['slot']);
+                foreach ($rows as [$group, $n]) {
                     [$type, $hsn] = self::GROUPS[$group];
+                    $families[MineralCatalog::family($group, MineralCatalog::variant($n))] = MineralCatalog::familyName($group, MineralCatalog::variant($n));
                     [$cost, $sell] = MineralCatalog::prices($group, $n);
 
                     Product::updateOrCreate(
@@ -59,6 +67,7 @@ class MineralInventorySeeder extends Seeder
                         [
                             'company_id' => $org['company_id'],
                             'branch_id' => $branch['id'],
+                            'family' => MineralCatalog::family($group, MineralCatalog::variant($n)),
                             'name' => MineralCatalog::name($group, $n),
                             'type' => $type,
                             'supplier_method' => $type === 'raw_material' ? 'trade' : 'both', // raw material is bought; the rest can be bought or made
@@ -78,10 +87,78 @@ class MineralInventorySeeder extends Seeder
                     );
                     $count++;
                 }
+
+                // Unpacked product (loose, in kg): one per variant, only for the made groups (Finished Goods, Final Finished Goods).
+                $done = [];
+                foreach ($rows as [$group, $n]) {
+                    $variant = MineralCatalog::variant($n);
+                    if ($group === 'RM' || isset($done[$group.$variant])) {
+                        continue;
+                    }
+                    $done[$group.$variant] = true;
+                    [$type, $hsn] = self::GROUPS[$group];
+                    [$costKg, $sellKg] = MineralCatalog::perKg($group, $variant);
+
+                    Product::updateOrCreate(
+                        ['tenant_id' => $tenant->id, 'sku' => sprintf('MIN-U%s-%02d-%s', $group, $variant, $branch['code'])],
+                        [
+                            'company_id' => $org['company_id'],
+                            'branch_id' => $branch['id'],
+                            'family' => MineralCatalog::family($group, $variant),
+                            'name' => MineralCatalog::unpackedName($group, $variant),
+                            'type' => $type,
+                            'supplier_method' => 'manufacture', // made only; packed into bags afterwards
+                            'item_type' => 'Goods',
+                            'variation_type' => 'Single',
+                            'uom_id' => $kg->id,
+                            'status' => 'active',
+                            'cost_price' => $costKg,
+                            'selling_price' => $sellKg,
+                            'opening_stock' => 0,
+                            'opening_stock_rate' => $costKg,
+                            'hsn_sac' => $hsn,
+                            'gst_rate' => 18,
+                        ]
+                    );
+                    $count++;
+                }
+
+                // Empty packing bags: 1 universal (any size) + 4 sized. Bought, so supplier method trade.
+                foreach (MineralCatalog::packingBags() as $key => [$name, $holds, $bagCost]) {
+                    Product::updateOrCreate(
+                        ['tenant_id' => $tenant->id, 'sku' => sprintf('MIN-PB-%s-%s', $key, $branch['code'])],
+                        [
+                            'company_id' => $org['company_id'],
+                            'branch_id' => $branch['id'],
+                            'family' => 'PB',
+                            'name' => $name,
+                            'type' => 'raw_material',
+                            'supplier_method' => 'trade',
+                            'item_type' => 'Goods',
+                            'variation_type' => 'Single',
+                            'uom_id' => $bag->id,
+                            'weight' => $holds, // kg the bag holds; none for the universal bag
+                            'weight_unit' => $holds ? 'kg' : null,
+                            'status' => 'active',
+                            'cost_price' => $bagCost,
+                            'selling_price' => round($bagCost * 1.25, 2),
+                            'opening_stock' => 0,
+                            'opening_stock_rate' => $bagCost,
+                            'hsn_sac' => '3923',
+                            'gst_rate' => 18,
+                        ]
+                    );
+                    $count++;
+                }
             }
         }
 
-        $this->command?->info("$count mineral products seeded (bags, no opening stock).");
+        // The family list (Inventory > Product Families). firstOrCreate: a name the user changed later is kept.
+        foreach ($families as $code => $name) {
+            ProductFamily::firstOrCreate(['tenant_id' => $tenant->id, 'code' => $code], ['name' => $name]);
+        }
+
+        $this->command?->info("$count mineral products seeded (bags, unpacked kg products, packing bags; no opening stock).");
     }
 
     /** @return list<array{0:string,1:int}> [group, number] a branch carries */

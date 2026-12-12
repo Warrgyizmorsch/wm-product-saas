@@ -14,6 +14,9 @@
     $defaultUsageContext = $isEdit
         ? $bom->usage_context
         : ($copyFromBom?->usage_context ?? 'manufacturing');
+    $defaultEntryMode = $isEdit
+        ? ($bom->entry_mode ?: 'manual')
+        : ($copyFromBom?->entry_mode ?: 'manual');
     $defaultBaseQty = $isEdit
         ? $bom->base_quantity
         : ($copyFromBom?->base_quantity ?? '1.00');
@@ -48,6 +51,7 @@
                     'routing_operation_id'      => $om->routing_operation_id,
                     'material_id'               => $om->material_id,
                     'quantity'                  => (float) $om->quantity,
+                    'percentage'                => $om->percentage,
                     'uom_id'                    => $om->uom_id,
                     'material_scrap_percentage' => (float) ($om->material_scrap_percentage ?? 0),
                     'is_alternative'            => (bool) $om->is_alternative,
@@ -195,6 +199,7 @@
                         <option value="sales" @selected(old('bom_type', $defaultBomType) === 'sales')>{{ __('production.bom_type_sales') }}</option>
                         <option value="phantom" @selected(old('bom_type', $defaultBomType) === 'phantom')>{{ __('production.bom_type_phantom') }}</option>
                         <option value="subcontracting" @selected(old('bom_type', $defaultBomType) === 'subcontracting')>{{ __('production.bom_type_subcontracting') }}</option>
+                        <option value="packing" @selected(old('bom_type', $defaultBomType) === 'packing')>{{ __('production.bom_type_packing') }}</option>
                     </x-ui.odoo-form-ui>
                     <small class="form-text text-muted fs-11 mb-3 d-block">
                         <i class="feather-info me-1 text-primary"></i>
@@ -212,6 +217,23 @@
                         <option value="prototype" @selected(old('usage_context', $defaultUsageContext) === 'prototype')>{{ __('production.usage_context_prototype') }}</option>
                         <option value="costing" @selected(old('usage_context', $defaultUsageContext) === 'costing')>{{ __('production.usage_context_costing') }}</option>
                     </x-ui.odoo-form-ui>
+
+                    {{-- Entry mode: how the component lines are typed. Percentage = % of the header weight (must total 100); Manual = bags / kg, no total check --}}
+                    <div class="odoo-form-group">
+                        <label class="odoo-form-label">{{ __('production.bom_entry_mode') }}</label>
+                        <div class="flex-grow-1">
+                            <select name="entry_mode" class="form-select form-select-sm" x-model="entryMode" @change="recalcPercentRows()">
+                                <option value="manual">{{ __('production.bom_entry_manual') }}</option>
+                                <option value="percentage">{{ __('production.bom_entry_percentage') }}</option>
+                            </select>
+                            <div class="fs-11 mt-1" x-show="entryMode === 'percentage'" x-cloak>
+                                {{ __('production.bom_percent_total') }}:
+                                <strong :class="percentTotalOk ? 'text-success' : 'text-danger'" x-text="fmt4(percentTotal) + '%'"></strong>
+                                <span class="text-muted" x-show="!percentTotalOk">— {{ __('production.bom_percent_must_100') }}</span>
+                            </div>
+                            @error('entry_mode')<div class="text-danger fs-11 mt-1">{{ $message }}</div>@enderror
+                        </div>
+                    </div>
                 </div>
 
                 <!-- Right Column -->
@@ -220,6 +242,23 @@
                         inputType="number" step="any" placeholder="1.0"
                         :value="old('base_quantity', $defaultBaseQty)"
                         :required="true" :error-text="$errors->first('base_quantity')" alpineError="errors.base_quantity" />
+
+                    {{-- Bags / kg element: the quantity above is the number of bags; this is the same quantity in kg (type either, the other fills) --}}
+                    <div class="odoo-form-group" x-show="headerWeight > 0" x-cloak>
+                        <label class="odoo-form-label">{{ __('production.bom_weight_kg') }}</label>
+                        <div class="flex-grow-1">
+                            <input type="number" step="any" min="0" class="form-control form-control-sm"
+                                   :value="fmt4(headerKg)" @change="onHeaderKg($event.target.value)">
+                            <div class="fs-11 text-muted mt-1" x-text="@js(__('production.bom_bag_weight_note')).replace(':kg', fmt4(headerWeight))"></div>
+                            <div class="alert alert-warning py-1 px-2 mt-1 mb-0 fs-12" x-show="headerBags > 0 && !Number.isInteger(round4(headerBags))" x-cloak>
+                                {{ __('production.bom_bags_not_whole') }}
+                                <button type="button" class="btn btn-xs btn-light border ms-1" @click="setHeaderBags(Math.floor(headerBags))" x-show="Math.floor(headerBags) > 0"
+                                        x-text="Math.floor(headerBags) + ' ' + @js(__('production.bom_bags')) + ' = ' + fmt4(Math.floor(headerBags) * headerWeight) + ' kg'"></button>
+                                <button type="button" class="btn btn-xs btn-light border ms-1" @click="setHeaderBags(Math.ceil(headerBags))"
+                                        x-text="Math.ceil(headerBags) + ' ' + @js(__('production.bom_bags')) + ' = ' + fmt4(Math.ceil(headerBags) * headerWeight) + ' kg'"></button>
+                            </div>
+                        </div>
+                    </div>
 
                     <input type="hidden" name="base_uom_id" id="base_uom_id" value="{{ $initBaseUomId }}">
                     <x-ui.odoo-form-ui type="select" :label="__('production.base_uom')" id="base_uom_id_display"
@@ -579,8 +618,32 @@
                                                                     x-bind:name="'items['+getItemIndex(item)+'][quantity]'"
                                                                     class="odoo-table-input text-end"
                                                                     x-model="item.quantity"
+                                                                    x-bind:readonly="entryMode === 'percentage'"
                                                                     placeholder="0.00"
                                                                     alpineError="errors['items.' + getItemIndex(item) + '.quantity']" />
+
+                                                                {{-- Percentage mode: type the percent; bags and kg are filled from the header weight --}}
+                                                                <div class="mt-1" x-show="entryMode === 'percentage'" x-cloak>
+                                                                    <div class="input-group input-group-sm">
+                                                                        <input type="number" step="any" min="0" max="100" class="form-control text-end"
+                                                                               x-bind:name="'items['+getItemIndex(item)+'][percentage]'"
+                                                                               :disabled="entryMode !== 'percentage'"
+                                                                               x-model="item.percentage" @input="applyPercent(item)" placeholder="%">
+                                                                        <span class="input-group-text">%</span>
+                                                                    </div>
+                                                                </div>
+
+                                                                {{-- Bag components: the same quantity in kg (type either) and what a fractional bag leaves open --}}
+                                                                <div x-show="itemWeight(item) > 0" x-cloak class="mt-1">
+                                                                    <div class="d-flex align-items-center gap-1 fs-11 text-muted">
+                                                                        <span>=</span>
+                                                                        <input type="number" step="any" min="0" class="form-control form-control-sm text-end p-1" style="width:80px"
+                                                                               :value="fmt4(itemKg(item))" :readonly="entryMode === 'percentage'" @change="onItemKg(item, $event.target.value)">
+                                                                        <span>kg</span>
+                                                                    </div>
+                                                                    <div class="fs-11 text-warning mt-1" x-show="openBagText(item)" x-text="openBagText(item)"></div>
+                                                                    <div class="fs-11 text-muted" x-show="bagSuggestion(item)" x-text="bagSuggestion(item)"></div>
+                                                                </div>
                                                             </td>
 
                                                             <!-- UOM (Auto-selected read-only) -->

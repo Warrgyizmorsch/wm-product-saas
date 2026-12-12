@@ -50,6 +50,7 @@ class Product extends BaseModel
         'parent_id',
         'name',
         'sku',
+        'family', // same material in several pack sizes (and its unpacked kg product) share one key
         'type', // finished_good, raw_material, component, etc.
         'default_production_model', // pure_manufacturing, subcontract_complete, subcontract_company_material, hybrid
         'supplier_method',

@@ -659,6 +659,12 @@ class ProductionReadinessService
     /** True when the operation's order is BOM-linked (routing allocation rows exist) — the pooled, issued-material path applies. */
     private function usesPooledMaterial(ProductionOrderOperation $op): bool
     {
+        // a packing order is never held back by material issue: its stock is taken from the WIP warehouse when output is logged
+        $op->loadMissing('order');
+        if ($op->order?->isPacking()) {
+            return false;
+        }
+
         if (!$op->source_routing_id) {
             return false;
         }

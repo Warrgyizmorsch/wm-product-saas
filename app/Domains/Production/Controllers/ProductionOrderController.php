@@ -3,6 +3,7 @@
 namespace App\Domains\Production\Controllers;
 
 use App\Domains\Inventory\Models\Product;
+use App\Domains\Inventory\Models\ProductFamily;
 use App\Domains\Inventory\Models\Warehouse;
 use App\Domains\Production\Models\ProductionOrder;
 use App\Domains\Production\Models\ProductionOrderOperation;
@@ -14,6 +15,7 @@ use App\Domains\Production\Services\ProductionCostAdjustmentService;
 use App\Domains\Production\Services\ProductionCostVarianceService;
 use App\Domains\Production\Services\ProductionExecutionService;
 use App\Domains\Production\Services\ProductionMaterialService;
+use App\Domains\Production\Services\PackingOrderService;
 use App\Domains\Production\Services\ProductionOrderService;
 use App\Domains\Sales\Models\SalesOrder;
 use App\Http\Controllers\Controller;
@@ -130,7 +132,18 @@ class ProductionOrderController extends Controller
             }
         }
 
+        // Joint / Separate packing tabs: pack sizes (made products with a bag weight), empty bags and WIP warehouses
+        $packedProducts = Product::whereNotNull('family')->where('family', '!=', 'PB')->where('weight', '>', 0)->where('status', 'active')
+            ->whereIn('type', ['finished_good', 'finished_goods', 'semi_finished', 'semi_finished_goods'])->orderBy('name')->get(['id', 'name', 'family', 'weight']);
+        $packingBags = Product::where('family', 'PB')->where('status', 'active')->orderBy('weight')->get(['id', 'name', 'weight']);
+        $packingWarehouses = Warehouse::where('status', 'active')->orderBy('name')->get(['id', 'name']);
+        $familyNames = ProductFamily::pluck('name', 'code'); // shown read-only next to the target product
+
         return view('modules.production.orders.create', compact(
+            'packedProducts',
+            'packingBags',
+            'packingWarehouses',
+            'familyNames',
             'products',
             'salesOrder',
             'salesOrderItems',
@@ -153,7 +166,17 @@ class ProductionOrderController extends Controller
         $tenantId = require_tenant_id();
 
         try {
-            $order = $this->orderService->createDirect($request->validated(), $tenantId, Auth::id());
+            $data = $request->validated();
+            $this->assertJointTarget($data);
+            // Separate packing: the packing orders are created with the production order, all or nothing
+            $order = \Illuminate\Support\Facades\DB::transaction(function () use ($data, $tenantId) {
+                $order = $this->orderService->createDirect($data, $tenantId, Auth::id());
+                if (($data['packing_mode'] ?? 'joint') === 'separate') {
+                    app(PackingOrderService::class)->createForSource($order, $data['packing'] ?? [], $data['packing_warehouse_id'] ?? null, Auth::id());
+                }
+
+                return $order;
+            });
 
             return redirect()
                 ->route('production.orders.show', ['order' => $order->id, 'tab' => 'vtab-reservations'])
@@ -475,6 +498,14 @@ class ProductionOrderController extends Controller
         $selectedQty = old('quantity_ordered', rtrim(rtrim(number_format((float) $order->quantity_ordered, 4, '.', ''), '0'), '.'));
         $selectedSoItemId = old('sales_order_item_id', $order->sales_order_item_id);
 
+        // Joint / Separate packing tabs: lists for the packing section and the packing orders already made from this order
+        $packedProducts = Product::whereNotNull('family')->where('family', '!=', 'PB')->where('weight', '>', 0)->where('status', 'active')
+            ->whereIn('type', ['finished_good', 'finished_goods', 'semi_finished', 'semi_finished_goods'])->orderBy('name')->get(['id', 'name', 'family', 'weight']);
+        $packingBags = Product::where('family', 'PB')->where('status', 'active')->orderBy('weight')->get(['id', 'name', 'weight']);
+        $packingWarehouses = Warehouse::where('status', 'active')->orderBy('name')->get(['id', 'name']);
+        $familyNames = ProductFamily::pluck('name', 'code'); // shown read-only next to the target product
+        $existingPacking = $order->packingOrders()->orderBy('id')->get();
+
         return view('modules.production.orders.edit', compact(
             'order',
             'products',
@@ -488,6 +519,11 @@ class ProductionOrderController extends Controller
             'selectedProductId',
             'selectedQty',
             'selectedSoItemId',
+            'packedProducts',
+            'packingBags',
+            'packingWarehouses',
+            'familyNames',
+            'existingPacking',
             'editOps',
             'editMats'
         ));
@@ -500,7 +536,17 @@ class ProductionOrderController extends Controller
         Gate::authorize('update', $order);
 
         try {
-            $result = $this->orderService->updateDraft($id, $request->validated(), require_tenant_id(), Auth::id());
+            $data = $request->validated();
+            $this->assertJointTarget($data);
+            $result = \Illuminate\Support\Facades\DB::transaction(function () use ($id, $data) {
+                $result = $this->orderService->updateDraft($id, $data, require_tenant_id(), Auth::id());
+                // Separate packing: add, change or remove the draft packing orders of this order (all or nothing with the edit)
+                if (($data['packing_mode'] ?? 'joint') === 'separate') {
+                    app(PackingOrderService::class)->syncForSource($result['order'], $data['packing'] ?? [], $data['packing_warehouse_id'] ?? null, Auth::id());
+                }
+
+                return $result;
+            });
 
             $message = __($result['rebuilt'] ? 'production.order_updated_plan_rebuilt' : 'production.order_updated_plan_kept', ['number' => $order->order_number]);
             if ($result['cancelled_slips'] !== []) {
@@ -512,6 +558,18 @@ class ProductionOrderController extends Controller
                 ->with('success', $message);
         } catch (\Exception $e) {
             return redirect()->back()->withInput()->with('error', $e->getMessage());
+        }
+    }
+
+    /** Joint packing needs a sized product: an unpacked (kg, family but no bag weight) product has no pack size, so it is made on the Separate tab. */
+    private function assertJointTarget(array $data): void
+    {
+        if (($data['packing_mode'] ?? null) !== 'joint' || empty($data['product_id'])) {
+            return;
+        }
+        $p = Product::find($data['product_id']);
+        if ($p && $p->family && $p->family !== 'PB' && (float) $p->weight <= 0) {
+            throw new \InvalidArgumentException(__('production.packing_joint_unpacked'));
         }
     }
 

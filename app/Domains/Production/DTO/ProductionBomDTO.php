@@ -27,6 +27,7 @@ class ProductionBomDTO
         // TF-01: {routing_operation_id: bool} — the operation works on the previous operation's output
         public readonly ?array $operation_input_flags = null,
         public readonly ?array $operation_vendor_material_flags = null, // SF-2
+        public readonly string $entry_mode = 'manual', // manual | percentage
     ) {
     }
 
@@ -54,6 +55,7 @@ class ProductionBomDTO
             notes: $data['notes'] ?? null,
             items: $items,
             usage_context: $data['usage_context'] ?? 'manufacturing',
+            entry_mode: (($data['entry_mode'] ?? 'manual') === 'percentage') ? 'percentage' : 'manual',
             source_bom_id: !empty($data['source_bom_id']) ? (int) $data['source_bom_id'] : null,
             operation_input_flags: isset($data['operation_input_flags']) && is_array($data['operation_input_flags'])
                 ? collect($data['operation_input_flags'])->mapWithKeys(fn ($v, $k) => [(string) (int) $k => filter_var($v, FILTER_VALIDATE_BOOLEAN)])->all()
@@ -81,6 +83,7 @@ class ProductionBomDTO
             'expiry_date' => $this->expiry_date,
             'notes' => $this->notes,
             'usage_context' => $this->usage_context,
+            'entry_mode' => $this->entry_mode,
         ] + ($this->operation_input_flags !== null ? ['operation_input_flags' => $this->operation_input_flags] : [])
           + ($this->operation_vendor_material_flags !== null ? ['operation_vendor_material_flags' => $this->operation_vendor_material_flags] : []);
     }

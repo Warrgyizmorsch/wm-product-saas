@@ -1,6 +1,6 @@
 @extends('layouts.duralux')
 
-@section('title', 'Production Order ' . $order->order_number . ' | SaaS ERP')
+@section('title', ($order->isPacking() ? 'Packing Order ' : 'Production Order ') . $order->order_number . ' | SaaS ERP')
 
 @push('styles')
     <style>
@@ -173,7 +173,7 @@
 @endpush
 
 @section('page-back-button')
-    <x-ui.icon-btn href="{{ route('production.orders.index') }}" icon="feather-arrow-left" variant="transparent-dark"
+    <x-ui.icon-btn href="{{ $order->isPacking() ? route('production.packing.index') : route('production.orders.index') }}" icon="feather-arrow-left" variant="transparent-dark"
         title="{{ __('production.back_to_list') }}" />
 @endsection
 
@@ -206,7 +206,7 @@
                 {{-- M-35 / M-36: edit and delete follow the same rule — both are closed once material is requested from the store AND reserved --}}
                 @if($order->isDraft() && !$order->materialsRequestedAndReserved())
                     <li>
-                        <a href="{{ route('production.orders.edit', $order->id) }}" class="dropdown-item py-1.5 fs-12">
+                        <a href="{{ $order->isPacking() ? route('production.packing.edit', $order->id) : route('production.orders.edit', $order->id) }}" class="dropdown-item py-1.5 fs-12">
                             <i class="feather-edit me-2 text-primary fs-12"></i>{{ __('production.edit_order') }}
                         </a>
                     </li>
@@ -397,7 +397,15 @@
         {{-- ── Header Identity Row ──────────────────────────────────────────── --}}
         <div class="d-flex justify-content-between align-items-center mb-4 pb-3 border-bottom">
             <div class="d-flex align-items-center gap-2">
-                <h4 class="fw-bold text-dark mb-0">{{ __('production.production_order') }} ({{ $order->order_number }})</h4>
+                <h4 class="fw-bold text-dark mb-0">{{ $order->isPacking() ? __('production.packing_order') : __('production.production_order') }} ({{ $order->order_number }})</h4>
+                @if($order->isPacking() && $order->sourceOrder)
+                    <a href="{{ route('production.orders.show', $order->sourceOrder->id) }}" class="badge bg-soft-info text-info text-decoration-none">{{ __('production.packing_source_order') }}: {{ $order->sourceOrder->order_number }}</a>
+                @endif
+                @if(! $order->isPacking() && $order->packingOrders->isNotEmpty())
+                    @foreach($order->packingOrders as $pk)
+                        <a href="{{ route('production.orders.show', $pk->id) }}" class="badge bg-soft-success text-success text-decoration-none">{{ __('production.packing_order') }}: {{ $pk->order_number }}</a>
+                    @endforeach
+                @endif
                 @php
                     $model = $order->effective_production_model ?? $order->production_model ?? 'pure_manufacturing';
                 @endphp

@@ -2,6 +2,7 @@
 
 use Illuminate\Support\Facades\Route;
 use App\Domains\Inventory\Controllers\ProductController;
+use App\Domains\Inventory\Controllers\ProductFamilyController;
 use App\Domains\Inventory\Controllers\UomController;
 use App\Domains\Inventory\Controllers\WarehouseController;
 use App\Domains\Inventory\Controllers\SerialNumberController;
@@ -49,6 +50,14 @@ Route::prefix('inventory')
         Route::get('serial-numbers', [SerialNumberController::class, 'index'])->name('serial-numbers.index');
         Route::get('batches/export', [BatchController::class, 'export'])->middleware('throttle:30,1')->name('batches.export');
         Route::get('batches', [BatchController::class, 'index'])->name('batches.index');
+
+        // Product families (which products belong to which family)
+        Route::get('families', [ProductFamilyController::class, 'index'])->name('families.index');
+        Route::get('families/create', [ProductFamilyController::class, 'create'])->name('families.create');
+        Route::post('families', [ProductFamilyController::class, 'store'])->name('families.store');
+        Route::get('families/{family}/edit', [ProductFamilyController::class, 'edit'])->name('families.edit');
+        Route::put('families/{family}', [ProductFamilyController::class, 'update'])->name('families.update');
+        Route::delete('families/{family}', [ProductFamilyController::class, 'destroy'])->name('families.destroy');
 
         // Warehouses
         Route::get('warehouses/export', [WarehouseController::class, 'export'])->middleware('throttle:30,1')->name('warehouses.export');

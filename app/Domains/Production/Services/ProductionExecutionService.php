@@ -220,6 +220,11 @@ class ProductionExecutionService
                 'remarks' => $remarks,
             ]);
 
+            // Packing order: the unpacked kg and the empty bags come out of the WIP warehouse automatically (no material release)
+            if ($order->isPacking() && $produced > 0) {
+                $consumedMaterials = app(PackingOrderService::class)->consumptionLines($order, (float) $produced, $consumedMaterials);
+            }
+
             // Temp no-BOM flow: raw materials consumed by this log (stock is deducted; failure rolls the log back)
             if ($consumedMaterials !== []) {
                 app(ProductionMaterialService::class)->consumeForLog($order, $op, $log, $consumedMaterials, $userId);

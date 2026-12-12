@@ -584,6 +584,7 @@ class ProductionBomController extends Controller
                         'routing_operation_id'      => $om->routing_operation_id,
                         'material_id'               => $om->material_id,
                         'quantity'                  => (float) $om->quantity,
+                        'percentage'                => $om->percentage,
                         'uom_id'                    => $om->uom_id,
                         'material_scrap_percentage' => (float) ($om->material_scrap_percentage ?? 0),
                         'is_alternative'            => (bool) $om->is_alternative,

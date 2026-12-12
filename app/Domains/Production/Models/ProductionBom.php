@@ -37,6 +37,7 @@ class ProductionBom extends BaseModel
         'bom_name',
         'bom_type', // manufacturing, engineering, sales, phantom, subcontracting
         'usage_context', // manufacturing, engineering, prototype, costing
+        'entry_mode', // manual | percentage (BOM page, how the component lines were typed)
         'product_id',
         'routing_id',
         'base_quantity',

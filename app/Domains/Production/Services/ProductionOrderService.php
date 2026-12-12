@@ -516,6 +516,75 @@ class ProductionOrderService
     }
 
     /**
+     * A packing order (type packing): a production order made from the generic packing BOM and its routing. Operations are
+     * snapshotted from the routing; no materials are planned or reserved (no material release for packing, see PackingOrderService).
+     */
+    public function createPacking(array $attributes, Routing $routing, ?int $userId = null): ProductionOrder
+    {
+        $branchId = $attributes['branch_id'] ?? branch_id() ?? app(\App\Core\Branch\BranchContext::class)->id();
+        $companyId = $attributes['company_id'] ?? company_id() ?? app(\App\Core\Company\CompanyContext::class)->id();
+
+        $order = ProductionOrder::create($attributes + [
+            'company_id' => $companyId,
+            'branch_id' => $branchId,
+            'type' => ProductionOrder::TYPE_PACKING,
+            'production_mode' => 'standard',
+            'production_model' => ProductionOrder::MODEL_PURE_MANUFACTURING,
+            'status' => ProductionOrder::STATUS_DRAFT,
+            'created_by' => $userId,
+        ]);
+
+        $this->snapshotTempFlowOperations($order, $routing, $userId);
+
+        app(ProductionEventService::class)->writeEvent($order->tenant_id, [
+            'production_order_id' => $order->id,
+            'event_type' => 'Order Created',
+            'title' => 'Packing Order Created',
+            'description' => "Packing order {$order->order_number} has been created.",
+            'severity' => 'info',
+            'event_source' => 'ProductionOrderService',
+            'triggered_by' => $userId,
+        ]);
+
+        return $order;
+    }
+
+    /**
+     * Edit a draft packing order (until packing starts): the fields change and the operations are rebuilt from the routing,
+     * because their planned times depend on the quantity. Same "nothing depends on it yet" rule as editing a production order.
+     */
+    public function updatePacking(ProductionOrder $order, array $attributes, Routing $routing, ?int $userId = null): ProductionOrder
+    {
+        return DB::transaction(function () use ($order, $attributes, $routing, $userId) {
+            $order = ProductionOrder::where('tenant_id', $order->tenant_id)->lockForUpdate()->findOrFail($order->id);
+            if (! $order->isPacking() || ! $order->isDraft()) {
+                throw new InvalidArgumentException('Only a draft packing order can be edited.');
+            }
+            if ($reason = $order->editBlockReason()) {
+                throw new InvalidArgumentException($reason);
+            }
+            $this->assertPlanCanBeRebuilt($order);
+
+            $order->fill($attributes)->save();
+            ProductionOrderOperationDependency::where('production_order_id', $order->id)->delete();
+            $order->operations()->delete();
+            $this->snapshotTempFlowOperations($order->refresh(), $routing, $userId);
+
+            app(ProductionEventService::class)->writeEvent($order->tenant_id, [
+                'production_order_id' => $order->id,
+                'event_type' => 'Order Updated',
+                'title' => 'Packing Order Edited',
+                'description' => "Packing order {$order->order_number} was edited and its operations were rebuilt.",
+                'severity' => 'info',
+                'event_source' => 'ProductionOrderService',
+                'triggered_by' => $userId,
+            ]);
+
+            return $order->fresh();
+        });
+    }
+
+    /**
      * The BOM / Routing an order is made from plus the operation and material choices of the Tab 1 workspace — one resolution with the same
      * blocking checks for Add (createDirect) and Edit (updateDraft). PO-IMPL-04 / PO-01 / PO-02 / PO-07.
      *
@@ -832,6 +901,11 @@ class ProductionOrderService
 
             if (!$order->isPreRelease()) {
                 throw new InvalidArgumentException('Only draft or locked orders can be released.');
+            }
+
+            // a packing order can start only when the unpacked product is in its WIP warehouse
+            if ($order->isPacking()) {
+                app(PackingOrderService::class)->assertStockInWip($order);
             }
 
             // UR-12 (M-24): a SOFT rule — not having the material yet does not stop the release, it only has to be confirmed
@@ -2060,6 +2134,11 @@ class ProductionOrderService
      */
     public function materialsNotReleased(ProductionOrder $order): bool
     {
+        // a packing order has no material release: its unpacked product and bags are already on the shop floor (WIP warehouse)
+        if ($order->isPacking()) {
+            return false;
+        }
+
         $reservations = ProductionOrderReservation::where('tenant_id', $order->tenant_id)
             ->where('production_order_id', $order->id)
             ->get();

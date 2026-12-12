@@ -138,8 +138,9 @@ trait ValidatesBomAllocations
         return [
             'bom_number'      => $isUpdate && ! $isApiPartial ? 'required|string|max:255' : 'nullable|string|max:255',
             'bom_name'        => 'nullable|string|max:255',
-            'bom_type'        => "{$req}|in:manufacturing,engineering,sales,phantom,subcontracting",
+            'bom_type'        => "{$req}|in:manufacturing,engineering,sales,phantom,subcontracting,packing",
             'usage_context'   => 'nullable|string|in:manufacturing,engineering,prototype,costing',
+            'entry_mode'      => 'nullable|string|in:manual,percentage',
             'product_id'      => [...$prodArr, 'integer', $this->tenantExists('products')],
             'routing_id'      => [...$reqArr, 'integer', $this->tenantExists('routings')],
             'base_quantity'   => "{$req}|numeric|gt:0",
@@ -164,6 +165,7 @@ trait ValidatesBomAllocations
             'items.*.routing_operation_id'      => [$req, 'integer', $this->tenantExists('production_routing_operations')],
             'items.*.child_bom_id'              => ['nullable', 'integer', $this->tenantExists('production_boms')],
             'items.*.quantity'                  => "{$req}|numeric|gt:0",
+            'items.*.percentage'                => 'nullable|numeric|min:0|max:100',
             'items.*.uom_id'                    => [$req, 'integer', $this->tenantExists('uoms')],
             'items.*.material_scrap_percentage' => 'nullable|numeric|min:0|max:100',
             'items.*.is_alternative'            => 'nullable|boolean',
@@ -232,6 +234,16 @@ trait ValidatesBomAllocations
 
         if (! $this->has('items') || ! is_array($this->input('items'))) {
             return;
+        }
+
+        // Percentage entry mode: the primary components must add up to exactly 100% (alternatives are left out for now)
+        if ($this->input('entry_mode') === 'percentage') {
+            $total = (float) collect($this->input('items', []))
+                ->filter(fn ($i) => is_array($i) && empty($i['is_alternative']))
+                ->sum(fn ($i) => (float) ($i['percentage'] ?? 0));
+            if (abs($total - 100) > 0.0001) {
+                $validator->errors()->add('entry_mode', 'In Percentage mode the component percentages must add up to exactly 100% (now ' . rtrim(rtrim(number_format($total, 4, '.', ''), '0'), '.') . '%).');
+            }
         }
 
         $items = $this->input('items', []);

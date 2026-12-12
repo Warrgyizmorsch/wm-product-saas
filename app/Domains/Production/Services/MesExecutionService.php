@@ -706,8 +706,17 @@ class MesExecutionService
                     'remarks' => $data['remarks'] ?? null,
                 ]);
 
-                // Temp no-BOM flow: raw materials consumed by this log (stock deducted; failure rolls everything back)
-                if (config('production.temp_flow') && !empty($data['consumed_materials'])) {
+                // Packing order: the unpacked kg and the empty bags come out of the WIP warehouse automatically (no material release)
+                $logOrder = $schedOp->order ?? $schedOp->schedule->order;
+                if ($logOrder->isPacking() && $produced > 0) {
+                    app(ProductionMaterialService::class)->consumeForLog(
+                        $logOrder,
+                        $orderOp,
+                        $progressLog,
+                        app(PackingOrderService::class)->consumptionLines($logOrder, (float) $produced, (array) ($data['consumed_materials'] ?? [])),
+                        $operatorId
+                    );
+                } elseif (config('production.temp_flow') && !empty($data['consumed_materials'])) {
                     app(ProductionMaterialService::class)->consumeForLog(
                         $schedOp->order ?? $schedOp->schedule->order,
                         $orderOp,

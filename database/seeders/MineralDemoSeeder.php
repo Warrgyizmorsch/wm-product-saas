@@ -30,6 +30,7 @@ class MineralDemoSeeder extends Seeder
             MineralSalesFlowSeeder::class,
             MineralPurchaseFlowSeeder::class,
             MineralHrmsSeeder::class,
+            MineralProductionSeeder::class,
         ]);
     }
 }

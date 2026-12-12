@@ -273,7 +273,14 @@
                     </div>
                     <div class="col-md-8">
                         <span class="text-dark fw-bold fs-13">{{ format_decimal($bom->base_quantity) }} {{ $bom->baseUom ? $bom->baseUom->code : 'PCS' }}</span>
+                        @if((float) ($bom->product?->weight ?? 0) > 0)
+                            <span class="text-muted fs-12 ms-1">= {{ format_decimal((float) $bom->base_quantity * (float) $bom->product->weight) }} kg</span>
+                        @endif
                     </div>
+                </div>
+                <div class="row erp-form-row mb-2">
+                    <div class="col-md-4"><span class="fw-semibold text-muted fs-13">{{ __('production.bom_entry_mode') }}:</span></div>
+                    <div class="col-md-8"><span class="text-dark fs-13">{{ ($bom->entry_mode ?? 'manual') === 'percentage' ? __('production.bom_entry_percentage') : __('production.bom_entry_manual') }}</span></div>
                 </div>
             </div>
 
@@ -658,6 +665,12 @@
                                                                 <span class="text-secondary fw-semibold">{{ __('production.seq') }} {{ $opMat->sequence }}:</span>
                                                                 <strong class="text-dark">{{ $opMat->material?->name ?? 'Material' }}</strong>:
                                                                 {{ format_decimal($opMat->quantity) }} {{ $opMatUom }}
+                                                                @if($opMat->percentage !== null)
+                                                                    <span class="badge bg-soft-info text-info fs-10">{{ format_decimal($opMat->percentage) }}%</span>
+                                                                @endif
+                                                                @if((float) ($opMat->material?->weight ?? 0) > 0)
+                                                                    <span class="text-muted fs-10">= {{ format_decimal((float) $opMat->quantity * (float) $opMat->material->weight) }} kg</span>
+                                                                @endif
                                                                 @if($opMatScrap > 0)
                                                                     <span class="text-danger fs-10">(+{{ format_decimal($opMatScrap) }}% scrap &rarr; {{ format_decimal($opMatGross) }} {{ $opMatUom }})</span>
                                                                 @endif

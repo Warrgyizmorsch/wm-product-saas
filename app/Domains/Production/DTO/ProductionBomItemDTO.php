@@ -18,6 +18,7 @@ class ProductionBomItemDTO
         public readonly int $sequence = 1,
         public readonly ?string $notes = null,
         public readonly ?int $child_bom_id = null,
+        public readonly ?float $percentage = null, // typed percent in Percentage entry mode
     ) {
     }
 
@@ -39,6 +40,7 @@ class ProductionBomItemDTO
             sequence: isset($data['sequence']) ? (int) $data['sequence'] : 1,
             notes: $data['notes'] ?? null,
             child_bom_id: !empty($data['child_bom_id']) ? (int) $data['child_bom_id'] : null,
+            percentage: (isset($data['percentage']) && $data['percentage'] !== '') ? (float) $data['percentage'] : null,
         );
     }
 

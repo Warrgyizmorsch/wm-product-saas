@@ -72,6 +72,11 @@ class ProductionOrder extends BaseModel
         });
     }
 
+    /** Packing orders live in this table too (type = packing); they are shown on the Packing orders screen only. */
+    public const TYPE_PRODUCTION = 'production';
+
+    public const TYPE_PACKING = 'packing';
+
     public const STATUS_DRAFT = 'draft';
 
     /** UR-12 (M-24): a draft whose first material request has been sent — it can no longer be edited or deleted, only cancelled or released. */
@@ -114,6 +119,11 @@ class ProductionOrder extends BaseModel
         'company_id',
         'branch_id',
         'order_number',
+        'type',
+        'source_order_id',
+        'packing_source_product_id',
+        'packing_bag_product_id',
+        'packing_warehouse_id',
         'production_plan_id',
         'product_id',
         'bom_id',
@@ -170,6 +180,18 @@ class ProductionOrder extends BaseModel
     public function product(): BelongsTo
     {
         return $this->belongsTo(Product::class, 'product_id');
+    }
+
+    /** Packing order: the production order that made the unpacked product (Separate packing). */
+    public function sourceOrder(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'source_order_id');
+    }
+
+    /** Production order: the packing orders created from it (Separate packing). */
+    public function packingOrders(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(self::class, 'source_order_id')->where('type', self::TYPE_PACKING);
     }
 
     public function salesOrder(): BelongsTo
@@ -336,6 +358,11 @@ class ProductionOrder extends BaseModel
     public function isLocked(): bool
     {
         return $this->status === self::STATUS_LOCKED;
+    }
+
+    public function isPacking(): bool
+    {
+        return $this->type === self::TYPE_PACKING;
     }
 
     /** Not released to the shop floor yet: a draft, or a locked draft (material requested). */

@@ -23,6 +23,45 @@ final class MineralCatalog
         'FFG' => [1 => [48, 66], 2 => [74, 98], 3 => [104, 136], 4 => [140, 184], 5 => [208, 272]],
     ];
 
+    /** Empty packing bags: key => [name, kg it holds (null = universal, any size), cost of one bag]. */
+    private const PACKING_BAGS = [
+        'U' => ['Mineral Packing Bag (universal)', null, 9],
+        '25' => ['Mineral Packing Bag (25 kg)', 25, 6],
+        '50' => ['Mineral Packing Bag (50 kg)', 50, 9],
+        '500' => ['Mineral Packing Bag (500 kg)', 500, 60],
+        '1000' => ['Mineral Packing Bag (1000 kg)', 1000, 95],
+    ];
+
+    /** @return array<string,array{0:string,1:?int,2:int}> */
+    public static function packingBags(): array
+    {
+        return self::PACKING_BAGS;
+    }
+
+    /** Product family key shared by the four pack sizes of a variant and its unpacked kg product, for example "FG-1". */
+    public static function family(string $group, int $variant): string
+    {
+        return $group.'-'.$variant;
+    }
+
+    /** Name of the family key above, for example "Mineral Final Finished Goods 1". */
+    public static function familyName(string $group, int $variant): string
+    {
+        return self::LABEL[$group].' '.$variant;
+    }
+
+    /** Unpacked (loose, in kg) product of a variant. Only made groups (FG, FFG) have one. */
+    public static function unpackedName(string $group, int $variant): string
+    {
+        return self::LABEL[$group].' '.$variant.' (unpacked)';
+    }
+
+    /** @return array{0:float,1:float} cost and selling price of one kg of a variant */
+    public static function perKg(string $group, int $variant): array
+    {
+        return self::RATE[$group][$variant];
+    }
+
     public static function pack(int $n): int
     {
         return self::PACKS[($n - 1) % 4];

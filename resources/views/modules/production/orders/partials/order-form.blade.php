@@ -9,6 +9,13 @@
         $isEdit = $editOrder !== null;
         $formAction = $isEdit ? route('production.orders.update', $editOrder->id) : route('production.orders.store');
         $cancelUrl = $isEdit ? route('production.orders.show', $editOrder->id) : route('production.orders.index');
+        // Joint / Separate packing tabs: Add and Edit, when the catalog has unpacked (kg) products
+        $packedProducts = $packedProducts ?? collect();
+        $packingBags = $packingBags ?? collect();
+        $packingWarehouses = $packingWarehouses ?? collect();
+        $existingPacking = $existingPacking ?? collect();
+        $familyNames = $familyNames ?? collect();
+        $showPackingTabs = $products->contains(fn ($p) => $p->family && $p->family !== 'PB' && (float) $p->weight <= 0);
         $poT = [
             'missing_stage' => __('production.po_missing_stage'),
             'missing_material' => __('production.po_missing_material'),
@@ -96,6 +103,10 @@
                 <input type="hidden" name="project_milestone_id" value="{{ old('project_milestone_id', $projectMilestone?->id) }}">
                 <input type="hidden" name="project_task_id" value="{{ old('project_task_id', $projectTask?->id) }}">
 
+                @if($showPackingTabs)
+                    @include('modules.production.orders.partials.packing-tabs')
+                @endif
+
                 <div class="row g-4 fs-13 text-dark">
                     <!-- Left Column -->
                     <div class="col-md-6 border-end">
@@ -133,19 +144,41 @@
                             <x-ui.odoo-form-ui type="input" label="Sales Order Reference" name="sales_order_number" :value="$salesOrder->sales_order_number" readonly="true" style="font-weight: bold; background-color: #f8f9fa;" />
                         @endif
 
-                        <x-ui.odoo-form-ui type="select" :label="isset($salesOrder) && $salesOrder ? __('production.target_product_so') : __('production.target_product')" name="product_id" id="product_select" :required="true">
+                        <x-ui.odoo-form-ui type="select" :label="isset($salesOrder) && $salesOrder ? __('production.target_product_so') : __('production.target_product')" name="product_id" id="product_select" :required="true" data-no-ajax="1">
                             <option value="">{{ __('production.select_target_product') }}</option>
                             @foreach($products as $product)
                                 @php
                                     $soItem = $salesOrderItems->firstWhere('product_id', $product->id);
                                 @endphp
                                 <option value="{{ $product->id }}"
+                                    data-family="{{ $product->family }}" data-family-name="{{ $product->family ? ($familyNames[$product->family] ?? $product->family) : '' }}" data-kind="{{ ($product->family && $product->family !== 'PB' && (float) $product->weight <= 0) ? 'unpacked' : 'other' }}"
                                     @if($soItem) data-qty="{{ $soItem->quantity }}" data-so-item-id="{{ $soItem->id }}" @endif
                                     @selected(($selectedProductId ?? null) == $product->id)>
                                     {{ $product->name }} ({{ $product->sku }}) @if($soItem) — Qty: {{ format_decimal((float) $soItem->quantity) }} @endif
                                 </option>
                             @endforeach
                         </x-ui.odoo-form-ui>
+
+                        {{-- Product family of the target product: display only (families are kept on Inventory > Product Families) --}}
+                        <div class="odoo-form-group">
+                            <label class="odoo-form-label">{{ __('production.product_family') }}</label>
+                            <div class="flex-grow-1">
+                                <input type="text" id="family_display" class="form-control form-control-sm bg-light" readonly tabindex="-1" value="—">
+                            </div>
+                        </div>
+                        <script>
+                            (function () {
+                                const sel = document.getElementById('product_select'), box = document.getElementById('family_display');
+                                const show = () => {
+                                    const o = sel.selectedOptions[0], code = o ? (o.dataset.family || '') : '';
+                                    box.value = code ? (o.dataset.familyName || code) + ' (' + code + ')' : '—';
+                                };
+                                window.addEventListener('po-product', () => setTimeout(show, 0));
+                                window.addEventListener('packing-mode', () => setTimeout(show, 0));
+                                document.addEventListener('DOMContentLoaded', show);
+                                show();
+                            })();
+                        </script>
 
                         {{-- PO-01: read-only BOM & Routing, resolved from the product (no dropdowns) --}}
                         <div class="odoo-form-group">
@@ -210,6 +243,10 @@
                         <x-ui.odoo-form-ui type="textarea" :label="__('production.remarks')" name="description" :placeholder="__('production.remarks_placeholder')" rows="4">{{ old('description', $editOrder?->description) }}</x-ui.odoo-form-ui>
                     </div>
                 </div>
+
+                @if($showPackingTabs)
+                    @include('modules.production.orders.partials.packing-separate')
+                @endif
 
                 {{-- PO-02: blocking alert --}}
                 <template x-if="blocked">

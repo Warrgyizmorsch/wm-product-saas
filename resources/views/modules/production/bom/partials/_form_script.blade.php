@@ -36,6 +36,79 @@
             _hasServerOldInput: @json((bool) ($hasServerOldInput ?? false)),
             _draftTimeout: null,
 
+            // ── Bags / kg element + Percentage / Manual entry mode (mineral demo) ──
+            // The header quantity is the number of bags of a bag product (weight W kg); bags N <-> kg = N x W. A product without a weight
+            // keeps a plain quantity (treated as kg for the percentage split). Component quantities stay in the component's own unit.
+            entryMode: @json(old('entry_mode', $defaultEntryMode ?? 'manual')),
+            headerBags: 0,
+            headerWeight: 0,
+            round4(v) { return Math.round((Number(v) || 0) * 10000) / 10000; },
+            fmt4(v) { v = this.round4(v); return Number.isInteger(v) ? String(v) : v.toFixed(4); },
+            productWeight(id) {
+                if (!id) return 0;
+                const p = (productsData || []).find(x => String(x.id) === String(id)) || (this.materials || []).find(x => String(x.id) === String(id));
+                return p ? (parseFloat(p.weight) || 0) : 0;
+            },
+            syncHeader() {
+                this.headerWeight = this.productWeight($('#product_id').val());
+                this.headerBags = parseFloat($('input[name="base_quantity"]').val()) || 0;
+                this.recalcPercentRows();
+            },
+            get headerKg() { return this.headerWeight > 0 ? this.round4(this.headerBags * this.headerWeight) : this.headerBags; },
+            setHeaderBags(n) { $('input[name="base_quantity"]').val(n).trigger('input'); },
+            onHeaderKg(v) {
+                if (this.headerWeight > 0) this.setHeaderBags(this.round4((parseFloat(v) || 0) / this.headerWeight));
+            },
+            itemWeight(item) { return item && item.material_id ? this.productWeight(item.material_id) : 0; },
+            itemKg(item) { const w = this.itemWeight(item); return w > 0 ? this.round4((parseFloat(item.quantity) || 0) * w) : 0; },
+            onItemKg(item, v) {
+                const w = this.itemWeight(item);
+                if (w > 0) item.quantity = this.round4((parseFloat(v) || 0) / w);
+            },
+            // Percentage mode: kg of a line = percent x header kg; the stored quantity is bags (weighted component) or kg
+            applyPercent(item) {
+                if (this.entryMode !== 'percentage') return;
+                const pct = parseFloat(item.percentage);
+                if (isNaN(pct)) return;
+                const kg = this.headerKg * pct / 100;
+                const w = this.itemWeight(item);
+                item.quantity = this.round4(w > 0 ? kg / w : kg);
+            },
+            recalcPercentRows() {
+                if (this.entryMode !== 'percentage') return;
+                (this.items || []).forEach(it => this.applyPercent(it));
+            },
+            // alternatives are left out of the 100% rule for now
+            get percentTotal() { return this.round4((this.items || []).filter(it => !it.is_alternative).reduce((s, it) => s + (parseFloat(it.percentage) || 0), 0)); },
+            get percentTotalOk() { return Math.abs(this.percentTotal - 100) < 0.0001; },
+            // a fractional number of bags: how much of the opened bag stays open
+            openBagText(item) {
+                const w = this.itemWeight(item);
+                const q = this.round4(parseFloat(item.quantity) || 0);
+                if (!(w > 0) || Number.isInteger(q)) return '';
+                const open = this.round4((Math.ceil(q) - q) * w);
+                return @js(__('production.bom_open_bag')).replace(':bags', this.fmt4(q)).replace(':kg', this.fmt4(q * w)).replace(':open', this.fmt4(open));
+            },
+            // other pack sizes of the same material (same product family) that make the count whole
+            bagSuggestion(item) {
+                const w = this.itemWeight(item);
+                const q = this.round4(parseFloat(item.quantity) || 0);
+                if (!(w > 0) || Number.isInteger(q)) return '';
+                const me = (this.materials || []).find(x => String(x.id) === String(item.material_id));
+                if (!me || !me.family) return '';
+                const totalKg = this.round4(q * w);
+                const others = (this.materials || []).filter(x => x.family === me.family && String(x.id) !== String(me.id) && parseFloat(x.weight) > 0)
+                    .sort((a, b) => parseFloat(b.weight) - parseFloat(a.weight));
+                const out = [];
+                const exact = others.find(x => Math.abs(totalKg / parseFloat(x.weight) - Math.round(totalKg / parseFloat(x.weight))) < 0.00005);
+                if (exact) out.push(@js(__('production.bom_suggest_pack')).replace(':name', exact.name).replace(':count', this.fmt4(Math.round(totalKg / parseFloat(exact.weight)))).replace(':kg', this.fmt4(totalKg)));
+                const whole = Math.floor(q);
+                const rest = this.round4(totalKg - whole * w);
+                const part = others.find(x => parseFloat(x.weight) < w && Math.abs(rest / parseFloat(x.weight) - Math.round(rest / parseFloat(x.weight))) < 0.00005);
+                if (whole > 0 && part) out.push(@js(__('production.bom_suggest_combo')).replace(':qty1', whole).replace(':name1', me.name).replace(':qty2', this.fmt4(Math.round(rest / parseFloat(part.weight)))).replace(':name2', part.name));
+                return out.join(' · ');
+            },
+
             get activeOperations() {
                 return (this.availableOperations || []).filter(op => !op.is_deleted);
             },
@@ -495,6 +568,7 @@
                         routing_operation_id: it.routing_operation_id ? String(it.routing_operation_id) : '',
                         child_bom_id: it.child_bom_id || null,
                         quantity: it.quantity || '',
+                        percentage: it.percentage || '',
                         notes: it.notes || '',
                         uom_id: it.uom_id || '',
                         material_scrap_percentage: it.material_scrap_percentage || 0,
@@ -514,6 +588,7 @@
                         bom_type: $('select[name="bom_type"]').val() || 'manufacturing',
                         usage_context: $('select[name="usage_context"]').val() || 'manufacturing',
                         base_quantity: $('input[name="base_quantity"]').val() || '1.00',
+                        entry_mode: this.entryMode,
                         notes: $('textarea[name="notes"]').val() || '',
                         version: $('input[name="version"]').val() || '1.0.0',
                         effective_date: $('input[name="effective_date"]').val() || '',
@@ -541,7 +616,8 @@
                 if (draft.bom_name) $('input[name="bom_name"]').val(draft.bom_name);
                 if (draft.bom_type) $('select[name="bom_type"]').val(draft.bom_type);
                 if (draft.usage_context) $('select[name="usage_context"]').val(draft.usage_context);
-                if (draft.base_quantity) $('input[name="base_quantity"]').val(draft.base_quantity);
+                if (draft.base_quantity) $('input[name="base_quantity"]').val(draft.base_quantity).trigger('input');
+                if (draft.entry_mode) this.entryMode = draft.entry_mode;
                 if (draft.notes) $('textarea[name="notes"]').val(draft.notes);
                 if (draft.version) $('input[name="version"]').val(draft.version);
                 if (draft.effective_date) $('input[name="effective_date"]').val(draft.effective_date);
@@ -592,6 +668,7 @@
                     routing_operation_id: item.routing_operation_id ? String(item.routing_operation_id) : '',
                     child_bom_id: item.child_bom_id || null,
                     quantity: item.quantity ?? '',
+                    percentage: (item.percentage === undefined || item.percentage === null) ? '' : item.percentage,
                     notes: item.notes || '',
                     uom_id: initialUomId,
                     material_scrap_percentage: item.material_scrap_percentage ?? 0,
@@ -794,10 +871,16 @@
                 });
 
                 syncHeaderUom($('#product_id').val());
+                $('input[name="base_quantity"]').on('input change', () => {
+                    this.headerBags = parseFloat($('input[name="base_quantity"]').val()) || 0;
+                    this.recalcPercentRows();
+                });
+                this.syncHeader();
 
                 $('#product_id').on('change.select2 change', (e) => {
                     var parentProductId = e.target.value;
                     syncHeaderUom(parentProductId);
+                    this.syncHeader();
                     $('.odoo-table-select[name*="[material_id]"]').each(function () {
                         var $s = $(this);
                         $s.find('option').each(function () {
@@ -926,6 +1009,7 @@
                     routing_operation_id: String(opId),
                     child_bom_id: null,
                     quantity: '',
+                    percentage: '',
                     notes: '',
                     uom_id: '',
                     material_scrap_percentage: 0,
@@ -1065,6 +1149,19 @@
                     return false;
                 }
 
+                // Percentage mode: the primary components must total exactly 100%
+                if (this.entryMode === 'percentage' && !this.percentTotalOk) {
+                    e.preventDefault();
+                    alert(@js(__('production.bom_percent_must_100')) + ' (' + this.fmt4(this.percentTotal) + '%)');
+                    return false;
+                }
+                // Bag product: the header quantity must be whole bags (pick the lower or the higher option)
+                if (this.headerWeight > 0 && !Number.isInteger(this.round4(this.headerBags))) {
+                    e.preventDefault();
+                    alert(@js(__('production.bom_bags_not_whole')));
+                    return false;
+                }
+
                 this.clearDraftStorage();
                 return true;
             },
@@ -1105,6 +1202,7 @@
                                 if (foundMat && foundMat.uom_id) matUomId = foundMat.uom_id;
                             }
                             item.uom_id = matUomId ? String(matUomId) : '';
+                            self.applyPercent(item);
                             var $uomSelect = $(rowEl).find('select.bom-row-uom-select');
                             $uomSelect.val(item.uom_id).trigger($uomSelect.data('select2') ? 'change.select2' : 'change');
 
