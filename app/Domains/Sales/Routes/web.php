@@ -61,8 +61,8 @@ Route::prefix('sales')
         Route::get('dispatches/sales-order-invoices', [\App\Domains\Sales\Controllers\DispatchOrderController::class, 'getSalesOrderInvoices'])->name('dispatches.sales-order-invoices');
         Route::get('dispatches/available-serials', [\App\Domains\Sales\Controllers\DispatchOrderController::class, 'getAvailableSerials'])->name('dispatches.available-serials');
         Route::get('dispatches/available-batches', [\App\Domains\Sales\Controllers\DispatchOrderController::class, 'getAvailableBatches'])->name('dispatches.available-batches');
-        Route::get('dispatches/warehouse/{warehouse}/address', [\App\Domains\Sales\Controllers\DispatchOrderController::class, 'warehouseAddress'])->name('dispatches.warehouse-address');
         Route::get('dispatches/{dispatch}/pdf', [\App\Domains\Sales\Controllers\DispatchOrderController::class, 'downloadChallan'])->name('dispatches.download-challan');
+        Route::get('dispatches/{dispatch}/pod', [\App\Domains\Sales\Controllers\DispatchOrderController::class, 'downloadPod'])->name('dispatches.pod.download');
         Route::post('dispatches/{dispatch}/pod', [\App\Domains\Sales\Controllers\DispatchOrderController::class, 'uploadPod'])->name('dispatches.upload-pod');
         Route::post('dispatches/{dispatch}/update-tracking', [\App\Domains\Sales\Controllers\DispatchOrderController::class, 'updateTracking'])->name('dispatches.update-tracking');
         Route::get('dispatches/{dispatch}', fn($dispatch) => redirect()->route('inventory.dispatches.show', $dispatch))->name('dispatches.show');
@@ -88,11 +88,13 @@ Route::prefix('sales')
         Route::post('invoices/{invoice}/remove-advance/{allocation}', [\App\Domains\Sales\Controllers\InvoiceController::class, 'removeAdvance'])->name('invoices.remove-advance');
 
         // E-Invoice & E-Way Bill Routes
-        Route::post('invoices/{id}/einvoice/generate', [\App\Domains\Sales\Controllers\EInvoiceController::class, 'generateEInvoice'])->name('invoices.einvoice.generate');
-        Route::post('invoices/{id}/einvoice/cancel', [\App\Domains\Sales\Controllers\EInvoiceController::class, 'cancelEInvoice'])->name('invoices.einvoice.cancel');
+        Route::middleware('throttle:10,1')->group(function () {
+            Route::post('invoices/{id}/einvoice/generate', [\App\Domains\Sales\Controllers\EInvoiceController::class, 'generateEInvoice'])->name('invoices.einvoice.generate');
+            Route::post('invoices/{id}/einvoice/cancel', [\App\Domains\Sales\Controllers\EInvoiceController::class, 'cancelEInvoice'])->name('invoices.einvoice.cancel');
+            Route::post('invoices/{id}/eway-bill/generate', [\App\Domains\Sales\Controllers\EInvoiceController::class, 'generateEWayBill'])->name('invoices.ewaybill.generate');
+            Route::post('invoices/{id}/eway-bill/cancel', [\App\Domains\Sales\Controllers\EInvoiceController::class, 'cancelEWayBill'])->name('invoices.ewaybill.cancel');
+        });
         Route::get('invoices/{id}/einvoice/export-json', [\App\Domains\Sales\Controllers\EInvoiceController::class, 'exportJson'])->name('invoices.einvoice.export-json');
-        Route::post('invoices/{id}/eway-bill/generate', [\App\Domains\Sales\Controllers\EInvoiceController::class, 'generateEWayBill'])->name('invoices.ewaybill.generate');
-        Route::post('invoices/{id}/eway-bill/cancel', [\App\Domains\Sales\Controllers\EInvoiceController::class, 'cancelEWayBill'])->name('invoices.ewaybill.cancel');
 
         // Payments Routes
         Route::get('payments', [\App\Domains\Sales\Controllers\CustomerPaymentController::class, 'index'])->name('payments.index');
@@ -111,7 +113,6 @@ Route::prefix('sales')
         Route::get('returns/{return}', [\App\Domains\Sales\Controllers\SalesReturnController::class, 'show'])->name('returns.show');
         Route::get('returns/{return}/download', [\App\Domains\Sales\Controllers\SalesReturnController::class, 'downloadPdf'])->name('returns.download');
         Route::post('returns/{return}/approve', [\App\Domains\Sales\Controllers\SalesReturnController::class, 'approve'])->name('returns.approve');
-        Route::post('returns/{return}/complete', [\App\Domains\Sales\Controllers\SalesReturnController::class, 'complete'])->name('returns.complete');
 
         // Sales Settings Routes
         Route::get('settings', [\App\Domains\Sales\Controllers\SalesSettingsController::class, 'index'])->name('settings.index');

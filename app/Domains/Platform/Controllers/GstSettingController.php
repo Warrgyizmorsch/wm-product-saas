@@ -97,6 +97,12 @@ class GstSettingController extends Controller
             };
         }
 
+        if (!empty($validated['api_base_url'])) {
+            if ($urlError = \App\Support\SafeOutboundUrl::validateHttpsPublicUrl($validated['api_base_url'])) {
+                return redirect()->back()->withInput()->withErrors(['api_base_url' => $urlError]);
+            }
+        }
+
         $validated['tenant_id'] = $tenantId;
         $validated['auto_generate_on_post'] = $request->boolean('auto_generate_on_post');
         $validated['is_active'] = $request->has('is_active') ? $request->boolean('is_active') : true;
@@ -177,7 +183,15 @@ class GstSettingController extends Controller
                 $url .= '/health';
             }
 
-            $response = Http::timeout(6)->withoutVerifying()->withHeaders($headers)->get($url);
+            if ($urlError = \App\Support\SafeOutboundUrl::validateHttpsPublicUrl($url)) {
+                return response()->json([
+                    'success' => false,
+                    'status'  => 'error',
+                    'message' => $urlError,
+                ], 422);
+            }
+
+            $response = Http::timeout(6)->withHeaders($headers)->get($url);
 
             if ($response->successful() || in_array($response->status(), [200, 201, 204, 401, 403, 404])) {
                 $isOnline = in_array($response->status(), [200, 201, 204]);

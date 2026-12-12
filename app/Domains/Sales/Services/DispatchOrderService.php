@@ -231,6 +231,24 @@ class DispatchOrderService
             if ((float) $item['quantity'] > $totalPhysicalStock) {
                 throw new Exception("Insufficient physical stock for product '{$product?->name}'. Total Stock: {$totalPhysicalStock} (Available: {$unreservedAvail} + Reserved: {$reservedForThisItem}), Requested: {$item['quantity']}");
             }
+
+            if (!empty($item['batch_number'])) {
+                $batchNo = trim((string) $item['batch_number']);
+                $batch = \App\Domains\Inventory\Models\Batch::query()
+                    ->where('tenant_id', $tenantId)
+                    ->where('product_id', (int) $item['product_id'])
+                    ->when(!empty($item['warehouse_id']), fn ($q) => $q->where('warehouse_id', (int) $item['warehouse_id']))
+                    ->where('batch_number', $batchNo)
+                    ->first();
+
+                if (!$batch) {
+                    throw new Exception("Batch '{$batchNo}' does not exist for product '{$product?->name}' in the selected warehouse.");
+                }
+
+                if ($batch->expiry_date && \Carbon\Carbon::parse($batch->expiry_date)->lt(now()->startOfDay())) {
+                    throw new Exception("Batch '{$batchNo}' for product '{$product?->name}' expired on " . \Carbon\Carbon::parse($batch->expiry_date)->format('Y-m-d') . " and cannot be dispatched.");
+                }
+            }
         }
 
         $branchId = $validated['branch_id'] ?? $req?->branch_id ?? $req?->salesOrder?->branch_id ?? branch_id() ?? auth()->user()?->branch_id;
@@ -530,13 +548,8 @@ class DispatchOrderService
      */
     public function shipDispatchOrder(DispatchOrder $dispatch): DispatchOrder
     {
-        if (!in_array($dispatch->status, ['Confirmed', 'Pending'])) {
-            throw new Exception('Only Confirmed or Pending Dispatch Orders can be shipped.');
-        }
-
-        // Auto confirm & reserve if called on a pending dispatch
-        if ($dispatch->status === 'Pending') {
-            $dispatch = $this->confirmDispatchOrder($dispatch);
+        if ($dispatch->status !== 'Confirmed') {
+            throw new Exception('Only Confirmed Dispatch Orders can be shipped. Please confirm the Dispatch Order first.');
         }
 
         return DB::transaction(function () use ($dispatch) {
@@ -546,35 +559,14 @@ class DispatchOrderService
                 $mrItem = $item->material_requirement_item_id ? MaterialRequirementItem::find($item->material_requirement_item_id) : null;
                 $qtyToDispatch = (float) ($item->quantity_dispatched ?? $item->quantity_ordered);
 
-                // Release reserved stock before physical outflow deduction
-                $whStock = \App\Domains\Inventory\Models\ProductWarehouseStock::where('tenant_id', $tenantId)
-                    ->where('product_id', $item->product_id)
-                    ->where('warehouse_id', $item->warehouse_id)
-                    ->first();
-
-                if ($whStock && (float) $whStock->reserved_qty > 0) {
-                    $consumeReserved = min($qtyToDispatch, (float) $whStock->reserved_qty);
-                    $newReserved = max(0.0, (float) $whStock->reserved_qty - $consumeReserved);
-                    $whStock->update([
-                        'reserved_qty' => $newReserved,
-                        'available_qty' => max(0.0, (float) $whStock->quantity - $newReserved),
-                    ]);
-                }
-
-                // Fulfill active StockReservation records ONLY for this Dispatch Order
-                $reservations = \App\Domains\Inventory\Models\StockReservation::where('tenant_id', $tenantId)
-                    ->where('product_id', $item->product_id)
-                    ->where('reference_type', 'DispatchOrder')
-                    ->where('reference_id', $dispatch->id)
-                    ->where('status', 'Active')
-                    ->get();
-
-                foreach ($reservations as $res) {
-                    $res->update([
-                        'reserved_qty' => 0,
-                        'status' => 'Completed',
-                    ]);
-                }
+                // Release reserved stock and fulfill active DispatchOrder reservations via StockService
+                StockService::releaseDispatchReservations(
+                    $tenantId,
+                    (int) $item->product_id,
+                    (int) $item->warehouse_id,
+                    $qtyToDispatch,
+                    (int) $dispatch->id
+                );
 
                 $snRaw = $item->serial_numbers ?? '';
                 $serialNumbers = is_array($snRaw) ? $snRaw : array_values(array_filter(array_map('trim', preg_split('/[\r\n,;]+/', (string)$snRaw))));

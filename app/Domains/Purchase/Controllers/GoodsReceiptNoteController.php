@@ -77,7 +77,7 @@ class GoodsReceiptNoteController extends Controller
     public function export(Request $request)
     {
         $this->authorize('viewAny', GoodsReceiptNote::class);
-        $tenantId = tenant_id() ?? auth()->user()?->tenant_id ?? 1;
+        $tenantId = require_tenant_id();
 
         return Excel::download(
             new GoodsReceiptNoteExport($tenantId, $request->all()),
@@ -164,7 +164,7 @@ class GoodsReceiptNoteController extends Controller
                 ->find($request->po_id);
         }
 
-        $grnNumber = $this->grnRepo->getNextGrnNumber($tenantId);
+        $grnNumber = $this->grnRepo->previewNextGrnNumber($tenantId);
 
         $transporters = \App\Domains\Platform\Models\Transporter::where('tenant_id', $tenantId)
             ->where('status', 'active')

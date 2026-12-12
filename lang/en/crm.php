@@ -2319,5 +2319,9 @@ return array (
   'linked_to_crm_account' => 'Linked to CRM Account',
   'update_customer' => 'Update Customer',
   'update' => 'Update',
+  'generate_einvoice' => 'Generate E-Invoice',
+  'generate_eway_bill' => 'Generate E-Way Bill',
+  'export_json' => 'Export JSON',
+  'sales_order_ref' => 'Sales Order Ref',
 );
 

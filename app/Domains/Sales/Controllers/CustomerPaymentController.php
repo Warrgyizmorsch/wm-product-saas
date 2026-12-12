@@ -118,25 +118,31 @@ class CustomerPaymentController extends Controller
 
     public function store(Request $request): RedirectResponse
     {
+        $this->authorize('create', CustomerPayment::class);
         $tenantId = require_tenant_id();
 
-        // If the submitted payment number already exists, auto-increment to the next unique payment number
-        if (!empty($request->payment_number) && CustomerPayment::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('payment_number', $request->payment_number)->exists()) {
-            $latest = CustomerPayment::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->latest('id')
-                ->first();
-            $nextSeq = $latest ? intval(str_replace('PAY-', '', $latest->payment_number)) + 1 : 1;
-            $newPayNum = 'PAY-' . str_pad($nextSeq, 4, '0', STR_PAD_LEFT);
+        // Auto-generate payment_number when omitted or when the submitted number already exists
+        if (empty($request->payment_number) || CustomerPayment::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('payment_number', $request->payment_number)->exists()) {
+            $seq = \App\Support\TenantSequence::next(
+                (int) $tenantId,
+                'customer_payment:web',
+                fn () => \App\Support\TenantSequence::highestSuffix(
+                    CustomerPayment::withoutGlobalScopes()
+                        ->where('tenant_id', $tenantId)
+                        ->where('payment_number', 'like', 'PAY-%')
+                        ->pluck('payment_number')
+                )
+            );
+            $newPayNum = 'PAY-' . str_pad((string) $seq, 4, '0', STR_PAD_LEFT);
             while (CustomerPayment::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('payment_number', $newPayNum)->exists()) {
-                $nextSeq++;
-                $newPayNum = 'PAY-' . str_pad($nextSeq, 4, '0', STR_PAD_LEFT);
+                $seq = \App\Support\TenantSequence::next((int) $tenantId, 'customer_payment:web', fn () => $seq);
+                $newPayNum = 'PAY-' . str_pad((string) $seq, 4, '0', STR_PAD_LEFT);
             }
             $request->merge(['payment_number' => $newPayNum]);
         }
 
         $validated = $request->validate([
-            'customer_id' => ['required', 'exists:customers,id'],
+            'customer_id' => ['required', \Illuminate\Validation\Rule::exists('customers', 'id')->where('tenant_id', $tenantId)],
             'payment_number' => [
                 'required',
                 'string',
@@ -149,8 +155,8 @@ class CustomerPaymentController extends Controller
             'reference_no' => ['nullable', 'string', 'max:255'],
             'notes' => ['nullable', 'string'],
             'allocate_to' => ['nullable', 'string', 'in:invoice,sales_order,unallocated,opening_balance'],
-            'invoice_id' => ['nullable', 'exists:invoices,id'],
-            'sales_order_id' => ['nullable', 'exists:sales_orders,id'],
+            'invoice_id' => ['nullable', \Illuminate\Validation\Rule::exists('invoices', 'id')->where('tenant_id', $tenantId)],
+            'sales_order_id' => ['nullable', \Illuminate\Validation\Rule::exists('sales_orders', 'id')->where('tenant_id', $tenantId)],
             'bank_account_id' => ['nullable', 'integer'],
             'tds_amount' => ['nullable', 'numeric', 'min:0'],
             'tds_section_code' => ['nullable', 'string', 'max:20'],
@@ -173,8 +179,7 @@ class CustomerPaymentController extends Controller
             ? ($validated['invoice_id'] ?? null)
             : null;
         if ($targetInvoiceId) {
-            $targetInvoice = Invoice::withoutGlobalScopes()->where('tenant_id', $tenantId)->find($targetInvoiceId)
-                ?? Invoice::withoutGlobalScopes()->find($targetInvoiceId);
+            $targetInvoice = Invoice::withoutGlobalScopes()->where('tenant_id', $tenantId)->find($targetInvoiceId);
             if ($targetInvoice) {
                 $maxPayable = (float) $targetInvoice->balance_due;
                 if ($maxPayable <= 0 && (float) $targetInvoice->total_amount > (float) $targetInvoice->amount_paid) {
@@ -214,8 +219,7 @@ class CustomerPaymentController extends Controller
 
             // ── Link to Invoice ─────────────────────────────────────────────
             if ($allocateTo === 'invoice' && !empty($validated['invoice_id'])) {
-                $invoice = Invoice::withoutGlobalScopes()->where('tenant_id', $payment->tenant_id)->find($validated['invoice_id'])
-                    ?? Invoice::withoutGlobalScopes()->find($validated['invoice_id']);
+                $invoice = Invoice::withoutGlobalScopes()->where('tenant_id', $payment->tenant_id)->lockForUpdate()->find($validated['invoice_id']);
                 if ($invoice) {
                     $apply = min($allocatedAmt, (float) $invoice->balance_due);
 
@@ -282,6 +286,42 @@ class CustomerPaymentController extends Controller
         $this->authorize('view', $payment);
 
         return view('modules.sales.payments.show', compact('payment'));
+    }
+
+    public function confirm(int $id)
+    {
+        $payment = $this->paymentRepo->find($id);
+        if (!$payment) {
+            abort(404);
+        }
+        $this->authorize('confirm', $payment);
+
+        if ($payment->status !== 'Draft') {
+            return redirect()->route('sales.payments.show', $payment->id)
+                ->with('error', 'Only Draft payments can be confirmed.');
+        }
+
+        $confirmed = DB::transaction(function () use ($payment) {
+            $locked = CustomerPayment::where('id', $payment->id)->lockForUpdate()->firstOrFail();
+            if ($locked->status !== 'Draft') {
+                return null;
+            }
+
+            $locked->update(['status' => 'Posted']);
+            event(new CustomerPaymentReceived($locked));
+
+            return $locked;
+        });
+
+        if (!$confirmed) {
+            return redirect()->route('sales.payments.show', $payment->id)
+                ->with('error', 'Only Draft payments can be confirmed.');
+        }
+
+        \App\Domains\Sales\Services\SalesNotificationService::notifyPaymentReceived($confirmed);
+
+        return redirect()->route('sales.payments.show', $payment->id)
+            ->with('success', "Payment {$confirmed->payment_number} confirmed and posted successfully.");
     }
 
     public function downloadPdf(int $id)

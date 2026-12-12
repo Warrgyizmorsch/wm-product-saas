@@ -3,22 +3,29 @@
 namespace App\Exports;
 
 use App\Domains\Sales\Models\DispatchOrder;
-use Maatwebsite\Excel\Concerns\FromCollection;
+use Maatwebsite\Excel\Concerns\FromQuery;
+use Maatwebsite\Excel\Concerns\WithCustomChunkSize;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithMapping;
 use Maatwebsite\Excel\Concerns\ShouldAutoSize;
 
-class DispatchOrderExport implements FromCollection, WithHeadings, WithMapping, ShouldAutoSize
+class DispatchOrderExport implements FromQuery, WithCustomChunkSize, WithHeadings, WithMapping, ShouldAutoSize
 {
+    use \App\Exports\Concerns\SanitizesExportValues;
     public function __construct(
         private readonly int $tenantId,
         private readonly array $filters = []
     ) {}
 
-    public function collection()
+    public function chunkSize(): int
+    {
+        return 500;
+    }
+
+    public function query()
     {
         $query = DispatchOrder::where('tenant_id', $this->tenantId)
-            ->with(['customer', 'salesOrder.customer', 'transporter', 'materialRequirement']);
+            ->with(['customer', 'salesOrder.customer', 'transporter']);
 
         // 1. Status Filter
         if (!empty($this->filters['status']) && $this->filters['status'] !== 'all') {
@@ -69,7 +76,7 @@ class DispatchOrderExport implements FromCollection, WithHeadings, WithMapping, 
             $query->orderBy('created_at', 'desc');
         }
 
-        return $query->get();
+        return $query;
     }
 
     public static function availableColumns(): array
@@ -152,7 +159,7 @@ class DispatchOrderExport implements FromCollection, WithHeadings, WithMapping, 
 
         $output = [];
         foreach ($this->getActiveColumns() as $col) {
-            $output[] = $values[$col] ?? '';
+            $output[] = $this->sanitizeExportCell($values[$col] ?? '');
         }
 
         return $output;

@@ -32,6 +32,8 @@ class CustomerApiController extends Controller
      */
     public function meta(): JsonResponse
     {
+        $this->authorize('viewAny', Customer::class);
+
         return response()->json([
             'success' => true,
             'data'    => [
@@ -48,11 +50,11 @@ class CustomerApiController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
+        $this->authorize('viewAny', Customer::class);
         [$tenantId] = $this->resolveTenantContext();
 
         $query = Customer::query()
-            ->where('tenant_id', $tenantId)
-            ->withCount(['salesOrders', 'invoices', 'payments']);
+            ->where('tenant_id', $tenantId);
 
         $authUser = auth()->user();
         if ($authUser && !app(\App\Services\Access\AccessService::class)->allows($authUser, 'crm.customers.view', ['tenant_id' => $tenantId])) {
@@ -95,16 +97,33 @@ class CustomerApiController extends Controller
         $perPage   = min((int)$request->input('per_page', 15), 100);
         $customers = $query->paginate($perPage);
 
-        return response()->json([
-            'success' => true,
-            'data'    => $customers->items(),
-            'meta'    => [
-                'current_page' => $customers->currentPage(),
-                'last_page'    => $customers->lastPage(),
-                'per_page'     => $customers->perPage(),
-                'total'        => $customers->total(),
-            ],
-        ]);
+        $items = collect($customers->items());
+        $customerIds = $items->pluck('id')->all();
+        if (!empty($customerIds)) {
+            $soCounts = \App\Domains\Sales\Models\SalesOrder::where('tenant_id', $tenantId)
+                ->whereIn('customer_id', $customerIds)
+                ->selectRaw('customer_id, COUNT(*) as cnt')
+                ->groupBy('customer_id')
+                ->pluck('cnt', 'customer_id');
+            $invCounts = Invoice::where('tenant_id', $tenantId)
+                ->whereIn('customer_id', $customerIds)
+                ->selectRaw('customer_id, COUNT(*) as cnt')
+                ->groupBy('customer_id')
+                ->pluck('cnt', 'customer_id');
+            $payCounts = CustomerPayment::where('tenant_id', $tenantId)
+                ->whereIn('customer_id', $customerIds)
+                ->selectRaw('customer_id, COUNT(*) as cnt')
+                ->groupBy('customer_id')
+                ->pluck('cnt', 'customer_id');
+
+            foreach ($items as $customer) {
+                $customer->setAttribute('sales_orders_count', (int) ($soCounts[$customer->id] ?? 0));
+                $customer->setAttribute('invoices_count', (int) ($invCounts[$customer->id] ?? 0));
+                $customer->setAttribute('payments_count', (int) ($payCounts[$customer->id] ?? 0));
+            }
+        }
+
+        return $this->paginatedJson($customers, $items->all());
     }
 
     /**
@@ -113,6 +132,8 @@ class CustomerApiController extends Controller
      */
     public function store(Request $request): JsonResponse
     {
+        $this->authorize('create', Customer::class);
+
         $validator = Validator::make($request->all(), [
             'name'             => ['required', 'string', 'max:255'],
             'company_name'     => ['nullable', 'string', 'max:255'],

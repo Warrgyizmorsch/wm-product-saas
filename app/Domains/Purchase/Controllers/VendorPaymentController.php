@@ -34,7 +34,7 @@ class VendorPaymentController extends Controller
     public function export(Request $request)
     {
         $this->authorizePurchase('purchase.payments.view');
-        $tenantId = tenant_id() ?? auth()->user()?->tenant_id ?? 1;
+        $tenantId = require_tenant_id();
 
         return Excel::download(
             new VendorPaymentExport($tenantId, $request->all()),

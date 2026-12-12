@@ -1901,8 +1901,8 @@ return array (
   'street_placeholder' => 'भवन, सड़क, लैंडमार्क',
   'city_placeholder' => 'उदा. मुंबई',
   'state_placeholder' => 'उदा. महाराष्ट्र',
-  'tab_pending_dispatches' => 'लंबित डिस्पैच (Pending Dispatches)',
-  'tab_all_dispatches' => 'सभी डिस्पैच ऑर्डर्स (All Dispatches)',
+  'tab_pending_dispatches' => 'लंबित डिस्पैच',
+  'tab_all_dispatches' => 'सभी डिस्पैच ऑर्डर्स',
   'ordered_items_breakdown' => 'ऑर्डर सामग्री एवं स्टॉक स्थिति',
   'total_ordered' => 'ऑर्डर मात्रा',
   'total_dispatched' => 'डिस्पैच मात्रा',
@@ -2318,5 +2318,10 @@ return array (
   'linked_to_crm_account' => 'सीआरएम खाते से लिंक',
   'update_customer' => 'ग्राहक अपडेट करें',
   'update' => 'अपडेट करें',
+  'record' => 'रिकॉर्ड',
+  'generate_einvoice' => 'ई-इनवॉइस जनरेट करें',
+  'generate_eway_bill' => 'ई-वे बिल जनरेट करें',
+  'export_json' => 'JSON एक्सपोर्ट करें',
+  'sales_order_ref' => 'सेल्स ऑर्डर संदर्भ',
 );
 

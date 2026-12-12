@@ -36,8 +36,9 @@ class SalesOrderService
         $tenantId = tenant_id() ?? auth()->user()?->tenant_id ?? 1;
         $year = now()->format('Y');
 
-        // Fetch all order numbers for this tenant matching current year (handling DB raw column and prefixed formats)
-        $allNumbers = SalesOrder::withoutGlobalScopes()
+        // Fetch all order numbers (including soft-deleted) for this tenant matching current year
+        $allNumbers = SalesOrder::withTrashed()
+            ->withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->where(function ($q) use ($year) {
                 $q->where('sales_order_number', 'like', "{$year}-%")
@@ -60,8 +61,9 @@ class SalesOrderService
         $nextFormatted = str_pad($nextNum, 4, '0', STR_PAD_LEFT);
         $nextDbNumber = "{$year}-{$nextFormatted}";
 
-        // Ensure uniqueness against both raw DB format (YYYY-XXXX) and model format (SO-YYYY-XXXX)
-        while (SalesOrder::withoutGlobalScopes()
+        // Ensure uniqueness against both raw DB format (YYYY-XXXX) and model format (SO-YYYY-XXXX), including soft-deleted rows
+        while (SalesOrder::withTrashed()
+            ->withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->where(function ($q) use ($nextDbNumber) {
                 $q->where('sales_order_number', $nextDbNumber)
@@ -127,6 +129,7 @@ class SalesOrderService
             } elseif ($discountType === 'order_wise') {
                 $discountVal = convert_to_base((float)($data['discount'] ?? 0));
             }
+            $this->assertDiscountWithinSubtotal($discountType, $discountVal, $subtotal, $rawLines);
 
             $tax = 0;
             $itemsData = [];
@@ -303,6 +306,7 @@ class SalesOrderService
             } elseif ($discountType === 'order_wise') {
                 $discountVal = convert_to_base((float)($data['discount'] ?? 0));
             }
+            $this->assertDiscountWithinSubtotal($discountType, $discountVal, $subtotal, $rawLines);
 
             $tax = 0;
             $itemsData = [];
@@ -463,5 +467,26 @@ class SalesOrderService
         }
 
         return 'cgst_sgst';
+    }
+
+    private function assertDiscountWithinSubtotal(string $discountType, float $discountVal, float $subtotal, array $rawLines): void
+    {
+        if ($discountType === 'order_wise' && $discountVal > ($subtotal + 0.0001)) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'discount' => ['Order-wise discount cannot exceed the order subtotal.'],
+            ]);
+        }
+
+        if ($discountType === 'item_wise') {
+            foreach ($rawLines as $idx => $rl) {
+                $lineDiscount = (float) ($rl['line_discount'] ?? 0);
+                $lineGross = (float) ($rl['line_gross'] ?? 0);
+                if ($lineDiscount > ($lineGross + 0.0001)) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        "items.{$idx}.discount" => ['Item discount cannot exceed line subtotal.'],
+                    ]);
+                }
+            }
+        }
     }
 }

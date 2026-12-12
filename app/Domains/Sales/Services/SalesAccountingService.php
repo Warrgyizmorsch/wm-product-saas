@@ -284,7 +284,23 @@ class SalesAccountingService
                 )],
             ];
 
-            return $this->journalService->postOnce($lines, $meta);
+            $attempts = 0;
+            $maxAttempts = 3;
+            while (true) {
+                $attempts++;
+                try {
+                    return $this->journalService->postOnce($lines, $meta);
+                } catch (\Illuminate\Database\QueryException $qe) {
+                    $sqlState = (string) ($qe->errorInfo[0] ?? '');
+                    $driverCode = (int) ($qe->errorInfo[1] ?? 0);
+                    $isTransient = in_array($sqlState, ['40001', '23000'], true) || in_array($driverCode, [1213, 1205, 1062], true);
+                    if ($isTransient && $attempts < $maxAttempts) {
+                        usleep(10000 * $attempts);
+                        continue;
+                    }
+                    throw $qe;
+                }
+            }
         } catch (\Exception $e) {
             Log::error("SalesAccountingService Exception posting invoice journal: " . $e->getMessage());
             $this->failures->record($tenantId, InvoicePosted::class, $invoice, $e->getMessage());
@@ -417,7 +433,23 @@ class SalesAccountingService
                 'journal_number_prefix' => 'COGS-JNL',
             ];
 
-            return $this->journalService->postOnce($lines, $meta);
+            $attempts = 0;
+            $maxAttempts = 3;
+            while (true) {
+                $attempts++;
+                try {
+                    return $this->journalService->postOnce($lines, $meta);
+                } catch (\Illuminate\Database\QueryException $qe) {
+                    $sqlState = (string) ($qe->errorInfo[0] ?? '');
+                    $driverCode = (int) ($qe->errorInfo[1] ?? 0);
+                    $isTransient = in_array($sqlState, ['40001', '23000'], true) || in_array($driverCode, [1213, 1205, 1062], true);
+                    if ($isTransient && $attempts < $maxAttempts) {
+                        usleep(10000 * $attempts);
+                        continue;
+                    }
+                    throw $qe;
+                }
+            }
         } catch (\Exception $e) {
             Log::error("SalesAccountingService Exception posting COGS journal: " . $e->getMessage());
             return null;

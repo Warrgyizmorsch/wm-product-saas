@@ -35,11 +35,11 @@
 
                         <x-ui.odoo-form-ui type="input" inputType="number" :label="__('crm.amount') . ' (' . active_currency_symbol() . ')'" name="amount" id="amountInput" :value="old('amount', $prefillAmount ? round(convert_from_base((float) $prefillAmount), 2) : '')" :required="true"
                             step="0.01" placeholder="0.00" style="font-weight: bold; color: #1e40af;" :errorText="$errors->first('amount')" />
-                        <div id="amountDueErrorMsg" class="invalid-feedback d-block fs-11 mt-1 text-danger fw-semibold" style="display: none !important;">
-                            <i class="feather-alert-circle me-1"></i><span id="amountDueErrorText">Payment amount cannot exceed the net balance due of {{ $prefillInvoice ? format_currency($prefillInvoice->balance_due) : '' }}.</span>
+                        <div id="amountDueErrorMsg" role="alert" aria-live="assertive" class="invalid-feedback d-block fs-11 mt-1 text-danger fw-semibold" style="display: none !important;">
+                            <i class="feather-alert-circle me-1" aria-hidden="true"></i><span id="amountDueErrorText">Payment amount cannot exceed the net balance due of {{ $prefillInvoice ? format_currency($prefillInvoice->balance_due) : '' }}.</span>
                         </div>
-                        <div id="amountHelperText" class="form-text fs-11 text-muted mt-1" style="{{ $prefillInvoice ? '' : 'display: none !important;' }}">
-                            <i class="feather-info me-1 text-info"></i>Max payable balance: <strong class="text-danger font-monospace" id="amountHelperTextValue">{{ $prefillInvoice ? format_currency($prefillInvoice->balance_due) : '' }}</strong>
+                        <div id="amountHelperText" role="status" aria-live="polite" aria-atomic="true" class="form-text fs-11 text-muted mt-1" style="{{ $prefillInvoice ? '' : 'display: none !important;' }}">
+                            <i class="feather-info me-1 text-info" aria-hidden="true"></i>Max payable balance: <strong class="text-danger font-monospace" id="amountHelperTextValue">{{ $prefillInvoice ? format_currency($prefillInvoice->balance_due) : '' }}</strong>
                         </div>
 
                         <x-ui.odoo-form-ui type="select" :label="__('crm.payment_method')" name="payment_method"

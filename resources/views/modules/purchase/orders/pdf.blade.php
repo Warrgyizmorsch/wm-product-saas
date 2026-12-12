@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{ app()->getLocale() }}">
 <head>
     <meta charset="UTF-8">
     <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
@@ -485,22 +485,22 @@
                 </div>
             </td>
             <td style="vertical-align: top; width: 42%; text-align: right;">
-                <div class="doc-title">PURCHASE ORDER</div>
+                <div class="doc-title">{{ __('purchase.purchase_order_upper') }}</div>
                 <div class="doc-number"># {{ $order->purchase_order_number }}</div>
 
                 <table class="meta-table">
                     <tr>
-                        <td class="meta-label">PO Date:</td>
+                        <td class="meta-label">{{ __('purchase.po_date_label') }}:</td>
                         <td class="meta-value">{{ $order->date ? $order->date->format('d-M-Y') : '—' }}</td>
                     </tr>
                     @if($order->delivery_date)
                         <tr>
-                            <td class="meta-label">Delivery Date:</td>
+                            <td class="meta-label">{{ __('purchase.delivery_date_label') }}:</td>
                             <td class="meta-value">{{ $order->delivery_date->format('d-M-Y') }}</td>
                         </tr>
                     @endif
                     <tr>
-                        <td class="meta-label">Payment Terms:</td>
+                        <td class="meta-label">{{ __('purchase.payment_terms') }}:</td>
                         <td class="meta-value">{{ $order->payment_terms ?: 'As Agreed' }}</td>
                     </tr>
                 </table>
@@ -513,7 +513,7 @@
         <tr>
             <!-- Left Box: Supplier Details (Vendor) -->
             <td class="info-box">
-                <div class="box-title">SUPPLIER DETAILS (VENDOR):</div>
+                <div class="box-title">{{ __('purchase.supplier_details_title') }}</div>
                 <div class="client-name">{{ $order->vendor?->name ?? '—' }}</div>
                 @if($order->vendor?->code)
                     <div style="font-size: 8.5px; color: #475569; margin-bottom: 2px;">
@@ -544,7 +544,7 @@
 
             <!-- Right Box: Order & Delivery References -->
             <td class="info-box">
-                <div class="box-title">ORDER &amp; DELIVERY REFERENCES:</div>
+                <div class="box-title">{{ __('purchase.order_delivery_refs_title') }}</div>
                 
                 <div class="ref-row">
                     <span class="ref-label">Delivery Location:</span>
@@ -861,12 +861,12 @@
     <table class="signature-table">
         <tr>
             <td class="sig-note">
-                <div style="font-weight: bold; color: #0f172a; margin-bottom: 2px;">Thank you for your business!</div>
-                <div>This is a computer generated purchase order and does not require physical signature.</div>
+                <div style="font-weight: bold; color: #0f172a; margin-bottom: 2px;">{{ __('purchase.thank_you_business') }}</div>
+                <div>{{ __('purchase.computer_generated_po') }}</div>
             </td>
             <td class="sig-space">
                 <div class="sig-line">
-                    AUTHORIZED SIGNATORY
+                    {{ __('purchase.authorized_signatory') }}
                 </div>
             </td>
         </tr>

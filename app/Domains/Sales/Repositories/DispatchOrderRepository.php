@@ -105,26 +105,29 @@ class DispatchOrderRepository
         ->values();
     }
 
-    public function getPendingSalesOrders(int $tenantId, array $filters = [], int $perPage = 15): LengthAwarePaginator
+    private function pendingSalesOrdersBaseQuery(int $tenantId, array $filters = [])
     {
-        $salesOrdersQuery = \App\Domains\Sales\Models\SalesOrder::query()
+        $query = \App\Domains\Sales\Models\SalesOrder::query()
             ->where('tenant_id', $tenantId)
             ->whereIn('status', ['Confirmed', 'Partially Shipped', 'In Fulfillment', 'Partially Delivered'])
-            ->with([
-                'customer',
-                'materialRequirements',
-                'items.product.uom',
-                'items.warehouse',
-                'dispatches' => function ($q) {
-                    $q->with(['items.product.uom'])->latest('dispatch_date')->latest('id');
-                }
-            ])
-            ->latest('order_date');
+            ->whereHas('items', function ($q) {
+                $q->where(function ($sub) {
+                    $sub->whereNull('product_id')
+                        ->orWhereHas('product', fn ($pq) => $pq->where('type', '!=', 'Service')->orWhereNull('type'));
+                });
+            })
+            ->where(function ($q) {
+                $q->whereDoesntHave('materialRequirements')
+                  ->orWhereHas('materialRequirements', function ($mrq) {
+                      $mrq->whereIn('status', ['Released', 'Ready', 'Partially Ready', 'Picked', 'Packed', 'Dispatched', 'Partially Dispatched', 'Partially Delivered'])
+                          ->orWhereHas('items', fn ($miq) => $miq->where('quantity_released', '>', 0));
+                  });
+            });
 
         if (!empty($filters['search'])) {
             $search = trim($filters['search']);
             $cleanSoSearch = str_replace('SO-', '', $search);
-            $salesOrdersQuery->where(function ($q) use ($search, $cleanSoSearch) {
+            $query->where(function ($q) use ($search, $cleanSoSearch) {
                 $q->where('sales_order_number', 'like', "%{$search}%")
                   ->orWhere('sales_order_number', 'like', "%{$cleanSoSearch}%")
                   ->orWhereHas('customer', function ($cq) use ($search) {
@@ -135,37 +138,51 @@ class DispatchOrderRepository
             });
         }
 
-        $allOrders = $salesOrdersQuery->get();
+        return $query;
+    }
 
-        $dispatchedAggregates = DispatchOrderItem::whereHas('dispatchOrder', function ($q) use ($tenantId) {
-            $q->where('tenant_id', $tenantId)->where('status', '!=', 'Cancelled');
-        })
-        ->select('dispatch_orders.sales_order_id', 'dispatch_order_items.product_id', DB::raw('SUM(COALESCE(NULLIF(dispatch_order_items.quantity_dispatched, 0), dispatch_order_items.quantity_ordered)) as total_dispatched'))
-        ->join('dispatch_orders', 'dispatch_orders.id', '=', 'dispatch_order_items.dispatch_order_id')
-        ->groupBy('dispatch_orders.sales_order_id', 'dispatch_order_items.product_id')
-        ->get()
-        ->groupBy('sales_order_id');
+    public function getPendingSalesOrders(int $tenantId, array $filters = [], int $perPage = 15): LengthAwarePaginator
+    {
+        $paginator = $this->pendingSalesOrdersBaseQuery($tenantId, $filters)
+            ->with([
+                'customer',
+                'materialRequirements.items.warehouse',
+                'items.product.uom',
+                'items.warehouse',
+                'dispatches' => function ($q) {
+                    $q->with(['items.product.uom'])->latest('dispatch_date')->latest('id');
+                },
+            ])
+            ->latest('order_date')
+            ->paginate($perPage, ['*'], 'pending_page');
 
-        $pendingList = collect();
+        $pageOrders = $paginator->getCollection();
+        $pageOrderIds = $pageOrders->pluck('id')->all();
 
-        foreach ($allOrders as $order) {
-            if ($order->hasOnlyServices()) {
-                continue;
-            }
+        $dispatchedAggregates = empty($pageOrderIds)
+            ? collect()
+            : DispatchOrderItem::whereHas('dispatchOrder', function ($q) use ($tenantId, $pageOrderIds) {
+                $q->where('tenant_id', $tenantId)
+                  ->where('status', '!=', 'Cancelled')
+                  ->whereIn('sales_order_id', $pageOrderIds);
+            })
+            ->select('dispatch_orders.sales_order_id', 'dispatch_order_items.product_id', DB::raw('SUM(COALESCE(NULLIF(dispatch_order_items.quantity_dispatched, 0), dispatch_order_items.quantity_ordered)) as total_dispatched'))
+            ->join('dispatch_orders', 'dispatch_orders.id', '=', 'dispatch_order_items.dispatch_order_id')
+            ->groupBy('dispatch_orders.sales_order_id', 'dispatch_order_items.product_id')
+            ->get()
+            ->groupBy('sales_order_id');
 
-            // Must be released by Store Incharge via Material Requirement if MR exists
+        $productIds = $pageOrders->flatMap->items->pluck('product_id')->filter()->unique()->values()->all();
+        $stockMap = empty($productIds)
+            ? collect()
+            : \App\Domains\Inventory\Models\ProductWarehouseStock::where('tenant_id', $tenantId)
+                ->whereIn('product_id', $productIds)
+                ->get()
+                ->keyBy(fn ($s) => $s->product_id . ':' . $s->warehouse_id);
+
+        foreach ($pageOrders as $order) {
             $mrs = $order->materialRequirements;
             $hasMr = $mrs && $mrs->isNotEmpty();
-            if ($hasMr) {
-                $isReleased = $mrs->contains(function ($mr) {
-                    return in_array($mr->status, ['Released', 'Ready', 'Partially Ready', 'Picked', 'Packed', 'Dispatched', 'Partially Dispatched', 'Partially Delivered'])
-                        || $mr->items->contains(fn($i) => (float)($i->quantity_released ?? 0) > 0);
-                });
-                if (!$isReleased) {
-                    continue; // Skip until Store Incharge releases this requirement
-                }
-            }
-
             $mrItems = $hasMr ? $mrs->flatMap->items : collect();
             $orderDispatches = $dispatchedAggregates->get($order->id, collect());
             $totalOrdered = 0;
@@ -182,17 +199,16 @@ class DispatchOrderRepository
                     $matchingMrItem = $mrItems->firstWhere('sales_order_item_id', $item->id)
                         ?? $mrItems->firstWhere('product_id', $item->product_id);
 
-                    // If an MR exists, only show items that have been released by Store Incharge!
-                    $releasedQty = (float)($matchingMrItem?->quantity_released ?? 0);
+                    $releasedQty = (float) ($matchingMrItem?->quantity_released ?? 0);
                     $isItemReleased = in_array($matchingMrItem?->status, ['Released', 'Picked', 'Packed', 'Dispatched', 'Partially Dispatched', 'Partially Delivered']) || $releasedQty > 0;
 
                     if (!$isItemReleased) {
-                        continue; // Skip unreleased shortage items!
+                        continue;
                     }
 
-                    $effectiveOrdered = $releasedQty > 0 ? $releasedQty : (float)$item->quantity;
+                    $effectiveOrdered = $releasedQty > 0 ? $releasedQty : (float) $item->quantity;
                 } else {
-                    $effectiveOrdered = (float)$item->quantity;
+                    $effectiveOrdered = (float) $item->quantity;
                 }
 
                 $dispRow = $orderDispatches->firstWhere('product_id', $item->product_id);
@@ -202,10 +218,10 @@ class DispatchOrderRepository
                 $totalOrdered += $effectiveOrdered;
                 $totalDispatched += min($effectiveOrdered, $dispatched);
 
-                // Use the warehouse selected during MR release!
                 $itemWarehouseId = $matchingMrItem?->warehouse_id ?: $item->warehouse_id;
                 $itemWarehouseName = $matchingMrItem?->warehouse?->name ?: ($item->warehouse?->name ?? 'Main');
-                $availStock = \App\Domains\Inventory\Services\StockService::getAvailableStock((int) $item->product_id, (int) $itemWarehouseId);
+                $stockRow = $stockMap->get((int) $item->product_id . ':' . (int) $itemWarehouseId);
+                $availStock = $stockRow ? max(0.0, (float) $stockRow->quantity - (float) $stockRow->reserved_qty) : 0.0;
 
                 $itemsDetail[] = [
                     'product_id'     => $item->product_id,
@@ -221,107 +237,22 @@ class DispatchOrderRepository
             }
 
             $totalPending = max(0, $totalOrdered - $totalDispatched);
+            $progress = $totalOrdered > 0 ? round(($totalDispatched / $totalOrdered) * 100) : 0;
 
-            if ($totalPending > 0 && !empty($itemsDetail)) {
-                $progress = $totalOrdered > 0 ? round(($totalDispatched / $totalOrdered) * 100) : 0;
-                $order->total_ordered_qty = $totalOrdered;
-                $order->total_dispatched_qty = $totalDispatched;
-                $order->total_pending_qty = $totalPending;
-                $order->dispatch_progress = $progress;
-                $order->dispatch_status_label = ($totalDispatched > 0) ? 'Partially Dispatched' : 'Pending Dispatch';
-                $order->items_detail = $itemsDetail;
-
-                $pendingList->push($order);
-            }
+            $order->total_ordered_qty = $totalOrdered;
+            $order->total_dispatched_qty = $totalDispatched;
+            $order->total_pending_qty = $totalPending;
+            $order->dispatch_progress = $progress;
+            $order->dispatch_status_label = ($totalDispatched > 0) ? 'Partially Dispatched' : 'Pending Dispatch';
+            $order->items_detail = $itemsDetail;
         }
 
-        $page = \Illuminate\Pagination\Paginator::resolveCurrentPage('pending_page') ?: 1;
-        $itemsForCurrentPage = $pendingList->slice(($page - 1) * $perPage, $perPage)->values();
-
-        return new \Illuminate\Pagination\LengthAwarePaginator(
-            $itemsForCurrentPage,
-            $pendingList->count(),
-            $perPage,
-            $page,
-            [
-                'path'     => \Illuminate\Pagination\Paginator::resolveCurrentPath(),
-                'pageName' => 'pending_page',
-            ]
-        );
+        return $paginator;
     }
 
     public function getPendingSalesOrdersCount(int $tenantId): int
     {
-        $allOrders = \App\Domains\Sales\Models\SalesOrder::where('tenant_id', $tenantId)
-            ->whereIn('status', ['Confirmed', 'Partially Shipped', 'In Fulfillment', 'Partially Delivered'])
-            ->with(['items.product', 'materialRequirements'])
-            ->get();
-
-        $dispatchedAggregates = DispatchOrderItem::whereHas('dispatchOrder', function ($q) use ($tenantId) {
-            $q->where('tenant_id', $tenantId)->where('status', '!=', 'Cancelled');
-        })
-        ->select('dispatch_orders.sales_order_id', 'dispatch_order_items.product_id', DB::raw('SUM(COALESCE(NULLIF(dispatch_order_items.quantity_dispatched, 0), dispatch_order_items.quantity_ordered)) as total_dispatched'))
-        ->join('dispatch_orders', 'dispatch_orders.id', '=', 'dispatch_order_items.dispatch_order_id')
-        ->groupBy('dispatch_orders.sales_order_id', 'dispatch_order_items.product_id')
-        ->get()
-        ->groupBy('sales_order_id');
-
-        $count = 0;
-        foreach ($allOrders as $order) {
-            if ($order->hasOnlyServices()) {
-                continue;
-            }
-
-            // Must be released by Store Incharge via Material Requirement if MR exists
-            $mrs = $order->materialRequirements;
-            $hasMr = $mrs && $mrs->isNotEmpty();
-            if ($hasMr) {
-                $isReleased = $mrs->contains(function ($mr) {
-                    return in_array($mr->status, ['Released', 'Ready', 'Partially Ready', 'Picked', 'Packed', 'Dispatched', 'Partially Dispatched', 'Partially Delivered'])
-                        || $mr->items->contains(fn($i) => (float)($i->quantity_released ?? 0) > 0);
-                });
-                if (!$isReleased) {
-                    continue; // Skip until Store Incharge releases this requirement
-                }
-            }
-
-            $mrItems = $hasMr ? $mrs->flatMap->items : collect();
-            $orderDispatches = $dispatchedAggregates->get($order->id, collect());
-            $totalOrdered = 0;
-            $totalDispatched = 0;
-            $hasPhysical = false;
-
-            foreach ($order->items as $item) {
-                if ($item->isService()) {
-                    continue;
-                }
-
-                if ($hasMr) {
-                    $matchingMrItem = $mrItems->firstWhere('sales_order_item_id', $item->id)
-                        ?? $mrItems->firstWhere('product_id', $item->product_id);
-                    $relQty = (float)($matchingMrItem?->quantity_released ?? 0);
-                    $isRel = in_array($matchingMrItem?->status, ['Released', 'Picked', 'Packed', 'Dispatched']) || $relQty > 0;
-                    if (!$isRel) {
-                        continue;
-                    }
-                    $ordered = $relQty > 0 ? $relQty : (float)$item->quantity;
-                } else {
-                    $ordered = (float)$item->quantity;
-                }
-
-                $hasPhysical = true;
-                $totalOrdered += $ordered;
-                $dispRow = $orderDispatches->firstWhere('product_id', $item->product_id);
-                $dispatched = $dispRow ? (float) $dispRow->total_dispatched : 0.0;
-                $totalDispatched += min($ordered, $dispatched);
-            }
-
-            if ($hasPhysical && ($totalOrdered - $totalDispatched) > 0) {
-                $count++;
-            }
-        }
-
-        return $count;
+        return $this->pendingSalesOrdersBaseQuery($tenantId)->count();
     }
 
     public function find(int $id): ?DispatchOrder

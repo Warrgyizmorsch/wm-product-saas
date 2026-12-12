@@ -43,6 +43,7 @@ class SalesReturnApiController extends Controller
      */
     public function meta(): JsonResponse
     {
+        $this->authorize('viewAny', SalesReturn::class);
         [$tenantId] = $this->resolveTenantContext();
 
         $customers = Customer::where('tenant_id', $tenantId)->orderBy('name')->get(['id', 'name', 'email', 'phone', 'gstin']);
@@ -122,23 +123,25 @@ class SalesReturnApiController extends Controller
             }
         }
 
+        [$tenantId] = $this->resolveTenantContext();
+
         if (!$request->filled('customer_id') && $request->filled('sales_order_id')) {
-            $so = SalesOrder::find($request->input('sales_order_id'));
+            $so = SalesOrder::where('tenant_id', $tenantId)->find($request->input('sales_order_id'));
             if ($so) {
                 $request->merge(['customer_id' => $so->customer_id]);
             }
         }
 
         $validator = Validator::make($request->all(), [
-            'customer_id'            => ['required', 'exists:customers,id'],
-            'sales_order_id'         => ['nullable', 'exists:sales_orders,id'],
-            'invoice_id'             => ['nullable', 'exists:invoices,id'],
+            'customer_id'            => ['required', \Illuminate\Validation\Rule::exists('customers', 'id')->where('tenant_id', $tenantId)],
+            'sales_order_id'         => ['nullable', \Illuminate\Validation\Rule::exists('sales_orders', 'id')->where('tenant_id', $tenantId)],
+            'invoice_id'             => ['nullable', \Illuminate\Validation\Rule::exists('invoices', 'id')->where('tenant_id', $tenantId)],
             'return_number'          => ['nullable', 'string', 'max:255'],
             'return_date'            => ['required', 'date'],
             'reason'                 => ['nullable', 'string'],
             'items'                  => ['required', 'array', 'min:1'],
-            'items.*.product_id'     => ['required', 'exists:products,id'],
-            'items.*.warehouse_id'   => ['nullable', 'exists:warehouses,id'],
+            'items.*.product_id'     => ['required', \Illuminate\Validation\Rule::exists('products', 'id')->where('tenant_id', $tenantId)],
+            'items.*.warehouse_id'   => ['nullable', \Illuminate\Validation\Rule::exists('warehouses', 'id')->where('tenant_id', $tenantId)],
             'items.*.quantity'       => ['required', 'numeric', 'min:0.0001'],
             'items.*.unit_price'     => ['required', 'numeric', 'min:0'],
             'items.*.serial_numbers' => ['nullable', 'string'],
@@ -161,6 +164,33 @@ class SalesReturnApiController extends Controller
                     'success' => false,
                     'message' => "{$product->name} is a Service product and cannot be physically returned to inventory. Services require a Credit Note instead.",
                 ], 422);
+            }
+
+            if (!empty($item['serial_numbers'])) {
+                $serials = array_values(array_filter(array_map('trim', preg_split('/[\r\n,;]+/', (string) $item['serial_numbers']))));
+                if (count(array_unique($serials)) !== count($serials)) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => "Duplicate serial numbers are not allowed for '{$product?->name}'.",
+                    ], 422);
+                }
+                if (!empty($serials)) {
+                    $validSoldSerials = SerialNumber::query()
+                        ->where('tenant_id', $tenantId)
+                        ->where('product_id', (int) $item['product_id'])
+                        ->where('status', 'Sold')
+                        ->whereIn('serial_number', $serials)
+                        ->pluck('serial_number')
+                        ->all();
+
+                    $invalidSerials = array_diff($serials, $validSoldSerials);
+                    if (!empty($invalidSerials)) {
+                        return response()->json([
+                            'success' => false,
+                            'message' => "Serial number(s) not found or not sold for '{$product?->name}': " . implode(', ', $invalidSerials) . ".",
+                        ], 422);
+                    }
+                }
             }
         }
 
@@ -233,8 +263,13 @@ class SalesReturnApiController extends Controller
             return response()->json(['success' => false, 'message' => 'Only Pending or Draft Sales Returns can be approved.'], 422);
         }
 
-        DB::transaction(function () use ($returnOrder) {
-            $tenantId = $returnOrder->tenant_id ?: 1;
+        $approved = DB::transaction(function () use ($returnOrder) {
+            $lockedReturn = SalesReturn::where('id', $returnOrder->id)->lockForUpdate()->firstOrFail();
+            if (!in_array($lockedReturn->status, ['Pending', 'Draft'], true)) {
+                return false;
+            }
+
+            $tenantId = $lockedReturn->tenant_id ?: 1;
 
             foreach ($returnOrder->items as $item) {
                 $serials = [];
@@ -291,18 +326,24 @@ class SalesReturnApiController extends Controller
                 );
             }
 
-            if ($returnOrder->invoice_id) {
-                $invoice = Invoice::find($returnOrder->invoice_id);
+            if ($lockedReturn->invoice_id) {
+                $invoice = Invoice::where('tenant_id', $tenantId)->lockForUpdate()->find($lockedReturn->invoice_id);
                 if ($invoice) {
-                    $apply = min((float) $returnOrder->total_refund_amount, (float) $invoice->balance_due);
+                    $apply = min((float) $lockedReturn->total_refund_amount, (float) $invoice->balance_due);
                     $invoice->balance_due = max(0, (float) $invoice->balance_due - $apply);
                     $invoice->status = $invoice->balance_due <= 0 ? 'Paid' : 'Partially Paid';
                     $invoice->save();
                 }
             }
 
-            $returnOrder->update(['status' => 'Completed']);
+            $lockedReturn->update(['status' => 'Completed']);
+
+            return true;
         });
+
+        if (!$approved) {
+            return response()->json(['success' => false, 'message' => 'Only Pending or Draft Sales Returns can be approved.'], 422);
+        }
 
         return response()->json([
             'success' => true,

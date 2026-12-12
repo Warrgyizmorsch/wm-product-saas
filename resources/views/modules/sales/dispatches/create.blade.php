@@ -105,6 +105,17 @@
                     </div>
                 </div>
 
+                @if ($errors->any())
+                    <div class="alert alert-danger border-0 shadow-sm mb-4" role="alert">
+                        <div class="fw-bold mb-1"><i class="feather-alert-circle me-1"></i>Please fix the following errors:</div>
+                        <ul class="mb-0 ps-3 fs-12">
+                            @foreach ($errors->all() as $error)
+                                <li>{{ $error }}</li>
+                            @endforeach
+                        </ul>
+                    </div>
+                @endif
+
                 <!-- Header Details Section -->
                 <div class="row g-4 mb-4 fs-13 text-dark">
                     <div class="col-md-6 border-end pe-md-4">
@@ -135,7 +146,7 @@
                         </div>
 
                         <h6 class="fw-bold text-primary mb-3 mt-4"><i class="feather-calendar me-2"></i>2. Dispatch & Logistics Details</h6>
-                        <x-ui.odoo-form-ui type="input" inputType="date" label="Dispatch Date" name="dispatch_date" :value="old('dispatch_date', now()->toDateString())" :required="true" />
+                        <x-ui.odoo-form-ui type="input" inputType="date" label="Dispatch Date" name="dispatch_date" :value="old('dispatch_date', now()->toDateString())" :required="true" :errorText="$errors->first('dispatch_date')" />
                         
                         <div class="mb-3">
                             <x-ui.odoo-form-ui type="select" label="Transporter Master" name="transporter_id" id="transporterSelect" :error-text="$errors->first('transporter_id')">

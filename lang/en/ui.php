@@ -22,6 +22,7 @@ return [
     'confirm_title' => 'Are you sure?',
     'confirm_yes' => 'Yes, continue',
     'confirm_cancel' => 'Cancel',
+    'cancel' => 'Cancel',
     'configure_number_series' => 'Configure Number Series',
     'create_new' => 'Create New',
     'crm' => 'CRM',

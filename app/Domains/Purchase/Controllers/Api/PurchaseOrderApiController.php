@@ -23,12 +23,12 @@ class PurchaseOrderApiController extends Controller
 {
     private function resolveTenantContext(): array
     {
-        $user      = auth()->user();
-        $tenantId  = $user?->tenant_id  ?? (tenant_id() ?? 1);
+        $user = auth()->user();
+        $tenantId = $user?->tenant_id ?? require_tenant_id();
         $companyId = company_id() ?? $user?->company_id;
-        $branchId  = branch_id() ?? $user?->branch_id;
+        $branchId = branch_id() ?? $user?->branch_id;
 
-        return [(int)$tenantId, (int)$companyId, $branchId ? (int)$branchId : null];
+        return [(int) $tenantId, (int) $companyId, $branchId ? (int) $branchId : null];
     }
 
     /**
@@ -39,21 +39,21 @@ class PurchaseOrderApiController extends Controller
         $this->authorize('viewAny', PurchaseOrder::class);
         [$tenantId] = $this->resolveTenantContext();
 
-        $vendors    = Vendor::where('tenant_id', $tenantId)->where('status', 'active')->orderBy('name')->get(['id', 'name', 'company_name', 'email', 'phone', 'gstin']);
-        $products   = Product::where('tenant_id', $tenantId)->orderBy('name')->get(['id', 'name', 'sku', 'cost_price', 'unit_cost', 'gst_rate']);
+        $vendors = Vendor::where('tenant_id', $tenantId)->where('status', 'active')->orderBy('name')->get(['id', 'name', 'company_name', 'email', 'phone', 'gstin']);
+        $products = Product::where('tenant_id', $tenantId)->orderBy('name')->get(['id', 'name', 'sku', 'cost_price', 'unit_cost', 'gst_rate']);
         $warehouses = Warehouse::where('tenant_id', $tenantId)->orderBy('name')->get(['id', 'name', 'code']);
 
         return response()->json([
             'success' => true,
-            'data'    => [
-                'statuses'       => ['Draft', 'Approved', 'Completed', 'Cancelled'],
+            'data' => [
+                'statuses' => ['Draft', 'Approved', 'Completed', 'Cancelled'],
                 'discount_types' => ['without_discount', 'order_wise', 'item_wise'],
-                'tax_types'      => ['without_tax', 'item_wise_tax', 'order_wise_tax'],
-                'gst_types'      => ['cgst_sgst', 'igst'],
-                'freight_terms'  => ['to_pay', 'to_be_billed', 'prepaid', 'customer_pickup'],
-                'vendors'        => $vendors,
-                'products'       => $products,
-                'warehouses'     => $warehouses,
+                'tax_types' => ['without_tax', 'item_wise_tax', 'order_wise_tax'],
+                'gst_types' => ['cgst_sgst', 'igst'],
+                'freight_terms' => ['to_pay', 'to_be_billed', 'prepaid', 'customer_pickup'],
+                'vendors' => $vendors,
+                'products' => $products,
+                'warehouses' => $warehouses,
             ],
         ]);
     }
@@ -73,11 +73,11 @@ class PurchaseOrderApiController extends Controller
         if ($search = $request->input('search')) {
             $query->where(function ($q) use ($search) {
                 $q->where('purchase_order_number', 'like', "%{$search}%")
-                  ->orWhere('reference', 'like', "%{$search}%")
-                  ->orWhereHas('vendor', function ($vq) use ($search) {
-                      $vq->where('name', 'like', "%{$search}%")
-                         ->orWhere('company_name', 'like', "%{$search}%");
-                  });
+                    ->orWhere('reference', 'like', "%{$search}%")
+                    ->orWhereHas('vendor', function ($vq) use ($search) {
+                        $vq->where('name', 'like', "%{$search}%")
+                            ->orWhere('company_name', 'like', "%{$search}%");
+                    });
             });
         }
 
@@ -98,7 +98,7 @@ class PurchaseOrderApiController extends Controller
             $query->onlyTrashed();
         }
 
-        $sortBy  = $request->input('sort_by', 'id');
+        $sortBy = $request->input('sort_by', 'id');
         $sortDir = strtolower($request->input('sort_direction', 'desc')) === 'asc' ? 'asc' : 'desc';
         $allowedSorts = ['id', 'purchase_order_number', 'date', 'delivery_date', 'status', 'grand_total', 'created_at'];
         if (in_array($sortBy, $allowedSorts, true)) {
@@ -107,17 +107,17 @@ class PurchaseOrderApiController extends Controller
             $query->orderBy('id', 'desc');
         }
 
-        $perPage = min((int)$request->input('per_page', 15), 100);
-        $orders  = $query->paginate($perPage);
+        $perPage = min((int) $request->input('per_page', 15), 100);
+        $orders = $query->paginate($perPage);
 
         return response()->json([
             'success' => true,
-            'data'    => \App\Domains\Purchase\Resources\Api\PurchaseOrderListResource::collection($orders->items())->resolve($request),
-            'meta'    => [
+            'data' => \App\Domains\Purchase\Resources\Api\PurchaseOrderListResource::collection($orders->items())->resolve($request),
+            'meta' => [
                 'current_page' => $orders->currentPage(),
-                'last_page'    => $orders->lastPage(),
-                'per_page'     => $orders->perPage(),
-                'total'        => $orders->total(),
+                'last_page' => $orders->lastPage(),
+                'per_page' => $orders->perPage(),
+                'total' => $orders->total(),
             ],
         ]);
     }
@@ -133,53 +133,57 @@ class PurchaseOrderApiController extends Controller
 
         // Same field names and enums as the web form (PurchaseOrderController::store),
         // so one payload works on both and PurchaseOrderService does the maths.
-        $own = fn (string $table) => Rule::exists($table, 'id')->where('tenant_id', $tenantId);
+        $own = fn(string $table) => Rule::exists($table, 'id')->where('tenant_id', $tenantId);
         $max = 'max:99999999999.9999';
 
         $validator = Validator::make($request->all(), [
-            'vendor_id'                  => ['required', 'integer', $own('vendors')],
-            'date'                       => ['nullable', 'date'],
-            'po_date'                    => ['nullable', 'date'],
-            'delivery_date'              => ['nullable', 'date'],
-            'expected_delivery_date'     => ['nullable', 'date'],
-            'location'                   => ['nullable', 'string'],
-            'reference'                  => ['nullable', 'string', 'max:100'],
-            'supplier_quotation_number'  => ['nullable', 'string', 'max:100'],
-            'purchase_requisition_id'    => ['nullable', 'integer', $own('purchase_requisitions')],
-            'discount_type'              => ['nullable', 'in:without_discount,order_wise,item_wise'],
-            'tax_type'                   => ['nullable', 'in:without_tax,item_wise_tax,order_wise_tax'],
-            'gst_type'                   => ['nullable', 'in:cgst_sgst,igst'],
-            'freight_terms'              => ['nullable', 'in:to_pay,to_be_billed,prepaid,customer_pickup'],
-            'freight_amount'             => ['nullable', 'numeric', 'min:0', $max],
-            'discount_amount'            => ['nullable', 'numeric', 'min:0', $max],
-            'tax_amount'                 => ['nullable', 'numeric', 'min:0', $max],
-            'cgst_amount'                => ['nullable', 'numeric', 'min:0', $max],
-            'sgst_amount'                => ['nullable', 'numeric', 'min:0', $max],
-            'igst_amount'                => ['nullable', 'numeric', 'min:0', $max],
-            'notes'                      => ['nullable', 'string'],
-            'items'                      => ['required', 'array', 'min:1'],
-            'items.*.line_type'          => ['nullable', 'in:stock,asset,expense'],
-            'items.*.product_id'         => ['required_unless:items.*.line_type,asset,expense', 'nullable', 'integer', $own('products')],
-            'items.*.description'        => ['required_without:items.*.product_id', 'nullable', 'string', 'max:255'],
-            'items.*.asset_category_id'  => ['required_if:items.*.line_type,asset', 'nullable', 'integer',
-                Rule::exists('asset_categories', 'id')->where('company_id', $companyId)],
+            'vendor_id' => ['required', 'integer', $own('vendors')],
+            'date' => ['nullable', 'date'],
+            'po_date' => ['nullable', 'date'],
+            'delivery_date' => ['nullable', 'date'],
+            'expected_delivery_date' => ['nullable', 'date'],
+            'location' => ['nullable', 'string'],
+            'reference' => ['nullable', 'string', 'max:100'],
+            'supplier_quotation_number' => ['nullable', 'string', 'max:100'],
+            'purchase_requisition_id' => ['nullable', 'integer', $own('purchase_requisitions')],
+            'discount_type' => ['nullable', 'in:without_discount,order_wise,item_wise'],
+            'tax_type' => ['nullable', 'in:without_tax,item_wise_tax,order_wise_tax'],
+            'gst_type' => ['nullable', 'in:cgst_sgst,igst'],
+            'freight_terms' => ['nullable', 'in:to_pay,to_be_billed,prepaid,customer_pickup'],
+            'freight_amount' => ['nullable', 'numeric', 'min:0', $max],
+            'discount_amount' => ['nullable', 'numeric', 'min:0', $max],
+            'tax_amount' => ['nullable', 'numeric', 'min:0', $max],
+            'cgst_amount' => ['nullable', 'numeric', 'min:0', $max],
+            'sgst_amount' => ['nullable', 'numeric', 'min:0', $max],
+            'igst_amount' => ['nullable', 'numeric', 'min:0', $max],
+            'notes' => ['nullable', 'string'],
+            'items' => ['required', 'array', 'min:1'],
+            'items.*.line_type' => ['nullable', 'in:stock,asset,expense'],
+            'items.*.product_id' => ['required_unless:items.*.line_type,asset,expense', 'nullable', 'integer', $own('products')],
+            'items.*.description' => ['required_without:items.*.product_id', 'nullable', 'string', 'max:255'],
+            'items.*.asset_category_id' => [
+                'required_if:items.*.line_type,asset',
+                'nullable',
+                'integer',
+                Rule::exists('asset_categories', 'id')->where('company_id', $companyId)
+            ],
             'items.*.chart_of_account_id' => ['required_if:items.*.line_type,expense', 'nullable', 'integer', $own('chart_of_accounts')],
-            'items.*.warehouse_id'       => ['nullable', 'integer', $own('warehouses')],
-            'items.*.quantity'           => ['required', 'numeric', 'min:0.0001', $max],
-            'items.*.unit_price'         => ['required_without:items.*.rate', 'nullable', 'numeric', 'min:0', $max],
-            'items.*.rate'               => ['required_without:items.*.unit_price', 'nullable', 'numeric', 'min:0', $max],
-            'items.*.discount'           => ['nullable', 'numeric', 'min:0', $max],
-            'items.*.discount_percent'   => ['nullable', 'numeric', 'min:0', 'max:100'],
-            'items.*.discount_amount'    => ['nullable', 'numeric', 'min:0', $max],
-            'items.*.tax_rate'           => ['nullable', 'numeric', 'min:0', 'max:100'],
-            'items.*.tax_percent'        => ['nullable', 'numeric', 'min:0', 'max:100'],
+            'items.*.warehouse_id' => ['nullable', 'integer', $own('warehouses')],
+            'items.*.quantity' => ['required', 'numeric', 'min:0.0001', $max],
+            'items.*.unit_price' => ['required_without:items.*.rate', 'nullable', 'numeric', 'min:0', $max],
+            'items.*.rate' => ['required_without:items.*.unit_price', 'nullable', 'numeric', 'min:0', $max],
+            'items.*.discount' => ['nullable', 'numeric', 'min:0', $max],
+            'items.*.discount_percent' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            'items.*.discount_amount' => ['nullable', 'numeric', 'min:0', $max],
+            'items.*.tax_rate' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            'items.*.tax_percent' => ['nullable', 'numeric', 'min:0', 'max:100'],
         ]);
 
         if ($validator->fails()) {
             return response()->json([
                 'success' => false,
                 'message' => 'Validation error',
-                'errors'  => $validator->errors(),
+                'errors' => $validator->errors(),
             ], 422);
         }
 
@@ -205,7 +209,7 @@ class PurchaseOrderApiController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Purchase Order created successfully',
-            'data'    => $order,
+            'data' => $order,
         ], 201);
     }
 
@@ -237,12 +241,12 @@ class PurchaseOrderApiController extends Controller
 
         $orderData = $order->toArray();
         $orderData['remaining_advance_limit'] = $order->getRemainingAdvanceLimit();
-        $orderData['unbilled_advance']        = $order->getUnappliedAdvanceAmount();
-        $orderData['total_advance_paid']      = (float)$order->advancePayments->where('status', '!=', 'cancelled')->sum('amount');
+        $orderData['unbilled_advance'] = $order->getUnappliedAdvanceAmount();
+        $orderData['total_advance_paid'] = (float) $order->advancePayments->where('status', '!=', 'cancelled')->sum('amount');
 
         return response()->json([
             'success' => true,
-            'data'    => $orderData,
+            'data' => $orderData,
         ]);
     }
 
@@ -252,7 +256,7 @@ class PurchaseOrderApiController extends Controller
     public function updateStatus(Request $request, int $id): JsonResponse
     {
         [$tenantId] = $this->resolveTenantContext();
-        $order      = PurchaseOrder::where('tenant_id', $tenantId)->find($id);
+        $order = PurchaseOrder::where('tenant_id', $tenantId)->find($id);
 
         if (!$order) {
             return response()->json([
@@ -268,7 +272,7 @@ class PurchaseOrderApiController extends Controller
         }
 
         $validator = Validator::make($request->all(), [
-            'status'           => ['required', 'string', 'in:Draft,Approved,Completed,Cancelled'],
+            'status' => ['required', 'string', 'in:Draft,Approved,Completed,Cancelled'],
             'rejection_reason' => ['nullable', 'string'],
         ]);
 
@@ -276,18 +280,18 @@ class PurchaseOrderApiController extends Controller
             return response()->json([
                 'success' => false,
                 'message' => 'Validation error',
-                'errors'  => $validator->errors(),
+                'errors' => $validator->errors(),
             ], 422);
         }
 
         $newStatus = (string) $request->input('status');
         $allowedTransitions = [
-            'Draft'              => ['Approved', 'Cancelled'],
-            'Approved'           => ['Completed', 'Cancelled'],
+            'Draft' => ['Approved', 'Cancelled'],
+            'Approved' => ['Completed', 'Cancelled'],
             'Partially Received' => ['Completed', 'Cancelled'],
-            'Received'           => ['Completed'],
-            'Completed'          => [],
-            'Cancelled'          => [],
+            'Received' => ['Completed'],
+            'Completed' => [],
+            'Cancelled' => [],
         ];
 
         $validTargets = $allowedTransitions[$order->status] ?? [];
@@ -309,7 +313,7 @@ class PurchaseOrderApiController extends Controller
         return response()->json([
             'success' => true,
             'message' => "Purchase order status updated to {$order->status}",
-            'data'    => $order,
+            'data' => $order,
         ]);
     }
 
@@ -331,8 +335,6 @@ class PurchaseOrderApiController extends Controller
         $this->authorize('view', $order);
         $this->authorize('create', GoodsReceiptNote::class);
 
-        $grnNo = 'GRN-' . strtoupper(bin2hex(random_bytes(4)));
-
         $targetWhId = $request->input('warehouse_id')
             ?? $order->warehouse_id
             ?? \App\Domains\Inventory\Models\Warehouse::where('tenant_id', $tenantId)->value('id')
@@ -341,14 +343,16 @@ class PurchaseOrderApiController extends Controller
         if (!$targetWhId) {
             $defaultWh = \App\Domains\Inventory\Models\Warehouse::create([
                 'tenant_id' => $tenantId,
-                'name'      => 'Main Warehouse',
-                'code'      => 'WH-MAIN-' . rand(100, 999),
-                'status'    => 'active',
+                'name' => 'Main Warehouse',
+                'code' => 'WH-MAIN-' . rand(100, 999),
+                'status' => 'active',
             ]);
             $targetWhId = $defaultWh->id;
         }
 
-        $grn = DB::transaction(function () use ($order, $grnNo, $tenantId, $companyId, $branchId, $request, $targetWhId) {
+        $grn = DB::transaction(function () use ($order, $tenantId, $companyId, $branchId, $request, $targetWhId) {
+            $grnNo = app(\App\Domains\Purchase\Repositories\GoodsReceiptNoteRepository::class)->getNextGrnNumber($tenantId);
+
             $grnModel = GoodsReceiptNote::create([
                 'tenant_id'          => $tenantId,
                 'company_id'         => $companyId,
@@ -357,7 +361,7 @@ class PurchaseOrderApiController extends Controller
                 'vendor_id'          => $order->vendor_id,
                 'grn_number'         => $grnNo,
                 'received_date'      => $request->input('received_date') ?? $request->input('receipt_date') ?? now()->toDateString(),
-                'status'             => 'Received',
+                'status'             => 'Draft',
                 'warehouse_id'       => $targetWhId,
                 'challan_number'     => $request->input('challan_number'),
                 'challan_date'       => $request->input('challan_date'),
@@ -366,29 +370,31 @@ class PurchaseOrderApiController extends Controller
 
             foreach ($order->items as $item) {
                 GoodsReceiptNoteItem::create([
-                    'tenant_id'              => $tenantId,
-                    'company_id'             => $companyId,
-                    'branch_id'              => $branchId,
-                    'goods_receipt_note_id'  => $grnModel->id,
+                    'tenant_id' => $tenantId,
+                    'company_id' => $companyId,
+                    'branch_id' => $branchId,
+                    'goods_receipt_note_id' => $grnModel->id,
                     'purchase_order_item_id' => $item->id,
-                    'product_id'             => $item->product_id,
-                    'ordered_qty'            => $item->quantity,
-                    'received_qty'           => $item->quantity,
-                    'accepted_qty'           => $item->quantity,
-                    'rejected_qty'           => 0,
-                    'remaining_qty'          => 0,
-                    'unit_rate'              => (float)($item->rate ?? $item->unit_price ?? 0),
-                    'total_amount'           => (float)($item->quantity * ($item->rate ?? $item->unit_price ?? 0)),
+                    'product_id' => $item->product_id,
+                    'ordered_qty' => $item->quantity,
+                    'received_qty' => $item->quantity,
+                    'accepted_qty' => $item->quantity,
+                    'rejected_qty' => 0,
+                    'remaining_qty' => 0,
+                    'unit_rate' => (float) ($item->rate ?? $item->unit_price ?? 0),
+                    'total_amount' => (float) ($item->quantity * ($item->rate ?? $item->unit_price ?? 0)),
                 ]);
             }
 
-            return $grnModel->load(['items.product', 'vendor', 'purchaseOrder']);
+            return app(\App\Domains\Purchase\Services\GoodsReceiptNoteService::class)
+                ->approveGrn($grnModel)
+                ->load(['items.product', 'vendor', 'purchaseOrder']);
         });
 
         return response()->json([
             'success' => true,
             'message' => 'Goods Receipt Note (GRN) created successfully from Purchase Order',
-            'data'    => $grn,
+            'data' => $grn,
         ], 201);
     }
 
@@ -413,24 +419,24 @@ class PurchaseOrderApiController extends Controller
         try {
             app(\App\Domains\Accounting\Services\FiscalPeriodService::class)
                 ->assertOpenPeriodForDate(\Carbon\Carbon::parse($request->input('bill_date', now()->toDateString())));
-        } catch (\InvalidArgumentException|\DomainException $e) {
+        } catch (\InvalidArgumentException | \DomainException $e) {
             return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         }
 
-        $billNo = 'BILL-' . strtoupper(bin2hex(random_bytes(4)));
+        $bill = DB::transaction(function () use ($order, $tenantId, $companyId, $branchId, $request) {
+            $billNo = app(\App\Domains\Purchase\Repositories\VendorBillRepository::class)->getNextBillNumber($tenantId);
 
-        $bill = DB::transaction(function () use ($order, $billNo, $tenantId, $companyId, $branchId, $request) {
             $vb = VendorBill::create([
-                'tenant_id'             => $tenantId,
-                'company_id'            => $companyId,
-                'branch_id'             => $branchId,
-                'vendor_id'             => $order->vendor_id,
-                'purchase_order_id'     => $order->id,
-                'bill_number'           => $billNo,
+                'tenant_id' => $tenantId,
+                'company_id' => $companyId,
+                'branch_id' => $branchId,
+                'vendor_id' => $order->vendor_id,
+                'purchase_order_id' => $order->id,
+                'bill_number' => $billNo,
                 'vendor_invoice_number' => $request->input('vendor_invoice_no', $order->supplier_quotation_number),
                 'bill_date'             => $request->input('bill_date', now()->toDateString()),
                 'due_date'              => $request->input('due_date', now()->addDays(30)->toDateString()),
-                'status'                => 'Draft',
+                'status'                => 'Unpaid',
                 'subtotal'              => $order->subtotal ?? 0,
                 'tax_amount'            => $order->tax_amount ?? 0,
                 'cgst_amount'           => $order->cgst_amount ?? 0,
@@ -449,15 +455,15 @@ class PurchaseOrderApiController extends Controller
                 $lineTotal = (float) ($item->total ?? $item->total_amount ?? (($item->quantity * $unitRate) + ($item->tax_amount ?? 0) - ($item->discount_amount ?? 0)));
 
                 VendorBillItem::create([
-                    'tenant_id'      => $tenantId,
-                    'company_id'     => $companyId,
-                    'branch_id'      => $branchId,
+                    'tenant_id' => $tenantId,
+                    'company_id' => $companyId,
+                    'branch_id' => $branchId,
                     'vendor_bill_id' => $vb->id,
-                    'product_id'     => $item->product_id,
-                    'quantity'       => $item->quantity,
-                    'unit_rate'      => $unitRate,
+                    'product_id' => $item->product_id,
+                    'quantity' => $item->quantity,
+                    'unit_rate' => $unitRate,
                     'tax_percentage' => $taxPct,
-                    'total_amount'   => $lineTotal,
+                    'total_amount' => $lineTotal,
                 ]);
             }
 
@@ -469,7 +475,7 @@ class PurchaseOrderApiController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Vendor Bill created successfully from Purchase Order',
-            'data'    => $bill->fresh(['items.product', 'vendor']),
+            'data' => $bill->fresh(['items.product', 'vendor']),
         ], 201);
     }
 
@@ -479,7 +485,7 @@ class PurchaseOrderApiController extends Controller
     public function destroy(int $id): JsonResponse
     {
         [$tenantId] = $this->resolveTenantContext();
-        $order      = PurchaseOrder::where('tenant_id', $tenantId)->find($id);
+        $order = PurchaseOrder::where('tenant_id', $tenantId)->find($id);
 
         if (!$order) {
             return response()->json([
@@ -511,7 +517,7 @@ class PurchaseOrderApiController extends Controller
     public function restore(int $id): JsonResponse
     {
         [$tenantId] = $this->resolveTenantContext();
-        $order      = PurchaseOrder::where('tenant_id', $tenantId)->onlyTrashed()->find($id);
+        $order = PurchaseOrder::where('tenant_id', $tenantId)->onlyTrashed()->find($id);
 
         if (!$order) {
             return response()->json([
@@ -527,7 +533,7 @@ class PurchaseOrderApiController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Purchase Order restored successfully',
-            'data'    => $order,
+            'data' => $order,
         ]);
     }
 
@@ -537,7 +543,7 @@ class PurchaseOrderApiController extends Controller
     public function approve(int $id): JsonResponse
     {
         [$tenantId] = $this->resolveTenantContext();
-        $order      = PurchaseOrder::where('tenant_id', $tenantId)->find($id);
+        $order = PurchaseOrder::where('tenant_id', $tenantId)->find($id);
 
         if (!$order) {
             return response()->json([
@@ -556,7 +562,7 @@ class PurchaseOrderApiController extends Controller
         }
 
         $order->update([
-            'status'      => 'Approved',
+            'status' => 'Approved',
             'approved_by' => auth()->id() ?? 1,
             'approved_at' => now(),
         ]);
@@ -564,7 +570,7 @@ class PurchaseOrderApiController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Purchase Order approved successfully.',
-            'data'    => $order->fresh(['items.product', 'vendor']),
+            'data' => $order->fresh(['items.product', 'vendor']),
         ]);
     }
 
@@ -574,7 +580,7 @@ class PurchaseOrderApiController extends Controller
     public function reject(Request $request, int $id): JsonResponse
     {
         [$tenantId] = $this->resolveTenantContext();
-        $order      = PurchaseOrder::where('tenant_id', $tenantId)->find($id);
+        $order = PurchaseOrder::where('tenant_id', $tenantId)->find($id);
 
         if (!$order) {
             return response()->json([
@@ -601,14 +607,14 @@ class PurchaseOrderApiController extends Controller
         }
 
         $order->update([
-            'status'           => 'Cancelled',
+            'status' => 'Cancelled',
             'rejection_reason' => $request->input('rejection_reason'),
         ]);
 
         return response()->json([
             'success' => true,
             'message' => 'Purchase Order rejected.',
-            'data'    => $order,
+            'data' => $order,
         ]);
     }
 
@@ -618,7 +624,7 @@ class PurchaseOrderApiController extends Controller
     public function remind(Request $request, int $id): JsonResponse
     {
         [$tenantId] = $this->resolveTenantContext();
-        $order      = PurchaseOrder::where('tenant_id', $tenantId)->find($id);
+        $order = PurchaseOrder::where('tenant_id', $tenantId)->find($id);
 
         if (!$order) {
             return response()->json([
@@ -645,11 +651,11 @@ class PurchaseOrderApiController extends Controller
         }
 
         \App\Domains\Purchase\Models\ApprovalReminder::create([
-            'tenant_id'       => $tenantId,
+            'tenant_id' => $tenantId,
             'remindable_type' => get_class($order),
-            'remindable_id'   => $order->id,
-            'user_id'         => auth()->id() ?? 1,
-            'note'            => $request->input('note'),
+            'remindable_id' => $order->id,
+            'user_id' => auth()->id() ?? 1,
+            'note' => $request->input('note'),
         ]);
 
         $order->increment('reminder_count');
@@ -660,7 +666,7 @@ class PurchaseOrderApiController extends Controller
         return response()->json([
             'success' => true,
             'message' => "Reminder successfully recorded for PO #{$order->purchase_order_number}.",
-            'data'    => $order,
+            'data' => $order,
         ]);
     }
 
@@ -676,17 +682,17 @@ class PurchaseOrderApiController extends Controller
             ->where('status', 'Draft')
             ->with(['vendor:id,name,company_name', 'creator:id,name', 'items.product:id,name,sku']);
 
-        $perPage = min((int)$request->input('per_page', 15), 100);
-        $orders  = $query->orderBy('id', 'desc')->paginate($perPage);
+        $perPage = min((int) $request->input('per_page', 15), 100);
+        $orders = $query->orderBy('id', 'desc')->paginate($perPage);
 
         return response()->json([
             'success' => true,
-            'data'    => $orders->items(),
-            'meta'    => [
+            'data' => $orders->items(),
+            'meta' => [
                 'current_page' => $orders->currentPage(),
-                'last_page'    => $orders->lastPage(),
-                'per_page'     => $orders->perPage(),
-                'total'        => $orders->total(),
+                'last_page' => $orders->lastPage(),
+                'per_page' => $orders->perPage(),
+                'total' => $orders->total(),
             ],
         ]);
     }
@@ -697,9 +703,9 @@ class PurchaseOrderApiController extends Controller
     public function getRequisitionItems(Request $request): JsonResponse
     {
         $this->authorize('viewAny', PurchaseOrder::class);
-        [$tenantId]    = $this->resolveTenantContext();
-        $requisitionId = (int)$request->query('requisition_id');
-        $requisition   = \App\Domains\Purchase\Models\PurchaseRequisition::where('tenant_id', $tenantId)
+        [$tenantId] = $this->resolveTenantContext();
+        $requisitionId = (int) $request->query('requisition_id');
+        $requisition = \App\Domains\Purchase\Models\PurchaseRequisition::where('tenant_id', $tenantId)
             ->with(['items.product'])
             ->find($requisitionId);
 
@@ -710,17 +716,17 @@ class PurchaseOrderApiController extends Controller
         $items = [];
         foreach ($requisition->items as $item) {
             $items[] = [
-                'product_id'     => $item->product_id,
-                'product_name'   => $item->product->name . ($item->product->sku ? ' (' . $item->product->sku . ')' : ''),
-                'quantity'       => (float)$item->quantity,
-                'unit_price'     => (float)($item->estimated_cost ?: ($item->product->cost_price ?? 0)),
-                'tax_rate'       => (float)($item->product->tax_rate ?? 0),
+                'product_id' => $item->product_id,
+                'product_name' => $item->product->name . ($item->product->sku ? ' (' . $item->product->sku . ')' : ''),
+                'quantity' => (float) $item->quantity,
+                'unit_price' => (float) ($item->estimated_cost ?: ($item->product->cost_price ?? 0)),
+                'tax_rate' => (float) ($item->product->tax_rate ?? 0),
             ];
         }
 
         return response()->json([
             'success' => true,
-            'data'    => $items,
+            'data' => $items,
         ]);
     }
 

@@ -158,6 +158,7 @@ class DispatchOrderController extends Controller
 
     public function getAvailableSerials(Request $request): JsonResponse
     {
+        $this->authorize('viewAny', DispatchOrder::class);
         $productId = (int) $request->input('product_id');
         $warehouseId = (int) $request->input('warehouse_id');
         $mrItemId = (int) $request->input('material_requirement_item_id');
@@ -199,6 +200,7 @@ class DispatchOrderController extends Controller
 
     public function getAvailableBatches(Request $request): JsonResponse
     {
+        $this->authorize('viewAny', DispatchOrder::class);
         $tenantId = require_tenant_id();
         $productId = $request->input('product_id');
         $warehouseId = $request->input('warehouse_id');
@@ -249,13 +251,14 @@ class DispatchOrderController extends Controller
     public function store(Request $request): RedirectResponse
     {
         $this->authorize('create', DispatchOrder::class);
+        $tenantId = require_tenant_id();
 
         $validated = $request->validate([
-            'sales_order_id'          => ['nullable', 'exists:sales_orders,id'],
-            'material_requirement_id' => ['nullable', 'exists:material_requirements,id'],
-            'invoice_id'              => ['nullable', 'exists:invoices,id'],
-            'customer_id'             => ['nullable', 'exists:customers,id'],
-            'transporter_id'          => ['nullable', 'exists:transporters,id'],
+            'sales_order_id'          => ['nullable', \Illuminate\Validation\Rule::exists('sales_orders', 'id')->where('tenant_id', $tenantId)],
+            'material_requirement_id' => ['nullable', \Illuminate\Validation\Rule::exists('material_requirements', 'id')->where('tenant_id', $tenantId)],
+            'invoice_id'              => ['nullable', \Illuminate\Validation\Rule::exists('invoices', 'id')->where('tenant_id', $tenantId)],
+            'customer_id'             => ['nullable', \Illuminate\Validation\Rule::exists('customers', 'id')->where('tenant_id', $tenantId)],
+            'transporter_id'          => ['nullable', \Illuminate\Validation\Rule::exists('transporters', 'id')->where('tenant_id', $tenantId)],
             'carrier'                 => ['nullable', 'string', 'max:255'],
             'tracking_number'         => ['nullable', 'string', 'max:255'],
             'eway_bill_number'        => ['nullable', 'string', 'max:50'],
@@ -275,10 +278,10 @@ class DispatchOrderController extends Controller
             'dispatch_date'           => ['required', 'date'],
             'notes'                   => ['nullable', 'string'],
             'items'                   => ['required', 'array', 'min:1'],
-            'items.*.material_requirement_item_id' => ['nullable', 'exists:material_requirement_items,id'],
-            'items.*.invoice_item_id' => ['nullable', 'exists:invoice_items,id'],
-            'items.*.product_id'      => ['required', 'exists:products,id'],
-            'items.*.warehouse_id'    => ['required', 'exists:warehouses,id'],
+            'items.*.material_requirement_item_id' => ['nullable', \Illuminate\Validation\Rule::exists('material_requirement_items', 'id')->where('tenant_id', $tenantId)],
+            'items.*.invoice_item_id' => ['nullable', \Illuminate\Validation\Rule::exists('invoice_items', 'id')->where('tenant_id', $tenantId)],
+            'items.*.product_id'      => ['required', \Illuminate\Validation\Rule::exists('products', 'id')->where('tenant_id', $tenantId)],
+            'items.*.warehouse_id'    => ['required', \Illuminate\Validation\Rule::exists('warehouses', 'id')->where('tenant_id', $tenantId)],
             'items.*.quantity'        => ['required', 'numeric', 'min:0.0001'],
             'items.*.serial_numbers'  => ['nullable'],
             'items.*.batch_number'    => ['nullable', 'string'],
@@ -296,6 +299,24 @@ class DispatchOrderController extends Controller
                 $qty = (float) $itemData['quantity'];
                 if (count($serials) < $qty) {
                     return redirect()->back()->withInput()->with('error', "Product '{$product->name}' is serial-tracked. Please enter all " . (int)$qty . " serial number(s) (currently entered: " . count($serials) . ").");
+                }
+                if (count(array_unique($serials)) !== count($serials)) {
+                    return redirect()->back()->withInput()->with('error', "Duplicate serial numbers are not allowed for product '{$product->name}'.");
+                }
+
+                $validSerials = \App\Domains\Inventory\Models\SerialNumber::query()
+                    ->where('tenant_id', $tenantId)
+                    ->where('product_id', $product->id)
+                    ->when(!empty($itemData['warehouse_id']), fn ($q) => $q->where('warehouse_id', (int) $itemData['warehouse_id']))
+                    ->whereIn('status', ['Available', 'Reserved'])
+                    ->whereIn('serial_number', $serials)
+                    ->pluck('serial_number')
+                    ->all();
+
+                $missingSerials = array_diff($serials, $validSerials);
+                if (!empty($missingSerials)) {
+                    $invalidList = implode(', ', $missingSerials);
+                    return redirect()->back()->withInput()->with('error', "Invalid or unavailable serial number(s) for '{$product->name}': {$invalidList}.");
                 }
             }
         }
@@ -334,6 +355,13 @@ class DispatchOrderController extends Controller
             return $redirect
                 ->with('success', "Dispatch Order {$dispatch->dispatch_number} confirmed and warehouse stock reserved successfully. Invoice creation is now enabled.");
         } catch (Exception $e) {
+            if ($request->wantsJson() || $request->ajax() || $request->expectsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => $e->getMessage(),
+                ], 422);
+            }
+
             $redirectTo = $request->input('redirect_to');
             $redirect = ($redirectTo && str_starts_with($redirectTo, '/') && !str_starts_with($redirectTo, '//') && !str_contains($redirectTo, '\\'))
                 ? redirect()->to($redirectTo)
@@ -362,6 +390,13 @@ class DispatchOrderController extends Controller
             return $redirect
                 ->with('success', "Dispatch Order {$dispatch->dispatch_number} marked as Shipped (Gate Outward) and physical stock deducted from warehouse successfully.");
         } catch (Exception $e) {
+            if ($request->wantsJson() || $request->ajax() || $request->expectsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => $e->getMessage(),
+                ], 422);
+            }
+
             $redirectTo = $request->input('redirect_to');
             $redirect = ($redirectTo && str_starts_with($redirectTo, '/') && !str_starts_with($redirectTo, '//') && !str_contains($redirectTo, '\\'))
                 ? redirect()->to($redirectTo)
@@ -397,7 +432,7 @@ class DispatchOrderController extends Controller
         ];
 
         if ($request->hasFile('pod_file')) {
-            $updateData['pod_attachment_path'] = $request->file('pod_file')->storeTenantFile('pods', 'public');
+            $updateData['pod_attachment_path'] = $request->file('pod_file')->storeTenantFile('pods', 'local');
         }
 
         $dispatch->update($updateData);
@@ -409,6 +444,26 @@ class DispatchOrderController extends Controller
 
         return redirect()->route('sales.dispatches.show', $dispatch->id)
             ->with('success', 'Dispatch Order status updated to Delivered successfully.');
+    }
+
+    public function downloadPod(int $id)
+    {
+        $dispatch = $this->dispatchRepo->find($id);
+        if (!$dispatch || empty($dispatch->pod_attachment_path)) {
+            abort(404, 'POD attachment not found.');
+        }
+        $this->authorize('view', $dispatch);
+
+        $path = $dispatch->pod_attachment_path;
+        $disk = \Illuminate\Support\Facades\Storage::disk('local')->exists($path)
+            ? 'local'
+            : (\Illuminate\Support\Facades\Storage::disk('public')->exists($path) ? 'public' : null);
+
+        if (!$disk) {
+            abort(404, 'POD file not found.');
+        }
+
+        return \Illuminate\Support\Facades\Storage::disk($disk)->response($path);
     }
 
     public function updateTracking(Request $request, int $id): RedirectResponse

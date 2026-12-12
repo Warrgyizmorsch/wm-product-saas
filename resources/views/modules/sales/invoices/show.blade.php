@@ -67,7 +67,7 @@
                 <form action="{{ route('sales.invoices.einvoice.generate', $invoice->id) }}" method="POST" class="d-inline-flex align-items-center m-0" onsubmit="return confirm('Generate Government GST E-Invoice (IRN)?');">
                     @csrf
                     <button type="submit" class="btn btn-sm btn-primary fw-bold px-3 d-inline-flex align-items-center">
-                        <i class="feather-zap me-1.5"></i>Generate E-Invoice
+                        <i class="feather-zap me-1.5"></i>{{ __('crm.generate_einvoice') }}
                     </button>
                 </form>
             @endif
@@ -95,12 +95,12 @@
                 </div>
             @else
                 <button type="button" class="btn btn-sm btn-outline-info fw-bold px-3 d-inline-flex align-items-center" data-bs-toggle="modal" data-bs-target="#generateEWayBillModal">
-                    <i class="feather-truck me-1.5"></i>Generate E-Way Bill
+                    <i class="feather-truck me-1.5"></i>{{ __('crm.generate_eway_bill') }}
                 </button>
             @endif
 
             <a href="{{ route('sales.invoices.einvoice.export-json', $invoice->id) }}" class="btn btn-sm btn-outline-success fw-bold px-3 d-inline-flex align-items-center" title="Download Official Government GEPP JSON">
-                <i class="feather-code me-1.5"></i>Export JSON
+                <i class="feather-code me-1.5"></i>{{ __('crm.export_json') }}
             </a>
         @elseif ($isCancelled)
             {{-- When invoice is cancelled, only allow viewing existing E-Invoice/E-Way Bill if they were generated before cancellation --}}
@@ -290,10 +290,20 @@
         }
 
         .ribbon-paid {
-            background-color: #16a34a;
+            background-color: #15803d;
         }
         .ribbon-partially-paid {
-            background-color: #d97706;
+            background-color: #b45309;
+        }
+        .bg-success.text-white {
+            background-color: #15803d !important;
+            color: #ffffff !important;
+        }
+        .text-success {
+            color: #15803d !important;
+        }
+        .app-skin-dark .text-success {
+            color: #4ade80 !important;
         }
         .ribbon-posted {
             background-color: #2563eb;
@@ -1043,12 +1053,12 @@
                         <table class="table invoice-table align-middle w-100 mb-0">
                             <thead>
                                 <tr>
-                                    <th style="width: 5%;" class="text-center">#</th>
-                                    <th style="width: 45%;">{{ __('crm.item_and_description') }}</th>
-                                    <th class="text-end" style="width: 12%;">{{ __('crm.qty') }}</th>
-                                    <th class="text-end" style="width: 13%;">{{ __('crm.rate') }}</th>
-                                    <th class="text-end" style="width: 10%;">{{ __('crm.tax_rate') }}</th>
-                                    <th class="text-end" style="width: 15%;">{{ __('crm.amount') }}</th>
+                                    <th scope="col" style="width: 5%;" class="text-center">#</th>
+                                    <th scope="col" style="width: 45%;">{{ __('crm.item_and_description') }}</th>
+                                    <th scope="col" class="text-end" style="width: 12%;">{{ __('crm.qty') }}</th>
+                                    <th scope="col" class="text-end" style="width: 13%;">{{ __('crm.rate') }}</th>
+                                    <th scope="col" class="text-end" style="width: 10%;">{{ __('crm.tax_rate') }}</th>
+                                    <th scope="col" class="text-end" style="width: 15%;">{{ __('crm.amount') }}</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -1290,18 +1300,18 @@
                                 <thead class="bg-light text-secondary fw-bold">
                                     @if($gstType === 'igst')
                                         <tr>
-                                            <th class="py-1.5 text-start ps-3" style="width: 35%;">Tax Rate / Description</th>
-                                            <th class="py-1.5 text-end" style="width: 25%;">Taxable Value</th>
-                                            <th class="py-1.5 text-end" style="width: 20%;">Total Tax</th>
-                                            <th class="py-1.5 text-end pe-3" style="width: 20%;">IGST Amount</th>
+                                            <th scope="col" class="py-1.5 text-start ps-3" style="width: 35%;">Tax Rate / Description</th>
+                                            <th scope="col" class="py-1.5 text-end" style="width: 25%;">Taxable Value</th>
+                                            <th scope="col" class="py-1.5 text-end" style="width: 20%;">Total Tax</th>
+                                            <th scope="col" class="py-1.5 text-end pe-3" style="width: 20%;">IGST Amount</th>
                                         </tr>
                                     @else
                                         <tr>
-                                            <th class="py-1.5 text-start ps-3" style="width: 32%;">Tax Rate / Description</th>
-                                            <th class="py-1.5 text-end" style="width: 20%;">Taxable Value</th>
-                                            <th class="py-1.5 text-end" style="width: 16%;">Total Tax</th>
-                                            <th class="py-1.5 text-end" style="width: 16%;">CGST Amount</th>
-                                            <th class="py-1.5 text-end pe-3" style="width: 16%;">SGST Amount</th>
+                                            <th scope="col" class="py-1.5 text-start ps-3" style="width: 32%;">Tax Rate / Description</th>
+                                            <th scope="col" class="py-1.5 text-end" style="width: 20%;">Taxable Value</th>
+                                            <th scope="col" class="py-1.5 text-end" style="width: 16%;">Total Tax</th>
+                                            <th scope="col" class="py-1.5 text-end" style="width: 16%;">CGST Amount</th>
+                                            <th scope="col" class="py-1.5 text-end pe-3" style="width: 16%;">SGST Amount</th>
                                         </tr>
                                     @endif
                                 </thead>
@@ -1461,12 +1471,12 @@
                             <table class="table table-sm table-bordered align-middle text-center fs-11 mb-0 w-100">
                                 <thead class="bg-light text-secondary fw-bold">
                                     <tr>
-                                        <th class="py-1.5 text-start ps-3">Payment #</th>
-                                        <th class="py-1.5">Date</th>
-                                        <th class="py-1.5">Method</th>
-                                        <th class="py-1.5">Ref / Notes</th>
-                                        <th class="py-1.5 text-end">Applied Amount</th>
-                                        <th class="py-1.5 text-center pe-3">Action</th>
+                                        <th scope="col" class="py-1.5 text-start ps-3">Payment #</th>
+                                        <th scope="col" class="py-1.5">Date</th>
+                                        <th scope="col" class="py-1.5">Method</th>
+                                        <th scope="col" class="py-1.5">Ref / Notes</th>
+                                        <th scope="col" class="py-1.5 text-end">Applied Amount</th>
+                                        <th scope="col" class="py-1.5 text-center pe-3">Action</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -1755,7 +1765,7 @@
             <div class="d-flex gap-2">
                 <button type="button" class="btn btn-sm btn-outline-secondary fw-bold" data-bs-dismiss="modal">Cancel</button>
                 <button type="submit" class="btn btn-sm btn-info text-white fw-bold px-4">
-                    <i class="feather-truck me-1"></i>Generate E-Way Bill
+                    <i class="feather-truck me-1"></i>{{ __('crm.generate_eway_bill') }}
                 </button>
             </div>
         </div>
@@ -2108,18 +2118,6 @@
             </button>
         </div>
     </form>
-</x-ui.modal>
-
-<!-- RESULT NOTIFICATION MODAL (MATCHING CRM QUOTATION) -->
-<x-ui.modal id="waResultModal" title="<i class='feather-info me-1.5 text-primary'></i>System Notification" size="lg" :centered="true" :showFooter="false">
-    <div class="py-4 px-3 text-center">
-        <div id="waResultIcon" class="mb-3 d-flex justify-content-center"></div>
-        <h4 id="waResultTitle" class="fw-bold text-dark mb-3 fs-18"></h4>
-        <div id="waResultMessage" class="alert alert-light border text-center fs-13 mb-4 font-monospace p-3.5 text-break shadow-2xs rounded-3 mx-auto" style="max-width: 520px; background-color: #f8fafc; border-color: #e2e8f0 !important; color: #334155; line-height: 1.6;"></div>
-        <div class="d-flex justify-content-center mt-3">
-            <button type="button" class="btn btn-primary fw-bold px-5 py-2 fs-13 shadow-2xs rounded-3" data-bs-dismiss="modal" style="min-width: 140px;">OK</button>
-        </div>
-    </div>
 </x-ui.modal>
 
 @push('scripts')

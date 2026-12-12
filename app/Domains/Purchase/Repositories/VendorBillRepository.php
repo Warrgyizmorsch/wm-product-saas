@@ -62,23 +62,15 @@ class VendorBillRepository
         $year = now()->format('Y');
         $prefix = "BILL-{$year}-";
 
-        $lastBill = DB::table('vendor_bills')
-            ->where('tenant_id', $tenantId)
-            ->where('bill_number', 'like', "{$prefix}%")
-            ->orderBy('id', 'desc')
-            ->value('bill_number');
-
-        $nextNum = 1;
-        if ($lastBill) {
-            $numStr = str_replace($prefix, '', $lastBill);
-            $nextNum = ((int) $numStr) + 1;
-        }
-
-        $billNumber = $prefix . str_pad($nextNum, 6, '0', STR_PAD_LEFT);
-        while (DB::table('vendor_bills')->where('tenant_id', $tenantId)->where('bill_number', $billNumber)->exists()) {
-            $nextNum++;
-            $billNumber = $prefix . str_pad($nextNum, 6, '0', STR_PAD_LEFT);
-        }
+        do {
+            $nextNum = \App\Support\TenantSequence::next($tenantId, "vendor_bill:{$year}", fn () => \App\Support\TenantSequence::highestSuffix(
+                DB::table('vendor_bills')
+                    ->where('tenant_id', $tenantId)
+                    ->where('bill_number', 'like', "{$prefix}%")
+                    ->pluck('bill_number')
+            ));
+            $billNumber = $prefix . str_pad((string) $nextNum, 6, '0', STR_PAD_LEFT);
+        } while (DB::table('vendor_bills')->where('tenant_id', $tenantId)->where('bill_number', $billNumber)->exists());
 
         return $billNumber;
     }

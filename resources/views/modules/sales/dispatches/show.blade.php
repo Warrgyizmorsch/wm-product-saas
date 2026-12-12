@@ -426,7 +426,7 @@
                                         <span class="fw-bold text-success fs-12"><i class="feather-file-text me-1"></i>{{ __('crm.pod_document_attached') }}</span>
                                         <small class="d-block text-muted fs-11">{{ $dispatch->delivered_at ? $dispatch->delivered_at->format('d M Y, h:i A') : 'Confirmed' }}</small>
                                     </div>
-                                    <a href="{{ Storage::url($dispatch->pod_attachment_path) }}" target="_blank" class="btn btn-xs btn-success fw-bold">View POD</a>
+                                    <a href="{{ route('sales.dispatches.pod.download', $dispatch->id) }}" target="_blank" class="btn btn-xs btn-success fw-bold">View POD</a>
                                 </div>
                             @elseif($dispatch->status === 'Delivered')
                                 <div class="alert alert-soft-info mb-2 p-2.5 d-flex align-items-center justify-content-between">

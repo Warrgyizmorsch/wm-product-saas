@@ -22,6 +22,7 @@ return [
     'confirm_title' => 'क्या आप वाकई सुनिश्चित हैं?',
     'confirm_yes' => 'हां, जारी रखें',
     'confirm_cancel' => 'रद्द करें',
+    'cancel' => 'रद्द करें',
     'configure_number_series' => 'नंबर सीरीज सेट करें',
     'create_new' => 'नया बनाएं',
     'crm' => 'CRM',

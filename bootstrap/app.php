@@ -20,10 +20,29 @@ return Application::configure(basePath: dirname(__DIR__))
         api: __DIR__.'/../routes/api.php',
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
+        then: function (): void {
+            foreach (glob(str_replace('/', DIRECTORY_SEPARATOR, app_path('Domains/*/Routes/api.php'))) as $moduleApiRoutes) {
+                if (str_contains($moduleApiRoutes, 'Production')) {
+                    continue;
+                }
+                $middleware = [
+                    'api',
+                    'tenant',
+                    ...(str_contains($moduleApiRoutes, DIRECTORY_SEPARATOR . 'CRM' . DIRECTORY_SEPARATOR) ? [] : ['throttle:60,1']),
+                    'auth:sanctum',
+                    'company',
+                    'branch',
+                    'billing.active',
+                    'module.access',
+                ];
+                \Illuminate\Support\Facades\Route::middleware($middleware)->group($moduleApiRoutes);
+            }
+        },
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->appendToGroup('web', SetLocale::class);
         $middleware->appendToGroup('web', SetCurrency::class);
+        $middleware->appendToGroup('web', \Illuminate\Session\Middleware\AuthenticateSession::class);
         $middleware->appendToGroup('api', \App\Http\Middleware\EnsureIdempotency::class);
         $middleware->append(\App\Http\Middleware\SecurityHeaders::class);
 
@@ -43,6 +62,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'module.access' => EnsureTenantModuleAccess::class,
             'billing.active' => \App\Http\Middleware\EnsureBillingActive::class,
             'permission' => \App\Http\Middleware\RequirePermission::class,
+            'token.ability' => \App\Http\Middleware\EnsureTokenAbility::class,
             'platform.admin' => \App\Http\Middleware\EnsurePlatformAdmin::class,
             'platform.audit' => \App\Http\Middleware\RecordPlatformAudit::class,
             'accounting.api.module' => \App\Http\Middleware\EnsureAccountingApiModule::class,

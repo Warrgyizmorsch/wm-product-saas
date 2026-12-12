@@ -20,6 +20,19 @@
 @endsection
 
 @section('content')
+    @push('styles')
+        <style>
+            #poTable .text-success.fw-bold {
+                color: #15803d !important;
+            }
+            html.app-skin-dark #poTable .text-success.fw-bold {
+                color: #4ade80 !important;
+            }
+            html.app-skin-dark #poTable a.text-primary {
+                color: #93c5fd !important;
+            }
+        </style>
+    @endpush
     @php
         $sortBy = request('sort_by', 'id');
         $sortOrder = request('sort_order', 'desc');
@@ -120,7 +133,7 @@
                 <thead>
                     <tr>
                         <th style="width: 3%" class="text-center">
-                            <input type="checkbox" class="form-check-input select-all">
+                            <input type="checkbox" class="form-check-input select-all" aria-label="Select all purchase orders">
                         </th>
                         <th style="width: 11%">{{ __('purchase.po_no') }}</th>
                         <th style="width: 16%">{{ __('purchase.supplier_name') }}</th>
@@ -131,14 +144,14 @@
                         <th style="width: 9%" class="text-end">{{ __('purchase.grand_total') }}</th>
                         <th style="width: 12%">{{ __('purchase.last_reminder') }}</th>
                         <th style="width: 8%" class="text-center">{{ __('purchase.status') }}</th>
-                        <th style="width: 9%" class="text-end">{{ __('purchase.action') }}</th>
+                        <th style="width: 9%" class="text-end pe-3 text-nowrap">{{ __('purchase.action') }}</th>
                     </tr>
                 </thead>
                 <tbody>
                     @forelse($orders as $order)
                         <tr>
                             <td class="text-center">
-                                <input type="checkbox" class="form-check-input row-checkbox" value="{{ $order->id }}">
+                                <input type="checkbox" class="form-check-input row-checkbox" value="{{ $order->id }}" aria-label="Select purchase order {{ $order->purchase_order_number }}">
                             </td>
                             <td class="fw-bold">
                                 <a href="{{ route('purchase.orders.show', $order->id) }}" class="text-primary text-decoration-none">
@@ -215,8 +228,8 @@
                                     $statusText = match($order->status) {
                                         'Draft' => __('purchase.status_draft'),
                                         'Approved' => __('purchase.status_approved'),
-                                        'Completed' => 'Completed',
-                                        'Partially Received' => 'Partially Received',
+                                        'Completed' => __('purchase.status_completed'),
+                                        'Partially Received' => __('purchase.status_partially_received'),
                                         'Cancelled' => __('purchase.status_cancelled'),
                                         default => $order->status,
                                     };
@@ -225,12 +238,13 @@
                                     {{ $statusText }}
                                 </x-ui.badge>
                             </td>
-                            <td class="text-end">
+                            <td class="text-end pe-3">
                                 <div class="d-inline-flex align-items-center gap-1 justify-content-end">
                                     @if($order->status === 'Draft')
                                         <button type="button"
                                                 class="action-dropdown-btn text-warning flex-shrink-0"
                                                 title="Send Quick Reminder"
+                                                aria-label="Send Quick Reminder"
                                                 onclick="openRemindModal('{{ route('purchase.orders.remind', $order->id) }}', '{{ $order->purchase_order_number }}')">
                                             <i class="feather-bell"></i>
                                         </button>

@@ -377,9 +377,9 @@ class InvoiceController extends Controller
         }
 
         $validated = $request->validate([
-            'sales_order_id' => ['nullable', 'exists:sales_orders,id'],
-            'customer_id' => ['nullable', 'exists:customers,id'],
-            'material_requirement_id' => ['nullable', 'exists:material_requirements,id'],
+            'sales_order_id' => ['nullable', \Illuminate\Validation\Rule::exists('sales_orders', 'id')->where('tenant_id', $tenantId)],
+            'customer_id' => ['nullable', \Illuminate\Validation\Rule::exists('customers', 'id')->where('tenant_id', $tenantId)],
+            'material_requirement_id' => ['nullable', \Illuminate\Validation\Rule::exists('material_requirements', 'id')->where('tenant_id', $tenantId)],
             'invoice_number' => ['required', 'string', 'max:255', $invoiceNumberRule],
             'invoice_date' => ['required', 'date'],
             'due_date' => ['required', 'date', 'after_or_equal:invoice_date'],
@@ -393,10 +393,10 @@ class InvoiceController extends Controller
             'shipping_address' => ['nullable', 'string'],
             'notes' => ['nullable', 'string'],
             'items' => ['required', 'array', 'min:1'],
-            'items.*.sales_order_item_id' => ['nullable', 'exists:sales_order_items,id'],
+            'items.*.sales_order_item_id' => ['nullable', \Illuminate\Validation\Rule::exists('sales_order_items', 'id')->where('tenant_id', $tenantId)],
             'items.*.material_requirement_item_id' => ['nullable', 'integer'],
-            'items.*.product_id' => ['required', 'integer', 'exists:products,id'],
-            'items.*.warehouse_id' => ['nullable', 'integer', 'exists:warehouses,id'],
+            'items.*.product_id' => ['required', 'integer', \Illuminate\Validation\Rule::exists('products', 'id')->where('tenant_id', $tenantId)],
+            'items.*.warehouse_id' => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('warehouses', 'id')->where('tenant_id', $tenantId)],
             'items.*.item_name' => ['required', 'string', 'max:255'],
             'items.*.description' => ['nullable', 'string'],
             'items.*.quantity' => ['required', 'numeric', 'min:0.0001'],
@@ -453,7 +453,25 @@ class InvoiceController extends Controller
         $freightTerms = $validated['freight_terms'] ?? $salesOrder?->freight_terms ?? 'To Pay';
         $freightAmount = convert_to_base(floatval($validated['freight_amount'] ?? 0));
 
-        $invoice = DB::transaction(function () use ($validated, $salesOrder, $customerId, $customerObj, $tenantId, $branchId, $companyId, $taxMode, $taxType, $discountType, $gstType, $freightTerms, $freightAmount, $request) {
+        try {
+            app(\App\Domains\Accounting\Services\FiscalPeriodService::class)
+                ->assertOpenPeriodForDate(\Carbon\Carbon::parse($validated['invoice_date']));
+        } catch (\InvalidArgumentException $e) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => $e->getMessage(),
+                    'errors'  => ['invoice_date' => [$e->getMessage()]],
+                ], 422);
+            }
+
+            return redirect()->back()->withInput()
+                ->withErrors(['invoice_date' => $e->getMessage()])
+                ->with('error', $e->getMessage());
+        }
+
+        try {
+            $invoice = DB::transaction(function () use ($validated, $salesOrder, $customerId, $customerObj, $tenantId, $branchId, $companyId, $taxMode, $taxType, $discountType, $gstType, $freightTerms, $freightAmount, $request) {
             $subtotal = 0;
             $taxAmount = 0;
             $discountAmount = 0;
@@ -519,7 +537,14 @@ class InvoiceController extends Controller
             }
 
             $effectiveFreight = ($freightTerms === 'To Be Billed') ? $freightAmount : 0;
-            $freightTax = ($effectiveFreight > 0 && $taxType !== 'without_tax') ? round($effectiveFreight * ($freightTaxRatePercent / 100), 4) : 0;
+            $freightTax = 0;
+            if ($effectiveFreight > 0 && $taxType !== 'without_tax' && $freightTaxRatePercent > 0) {
+                if ($taxMode === 'inclusive') {
+                    $freightTax = round($effectiveFreight - ($effectiveFreight / (1 + ($freightTaxRatePercent / 100))), 4);
+                } else {
+                    $freightTax = round($effectiveFreight * ($freightTaxRatePercent / 100), 4);
+                }
+            }
             $totalTaxAmount = $taxAmount + $freightTax;
 
             $cgstAmount = 0;
@@ -674,24 +699,42 @@ class InvoiceController extends Controller
                 $remainingBalance -= $applyAmount;
             }
 
+            if ($request->filled('dispatch_order_id')) {
+                $do = \App\Domains\Sales\Models\DispatchOrder::find($request->input('dispatch_order_id'));
+                if ($do && empty($do->invoice_id)) {
+                    $do->update(['invoice_id' => $invoice->id]);
+                }
+            }
+
+            if ($salesOrder) {
+                foreach ($salesOrder->items as $soItem) {
+                    $soItem->refreshStatus();
+                }
+                $salesOrder->refreshFulfillmentStatus();
+            }
+
+            event(new InvoicePosted($invoice));
+
+            if ((float) $invoice->total_amount > 0) {
+                $postedJournal = app(\App\Domains\Accounting\Services\JournalService::class)
+                    ->activePosting((int) $tenantId, 'Invoice', $invoice->id);
+                if (!$postedJournal) {
+                    throw new \RuntimeException('Failed to post accounting journal for this invoice. Please verify your Chart of Accounts and open accounting period.');
+                }
+            }
+
             return $invoice;
         });
-
-        if ($request->filled('dispatch_order_id')) {
-            $do = \App\Domains\Sales\Models\DispatchOrder::find($request->input('dispatch_order_id'));
-            if ($do && empty($do->invoice_id)) {
-                $do->update(['invoice_id' => $invoice->id]);
+        } catch (\Throwable $e) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => $e->getMessage(),
+                ], 422);
             }
-        }
 
-        if ($salesOrder) {
-            foreach ($salesOrder->items as $soItem) {
-                $soItem->refreshStatus();
-            }
-            $salesOrder->refreshFulfillmentStatus();
+            return redirect()->back()->withInput()->with('error', $e->getMessage());
         }
-
-        event(new InvoicePosted($invoice));
 
         \App\Domains\Sales\Services\SalesNotificationService::notifyInvoiceCreated($invoice);
 
@@ -705,33 +748,36 @@ class InvoiceController extends Controller
             abort(404);
         $this->authorize('view', $invoice);
 
-        $invoice->loadMissing(['customer', 'salesOrder.customer', 'materialRequirement', 'items.product', 'allocations.payment']);
-
         $adjustedAmount = $invoice->allocations->sum('allocated_amount');
         $balanceDue = $invoice->balance_due;
 
         $tenantId = require_tenant_id();
+        $canApplyAdvance = (float) $balanceDue > 0 && !in_array(strtolower((string) $invoice->status), ['cancelled', 'void'], true);
 
-        // 1. Unallocated advances tied to this Sales Order
+        // 1. Unallocated advances tied to this Sales Order (only when balance due > 0)
         $availableAdvances = collect();
-        if ($invoice->sales_order_id) {
+        if ($canApplyAdvance && $invoice->sales_order_id) {
             $availableAdvances = PaymentAllocation::with('payment')
                 ->where('sales_order_id', $invoice->sales_order_id)
                 ->whereNull('invoice_id')
                 ->where('allocated_amount', '>', 0)
+                ->limit(50)
                 ->get();
         }
 
-        // 2. Direct unallocated customer payments (not yet assigned to any SO or invoice)
+        // 2. Direct unallocated customer payments (paginated/bounded, only when balance due > 0)
         $customerId = $invoice->customer_id ?? $invoice->salesOrder?->customer_id;
         $unallocatedPayments = collect();
-        if ($customerId) {
-            $custPayments = CustomerPayment::where('customer_id', $customerId)
+        if ($canApplyAdvance && $customerId) {
+            $custPayments = CustomerPayment::where('tenant_id', $tenantId)
+                ->where('customer_id', $customerId)
                 ->where('status', 'Posted')
-                ->with('allocations')
+                ->withSum('allocations as allocated_sum', 'allocated_amount')
+                ->latest('id')
+                ->limit(50)
                 ->get();
             foreach ($custPayments as $cp) {
-                $alreadyAlloc = (float) $cp->allocations->sum('allocated_amount');
+                $alreadyAlloc = (float) ($cp->allocated_sum ?? 0);
                 $unallocBal = max(0, (float) $cp->amount - $alreadyAlloc);
                 if ($unallocBal > 0.009) {
                     $unallocatedPayments->push((object) [
@@ -746,9 +792,11 @@ class InvoiceController extends Controller
         $transporters = \App\Domains\Platform\Models\Transporter::where('tenant_id', $tenantId)
             ->where('status', 'active')
             ->orderBy('name')
-            ->get();
+            ->get(['id', 'name', 'code', 'gstin', 'phone']);
 
-        $autoTransporterCode = \App\Domains\Platform\Models\Transporter::nextAutoCode((int) $tenantId);
+        $autoTransporterCode = empty($invoice->eway_bill_no)
+            ? \App\Domains\Platform\Models\Transporter::nextAutoCode((int) $tenantId)
+            : 'TRP-0001';
 
         // Check if any goods have been dispatched for this invoice or its sales order
         $hasDispatched = DispatchOrderItem::whereHas('dispatchOrder', function ($q) use ($tenantId, $invoice) {
@@ -778,17 +826,19 @@ class InvoiceController extends Controller
             ->where('voucher_type', VoucherType::CREDIT_NOTE)
             ->get();
 
-        // Active Cash and Bank accounts for potential refunds
-        $cashBankAccounts = ChartOfAccount::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('is_active', true)
-            ->where(function ($q) {
-                $q->where('is_cash_or_bank', true)
-                    ->orWhere('name', 'like', '%Bank%')
-                    ->orWhere('name', 'like', '%Cash%');
-            })
-            ->orderBy('name')
-            ->get();
+        // Active Cash and Bank accounts for potential refunds (only needed when paid > 0)
+        $cashBankAccounts = (float) ($invoice->amount_paid ?? 0) > 0
+            ? ChartOfAccount::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('is_active', true)
+                ->where(function ($q) {
+                    $q->where('is_cash_or_bank', true)
+                        ->orWhere('name', 'like', '%Bank%')
+                        ->orWhere('name', 'like', '%Cash%');
+                })
+                ->orderBy('name')
+                ->get()
+            : collect();
 
         return view('modules.sales.invoices.show', compact(
             'invoice',
@@ -1086,6 +1136,10 @@ class InvoiceController extends Controller
             abort(404, 'Invoice not found.');
         $this->authorize('view', $invoice);
 
+        if ($invoice->items()->count() > 10000) {
+            return back()->withErrors(['pdf' => 'Invoice has too many line items for PDF generation (> 10,000). Please use XLSX/CSV export.']);
+        }
+
         $adjustedAmount = $invoice->allocations->sum('allocated_amount');
         $balanceDue = $invoice->balance_due;
 
@@ -1100,6 +1154,10 @@ class InvoiceController extends Controller
             abort(404, 'Invoice not found.');
         $this->authorize('view', $invoice);
 
+        if ($invoice->items()->count() > 10000) {
+            return back()->withErrors(['pdf' => 'Invoice has too many line items for PDF generation (> 10,000). Please use XLSX/CSV export.']);
+        }
+
         $adjustedAmount = $invoice->allocations->sum('allocated_amount');
         $balanceDue = $invoice->balance_due;
 
@@ -1112,7 +1170,7 @@ class InvoiceController extends Controller
         $invoice = $this->invoiceRepo->find($id);
         if (!$invoice)
             abort(404, 'Invoice not found.');
-        $this->authorize('view', $invoice);
+        $this->authorize('send', $invoice);
 
         $request->validate([
             'to_email' => 'required|email',
@@ -1144,7 +1202,7 @@ class InvoiceController extends Controller
         $invoice = $this->invoiceRepo->find($id);
         if (!$invoice)
             abort(404, 'Invoice not found.');
-        $this->authorize('view', $invoice);
+        $this->authorize('send', $invoice);
 
         $request->validate([
             'phone' => 'required|string',

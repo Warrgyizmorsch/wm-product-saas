@@ -26,7 +26,7 @@ class VendorController extends Controller
     public function export(Request $request)
     {
         $this->authorizePurchase('purchase.vendors.view');
-        $tenantId = tenant_id() ?? app(TenantContext::class)->id() ?? auth()->user()?->tenant_id ?? 1;
+        $tenantId = tenant_id() ?? app(TenantContext::class)->id() ?? auth()->user()?->tenant_id ?? require_tenant_id();
 
         return Excel::download(
             new VendorExport($tenantId, $request->all()),
@@ -38,7 +38,7 @@ class VendorController extends Controller
     {
         $this->authorizePurchase('purchase.vendors.view');
 
-        $tenantId = tenant_id() ?? app(TenantContext::class)->id() ?? 1;
+        $tenantId = tenant_id() ?? app(TenantContext::class)->id() ?? require_tenant_id();
 
         $totalCount = Vendor::where('tenant_id', $tenantId)->count();
         $activeCount = Vendor::where('tenant_id', $tenantId)->whereIn('status', ['active', 'Active'])->count();
@@ -101,7 +101,7 @@ class VendorController extends Controller
     {
         $this->authorizePurchase('purchase.vendors.create');
 
-        $tenantId = tenant_id() ?? app(TenantContext::class)->id() ?? 1;
+        $tenantId = tenant_id() ?? app(TenantContext::class)->id() ?? require_tenant_id();
         $autoCode = $this->nextAutoCode((int) $tenantId);
         $paymentTerms = \App\Domains\Platform\Models\PaymentTerm::where('tenant_id', $tenantId)
             ->where('is_active', true)
@@ -184,7 +184,7 @@ class VendorController extends Controller
     {
         $this->authorizePurchase('purchase.vendors.create');
 
-        $tenantId = tenant_id() ?? app(TenantContext::class)->id() ?? 1;
+        $tenantId = tenant_id() ?? app(TenantContext::class)->id() ?? require_tenant_id();
         $companyId = company_id() ?? auth()->user()?->company_id;
         $branchId = branch_id() ?? auth()->user()?->branch_id;
 
@@ -235,7 +235,7 @@ class VendorController extends Controller
     {
         $this->authorizePurchase('purchase.vendors.view');
 
-        $tenantId = tenant_id() ?? app(TenantContext::class)->id() ?? 1;
+        $tenantId = tenant_id() ?? app(TenantContext::class)->id() ?? require_tenant_id();
 
         $perPage = 25;
         $billsQuery = VendorBill::where('tenant_id', $tenantId)->where('vendor_id', $vendor->id);
@@ -398,7 +398,7 @@ class VendorController extends Controller
     {
         $this->authorizePurchase('purchase.vendors.edit');
 
-        $tenantId = tenant_id() ?? app(TenantContext::class)->id() ?? 1;
+        $tenantId = tenant_id() ?? app(TenantContext::class)->id() ?? require_tenant_id();
         $paymentTerms = \App\Domains\Platform\Models\PaymentTerm::where('tenant_id', $tenantId)
             ->where('is_active', true)
             ->orderBy('due_days', 'asc')

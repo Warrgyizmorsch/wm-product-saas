@@ -38,21 +38,16 @@ class PurchaseRequisitionService
         return DB::transaction(function () use ($validated, $sourceId, $tenantId) {
             $year = now()->format('Y');
             $prefix = "PR-{$year}-";
-            $lastPr = PurchaseRequisition::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->where('requisition_number', 'like', "{$prefix}%")
-                ->orderBy('id', 'desc')
-                ->first();
-            $nextNum = 1;
-            if ($lastPr) {
-                $lastNumStr = str_replace($prefix, '', $lastPr->requisition_number);
-                $nextNum = ((int) $lastNumStr) + 1;
-            }
-            $requisitionNumber = $prefix . str_pad($nextNum, 6, '0', STR_PAD_LEFT);
-            while (PurchaseRequisition::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('requisition_number', $requisitionNumber)->exists()) {
-                $nextNum++;
-                $requisitionNumber = $prefix . str_pad($nextNum, 6, '0', STR_PAD_LEFT);
-            }
+
+            do {
+                $nextNum = \App\Support\TenantSequence::next($tenantId, "purchase_requisition:{$year}", fn () => \App\Support\TenantSequence::highestSuffix(
+                    PurchaseRequisition::withoutGlobalScopes()
+                        ->where('tenant_id', $tenantId)
+                        ->where('requisition_number', 'like', "{$prefix}%")
+                        ->pluck('requisition_number')
+                ));
+                $requisitionNumber = $prefix . str_pad((string) $nextNum, 6, '0', STR_PAD_LEFT);
+            } while (PurchaseRequisition::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('requisition_number', $requisitionNumber)->exists());
 
             $pr = PurchaseRequisition::create([
                 'tenant_id' => $tenantId,
@@ -331,22 +326,17 @@ class PurchaseRequisitionService
                     $vendorId = (int) explode('|', (string) $groupKey)[0];
                     $year = now()->format('Y');
                     $prefix = "RFQ-{$year}-";
-                    $latest = PurchaseRfq::withoutGlobalScopes()
-                        ->withTrashed()
-                        ->where('tenant_id', $tenantId)
-                        ->where('rfq_number', 'like', "{$prefix}%")
-                        ->orderBy('id', 'desc')
-                        ->first();
-                    $nextNum = 1;
-                    if ($latest) {
-                        $lastNumStr = str_replace($prefix, '', $latest->rfq_number);
-                        $nextNum = intval($lastNumStr) + 1;
-                    }
-                    $rfqNumber = $prefix . str_pad($nextNum, 4, '0', STR_PAD_LEFT);
-                    while (PurchaseRfq::withoutGlobalScopes()->withTrashed()->where('tenant_id', $tenantId)->where('rfq_number', $rfqNumber)->exists()) {
-                        $nextNum++;
-                        $rfqNumber = $prefix . str_pad($nextNum, 4, '0', STR_PAD_LEFT);
-                    }
+
+                    do {
+                        $nextNum = \App\Support\TenantSequence::next($tenantId, "purchase_rfq:{$year}", fn () => \App\Support\TenantSequence::highestSuffix(
+                            PurchaseRfq::withoutGlobalScopes()
+                                ->withTrashed()
+                                ->where('tenant_id', $tenantId)
+                                ->where('rfq_number', 'like', "{$prefix}%")
+                                ->pluck('rfq_number')
+                        ));
+                        $rfqNumber = $prefix . str_pad((string) $nextNum, 4, '0', STR_PAD_LEFT);
+                    } while (PurchaseRfq::withoutGlobalScopes()->withTrashed()->where('tenant_id', $tenantId)->where('rfq_number', $rfqNumber)->exists());
 
                     $firstPrItem = $list[0]['item'];
 

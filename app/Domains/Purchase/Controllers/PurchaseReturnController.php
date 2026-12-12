@@ -39,7 +39,7 @@ class PurchaseReturnController extends Controller
     public function export(Request $request)
     {
         $this->authorizePurchase('purchase.returns.view');
-        $tenantId = tenant_id() ?? auth()->user()?->tenant_id ?? 1;
+        $tenantId = require_tenant_id();
 
         return Excel::download(
             new PurchaseReturnExport($tenantId, $request->all()),
@@ -189,8 +189,8 @@ class PurchaseReturnController extends Controller
             'return_date'           => ['required', 'date'],
             'reason'                => ['nullable', 'string'],
             'items'                 => ['required', 'array', 'min:1'],
-            'items.*.product_id'    => ['required', 'exists:products,id'],
-            'items.*.warehouse_id'  => ['required', 'exists:warehouses,id'],
+            'items.*.product_id'    => ['required', $ownTenant('products')],
+            'items.*.warehouse_id'  => ['required', $ownTenant('warehouses')],
             'items.*.quantity'      => ['required', 'numeric', 'min:0.0001'],
             'items.*.unit_price'    => ['required', 'numeric', 'min:0'],
             'items.*.serial_numbers' => ['nullable', 'string'],

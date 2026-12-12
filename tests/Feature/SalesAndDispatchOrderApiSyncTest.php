@@ -183,6 +183,7 @@ class SalesAndDispatchOrderApiSyncTest extends TestCase
             ]
         ], $this->user->id);
 
+        $dispatchService->confirmDispatchOrder($dispatch2);
         $dispatchService->shipDispatchOrder($dispatch2);
         $order->refresh();
         $soItem->refresh();

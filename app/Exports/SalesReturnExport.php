@@ -10,6 +10,7 @@ use Maatwebsite\Excel\Concerns\ShouldAutoSize;
 
 class SalesReturnExport implements FromCollection, WithHeadings, WithMapping, ShouldAutoSize
 {
+    use \App\Exports\Concerns\SanitizesExportValues;
     public function __construct(
         private readonly int $tenantId,
         private readonly array $filters = []
@@ -138,7 +139,7 @@ class SalesReturnExport implements FromCollection, WithHeadings, WithMapping, Sh
 
         $output = [];
         foreach ($this->getActiveColumns() as $col) {
-            $output[] = $values[$col] ?? '';
+            $output[] = $this->sanitizeExportCell($values[$col] ?? '');
         }
 
         return $output;

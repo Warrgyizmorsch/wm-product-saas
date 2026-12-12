@@ -3,22 +3,33 @@
 namespace App\Exports;
 
 use App\Domains\Sales\Models\CustomerPayment;
-use Maatwebsite\Excel\Concerns\FromCollection;
+use Maatwebsite\Excel\Concerns\FromQuery;
+use Maatwebsite\Excel\Concerns\WithCustomChunkSize;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithMapping;
 use Maatwebsite\Excel\Concerns\ShouldAutoSize;
 
-class CustomerPaymentExport implements FromCollection, WithHeadings, WithMapping, ShouldAutoSize
+class CustomerPaymentExport implements FromQuery, WithCustomChunkSize, WithHeadings, WithMapping, ShouldAutoSize
 {
+    use \App\Exports\Concerns\SanitizesExportValues;
     public function __construct(
         private readonly int $tenantId,
         private readonly array $filters = []
     ) {}
 
-    public function collection()
+    public function chunkSize(): int
+    {
+        return 500;
+    }
+
+    public function query()
     {
         $query = CustomerPayment::where('tenant_id', $this->tenantId)
-            ->with(['customer', 'allocations.invoice']);
+            ->with([
+                'customer:id,name,company_name,gstin',
+                'allocations:id,customer_payment_id,invoice_id,allocated_amount',
+                'allocations.invoice:id,invoice_number',
+            ]);
 
         $currentUser = auth()->user();
         if ($currentUser && !app(\App\Services\Access\AccessService::class)->allows($currentUser, 'sales.payments.view', ['tenant_id' => $this->tenantId])) {
@@ -71,12 +82,12 @@ class CustomerPaymentExport implements FromCollection, WithHeadings, WithMapping
         $allowedSorts = ['payment_number', 'payment_date', 'amount', 'status', 'created_at'];
 
         if (in_array($sortBy, $allowedSorts, true)) {
-            $query->orderBy($sortBy, $sortOrder);
+            $query->orderBy($sortBy, $sortOrder)->orderBy('id', $sortOrder);
         } else {
-            $query->latest();
+            $query->latest()->orderByDesc('id');
         }
 
-        return $query->get();
+        return $query;
     }
 
     public static function availableColumns(): array
@@ -143,7 +154,7 @@ class CustomerPaymentExport implements FromCollection, WithHeadings, WithMapping
 
         $output = [];
         foreach ($this->getActiveColumns() as $col) {
-            $output[] = $values[$col] ?? '';
+            $output[] = $this->sanitizeExportCell($values[$col] ?? '');
         }
 
         return $output;

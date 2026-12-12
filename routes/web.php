@@ -147,15 +147,6 @@ Route::middleware(['tenant'])->group(function (): void {
             }
         });
     });
-
-    Route::middleware(['api', 'throttle:60,1', 'auth:sanctum', 'company', 'branch', 'billing.active', 'module.access'])->group(function (): void {
-        foreach (glob(str_replace('/', DIRECTORY_SEPARATOR, app_path('Domains/*/Routes/api.php'))) as $moduleApiRoutes) {
-            if (str_contains($moduleApiRoutes, 'Production')) {
-                continue;
-            }
-            require $moduleApiRoutes;
-        }
-    });
 });
 
 // Universal Public Storage Media Route (ensures avatars & public assets render in local, live, and shared hosting)

@@ -7,9 +7,18 @@
 @endsection
 
 @section('page-actions')
+    @push('styles')
+        <style>
+            .btn-success {
+                background-color: #15803d !important;
+                border-color: #15803d !important;
+                color: #ffffff !important;
+            }
+        </style>
+    @endpush
     <div class="d-flex align-items-center gap-2 flex-wrap">
         <!-- Back Button -->
-        <a href="{{ route('purchase.orders.index') }}" class="btn btn-sm btn-light border d-inline-flex align-items-center justify-content-center px-2.5" title="{{ __('purchase.back') }}" data-bs-toggle="tooltip">
+        <a href="{{ route('purchase.orders.index') }}" class="btn btn-sm btn-light border d-inline-flex align-items-center justify-content-center px-2.5" title="{{ __('purchase.back') }}" aria-label="{{ __('purchase.back') }}" data-bs-toggle="tooltip">
             <i class="feather feather-arrow-left"></i>
         </a>
 
@@ -74,7 +83,7 @@
                 <li>
                     <a href="{{ route('purchase.orders.download', $order->id) }}" class="dropdown-item py-2 px-3 pe-4 fs-12 fw-medium d-flex align-items-center text-nowrap">
                         <i class="feather-download me-2.5 text-danger fs-14"></i>
-                        Download PDF Document
+                        {{ __('purchase.download_pdf_document') }}
                     </a>
                 </li>
                 <li><hr class="dropdown-divider my-1"></li>
@@ -437,7 +446,7 @@
                             </div>
                             @if($order->delivery_date)
                                 <div class="d-flex justify-content-end gap-2 mb-1">
-                                    <span class="text-muted">Expected Delivery:</span>
+                                    <span class="text-muted">{{ __('purchase.expected_delivery') }}:</span>
                                     <strong class="text-primary">{{ $order->delivery_date->format('d-M-Y') }}</strong>
                                 </div>
                             @endif
@@ -539,7 +548,7 @@
                         <thead>
                             <tr>
                                 <th style="width: 4%;">#</th>
-                                <th style="width: {{ ($hasDiscount && $hasTax && $isItemWiseTax) ? '40%' : (($hasDiscount || ($hasTax && $isItemWiseTax)) ? '48%' : '56%') }};">Item Description &amp; Details</th>
+                                <th style="width: {{ ($hasDiscount && $hasTax && $isItemWiseTax) ? '40%' : (($hasDiscount || ($hasTax && $isItemWiseTax)) ? '48%' : '56%') }};">{{ __('purchase.item_description_details') }}</th>
                                 <th style="width: 10%;" class="text-center">Qty</th>
                                 <th style="width: 12%;" class="text-end">Rate</th>
                                 @if($hasDiscount)
@@ -695,7 +704,7 @@
                                     @endif
 
                                     <tr class="border-top">
-                                        <td class="fw-bold text-dark fs-14 ps-0 pt-2">Grand Total:</td>
+                                        <td class="fw-bold text-dark fs-14 ps-0 pt-2">{{ __('purchase.grand_total') }}:</td>
                                         <td class="text-end fw-bold font-monospace text-primary fs-16 pt-2">{{ format_currency($order->grand_total) }}</td>
                                     </tr>
 
@@ -755,7 +764,7 @@
                 </div>
                 <div class="modal-footer bg-light py-2 px-3 border-top d-flex justify-content-between">
                     <a href="{{ route('purchase.orders.download', $order->id) }}" class="btn btn-sm btn-outline-danger fw-semibold">
-                        <i class="feather-download me-1"></i>Download PDF to attach
+                        <i class="feather-download me-1"></i>{{ __('purchase.download_pdf_to_attach') }}
                     </a>
                     <button type="button" class="btn btn-sm btn-success fw-bold px-3 shadow-sm" onclick="sendPoOnWhatsApp()">
                         <i class="feather-send me-1"></i>Open in WhatsApp
@@ -791,7 +800,7 @@
                 </div>
                 <div class="modal-footer bg-light py-2 px-3 border-top d-flex justify-content-between">
                     <a href="{{ route('purchase.orders.download', $order->id) }}" class="btn btn-sm btn-outline-danger fw-semibold">
-                        <i class="feather-download me-1"></i>Download PDF
+                        <i class="feather-download me-1"></i>{{ __('purchase.download_pdf') }}
                     </a>
                     <button type="button" class="btn btn-sm btn-primary fw-bold px-3" onclick="sendPoOnEmail()">
                         <i class="feather-send me-1"></i>Compose Email

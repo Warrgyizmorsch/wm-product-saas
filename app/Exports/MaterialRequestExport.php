@@ -3,22 +3,37 @@
 namespace App\Exports;
 
 use App\Domains\Production\Models\ProductionRequisitionSlip;
-use Maatwebsite\Excel\Concerns\FromCollection;
+use Maatwebsite\Excel\Concerns\FromQuery;
+use Maatwebsite\Excel\Concerns\WithCustomChunkSize;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithMapping;
 use Maatwebsite\Excel\Concerns\ShouldAutoSize;
 
-class MaterialRequestExport implements FromCollection, WithHeadings, WithMapping, ShouldAutoSize
+class MaterialRequestExport implements FromQuery, WithCustomChunkSize, WithHeadings, WithMapping, ShouldAutoSize
 {
+    use \App\Exports\Concerns\SanitizesExportValues;
+
     public function __construct(
         private readonly int $tenantId,
         private readonly array $filters = []
     ) {}
 
-    public function collection()
+    public function chunkSize(): int
+    {
+        return 500;
+    }
+
+    public function query()
     {
         $query = ProductionRequisitionSlip::where('tenant_id', $this->tenantId)
-            ->with(['order.product', 'maintenanceWorkOrder.machine', 'items.product']);
+            ->with([
+                'order:id,order_number,product_id',
+                'order.product:id,name',
+                'maintenanceWorkOrder:id,work_order_number,machine_id',
+                'maintenanceWorkOrder.machine:id,name',
+                'items:id,production_requisition_slip_id,product_id,quantity_requested,quantity_issued',
+                'items.product:id,name',
+            ]);
 
         // 1. Status Filter
         if (!empty($this->filters['status']) && $this->filters['status'] !== 'all') {
@@ -50,12 +65,12 @@ class MaterialRequestExport implements FromCollection, WithHeadings, WithMapping
         $allowedSorts = ['requisition_number', 'requisition_date', 'status', 'created_at'];
 
         if (in_array($sortBy, $allowedSorts, true)) {
-            $query->orderBy($sortBy, $sortOrder);
+            $query->orderBy($sortBy, $sortOrder)->orderBy('id', $sortOrder);
         } else {
-            $query->orderBy('requisition_date', 'desc');
+            $query->orderBy('requisition_date', 'desc')->orderByDesc('id');
         }
 
-        return $query->get();
+        return $query;
     }
 
     public static function availableColumns(): array
@@ -124,7 +139,7 @@ class MaterialRequestExport implements FromCollection, WithHeadings, WithMapping
 
         $output = [];
         foreach ($this->getActiveColumns() as $col) {
-            $output[] = $values[$col] ?? '';
+            $output[] = $this->sanitizeExportCell($values[$col] ?? '');
         }
 
         return $output;

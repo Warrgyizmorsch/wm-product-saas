@@ -130,16 +130,7 @@ class SalesOrderApiController extends Controller
         $perPage = min((int)$request->input('per_page', 15), 100);
         $orders  = $query->paginate($perPage);
 
-        return response()->json([
-            'success' => true,
-            'data'    => $orders->items(),
-            'meta'    => [
-                'current_page' => $orders->currentPage(),
-                'last_page'    => $orders->lastPage(),
-                'per_page'     => $orders->perPage(),
-                'total'        => $orders->total(),
-            ],
-        ]);
+        return $this->paginatedJson($orders);
     }
 
     /**
@@ -156,18 +147,20 @@ class SalesOrderApiController extends Controller
             $input['shipment_date'] = $input['delivery_date'];
         }
 
+        [$tenantId] = $this->resolveTenantContext();
+
         $validator = Validator::make($input, [
-            'customer_id'       => ['required', 'integer'],
-            'quotation_id'      => ['nullable', 'integer'],
+            'customer_id'       => ['required', 'integer', \Illuminate\Validation\Rule::exists('customers', 'id')->where('tenant_id', $tenantId)],
+            'quotation_id'      => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('quotations', 'id')->where('tenant_id', $tenantId)],
             'order_date'        => ['required', 'date'],
             'shipment_date'     => ['nullable', 'date'],
             'delivery_date'     => ['nullable', 'date'],
-            'warehouse_id'      => ['nullable', 'integer'],
+            'warehouse_id'      => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('warehouses', 'id')->where('tenant_id', $tenantId)],
             'status'            => ['nullable', 'string', 'in:Draft,Confirmed,Processing,Closed,Cancelled'],
             'billing_address'   => ['nullable', 'string'],
             'shipping_address'  => ['nullable', 'string'],
             'payment_terms'     => ['nullable', 'string'],
-            'sales_person_id'   => ['nullable', 'integer'],
+            'sales_person_id'   => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('users', 'id')->where('tenant_id', $tenantId)],
             'discount_type'     => ['nullable', 'in:fixed,percentage'],
             'tax_type'          => ['nullable', 'in:exclusive,inclusive'],
             'gst_type'          => ['nullable', 'in:cgst_sgst,igst,none'],
@@ -178,15 +171,15 @@ class SalesOrderApiController extends Controller
             'terms_conditions'  => ['nullable', 'string'],
             'notes'             => ['nullable', 'string'],
             'items'             => ['required', 'array', 'min:1'],
-            'items.*.product_id'        => ['nullable', 'integer'],
-            'items.*.warehouse_id'      => ['nullable', 'integer'],
+            'items.*.product_id'        => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('products', 'id')->where('tenant_id', $tenantId)],
+            'items.*.warehouse_id'      => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('warehouses', 'id')->where('tenant_id', $tenantId)],
             'items.*.item_name'         => ['nullable', 'string', 'max:255'],
             'items.*.quantity'          => ['required', 'numeric', 'min:0.01'],
             'items.*.unit_price'        => ['required', 'numeric', 'min:0'],
             'items.*.tax_rate'          => ['nullable', 'numeric', 'min:0'],
             'items.*.tax_percent'       => ['nullable', 'numeric', 'min:0'],
             'items.*.discount'          => ['nullable', 'numeric', 'min:0'],
-            'items.*.discount_percent'  => ['nullable', 'numeric', 'min:0'],
+            'items.*.discount_percent'  => ['nullable', 'numeric', 'min:0', 'max:100'],
             'items.*.description'       => ['nullable', 'string'],
         ]);
 
@@ -202,9 +195,23 @@ class SalesOrderApiController extends Controller
         $validated = $validator->validated();
 
         $order = DB::transaction(function () use ($validated, $tenantId, $companyId, $branchId) {
-            // Auto generate SO number
-            $lastId   = (SalesOrder::where('tenant_id', $tenantId)->max('id') ?? 0) + 1;
-            $soNumber = 'SO-' . str_pad((string)$lastId, 5, '0', STR_PAD_LEFT);
+            // Auto generate SO number atomically per tenant
+            $seq = \App\Support\TenantSequence::next(
+                (int) $tenantId,
+                'sales_order:api',
+                fn () => \App\Support\TenantSequence::highestSuffix(
+                    SalesOrder::withTrashed()
+                        ->withoutGlobalScopes()
+                        ->where('tenant_id', $tenantId)
+                        ->where('sales_order_number', 'like', 'SO-%')
+                        ->pluck('sales_order_number')
+                )
+            );
+            $soNumber = 'SO-' . str_pad((string) $seq, 5, '0', STR_PAD_LEFT);
+            while (SalesOrder::withTrashed()->withoutGlobalScopes()->where('tenant_id', $tenantId)->where('sales_order_number', $soNumber)->exists()) {
+                $seq = \App\Support\TenantSequence::next((int) $tenantId, 'sales_order:api', fn () => $seq);
+                $soNumber = 'SO-' . str_pad((string) $seq, 5, '0', STR_PAD_LEFT);
+            }
 
             // Calculate totals
             $subtotal    = 0;
@@ -401,7 +408,7 @@ class SalesOrderApiController extends Controller
             'items.*.tax_rate'          => ['nullable', 'numeric', 'min:0'],
             'items.*.tax_percent'       => ['nullable', 'numeric', 'min:0'],
             'items.*.discount'          => ['nullable', 'numeric', 'min:0'],
-            'items.*.discount_percent'  => ['nullable', 'numeric', 'min:0'],
+            'items.*.discount_percent'  => ['nullable', 'numeric', 'min:0', 'max:100'],
             'items.*.description'       => ['nullable', 'string'],
         ]);
 
@@ -527,7 +534,23 @@ class SalesOrderApiController extends Controller
             ], 422);
         }
 
-        $order->status = $request->input('status');
+        $targetStatus = $request->input('status');
+        $allowedTransitions = [
+            'Draft'      => ['Confirmed', 'Processing', 'Cancelled'],
+            'Confirmed'  => ['Processing', 'Closed', 'Cancelled'],
+            'Processing' => ['Closed', 'Cancelled'],
+            'Closed'     => [],
+            'Cancelled'  => [],
+        ];
+
+        if ($order->status !== $targetStatus && !in_array($targetStatus, $allowedTransitions[$order->status] ?? [], true)) {
+            return response()->json([
+                'success' => false,
+                'message' => "Cannot transition Sales Order from '{$order->status}' to '{$targetStatus}'.",
+            ], 422);
+        }
+
+        $order->status = $targetStatus;
         if ($notes = $request->input('notes')) {
             $order->notes = ($order->notes ? $order->notes . "\n" : '') . "[" . now()->toDateTimeString() . "] Status changed to {$order->status}: {$notes}";
         }
@@ -558,11 +581,57 @@ class SalesOrderApiController extends Controller
         $this->authorize('view', $order);
         $this->authorize('create', Invoice::class);
 
-        $invoiceNumber = 'INV-' . strtoupper(bin2hex(random_bytes(4)));
+        $invoice = DB::transaction(function () use ($order, $tenantId, $companyId, $branchId, $request) {
+            $lockedOrder = SalesOrder::where('tenant_id', $tenantId)
+                ->with('items')
+                ->lockForUpdate()
+                ->findOrFail($order->id);
 
-        $invoice = DB::transaction(function () use ($order, $invoiceNumber, $tenantId, $companyId, $branchId, $request) {
-            $gstType = $order->gst_type ?? 'cgst_sgst';
-            $orderTax = (float)($order->tax ?? 0);
+            if ($lockedOrder->status === 'Cancelled') {
+                return 'cancelled';
+            }
+
+            $existingInvoices = Invoice::where('tenant_id', $tenantId)
+                ->where('sales_order_id', $lockedOrder->id)
+                ->where('status', '!=', 'Cancelled')
+                ->with('items')
+                ->get();
+
+            $billableItems = [];
+            foreach ($lockedOrder->items as $item) {
+                $alreadyInvoiced = (float) $existingInvoices->flatMap->items
+                    ->filter(fn ($ii) => $ii->sales_order_item_id
+                        ? ((int) $ii->sales_order_item_id === (int) $item->id)
+                        : ((int) $ii->product_id === (int) $item->product_id))
+                    ->sum('quantity');
+                $remaining = max(0.0, (float) $item->quantity - $alreadyInvoiced);
+                if ($remaining > 0.0001) {
+                    $billableItems[] = ['item' => $item, 'qty' => $remaining];
+                }
+            }
+
+            if (empty($billableItems)) {
+                return null;
+            }
+
+            $seq = \App\Support\TenantSequence::next(
+                (int) $tenantId,
+                'invoice:api',
+                fn () => \App\Support\TenantSequence::highestSuffix(
+                    Invoice::withoutGlobalScopes()
+                        ->where('tenant_id', $tenantId)
+                        ->where('invoice_number', 'like', 'INV-%')
+                        ->pluck('invoice_number')
+                )
+            );
+            $invoiceNumber = 'INV-' . str_pad((string) $seq, 5, '0', STR_PAD_LEFT);
+            while (Invoice::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('invoice_number', $invoiceNumber)->exists()) {
+                $seq = \App\Support\TenantSequence::next((int) $tenantId, 'invoice:api', fn () => $seq);
+                $invoiceNumber = 'INV-' . str_pad((string) $seq, 5, '0', STR_PAD_LEFT);
+            }
+
+            $gstType = $lockedOrder->gst_type ?? 'cgst_sgst';
+            $orderTax = (float)($lockedOrder->tax ?? 0);
             $cgstAmt = 0.0;
             $sgstAmt = 0.0;
             $igstAmt = 0.0;
@@ -577,51 +646,70 @@ class SalesOrderApiController extends Controller
                 'tenant_id'        => $tenantId,
                 'company_id'       => $companyId,
                 'branch_id'        => $branchId,
-                'customer_id'      => $order->customer_id,
-                'sales_order_id'   => $order->id,
+                'customer_id'      => $lockedOrder->customer_id,
+                'sales_order_id'   => $lockedOrder->id,
                 'invoice_number'   => $invoiceNumber,
                 'invoice_date'     => $request->input('invoice_date', now()->toDateString()),
                 'due_date'         => $request->input('due_date', now()->addDays(30)->toDateString()),
-                'payment_terms'    => $order->payment_terms,
+                'payment_terms'    => $lockedOrder->payment_terms,
                 'status'           => 'Draft',
-                'subtotal'         => $order->subtotal,
-                'tax_amount'       => $order->tax,
-                'tax_type'         => $order->tax_type,
-                'discount_type'    => $order->discount_type,
-                'discount_amount'  => (float)($order->discount ?? 0),
-                'order_tax_rate'   => $order->order_tax_rate,
+                'subtotal'         => $lockedOrder->subtotal,
+                'tax_amount'       => $lockedOrder->tax,
+                'tax_type'         => $lockedOrder->tax_type,
+                'discount_type'    => $lockedOrder->discount_type,
+                'discount_amount'  => (float)($lockedOrder->discount ?? 0),
+                'order_tax_rate'   => $lockedOrder->order_tax_rate,
                 'gst_type'         => $gstType,
                 'cgst_amount'      => $cgstAmt,
                 'sgst_amount'      => $sgstAmt,
                 'igst_amount'      => $igstAmt,
-                'freight_terms'    => $order->freight_terms ?? 'To Pay',
-                'freight_amount'   => $order->freight_amount,
-                'adjustment'       => $order->adjustment,
-                'total_amount'     => $order->total_amount,
+                'freight_terms'    => $lockedOrder->freight_terms ?? 'To Pay',
+                'freight_amount'   => $lockedOrder->freight_amount,
+                'adjustment'       => $lockedOrder->adjustment,
+                'total_amount'     => $lockedOrder->total_amount,
                 'amount_paid'      => 0,
-                'balance_due'      => $order->total_amount,
-                'notes'            => 'Generated from Sales Order #' . $order->sales_order_number,
+                'balance_due'      => $lockedOrder->total_amount,
+                'notes'            => 'Generated from Sales Order #' . $lockedOrder->sales_order_number,
             ]);
 
-            foreach ($order->items as $item) {
+            foreach ($billableItems as $entry) {
+                $item = $entry['item'];
+                $qty = $entry['qty'];
+                $ratio = ((float) $item->quantity > 0) ? ($qty / (float) $item->quantity) : 1.0;
+
                 InvoiceItem::create([
-                    'tenant_id'    => $tenantId,
-                    'company_id'   => $companyId,
-                    'branch_id'    => $branchId,
-                    'invoice_id'   => $inv->id,
-                    'product_id'   => $item->product_id,
-                    'item_name'    => $item->item_name,
-                    'description'  => $item->description,
-                    'quantity'     => $item->quantity,
-                    'unit_price'   => $item->unit_price,
-                    'tax_rate'     => $item->tax_rate,
-                    'discount'     => $item->discount,
-                    'amount'       => $item->amount,
+                    'tenant_id'           => $tenantId,
+                    'company_id'          => $companyId,
+                    'branch_id'           => $branchId,
+                    'invoice_id'          => $inv->id,
+                    'sales_order_item_id' => $item->id,
+                    'product_id'          => $item->product_id,
+                    'item_name'           => $item->item_name,
+                    'description'         => $item->description,
+                    'quantity'            => $qty,
+                    'unit_price'          => $item->unit_price,
+                    'tax_rate'            => $item->tax_rate,
+                    'discount'            => round((float) ($item->discount ?? 0) * $ratio, 2),
+                    'amount'              => round((float) ($item->amount ?? 0) * $ratio, 2),
                 ]);
             }
 
             return $inv->load(['items', 'customer']);
         });
+
+        if ($invoice === 'cancelled') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Cannot convert a Cancelled Sales Order to Invoice.',
+            ], 422);
+        }
+
+        if (!$invoice) {
+            return response()->json([
+                'success' => false,
+                'message' => 'All items on this Sales Order have already been invoiced.',
+            ], 422);
+        }
 
         event(new \App\Domains\Sales\Events\InvoicePosted($invoice));
 
@@ -672,16 +760,17 @@ class SalesOrderApiController extends Controller
 
         $dispatch = DB::transaction(function () use ($order, $dispatchNo, $tenantId, $companyId, $branchId, $request) {
             $do = DispatchOrder::create([
-                'tenant_id'             => $tenantId,
-                'company_id'            => $companyId,
-                'branch_id'             => $branchId,
-                'sales_order_id'        => $order->id,
-                'dispatch_order_number' => $dispatchNo,
-                'dispatch_date'         => $request->input('dispatch_date', now()->toDateString()),
-                'status'                => 'Draft',
-                'transporter_name'      => $request->input('transporter_name'),
-                'tracking_number'       => $request->input('tracking_number'),
-                'notes'                 => $request->input('notes'),
+                'tenant_id'        => $tenantId,
+                'company_id'       => $companyId,
+                'branch_id'        => $branchId,
+                'customer_id'      => $order->customer_id,
+                'sales_order_id'   => $order->id,
+                'dispatch_number'  => $dispatchNo,
+                'dispatch_date'    => $request->input('dispatch_date', now()->toDateString()),
+                'status'           => 'Draft',
+                'carrier'          => $request->input('carrier', $request->input('transporter_name')),
+                'tracking_number'  => $request->input('tracking_number'),
+                'notes'            => $request->input('notes'),
             ]);
 
             foreach ($order->items as $item) {
@@ -690,14 +779,15 @@ class SalesOrderApiController extends Controller
                 }
 
                 DispatchOrderItem::create([
-                    'tenant_id'         => $tenantId,
-                    'company_id'        => $companyId,
-                    'branch_id'         => $branchId,
-                    'dispatch_order_id' => $do->id,
-                    'product_id'        => $item->product_id,
-                    'warehouse_id'      => $item->warehouse_id,
-                    'item_name'         => $item->item_name,
-                    'quantity'          => $item->quantity,
+                    'tenant_id'           => $tenantId,
+                    'company_id'          => $companyId,
+                    'branch_id'           => $branchId,
+                    'dispatch_order_id'   => $do->id,
+                    'sales_order_item_id' => $item->id,
+                    'product_id'          => $item->product_id,
+                    'warehouse_id'        => $item->warehouse_id,
+                    'quantity_ordered'    => $item->quantity,
+                    'quantity_dispatched' => 0,
                 ]);
             }
 
@@ -954,11 +1044,11 @@ class SalesOrderApiController extends Controller
 
         $validator = Validator::make($request->all(), [
             'project_name'   => 'nullable|string|max:255',
-            'manager_id'     => 'nullable|integer|exists:users,id',
+            'manager_id'     => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('users', 'id')->where('tenant_id', $tenantId)],
             'start_date'     => 'nullable|date',
             'end_date'       => 'nullable|date|after_or_equal:start_date',
             'budget_amount'  => 'nullable|numeric|min:0',
-            'cost_center_id' => 'nullable|integer|exists:cost_centers,id',
+            'cost_center_id' => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('cost_centers', 'id')->where('tenant_id', $tenantId)],
         ]);
 
         if ($validator->fails()) {

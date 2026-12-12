@@ -35,12 +35,45 @@ class MaterialRequestApiController extends Controller
         return [(int)$tenantId, (int)$companyId, $branchId ? (int)$branchId : null];
     }
 
+    private function checkMaterialRequestPermission(array $permissions, int $tenantId): ?JsonResponse
+    {
+        $user = auth()->user();
+        if (!$user) {
+            return response()->json(['success' => false, 'message' => 'Forbidden'], 403);
+        }
+
+        $access = app(\App\Services\Access\AccessService::class);
+        $context = [
+            'tenant_id'     => $tenantId,
+            'owner_id'      => $user->id,
+            'branch_id'     => $user->branch_id,
+            'department_id' => $user->department_id,
+            'company_id'    => $user->company_id,
+        ];
+
+        foreach ($permissions as $perm) {
+            if ($access->allows($user, $perm, $context)) {
+                return null;
+            }
+        }
+
+        return response()->json(['success' => false, 'message' => 'Forbidden'], 403);
+    }
+
     /**
      * GET /api/sales/material-requests
      */
     public function index(Request $request): JsonResponse
     {
         [$tenantId] = $this->resolveTenantContext();
+        if ($denied = $this->checkMaterialRequestPermission([
+            'sales.material_requirements.view',
+            'inventory.material_requirements.view',
+            'inventory.warehouses.manage',
+            'inventory.products.view',
+        ], $tenantId)) {
+            return $denied;
+        }
         $perPage    = min((int)$request->input('per_page', 15), 100);
         $slips      = $this->requestRepo->getPaginatedSlips($tenantId, $request->all(), $perPage);
 
@@ -62,6 +95,14 @@ class MaterialRequestApiController extends Controller
     public function show(int $id): JsonResponse
     {
         [$tenantId] = $this->resolveTenantContext();
+        if ($denied = $this->checkMaterialRequestPermission([
+            'sales.material_requirements.view',
+            'inventory.material_requirements.view',
+            'inventory.warehouses.manage',
+            'inventory.products.view',
+        ], $tenantId)) {
+            return $denied;
+        }
 
         $slip = ProductionRequisitionSlip::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
@@ -113,9 +154,19 @@ class MaterialRequestApiController extends Controller
      */
     public function reserve(Request $request, int $itemId): JsonResponse
     {
+        [$tenantId] = $this->resolveTenantContext();
+        if ($denied = $this->checkMaterialRequestPermission([
+            'sales.material_requirements.ship',
+            'inventory.material_requirements.ship',
+            'inventory.warehouses.manage',
+            'inventory.products.update',
+        ], $tenantId)) {
+            return $denied;
+        }
+
         $validator = Validator::make($request->all(), [
             'quantity'     => 'required|numeric|min:0.0001',
-            'warehouse_id' => 'nullable|integer|exists:warehouses,id',
+            'warehouse_id' => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('warehouses', 'id')->where('tenant_id', $tenantId)],
         ]);
 
         if ($validator->fails()) {
@@ -125,8 +176,6 @@ class MaterialRequestApiController extends Controller
                 'errors'  => $validator->errors(),
             ], 422);
         }
-
-        [$tenantId] = $this->resolveTenantContext();
 
         try {
             $reserved = $this->requestService->reserve(
@@ -141,6 +190,8 @@ class MaterialRequestApiController extends Controller
                 'message' => "Reserved {$reserved} units successfully.",
                 'data'    => ['reserved_quantity' => $reserved],
             ]);
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
+            return response()->json(['success' => false, 'message' => 'Material request item not found'], 404);
         } catch (InvalidArgumentException $e) {
             return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         } catch (Exception $e) {
@@ -153,9 +204,19 @@ class MaterialRequestApiController extends Controller
      */
     public function issue(Request $request, int $itemId): JsonResponse
     {
+        [$tenantId] = $this->resolveTenantContext();
+        if ($denied = $this->checkMaterialRequestPermission([
+            'sales.material_requirements.ship',
+            'inventory.material_requirements.ship',
+            'inventory.warehouses.manage',
+            'inventory.products.update',
+        ], $tenantId)) {
+            return $denied;
+        }
+
         $validator = Validator::make($request->all(), [
             'quantity'     => 'required|numeric|min:0.0001',
-            'warehouse_id' => 'nullable|integer',
+            'warehouse_id' => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('warehouses', 'id')->where('tenant_id', $tenantId)],
             'remarks'      => 'nullable|string',
         ]);
 
@@ -166,8 +227,6 @@ class MaterialRequestApiController extends Controller
                 'errors'  => $validator->errors(),
             ], 422);
         }
-
-        [$tenantId] = $this->resolveTenantContext();
 
         try {
             $issued = $this->requestService->issue(
@@ -183,6 +242,8 @@ class MaterialRequestApiController extends Controller
                 'message' => "Issued {$issued} units successfully.",
                 'data'    => ['issued_quantity' => $issued],
             ]);
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
+            return response()->json(['success' => false, 'message' => 'Material request item not found'], 404);
         } catch (InvalidArgumentException $e) {
             return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         } catch (Exception $e) {
@@ -196,6 +257,14 @@ class MaterialRequestApiController extends Controller
     public function createPurchaseRequisition(Request $request, int $itemId): JsonResponse
     {
         [$tenantId] = $this->resolveTenantContext();
+        if ($denied = $this->checkMaterialRequestPermission([
+            'sales.material_requirements.ship',
+            'inventory.material_requirements.ship',
+            'inventory.warehouses.manage',
+            'purchase.requisitions.create',
+        ], $tenantId)) {
+            return $denied;
+        }
 
         try {
             $item = ProductionRequisitionSlipItem::find($itemId);
@@ -222,6 +291,8 @@ class MaterialRequestApiController extends Controller
                 'message' => "Purchase Requisition {$pr->requisition_number} created successfully.",
                 'data'    => $pr,
             ], 201);
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
+            return response()->json(['success' => false, 'message' => 'Material request item not found'], 404);
         } catch (InvalidArgumentException $e) {
             return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         } catch (Exception $e) {
@@ -234,6 +305,16 @@ class MaterialRequestApiController extends Controller
      */
     public function bulkAction(Request $request, int $id): JsonResponse
     {
+        [$tenantId] = $this->resolveTenantContext();
+        if ($denied = $this->checkMaterialRequestPermission([
+            'sales.material_requirements.ship',
+            'inventory.material_requirements.ship',
+            'inventory.warehouses.manage',
+            'inventory.products.update',
+        ], $tenantId)) {
+            return $denied;
+        }
+
         $validator = Validator::make($request->all(), [
             'action_type'   => 'required|string|in:reserve,issue,indent',
             'warehouse_id'  => 'nullable|integer',
@@ -344,6 +425,14 @@ class MaterialRequestApiController extends Controller
     public function export(Request $request)
     {
         [$tenantId] = $this->resolveTenantContext();
+        if ($denied = $this->checkMaterialRequestPermission([
+            'sales.material_requirements.view',
+            'inventory.material_requirements.view',
+            'inventory.warehouses.manage',
+            'inventory.products.view',
+        ], $tenantId)) {
+            return $denied;
+        }
 
         return Excel::download(
             new MaterialRequestExport($tenantId, $request->all()),

@@ -25,7 +25,7 @@ class PurchaseReturnApiController extends Controller
     private function resolveTenantContext(): array
     {
         $user      = auth()->user();
-        $tenantId  = $user?->tenant_id  ?? (tenant_id() ?? 1);
+        $tenantId  = $user?->tenant_id  ?? require_tenant_id();
         $companyId = company_id() ?? $user?->company_id;
         $branchId  = branch_id() ?? $user?->branch_id;
 
@@ -115,8 +115,8 @@ class PurchaseReturnApiController extends Controller
             'return_date'            => ['required', 'date'],
             'reason'                 => ['nullable', 'string', 'max:500'],
             'items'                  => ['required', 'array', 'min:1'],
-            'items.*.product_id'     => ['required', 'integer'],
-            'items.*.warehouse_id'   => ['required', 'integer'],
+            'items.*.product_id'     => ['required', 'integer', $ownTenant('products')],
+            'items.*.warehouse_id'   => ['required', 'integer', $ownTenant('warehouses')],
             'items.*.quantity'       => ['required', 'numeric', 'min:0.0001'],
             'items.*.unit_price'     => ['required', 'numeric', 'min:0'],
             'items.*.serial_numbers' => ['nullable', 'string'],
@@ -161,8 +161,15 @@ class PurchaseReturnApiController extends Controller
         }
 
         $return = DB::transaction(function () use ($validated, $tenantId, $companyId, $branchId) {
-            $lastId   = (PurchaseReturn::where('tenant_id', $tenantId)->max('id') ?? 0) + 1;
-            $returnNo = 'PRET-' . str_pad((string)$lastId, 5, '0', STR_PAD_LEFT);
+            do {
+                $nextSeq = \App\Support\TenantSequence::next($tenantId, 'purchase_return', fn () => \App\Support\TenantSequence::highestSuffix(
+                    PurchaseReturn::withoutGlobalScopes()
+                        ->where('tenant_id', $tenantId)
+                        ->where('return_number', 'like', 'PRET-%')
+                        ->pluck('return_number')
+                ));
+                $returnNo = 'PRET-' . str_pad((string) $nextSeq, 4, '0', STR_PAD_LEFT);
+            } while (PurchaseReturn::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('return_number', $returnNo)->exists());
 
             $totals = PurchaseReturn::calculateTotalsWithTax(
                 $tenantId,
