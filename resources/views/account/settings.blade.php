@@ -265,50 +265,6 @@
                                         </div>
                                     </div>
                                 </div>
-
-                                <div class="col-md-6">
-                                    <div class="p-3 border rounded h-100 bg-light-soft d-flex flex-column">
-                                        <div class="d-flex justify-content-between align-items-center mb-2">
-                                            <h6 class="fw-bold text-dark mb-0">
-                                                <i class="feather-globe text-primary me-1"></i>{{ __('account.meta_leads_setup') }}
-                                            </h6>
-                                            <span class="badge bg-soft-primary text-primary">{{ __('account.marketing_and_ads') }}</span>
-                                        </div>
-                                        <p class="text-muted fs-13 mb-3">
-                                            {{ __('account.meta_leads_desc') }}
-                                        </p>
-                                        <div class="mt-auto pt-3 border-top d-flex justify-content-between align-items-center">
-                                            <span class="fs-12 text-muted">{{ __('account.campaigns_and_instant_forms') }}</span>
-                                            @if ($canManagePlatformSettings && Route::has('platform.metaSettings.index'))
-                                                <x-ui.button href="{{ route('platform.metaSettings.index') }}" variant="secondary" size="sm" icon="feather-external-link">
-                                                    {{ __('account.manage_meta_setup') }}
-                                                </x-ui.button>
-                                            @endif
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div class="col-md-6">
-                                    <div class="p-3 border rounded h-100 bg-light-soft d-flex flex-column">
-                                        <div class="d-flex justify-content-between align-items-center mb-2">
-                                            <h6 class="fw-bold text-dark mb-0">
-                                                <i class="feather-phone-call text-purple me-1"></i>{{ __('account.twilio_telephony') }}
-                                            </h6>
-                                            <span class="badge bg-soft-purple text-purple">{{ __('account.cloud_calling') }}</span>
-                                        </div>
-                                        <p class="text-muted fs-13 mb-3">
-                                            {{ __('account.twilio_desc') }}
-                                        </p>
-                                        <div class="mt-auto pt-3 border-top d-flex justify-content-between align-items-center">
-                                            <span class="fs-12 text-muted">{{ __('account.inbound_outbound_ai_notes') }}</span>
-                                            @if ($canManagePlatformSettings && Route::has('platform.twilioSettings.index'))
-                                                <x-ui.button href="{{ route('platform.twilioSettings.index') }}" variant="secondary" size="sm" icon="feather-external-link">
-                                                    {{ __('account.manage_twilio') }}
-                                                </x-ui.button>
-                                            @endif
-                                        </div>
-                                    </div>
-                                </div>
                             </div>
 
                             @if (Route::has('platform.notification-rules.index') && $canManagePlatformSettings)

@@ -86,7 +86,7 @@ class CommonDashboardTest extends TestCase
 
     public function test_widget_filters_are_validated(): void
     {
-        $url = route('dashboard.widget', 'crm.open_leads');
+        $url = route('dashboard.widget', 'sales.open_orders');
 
         $this->actingAs($this->owner)->getJson($url.'?preset=next_decade')->assertStatus(422);
         $this->actingAs($this->owner)->getJson($url.'?scope=everywhere')->assertStatus(422);
@@ -99,21 +99,24 @@ class CommonDashboardTest extends TestCase
         $this->actingAs($this->owner)->putJson(route('dashboard.layout.save'), [
             'scope' => 'personal',
             'widgets' => [
-                // supports period + limit
-                ['key' => 'crm.sales_leaderboard', 'config' => ['title' => 'Top sellers', 'period' => 'last_month', 'limit' => 999]],
+                // supports period only: limit is dropped
+                ['key' => 'accounting.net_profit', 'config' => ['title' => 'Net P&L', 'period' => 'last_month', 'limit' => 999]],
+                // supports limit only: period is dropped, limit clamped to 20
+                ['key' => 'inventory.low_stock_list', 'config' => ['title' => 'Low stock', 'period' => 'last_month', 'limit' => 999]],
                 // supports neither: period and limit are dropped, the title stays
                 ['key' => 'accounting.cash', 'config' => ['title' => 'Bank', 'period' => 'last_month', 'limit' => 5]],
                 // unknown period is dropped
-                ['key' => 'crm.open_leads', 'config' => ['period' => 'whenever']],
+                ['key' => 'production.downtime_hours', 'config' => ['period' => 'whenever']],
             ],
         ])->assertOk();
 
         $widgets = DashboardLayout::query()->where('user_id', $this->owner->id)->firstOrFail()->widgets;
         $byKey = array_column($widgets, 'config', 'key');
 
-        $this->assertSame(['title' => 'Top sellers', 'period' => 'last_month', 'limit' => 20], $byKey['crm.sales_leaderboard']);
+        $this->assertSame(['title' => 'Net P&L', 'period' => 'last_month'], $byKey['accounting.net_profit']);
+        $this->assertSame(['title' => 'Low stock', 'limit' => 20], $byKey['inventory.low_stock_list']);
         $this->assertSame(['title' => 'Bank'], $byKey['accounting.cash']);
-        $this->assertSame([], $byKey['crm.open_leads']);
+        $this->assertSame([], $byKey['production.downtime_hours']);
     }
 
     public function test_provisioning_seeds_a_default_layout_from_the_plan_and_never_overwrites_it(): void
@@ -121,11 +124,11 @@ class CommonDashboardTest extends TestCase
         $listener = app(ProvisionDashboardLayout::class);
         $tenantDefault = fn () => DashboardLayout::query()->whereNull('user_id')->whereNull('role_id')->get();
 
-        $listener->handle(new TenantProvisioning($this->tenant->id, 1, 1, ['crm']));
+        $listener->handle(new TenantProvisioning($this->tenant->id, 1, 1, ['sales']));
 
         $this->assertCount(1, $tenantDefault());
         $keys = array_column($tenantDefault()->first()->widgets, 'key');
-        $this->assertContains('crm.open_leads', $keys);
+        $this->assertContains('sales.open_orders', $keys);
         $this->assertNotContains('accounting.cash', $keys);
 
         // A later run (plan change, `tenant:provision`) leaves the owner's layout alone.
@@ -142,10 +145,10 @@ class CommonDashboardTest extends TestCase
         $common = array_keys($registry->availableFor($this->owner, $this->tenant->id, 'common'));
         $accounting = array_keys($registry->availableFor($this->owner, $this->tenant->id, 'accounting'));
 
-        $this->assertContains('crm.open_leads', $common);
+        $this->assertContains('sales.open_orders', $common);
         $this->assertNotContains('accounting.month_end_close', $common);
         $this->assertContains('accounting.month_end_close', $accounting);
-        $this->assertNotContains('crm.open_leads', $accounting);
+        $this->assertNotContains('sales.open_orders', $accounting);
 
         // A page block cannot be fetched through the wrong dashboard.
         $this->actingAs($this->owner)->getJson(route('dashboard.widget', 'accounting.month_end_close'))->assertNotFound();
@@ -167,7 +170,7 @@ class CommonDashboardTest extends TestCase
     {
         $service = app(DashboardService::class);
 
-        $service->save($this->owner, $this->tenant->id, [$this->item('accounting.gst_tds'), $this->item('crm.open_leads')], 'personal', null, 'accounting');
+        $service->save($this->owner, $this->tenant->id, [$this->item('accounting.gst_tds'), $this->item('sales.open_orders')], 'personal', null, 'accounting');
 
         // The accounting layout keeps only what belongs on the accounting dashboard.
         $accounting = $service->resolve($this->owner, $this->tenant->id, 'accounting');
@@ -178,7 +181,7 @@ class CommonDashboardTest extends TestCase
         $this->assertSame('starter', $service->resolve($this->owner, $this->tenant->id, 'common')['source']);
 
         // Resetting one dashboard leaves the other alone.
-        $service->save($this->owner, $this->tenant->id, [$this->item('crm.open_leads')], 'personal', null, 'common');
+        $service->save($this->owner, $this->tenant->id, [$this->item('sales.open_orders')], 'personal', null, 'common');
         $service->reset($this->owner, 'accounting');
         $this->assertSame('starter', $service->resolve($this->owner, $this->tenant->id, 'accounting')['source']);
         $this->assertSame('personal', $service->resolve($this->owner, $this->tenant->id, 'common')['source']);
@@ -242,7 +245,7 @@ class CommonDashboardTest extends TestCase
 
         $keys = array_keys(app(WidgetRegistry::class)->availableFor($this->owner, $other->id));
 
-        $this->assertContains('crm.open_leads', $keys);
+        $this->assertContains('sales.open_orders', $keys);
         $this->assertContains('accounting.cash', $keys);
     }
 
@@ -276,13 +279,13 @@ class CommonDashboardTest extends TestCase
         $this->assertSame('starter', $source());
         $this->assertNotEmpty($keys());
 
-        $service->save($this->owner, $this->tenant->id, [$this->item('crm.open_leads')], 'tenant');
-        $this->assertSame(['crm.open_leads'], $keys());
+        $service->save($this->owner, $this->tenant->id, [$this->item('sales.open_orders')], 'tenant');
+        $this->assertSame(['sales.open_orders'], $keys());
         $this->assertSame('tenant', $source());
 
         $ownerRole = Role::query()->whereNull('tenant_id')->where('slug', 'tenant_owner')->firstOrFail();
-        $service->save($this->owner, $this->tenant->id, [$this->item('hrms.headcount')], 'role', $ownerRole->id);
-        $this->assertSame(['hrms.headcount'], $keys());
+        $service->save($this->owner, $this->tenant->id, [$this->item('inventory.low_stock_count')], 'role', $ownerRole->id);
+        $this->assertSame(['inventory.low_stock_count'], $keys());
         $this->assertSame('role', $source());
 
         $service->save($this->owner, $this->tenant->id, [$this->item('accounting.cash')], 'personal');
@@ -307,7 +310,7 @@ class CommonDashboardTest extends TestCase
         $other = Tenant::create(['name' => 'Other', 'slug' => 'other', 'status' => 'active', 'plan' => 'enterprise']);
         DashboardLayout::withoutGlobalScopes()->create([
             'tenant_id' => $other->id,
-            'widgets' => [$this->item('crm.open_leads')],
+            'widgets' => [$this->item('sales.open_orders')],
         ]);
 
         $resolved = app(DashboardService::class)->resolve($this->owner, $this->tenant->id);
@@ -320,7 +323,7 @@ class CommonDashboardTest extends TestCase
         $this->actingAs($this->owner)->putJson(route('dashboard.layout.save'), [
             'scope' => 'personal',
             'widgets' => [
-                ['key' => 'crm.open_leads', 'x' => 99, 'y' => -4, 'w' => 500, 'h' => 0],
+                ['key' => 'sales.open_orders', 'x' => 99, 'y' => -4, 'w' => 500, 'h' => 0],
                 ['key' => 'made.up', 'x' => 0, 'y' => 0, 'w' => 3, 'h' => 2],
             ],
         ])->assertOk();

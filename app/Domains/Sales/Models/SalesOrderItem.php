@@ -133,11 +133,6 @@ class SalesOrderItem extends Model
         return $newStatus;
     }
 
-    public function milestones(): HasMany
-    {
-        return $this->hasMany(\App\Domains\Projects\Models\Milestone::class, 'sales_order_item_id');
-    }
-
     public function isService(): bool
     {
         return $this->product?->isService() ?? false;

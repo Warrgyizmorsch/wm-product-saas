@@ -44,11 +44,11 @@ class PlanCatalogSeederTest extends TestCase
     {
         $starter = Plan::query()->where('slug', 'starter')->firstOrFail();
 
-        $quote = app(SubscriptionPricing::class)->quote($starter, 'monthly', 3, ['hrms', 'production', 'crm']);
+        $quote = app(SubscriptionPricing::class)->quote($starter, 'monthly', 3, ['production', 'sales']);
 
-        // CRM is already in Starter, so only the plan + two add-ons are billed.
-        $this->assertCount(3, $quote->lines);
-        $this->assertSame((499 + 199 + 299) * 3 * 100, $quote->subtotal); // paise
+        // Sales is already in Starter, so only the plan + one add-on are billed.
+        $this->assertCount(2, $quote->lines);
+        $this->assertSame((499 + 299) * 3 * 100, $quote->subtotal); // paise
     }
 
     public function test_re_running_does_not_duplicate_plans(): void

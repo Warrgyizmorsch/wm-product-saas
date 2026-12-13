@@ -5,9 +5,7 @@ namespace App\Services;
 use App\Models\EmailConfiguration;
 use App\Models\EmailMessage;
 use App\Models\EmailAttachment;
-use App\Mail\QuotationMailable;
 use App\Mail\InvoiceMailable;
-use App\Domains\CRM\Models\Quotation;
 use App\Domains\Sales\Models\Invoice;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Support\Facades\Mail;
@@ -99,97 +97,6 @@ class EmailService
             'body_plain' => $bodyPlain,
             'is_read' => true,
             'has_attachments' => !empty($uploadedFiles),
-            'customer_email' => EmailMessage::extractCleanEmail($toEmail),
-            'received_at' => now(),
-        ]);
-
-        return $emailRecord;
-    }
-
-    /**
-     * Generate Quotation PDF and send via SMTP with attachment
-     */
-    public function sendQuotationEmail(Quotation $quotation, array $data): EmailMessage
-    {
-        $quotation->load(['items.product', 'deal.contact', 'account', 'lead']);
-
-        // Generate PDF Binary using Dompdf
-        $pdf = Pdf::loadView('modules.crm.quotations.pdf', compact('quotation'));
-        $pdfBinary = $pdf->output();
-        $pdfFileName = "Quotation_{$quotation->quotation_number}.pdf";
-
-        $toEmail = $data['to_email'] ?? ($quotation->email ?: ($quotation->prepared_for_email !== '—' ? $quotation->prepared_for_email : ($quotation->deal?->contact?->email ?: $quotation->lead?->email)));
-        if (empty($toEmail)) {
-            throw new \InvalidArgumentException("No valid client email address found for Quotation {$quotation->quotation_number}.");
-        }
-
-        $subject = $data['subject'] ?? "Quotation {$quotation->quotation_number} - " . ($quotation->deal?->title ?? config('app.name'));
-        $bodyHtml = $data['body_html'] ?? $data['body'] ?? "Dear Valued Client,\n\nPlease find attached Quotation {$quotation->quotation_number} for your review.\n\nBest regards,\nSales Team";
-
-        $account = null;
-        if (!empty($data['account_id'])) {
-            $account = EmailConfiguration::whereKey($data['account_id'])
-                ->where('tenant_id', current_tenant_id())
-                ->where('is_active', true)
-                ->first();
-        }
-        if (!$account) {
-            $account = EmailConfiguration::forCurrentContext()->where('is_default', true)->where('is_active', true)->first()
-                ?: EmailConfiguration::forCurrentContext()->where('is_active', true)->first()
-                ?: EmailConfiguration::where('is_active', true)->first();
-        }
-
-        if (!$account || empty($account->host) || empty($account->username)) {
-            if (config('mail.default') && config('mail.default') !== 'smtp') {
-                $fromEmail = config('mail.from.address', 'noreply@saaserp.com');
-                $fromName = config('mail.from.name', config('app.name'));
-            } elseif (config('mail.mailers.smtp.host') && config('mail.mailers.smtp.username')) {
-                $fromEmail = config('mail.from.address', 'noreply@saaserp.com');
-                $fromName = config('mail.from.name', config('app.name'));
-            } else {
-                throw new \RuntimeException('No active Email SMTP account found in Database for the current Tenant/Company/Branch. Please configure SMTP under Email Settings.');
-            }
-        } else {
-            $fromEmail = $account->email_address;
-            $fromName = $account->from_name ?: $account->name;
-
-            // Dynamic Mail configuration strictly from DB Account
-            config([
-                'mail.default' => 'smtp',
-                'mail.mailers.smtp.host' => $account->host,
-                'mail.mailers.smtp.port' => (int) $account->port,
-                'mail.mailers.smtp.encryption' => $account->encryption === 'none' ? null : ($account->encryption ?: 'tls'),
-                'mail.mailers.smtp.username' => $account->username,
-                'mail.mailers.smtp.password' => $account->password,
-                'mail.from.address' => $fromEmail,
-                'mail.from.name' => $fromName,
-            ]);
-            Mail::purge('smtp');
-        }
-
-        $mailable = new QuotationMailable($subject, nl2br($bodyHtml), $pdfBinary, $pdfFileName);
-        Mail::to($toEmail)->send($mailable);
-
-        // Update Quotation Status if Draft, Approved, or Pending Approval
-        if (in_array($quotation->status, ['Draft', 'Approved', 'Pending Approval'])) {
-            $quotation->update(['status' => 'Quotation Sent']);
-        }
-
-        // Log sent message
-        $emailRecord = EmailMessage::create([
-            'email_configuration_id' => $account?->id,
-            'thread_id' => (string) Str::uuid(),
-            'message_id' => '<' . Str::uuid() . '@' . parse_url(config('app.url', 'http://localhost'), PHP_URL_HOST) . '>',
-            'direction' => 'outbound',
-            'folder' => 'sent',
-            'from_name' => $fromName,
-            'from_email' => $fromEmail,
-            'to_email' => $toEmail,
-            'subject' => $subject,
-            'body_html' => nl2br($bodyHtml),
-            'body_plain' => strip_tags($bodyHtml),
-            'is_read' => true,
-            'has_attachments' => true,
             'customer_email' => EmailMessage::extractCleanEmail($toEmail),
             'received_at' => now(),
         ]);

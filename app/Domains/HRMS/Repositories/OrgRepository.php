@@ -8,7 +8,6 @@ use App\Domains\HRMS\Models\Branch;
 use App\Domains\HRMS\Models\Department;
 use App\Domains\HRMS\Models\Designation;
 use App\Domains\HRMS\Models\Employee;
-use App\Domains\HRMS\Models\SalaryComponent;
 
 class OrgRepository implements OrgRepositoryInterface
 {
@@ -178,7 +177,6 @@ class OrgRepository implements OrgRepositoryInterface
         $designations = $designationsQuery->paginate(10, ['*'], $ds_pageName)->withQueryString();
 
         $employees = Employee::all();
-        $salaryComponents = SalaryComponent::with(['company'])->get();
 
         $filters = [
             'co_search' => $co_search, 'co_status' => $co_status, 'co_sort' => $co_sort,
@@ -189,7 +187,7 @@ class OrgRepository implements OrgRepositoryInterface
         ];
 
         return compact(
-            'companies', 'businessUnits', 'branches', 'departments', 'designations', 'employees', 'salaryComponents',
+            'companies', 'businessUnits', 'branches', 'departments', 'designations', 'employees',
             'companiesList', 'businessUnitsList', 'branchesList', 'departmentsList', 'employeesList', 'filters'
         );
     }

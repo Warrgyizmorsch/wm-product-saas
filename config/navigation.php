@@ -89,15 +89,12 @@ return [
     */
 
     'apps' => [
-        'crm' => ['label' => 'CRM', 'icon' => 'feather-users', 'description' => 'Leads, deals, customers, activities', 'color' => '#7C3AED', 'group' => 'Revenue Cycle'],
-        'sales' => ['label' => 'Sales', 'icon' => 'feather-shopping-cart', 'description' => 'Quotations, orders, invoices, receipts', 'color' => '#2563EB', 'group' => 'Revenue Cycle'],
+        'sales' => ['label' => 'Sales', 'icon' => 'feather-shopping-cart', 'description' => 'Customers, orders, invoices, receipts', 'color' => '#2563EB', 'group' => 'Revenue Cycle'],
         'inventory' => ['label' => 'Inventory', 'icon' => 'feather-box', 'description' => 'Products, stock, warehouses, store', 'color' => '#EA580C', 'group' => 'Supply Chain'],
         'purchase' => ['label' => 'Purchase', 'icon' => 'feather-truck', 'description' => 'Suppliers, POs, bills, goods receipts', 'color' => '#0D9488', 'group' => 'Supply Chain'],
         'production' => ['label' => 'Production', 'icon' => 'feather-cpu', 'description' => 'BOM, orders, shop floor, quality', 'color' => '#DB2777', 'group' => 'Manufacturing'],
-        'hrms' => ['label' => 'HR & Payroll', 'icon' => 'feather-user-check', 'description' => 'Employees, attendance, leave, payroll', 'color' => '#16A34A', 'group' => 'People'],
+        'hrms' => ['label' => 'Organization', 'icon' => 'feather-briefcase', 'description' => 'Companies, business units, branches, departments', 'color' => '#16A34A', 'group' => 'Organization'],
         'accounting' => ['label' => 'Accounting', 'icon' => 'feather-credit-card', 'description' => 'Ledgers, journals, tax, reports', 'color' => '#CA8A04', 'group' => 'Core Financials'],
-        'projects' => ['label' => 'Projects', 'icon' => 'feather-briefcase', 'description' => 'Projects, milestones, tasks', 'color' => '#4F46E5', 'group' => 'Revenue Cycle'],
-        'visitor' => ['label' => 'Visitor Management', 'icon' => 'feather-user-check', 'description' => 'Visitor passes, check-in, live headcount', 'color' => '#059669', 'group' => 'Workspace'],
         'admin' => ['label' => 'Administration', 'icon' => 'feather-shield', 'description' => 'Tenants, plans, users, roles, audit', 'color' => '#475569', 'group' => 'Administration'],
     ],
 
@@ -112,7 +109,7 @@ return [
     */
 
     'route_apps' => [
-        'crm' => 'crm',
+        'crm' => 'sales',
         'sales' => 'sales',
         'inventory' => 'inventory',
         'supply-chain' => 'inventory',
@@ -121,8 +118,6 @@ return [
         'production' => 'production',
         'hrms' => 'hrms',
         'accounting' => 'accounting',
-        'projects' => 'projects',
-        'visitor' => 'visitor',
         'platform' => 'admin',
         'access' => 'admin',
     ],

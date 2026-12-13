@@ -25,8 +25,7 @@ class SalesReturnPolicy
 
     public function view(User $user, SalesReturn $return): bool
     {
-        $ownerId = $return->salesOrder?->sales_person_id
-            ?? $return->customer?->crmAccount?->owner_id;
+        $ownerId = $return->salesOrder?->sales_person_id;
 
         return $this->access->allows($user, 'sales.returns.view', [
             'tenant_id'     => $return->tenant_id,
@@ -50,8 +49,7 @@ class SalesReturnPolicy
 
     public function update(User $user, SalesReturn $return): bool
     {
-        $ownerId = $return->salesOrder?->sales_person_id
-            ?? $return->customer?->crmAccount?->owner_id;
+        $ownerId = $return->salesOrder?->sales_person_id;
 
         $context = [
             'tenant_id'     => $return->tenant_id,
@@ -67,8 +65,7 @@ class SalesReturnPolicy
 
     public function approve(User $user, SalesReturn $return): bool
     {
-        $ownerId = $return->salesOrder?->sales_person_id
-            ?? $return->customer?->crmAccount?->owner_id;
+        $ownerId = $return->salesOrder?->sales_person_id;
 
         $context = [
             'tenant_id'     => $return->tenant_id,
@@ -84,8 +81,7 @@ class SalesReturnPolicy
 
     public function complete(User $user, SalesReturn $return): bool
     {
-        $ownerId = $return->salesOrder?->sales_person_id
-            ?? $return->customer?->crmAccount?->owner_id;
+        $ownerId = $return->salesOrder?->sales_person_id;
 
         $context = [
             'tenant_id'     => $return->tenant_id,

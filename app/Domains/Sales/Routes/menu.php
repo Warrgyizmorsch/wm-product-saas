@@ -7,7 +7,7 @@ return [
         'section' => 'supply_chain', 'order' => 5, 'app' => 'sales',
         'label' => 'ui.sales', 'default' => 'Sales', 'icon' => 'feather-shopping-cart',
         'children' => [
-            ['label' => 'crm.quotations', 'default' => 'Quotations', 'route' => 'crm.quotations.index', 'permission' => 'crm.quotations.view'],
+            ['label' => 'crm.customers_sidebar', 'default' => 'Customers', 'route' => 'crm.customers.index', 'app' => 'sales', 'module' => 'sales', 'permission' => 'crm.customers.view'],
             ['label' => 'crm.sales_orders', 'default' => 'Sales Orders', 'route' => 'sales.orders.index', 'permission' => 'sales.orders.view'],
             ['label' => 'crm.invoices', 'default' => 'Invoices', 'route' => 'sales.invoices.index', 'permission' => 'sales.invoices.view'],
             ['label' => 'crm.receipts_payments', 'default' => 'Receipts (Payments)', 'route' => 'sales.payments.index', 'permission' => 'sales.payments.view'],

@@ -207,22 +207,6 @@ class Asset extends BaseModel
         return $this->belongsTo(Employee::class, 'assigned_employee_id');
     }
 
-    /**
-     * Get the history of allocations for this asset.
-     */
-    public function allocations(): HasMany
-    {
-        return $this->hasMany(AssetAllocation::class)->orderBy('allocated_at', 'desc')->orderBy('id', 'desc');
-    }
-
-    /**
-     * Get the request that allocated this asset.
-     */
-    public function request(): BelongsTo
-    {
-        return $this->belongsTo(AssetRequest::class, 'asset_request_id');
-    }
-
     public function vendor(): BelongsTo
     {
         return $this->belongsTo(Vendor::class);

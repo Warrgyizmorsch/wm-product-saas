@@ -25,8 +25,8 @@ class CustomerPaymentPolicy
 
     public function view(User $user, CustomerPayment $payment): bool
     {
-        $ownerId = $payment->customer?->crmAccount?->owner_id;
-        if ($ownerId !== $user->id && $payment->allocations()->whereHas('salesOrder', fn($soq) => $soq->where('sales_person_id', $user->id))->exists()) {
+        $ownerId = null;
+        if ($payment->allocations()->whereHas('salesOrder', fn($soq) => $soq->where('sales_person_id', $user->id))->exists()) {
             $ownerId = $user->id;
         }
 

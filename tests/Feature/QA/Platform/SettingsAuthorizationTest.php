@@ -54,14 +54,6 @@ class SettingsAuthorizationTest extends TestCase
                 'name' => 'QA SMTP', 'email_address' => 'qa-smtp@qa.test', 'host' => 'smtp.qa.test',
                 'port' => 587, 'encryption' => 'tls', 'username' => 'qa', 'password' => 'secret',
             ], 'email_configurations'],
-            'meta settings create' => ['platform.metaSettings.store', 'post', [
-                'name' => 'QA Meta', 'access_token' => 'EAAB-qa', 'default_source' => 'facebook', 'default_priority' => 'high',
-            ], 'meta_configurations'],
-            'twilio settings create' => ['platform.twilioSettings.store', 'post', [
-                'name' => 'QA Twilio', 'account_sid' => 'ACqa', 'auth_token' => 'qa-token', 'phone_number' => '',
-                'twiml_app_sid' => '', 'gemini_api_key' => '', 'default_lead_owner_id' => '', 'default_source' => 'twilio',
-                'default_priority' => 'medium',
-            ], 'twilio_configurations'],
             'gst settings create' => ['platform.gstSettings.store', 'post', [
                 'provider' => 'sandbox', 'environment' => 'sandbox', 'auth_type' => 'api_key',
                 'seller_gstin' => '08AAAAA0000A1Z5', 'legal_name' => 'QA Pvt Ltd', 'address_line1' => 'Line 1',
@@ -110,8 +102,6 @@ class SettingsAuthorizationTest extends TestCase
     {
         return [
             'smtp' => ['platform.emailSettings.index'],
-            'meta' => ['platform.metaSettings.index'],
-            'twilio' => ['platform.twilioSettings.index'],
             'gst' => ['platform.gstSettings.index'],
             'whatsapp' => ['platform.whatsappSettings.index'],
             'payment gateway' => ['platform.payment-gateway.index'],

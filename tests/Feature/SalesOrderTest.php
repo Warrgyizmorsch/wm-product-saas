@@ -7,7 +7,6 @@ use App\Models\User;
 use App\Models\Access\Role;
 use App\Models\Access\UserRole;
 use App\Domains\CRM\Models\Customer;
-use App\Domains\CRM\Models\Quotation;
 use App\Domains\Inventory\Models\Product;
 use App\Domains\Sales\Models\SalesOrder;
 use Database\Seeders\RbacSeeder;
@@ -149,41 +148,6 @@ class SalesOrderTest extends TestCase
         $this->assertEquals(120.00, $item->unit_price);
         $this->assertEquals(5.00, $item->discount);
         $this->assertEquals(595.00, $item->amount); // (5 * 120) - 5
-    }
-
-    /** @test */
-    public function sales_order_can_be_created_from_quotation_context()
-    {
-        // 1. Create a Quotation
-        $quotation = Quotation::create([
-            'tenant_id' => $this->tenant->id,
-            'customer_id' => $this->customer->id,
-            'quotation_number' => 'QT-1111',
-            'quotation_date' => now(),
-            'status' => 'Accepted',
-            'subtotal' => 200.00,
-            'tax' => 36.00,
-            'total_amount' => 236.00,
-            'terms_conditions' => 'Quotation terms text',
-            'notes' => 'Quotation notes text',
-        ]);
-
-        $quotation->items()->create([
-            'product_id' => $this->product->id,
-            'item_name' => 'Standard Widget',
-            'quantity' => 2,
-            'unit_price' => 100.00,
-            'tax_rate' => 18.00,
-            'amount' => 200.00,
-        ]);
-
-        // 2. Load Sales Order Create page with quotation_id parameter
-        $response = $this->actingAs($this->user)
-            ->withHeader('X-Tenant', 'test-tenant')
-            ->get(route('sales.orders.create', ['quotation_id' => $quotation->id]));
-
-        $response->assertStatus(200);
-        $response->assertViewHas('prefillQuotation');
     }
 
     /** @test */

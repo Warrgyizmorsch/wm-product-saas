@@ -1097,7 +1097,7 @@ class MaintenanceWorkOrderService
                 ->first();
         }
 
-        if (!$structure) {
+        if (!$structure && method_exists($employee, 'salaryStructure')) {
             $structure = $employee->salaryStructure;
         }
 

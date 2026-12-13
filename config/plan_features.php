@@ -25,19 +25,10 @@ return [
 
     'groups' => [
 
-        'crm' => [
-            'label' => 'CRM',
-            'features' => [
-                'crm.leads' => ['label' => 'Leads'],
-                'crm.deals' => ['label' => 'Deals pipeline'],
-                'crm.customers' => ['label' => 'Customer management'],
-                'crm.quotations' => ['label' => 'Quotations'],
-            ],
-        ],
-
         'sales' => [
             'label' => 'Sales',
             'features' => [
+                'crm.customers' => ['label' => 'Customer management'],
                 'sales.orders' => ['label' => 'Sales orders'],
                 'sales.invoices' => ['label' => 'Invoices'],
                 'sales.payments' => ['label' => 'Payments received'],
@@ -88,32 +79,6 @@ return [
             ],
         ],
 
-        'hrms' => [
-            'label' => 'HR & Payroll',
-            'features' => [
-                'hrms.employees' => ['label' => 'Employee records', 'covers' => ['hr.employees', 'hrms.org', 'hrms.profile_requests', 'hrms.self_service']],
-                'hrms.attendance' => ['label' => 'Attendance', 'covers' => ['hr.attendance', 'hrms.attendance_corrections', 'hrms.wfh_requests', 'hrms.overtime']],
-                'hrms.biometric_devices' => ['label' => 'Biometric devices'],
-                'hrms.rosters' => ['label' => 'Shifts & rosters', 'covers' => ['hrms.roster', 'hrms.shift_roster', 'hrms.shift_changes']],
-                'hrms.leaves' => ['label' => 'Leave & holidays', 'covers' => ['hrms.leave_requests', 'hrms.leave_structures', 'hrms.holidays', 'hrms.holiday_calendar']],
-                'hrms.leave_encashments' => ['label' => 'Leave encashment'],
-                'hrms.payroll' => ['label' => 'Payroll', 'covers' => ['hr.payroll', 'hrms.payroll_runs', 'hrms.salary_structures']],
-                'hrms.penalties' => ['label' => 'Penalties', 'covers' => ['hrms.penalization_policies']],
-                'hrms.travel_expenses' => ['label' => 'Travel & expenses', 'covers' => ['hrms.expense_policies']],
-                'hrms.assets' => ['label' => 'Employee assets'],
-                'hrms.documents' => ['label' => 'Documents & templates', 'covers' => ['hrms.document_templates']],
-                'hrms.recruitment' => ['label' => 'Recruitment'],
-                'hrms.performance' => ['label' => 'Performance reviews'],
-                'hrms.goals' => ['label' => 'Goals & KPIs', 'covers' => ['hrms.kpi']],
-                'hrms.feedback_360' => ['label' => '360° feedback'],
-                'hrms.pip' => ['label' => 'PIP & probation', 'covers' => ['hrms.probation']],
-                'hrms.employee_exits' => ['label' => 'Exits & clearance', 'covers' => ['hrms.exit_policies']],
-                'hrms.helpdesk' => ['label' => 'HR helpdesk & knowledge base'],
-                'hrms.broadcasts' => ['label' => 'Announcements', 'covers' => ['hrms.communications']],
-                'hrms.sop' => ['label' => 'SOPs'],
-            ],
-        ],
-
         'accounting' => [
             'label' => 'Accounting',
             'features' => [
@@ -129,28 +94,6 @@ return [
                 'accounting.approvals' => ['label' => 'Accounting approvals'],
                 'accounting.reports' => ['label' => 'Financial reports'],
                 'fixed_assets' => ['label' => 'Fixed asset management'],
-            ],
-        ],
-
-        'projects' => [
-            'label' => 'Projects',
-            'features' => [
-                'projects.projects' => ['label' => 'Projects & tasks', 'covers' => ['projects.members', 'projects.dashboard', 'projects.tasklists', 'projects.tasks']],
-                'projects.milestones' => ['label' => 'Milestones'],
-                'projects.timetracking' => ['label' => 'Timesheets'],
-                'projects.billing' => ['label' => 'Project billing'],
-                'projects.issues' => ['label' => 'Issue tracking'],
-                'projects.changerequests' => ['label' => 'Change requests'],
-                'projects.documents' => ['label' => 'Project documents'],
-                'projects.reviews' => ['label' => 'Project reviews'],
-                'projects.reports' => ['label' => 'Project reports'],
-            ],
-        ],
-
-        'visitor' => [
-            'label' => 'Visitor Management',
-            'features' => [
-                'visitor.passes' => ['label' => 'Visitor passes & check-in', 'covers' => ['visitor.visitors']],
             ],
         ],
 

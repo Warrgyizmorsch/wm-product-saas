@@ -30,8 +30,7 @@ class MaterialRequirementPolicy
 
     public function view(User $user, MaterialRequirement $delivery): bool
     {
-        $ownerId = $delivery->salesOrder?->sales_person_id
-            ?? $delivery->salesOrder?->customer?->crmAccount?->owner_id;
+        $ownerId = $delivery->salesOrder?->sales_person_id;
 
         $context = [
             'tenant_id'     => $delivery->tenant_id,

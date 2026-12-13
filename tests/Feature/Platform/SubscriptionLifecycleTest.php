@@ -54,11 +54,11 @@ class SubscriptionLifecycleTest extends TestCase
 
         $this->starter = Plan::create([
             'name' => 'Starter', 'slug' => 'starter-sub', 'price' => 0, 'currency' => 'INR', 'billing_cycle' => 'monthly',
-            'features' => ['crm', 'sales'], 'is_active' => true, 'monthly_price_per_user' => 100, 'yearly_price_per_user' => 80,
+            'features' => ['sales'], 'is_active' => true, 'monthly_price_per_user' => 100, 'yearly_price_per_user' => 80,
         ]);
         $this->pro = Plan::create([
             'name' => 'Pro', 'slug' => 'pro-sub', 'price' => 0, 'currency' => 'INR', 'billing_cycle' => 'monthly',
-            'features' => ['crm', 'sales', 'purchase'], 'is_active' => true, 'monthly_price_per_user' => 250, 'yearly_price_per_user' => 200,
+            'features' => ['sales', 'purchase'], 'is_active' => true, 'monthly_price_per_user' => 250, 'yearly_price_per_user' => 200,
         ]);
         ModulePrice::query()->where('module', 'inventory')->update(['monthly_price_per_user' => 40, 'yearly_price_per_user' => 35]);
 
@@ -347,10 +347,10 @@ class SubscriptionLifecycleTest extends TestCase
 
     public function test_an_upgrade_to_another_plan_switches_the_tenants_plan_and_drops_unbilled_addons(): void
     {
-        $this->pro->update(['features' => ['crm', 'sales', 'purchase']]);
+        $this->pro->update(['features' => ['sales', 'purchase']]);
         $enterprise = Plan::create([
             'name' => 'Enterprise', 'slug' => 'ent-sub', 'price' => 0, 'currency' => 'INR', 'billing_cycle' => 'monthly',
-            'features' => ['crm', 'sales', 'purchase', 'inventory'], 'is_active' => true, 'monthly_price_per_user' => 500, 'yearly_price_per_user' => 400,
+            'features' => ['sales', 'purchase', 'inventory'], 'is_active' => true, 'monthly_price_per_user' => 500, 'yearly_price_per_user' => 400,
         ]);
         $subscription = $this->liveSubscription();
 

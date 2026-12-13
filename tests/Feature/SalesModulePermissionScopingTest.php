@@ -2,11 +2,10 @@
 
 namespace Tests\Feature;
 
-use App\Domains\CRM\Models\CrmAccount;
 use App\Domains\CRM\Models\Customer;
-use App\Domains\CRM\Models\Quotation;
 use App\Domains\Sales\Models\Invoice;
 use App\Domains\Sales\Models\CustomerPayment;
+use App\Domains\Sales\Models\PaymentAllocation;
 use App\Domains\Sales\Models\SalesOrder;
 use App\Domains\Sales\Models\SalesReturn;
 use App\Models\Access\Permission;
@@ -26,13 +25,8 @@ class SalesModulePermissionScopingTest extends TestCase
     private User $managerUser;
     private User $adminUser;
 
-    private CrmAccount $adminAccount;
-    private CrmAccount $execAccount;
     private Customer $adminCustomer;
     private Customer $execCustomer;
-
-    private Quotation $adminQuotation;
-    private Quotation $execQuotation;
 
     private SalesOrder $adminOrder;
     private SalesOrder $execOrder;
@@ -45,11 +39,6 @@ class SalesModulePermissionScopingTest extends TestCase
             'name' => 'WarrgyizMorsch Sales',
             'slug' => 'warrgyizmorsch-sales',
         ]);
-
-        $quotationsViewPerm = Permission::firstOrCreate(
-            ['name' => 'crm.quotations.view'],
-            ['module' => 'crm', 'entity' => 'quotations', 'action' => 'view', 'is_system' => true]
-        );
 
         $ordersViewPerm = Permission::firstOrCreate(
             ['name' => 'sales.orders.view'],
@@ -86,18 +75,13 @@ class SalesModulePermissionScopingTest extends TestCase
             ['module' => 'sales', 'entity' => 'invoices', 'action' => 'create', 'is_system' => true]
         );
 
-        // Sales Executive Role (SCOPE: OWN)
+        // Sales Executive Role (SCOPE: OWN for sales orders/invoices/payments/returns; shared TENANT directory for customers)
         $execRole = Role::create([
             'tenant_id' => $this->tenant->id,
             'slug' => 'sales_executive',
             'name' => 'Sales Executive',
             'level' => 50,
             'is_system' => true,
-        ]);
-        RolePermission::create([
-            'role_id' => $execRole->id,
-            'permission_id' => $quotationsViewPerm->id,
-            'scope' => RolePermission::SCOPE_OWN,
         ]);
         RolePermission::create([
             'role_id' => $execRole->id,
@@ -122,7 +106,7 @@ class SalesModulePermissionScopingTest extends TestCase
         RolePermission::create([
             'role_id' => $execRole->id,
             'permission_id' => $customersViewPerm->id,
-            'scope' => RolePermission::SCOPE_OWN,
+            'scope' => RolePermission::SCOPE_TENANT,
         ]);
         RolePermission::create([
             'role_id' => $execRole->id,
@@ -142,11 +126,6 @@ class SalesModulePermissionScopingTest extends TestCase
             'name' => 'Sales Manager',
             'level' => 60,
             'is_system' => true,
-        ]);
-        RolePermission::create([
-            'role_id' => $managerRole->id,
-            'permission_id' => $quotationsViewPerm->id,
-            'scope' => RolePermission::SCOPE_TENANT,
         ]);
         RolePermission::create([
             'role_id' => $managerRole->id,
@@ -193,20 +172,11 @@ class SalesModulePermissionScopingTest extends TestCase
             'email'     => 'admin.sales@example.com',
         ]);
 
-        Customer::$skipAccountAutoCreate = true;
-
         $this->adminCustomer = Customer::create([
             'tenant_id' => $this->tenant->id,
             'name'      => 'Admin Customer',
             'email'     => 'admin.cust@example.com',
             'status'    => 'active',
-        ]);
-        $this->adminAccount = CrmAccount::create([
-            'tenant_id'   => $this->tenant->id,
-            'customer_id' => $this->adminCustomer->id,
-            'name'        => 'Admin Account',
-            'owner_id'    => $this->adminUser->id,
-            'status'      => 'active',
         ]);
 
         $this->execCustomer = Customer::create([
@@ -215,44 +185,11 @@ class SalesModulePermissionScopingTest extends TestCase
             'email'     => 'exec.cust@example.com',
             'status'    => 'active',
         ]);
-        $this->execAccount = CrmAccount::create([
-            'tenant_id'   => $this->tenant->id,
-            'customer_id' => $this->execCustomer->id,
-            'name'        => 'Exec Account',
-            'owner_id'    => $this->execUser->id,
-            'status'      => 'active',
-        ]);
-
-        Customer::$skipAccountAutoCreate = false;
-
-        // Create Quotations
-        $this->adminQuotation = Quotation::create([
-            'tenant_id'        => $this->tenant->id,
-            'crm_account_id'   => $this->adminAccount->id,
-            'sales_person_id'  => $this->adminUser->id,
-            'quotation_number' => '1001',
-            'quotation_date'   => now()->toDateString(),
-            'status'           => 'Accepted',
-            'is_current'       => true,
-            'total_amount'     => 5000,
-        ]);
-
-        $this->execQuotation = Quotation::create([
-            'tenant_id'        => $this->tenant->id,
-            'crm_account_id'   => $this->execAccount->id,
-            'sales_person_id'  => $this->execUser->id,
-            'quotation_number' => '1002',
-            'quotation_date'   => now()->toDateString(),
-            'status'           => 'Accepted',
-            'is_current'       => true,
-            'total_amount'     => 8000,
-        ]);
 
         // Create Sales Orders
         $this->adminOrder = SalesOrder::create([
             'tenant_id'          => $this->tenant->id,
             'customer_id'        => $this->adminCustomer->id,
-            'quotation_id'       => $this->adminQuotation->id,
             'sales_person_id'    => $this->adminUser->id,
             'sales_order_number' => '2001',
             'order_date'         => now()->toDateString(),
@@ -263,53 +200,12 @@ class SalesModulePermissionScopingTest extends TestCase
         $this->execOrder = SalesOrder::create([
             'tenant_id'          => $this->tenant->id,
             'customer_id'        => $this->execCustomer->id,
-            'quotation_id'       => $this->execQuotation->id,
             'sales_person_id'    => $this->execUser->id,
             'sales_order_number' => '2002',
             'order_date'         => now()->toDateString(),
             'status'             => 'Confirmed',
             'total_amount'       => 8000,
         ]);
-    }
-
-    public function test_sales_executive_with_own_scope_sees_only_own_quotations(): void
-    {
-        $this->actingAs($this->execUser);
-
-        $response = $this->withSession(['tenant_slug' => $this->tenant->slug])
-            ->get('/crm/quotations');
-
-        $response->assertStatus(200);
-        $quotations = $response->viewData('quotations');
-        $quotationIds = collect($quotations->items())->pluck('id')->all();
-
-        $this->assertContains($this->execQuotation->id, $quotationIds, 'Executive sees their own quotation');
-        $this->assertNotContains($this->adminQuotation->id, $quotationIds, 'Executive should NOT see Admin quotation');
-
-        // View detail own -> 200
-        $showOwn = $this->withSession(['tenant_slug' => $this->tenant->slug])
-            ->get("/crm/quotations/{$this->execQuotation->id}/detail-partial");
-        $showOwn->assertStatus(200);
-
-        // View detail other -> 403
-        $showOther = $this->withSession(['tenant_slug' => $this->tenant->slug])
-            ->get("/crm/quotations/{$this->adminQuotation->id}/detail-partial");
-        $showOther->assertStatus(403);
-    }
-
-    public function test_sales_manager_with_tenant_scope_sees_all_quotations(): void
-    {
-        $this->actingAs($this->managerUser);
-
-        $response = $this->withSession(['tenant_slug' => $this->tenant->slug])
-            ->get('/crm/quotations');
-
-        $response->assertStatus(200);
-        $quotations = $response->viewData('quotations');
-        $quotationIds = collect($quotations->items())->pluck('id')->all();
-
-        $this->assertContains($this->execQuotation->id, $quotationIds);
-        $this->assertContains($this->adminQuotation->id, $quotationIds);
     }
 
     public function test_sales_executive_with_own_scope_sees_only_own_sales_orders(): void
@@ -356,56 +252,13 @@ class SalesModulePermissionScopingTest extends TestCase
         $showOther->assertStatus(200);
     }
 
-    public function test_account_manager_sees_orders_and_quotations_for_accounts_they_manage(): void
-    {
-        // An order made for the executive's customer (by admin/someone else)
-        $orderOnMyCust = SalesOrder::create([
-            'tenant_id'          => $this->tenant->id,
-            'customer_id'        => $this->execCustomer->id,
-            'sales_person_id'    => $this->adminUser->id,
-            'sales_order_number' => '2003',
-            'order_date'         => now()->toDateString(),
-            'status'             => 'Confirmed',
-            'total_amount'       => 12000,
-        ]);
-
-        // A quotation made for the executive's account (by admin/someone else)
-        $quotationOnMyAccount = Quotation::create([
-            'tenant_id'        => $this->tenant->id,
-            'crm_account_id'   => $this->execAccount->id,
-            'sales_person_id'  => $this->adminUser->id,
-            'quotation_number' => '1003',
-            'quotation_date'   => now()->toDateString(),
-            'status'           => 'Accepted',
-            'is_current'       => true,
-            'total_amount'     => 15000,
-        ]);
-
-        $this->actingAs($this->execUser);
-
-        // Sales Orders Check:
-        $responseOrders = $this->withSession(['tenant_slug' => $this->tenant->slug])
-            ->get('/sales/orders');
-        $responseOrders->assertStatus(200);
-        $orderIds = collect($responseOrders->viewData('orders')->items())->pluck('id')->all();
-        $this->assertContains($orderOnMyCust->id, $orderIds, 'Account Manager sees orders for their managed account');
-        $this->assertNotContains($this->adminOrder->id, $orderIds, 'Account Manager does NOT see orders of other accounts');
-
-        // Quotations Check:
-        $responseQuotations = $this->withSession(['tenant_slug' => $this->tenant->slug])
-            ->get('/crm/quotations');
-        $responseQuotations->assertStatus(200);
-        $quotationIds = collect($responseQuotations->viewData('quotations')->items())->pluck('id')->all();
-        $this->assertContains($quotationOnMyAccount->id, $quotationIds, 'Account Manager sees quotations for their managed account');
-        $this->assertNotContains($this->adminQuotation->id, $quotationIds, 'Account Manager does NOT see quotations of other accounts');
-    }
-
-    public function test_account_manager_sees_invoices_payments_and_returns_for_accounts_they_manage(): void
+    public function test_sales_executive_sees_invoices_payments_and_returns_linked_to_own_orders(): void
     {
         // 1. Invoices
-        $invoiceOnMyCust = Invoice::create([
+        $invoiceOnMyOrder = Invoice::create([
             'tenant_id'      => $this->tenant->id,
             'customer_id'    => $this->execCustomer->id,
+            'sales_order_id' => $this->execOrder->id,
             'invoice_number' => 'INV-TEST-001',
             'invoice_date'   => now()->toDateString(),
             'status'         => 'Posted',
@@ -414,9 +267,10 @@ class SalesModulePermissionScopingTest extends TestCase
             'balance_due'    => 1000,
         ]);
 
-        $invoiceOnAdminCust = Invoice::create([
+        $invoiceOnAdminOrder = Invoice::create([
             'tenant_id'      => $this->tenant->id,
             'customer_id'    => $this->adminCustomer->id,
+            'sales_order_id' => $this->adminOrder->id,
             'invoice_number' => 'INV-TEST-002',
             'invoice_date'   => now()->toDateString(),
             'status'         => 'Posted',
@@ -425,8 +279,8 @@ class SalesModulePermissionScopingTest extends TestCase
             'balance_due'    => 2000,
         ]);
 
-        // 2. Payments
-        $paymentOnMyCust = CustomerPayment::create([
+        // 2. Payments allocated to sales orders
+        $paymentOnMyOrder = CustomerPayment::create([
             'tenant_id'      => $this->tenant->id,
             'customer_id'    => $this->execCustomer->id,
             'payment_number' => 'PAY-TEST-001',
@@ -435,8 +289,15 @@ class SalesModulePermissionScopingTest extends TestCase
             'amount'         => 1000,
             'status'         => 'Posted',
         ]);
+        PaymentAllocation::create([
+            'tenant_id'           => $this->tenant->id,
+            'customer_payment_id' => $paymentOnMyOrder->id,
+            'sales_order_id'      => $this->execOrder->id,
+            'invoice_id'          => $invoiceOnMyOrder->id,
+            'allocated_amount'    => 1000,
+        ]);
 
-        $paymentOnAdminCust = CustomerPayment::create([
+        $paymentOnAdminOrder = CustomerPayment::create([
             'tenant_id'      => $this->tenant->id,
             'customer_id'    => $this->adminCustomer->id,
             'payment_number' => 'PAY-TEST-002',
@@ -445,11 +306,19 @@ class SalesModulePermissionScopingTest extends TestCase
             'amount'         => 2000,
             'status'         => 'Posted',
         ]);
+        PaymentAllocation::create([
+            'tenant_id'           => $this->tenant->id,
+            'customer_payment_id' => $paymentOnAdminOrder->id,
+            'sales_order_id'      => $this->adminOrder->id,
+            'invoice_id'          => $invoiceOnAdminOrder->id,
+            'allocated_amount'    => 2000,
+        ]);
 
         // 3. Returns
-        $returnOnMyCust = SalesReturn::create([
+        $returnOnMyOrder = SalesReturn::create([
             'tenant_id'           => $this->tenant->id,
             'customer_id'         => $this->execCustomer->id,
+            'sales_order_id'      => $this->execOrder->id,
             'return_number'       => 'RET-TEST-001',
             'return_date'         => now()->toDateString(),
             'status'              => 'Pending',
@@ -457,9 +326,10 @@ class SalesModulePermissionScopingTest extends TestCase
             'total_refund_amount' => 500,
         ]);
 
-        $returnOnAdminCust = SalesReturn::create([
+        $returnOnAdminOrder = SalesReturn::create([
             'tenant_id'           => $this->tenant->id,
             'customer_id'         => $this->adminCustomer->id,
+            'sales_order_id'      => $this->adminOrder->id,
             'return_number'       => 'RET-TEST-002',
             'return_date'         => now()->toDateString(),
             'status'              => 'Pending',
@@ -474,53 +344,47 @@ class SalesModulePermissionScopingTest extends TestCase
             ->get('/sales/invoices');
         $responseInvoices->assertStatus(200);
         $invoiceIds = collect($responseInvoices->viewData('invoices')->items())->pluck('id')->all();
-        $this->assertContains($invoiceOnMyCust->id, $invoiceIds);
-        $this->assertNotContains($invoiceOnAdminCust->id, $invoiceIds);
+        $this->assertContains($invoiceOnMyOrder->id, $invoiceIds);
+        $this->assertNotContains($invoiceOnAdminOrder->id, $invoiceIds);
 
         // Customer Payments Check:
         $responsePayments = $this->withSession(['tenant_slug' => $this->tenant->slug])
             ->get('/sales/payments');
         $responsePayments->assertStatus(200);
         $paymentIds = collect($responsePayments->viewData('payments')->items())->pluck('id')->all();
-        $this->assertContains($paymentOnMyCust->id, $paymentIds);
-        $this->assertNotContains($paymentOnAdminCust->id, $paymentIds);
+        $this->assertContains($paymentOnMyOrder->id, $paymentIds);
+        $this->assertNotContains($paymentOnAdminOrder->id, $paymentIds);
 
         // Sales Returns Check:
         $responseReturns = $this->withSession(['tenant_slug' => $this->tenant->slug])
             ->get('/sales/returns');
         $responseReturns->assertStatus(200);
         $returnIds = collect($responseReturns->viewData('returns')->items())->pluck('id')->all();
-        $this->assertContains($returnOnMyCust->id, $returnIds);
-        $this->assertNotContains($returnOnAdminCust->id, $returnIds);
+        $this->assertContains($returnOnMyOrder->id, $returnIds);
+        $this->assertNotContains($returnOnAdminOrder->id, $returnIds);
     }
 
-    public function test_customer_dropdown_is_automatically_scoped_by_rbac_in_sales_order_and_invoice_create(): void
+    public function test_shared_customer_dropdown_is_available_in_sales_order_and_invoice_create(): void
     {
-        // 1. Sales Executive (SCOPE_OWN on crm.customers.view)
+        // Customers are shared tenant parties without CRM Account ownership.
         $this->actingAs($this->execUser);
 
         $soCreateResponse = $this->withSession(['tenant_slug' => $this->tenant->slug])
             ->get('/sales/orders/create');
         $soCreateResponse->assertStatus(200);
 
-        $customersInSo = $soCreateResponse->viewData('customers');
-        $customerIdsInSo = $customersInSo->pluck('id')->all();
+        $customerIdsInSo = $soCreateResponse->viewData('customers')->pluck('id')->all();
+        $this->assertContains($this->execCustomer->id, $customerIdsInSo);
+        $this->assertContains($this->adminCustomer->id, $customerIdsInSo);
 
-        $this->assertContains($this->execCustomer->id, $customerIdsInSo, 'Sales Executive sees their managed customer in SO dropdown');
-        $this->assertNotContains($this->adminCustomer->id, $customerIdsInSo, 'Sales Executive does NOT see other customer in SO dropdown');
-
-        // Invoice create
         $invCreateResponse = $this->withSession(['tenant_slug' => $this->tenant->slug])
             ->get('/sales/invoices/create');
         $invCreateResponse->assertStatus(200);
 
-        $customersInInv = $invCreateResponse->viewData('customers');
-        $customerIdsInInv = $customersInInv->pluck('id')->all();
+        $customerIdsInInv = $invCreateResponse->viewData('customers')->pluck('id')->all();
+        $this->assertContains($this->execCustomer->id, $customerIdsInInv);
+        $this->assertContains($this->adminCustomer->id, $customerIdsInInv);
 
-        $this->assertContains($this->execCustomer->id, $customerIdsInInv, 'Sales Executive sees their managed customer in Invoice dropdown');
-        $this->assertNotContains($this->adminCustomer->id, $customerIdsInInv, 'Sales Executive does NOT see other customer in Invoice dropdown');
-
-        // 2. Sales Manager (SCOPE_TENANT on crm.customers.view)
         $this->actingAs($this->managerUser);
 
         $mgrResponse = $this->withSession(['tenant_slug' => $this->tenant->slug])
@@ -528,8 +392,8 @@ class SalesModulePermissionScopingTest extends TestCase
         $mgrResponse->assertStatus(200);
 
         $mgrCustomers = $mgrResponse->viewData('customers')->pluck('id')->all();
-        $this->assertContains($this->execCustomer->id, $mgrCustomers, 'Sales Manager sees executive customer');
-        $this->assertContains($this->adminCustomer->id, $mgrCustomers, 'Sales Manager sees admin customer');
+        $this->assertContains($this->execCustomer->id, $mgrCustomers);
+        $this->assertContains($this->adminCustomer->id, $mgrCustomers);
     }
 }
 

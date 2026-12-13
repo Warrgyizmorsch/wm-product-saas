@@ -37,7 +37,7 @@ class GlobalSearchService
     {
         $query = trim($rawQuery);
         $module = strtolower(trim($module));
-        $validModules = ['all', 'navigation', 'production', 'inventory', 'sales', 'purchase', 'accounting', 'hrms', 'projects', 'crm'];
+        $validModules = ['all', 'navigation', 'production', 'inventory', 'sales', 'purchase', 'accounting'];
 
         if (! in_array($module, $validModules, true)) {
             $module = 'all';
@@ -81,16 +81,7 @@ class GlobalSearchService
             return $this->formatResponse($query, $module, array_slice($results, 0, self::MAX_TOTAL_RESULTS));
         }
 
-        // 4. CRM Domain
-        if (($module === 'all' || $module === 'crm') && $this->canAccessModule($user, 'crm')) {
-            $results = array_merge($results, $this->searchCrm($user, $query, $limitPerEntity));
-        }
-
-        if (count($results) >= self::MAX_TOTAL_RESULTS) {
-            return $this->formatResponse($query, $module, array_slice($results, 0, self::MAX_TOTAL_RESULTS));
-        }
-
-        // 5. Sales Domain
+        // 4. Sales Domain
         if (($module === 'all' || $module === 'sales') && $this->canAccessModule($user, 'sales')) {
             $results = array_merge($results, $this->searchSales($user, $query, $limitPerEntity));
         }
@@ -111,24 +102,6 @@ class GlobalSearchService
         // 7. Accounting Domain
         if (($module === 'all' || $module === 'accounting') && $this->canAccessModule($user, 'accounting')) {
             $results = array_merge($results, $this->searchAccounting($user, $query, $limitPerEntity));
-        }
-
-        if (count($results) >= self::MAX_TOTAL_RESULTS) {
-            return $this->formatResponse($query, $module, array_slice($results, 0, self::MAX_TOTAL_RESULTS));
-        }
-
-        // 8. HRMS Domain
-        if (($module === 'all' || $module === 'hrms') && $this->canAccessModule($user, 'hrms')) {
-            $results = array_merge($results, $this->searchHrms($user, $query, $limitPerEntity));
-        }
-
-        if (count($results) >= self::MAX_TOTAL_RESULTS) {
-            return $this->formatResponse($query, $module, array_slice($results, 0, self::MAX_TOTAL_RESULTS));
-        }
-
-        // 9. Projects Domain
-        if (($module === 'all' || $module === 'projects') && $this->canAccessModule($user, 'projects')) {
-            $results = array_merge($results, $this->searchProjects($user, $query, $limitPerEntity));
         }
 
         return $this->formatResponse($query, $module, array_slice($results, 0, self::MAX_TOTAL_RESULTS));
@@ -194,12 +167,9 @@ class GlobalSearchService
         $moduleSectionMap = [
             'production' => ['production'],
             'sales' => ['revenue_cycle'],
-            'crm' => ['revenue_cycle'],
             'purchase' => ['supply_chain'],
             'inventory' => ['supply_chain'],
             'accounting' => ['finance'],
-            'hrms' => ['hrms'],
-            'projects' => ['workspace'],
         ];
 
         $targetSections = $moduleSectionMap[$module] ?? null;
@@ -243,10 +213,7 @@ class GlobalSearchService
             $url = $item['url'] ?? '';
 
             // If a specific sub-module is requested within a shared section, ensure the item matches that domain
-            if ($module === 'sales' && ! str_contains(mb_strtolower($currentTrail . ' ' . $url), 'sale') && ! str_contains($url, '/sales/')) {
-                continue;
-            }
-            if ($module === 'crm' && ! str_contains(mb_strtolower($currentTrail . ' ' . $url), 'crm') && ! str_contains($url, '/crm/') && ! str_contains(mb_strtolower($currentTrail), 'lead') && ! str_contains(mb_strtolower($currentTrail), 'customer')) {
+            if ($module === 'sales' && ! str_contains(mb_strtolower($currentTrail . ' ' . $url), 'sale') && ! str_contains($url, '/sales/') && ! str_contains(mb_strtolower($currentTrail), 'customer')) {
                 continue;
             }
             if ($module === 'purchase' && ! str_contains(mb_strtolower($currentTrail . ' ' . $url), 'purchase') && ! str_contains($url, '/purchase/') && ! str_contains(mb_strtolower($currentTrail), 'vendor')) {
@@ -469,11 +436,11 @@ class GlobalSearchService
     }
 
     /**
-     * Search CRM Domain
+     * Search Sales Domain
      *
      * @return list<array{category: string, title: string, subtitle: string, url: string, icon: string}>
      */
-    private function searchCrm(User $user, string $query, int $limit): array
+    private function searchSales(User $user, string $query, int $limit): array
     {
         $results = [];
 
@@ -499,83 +466,6 @@ class GlobalSearchService
                 ];
             }
         }
-
-        // Leads
-        if ($this->hasAnyPermission($user, ['crm.leads.view', 'crm.leads.create'])) {
-            $leads = \App\Domains\CRM\Models\Lead::query()
-                ->select(['id', 'lead_number', 'company_name', 'contact_person', 'email', 'status'])
-                ->where(function ($q) use ($query) {
-                    $q->where('lead_number', 'like', "{$query}%")
-                      ->orWhere('company_name', 'like', "%{$query}%")
-                      ->orWhere('contact_person', 'like', "%{$query}%")
-                      ->orWhere('email', 'like', "%{$query}%");
-                })
-                ->limit($limit)
-                ->get();
-
-            foreach ($leads as $lead) {
-                $results[] = [
-                    'category' => 'Leads',
-                    'title' => (string) ($lead->company_name ?: $lead->contact_person ?: $lead->lead_number),
-                    'subtitle' => ($lead->lead_number ? $lead->lead_number . ' • ' : '') . ucfirst((string) $lead->status),
-                    'url' => route('crm.leads.show', $lead->id),
-                    'icon' => 'feather-user-check',
-                ];
-            }
-        }
-
-        // Deals
-        if ($this->hasAnyPermission($user, ['crm.deals.view', 'crm.leads.view'])) {
-            $deals = \App\Domains\CRM\Models\CrmDeal::query()
-                ->select(['id', 'deal_number', 'title', 'stage'])
-                ->where(function ($q) use ($query) {
-                    $q->where('deal_number', 'like', "{$query}%")
-                      ->orWhere('title', 'like', "%{$query}%");
-                })
-                ->limit($limit)
-                ->get();
-
-            foreach ($deals as $deal) {
-                $results[] = [
-                    'category' => 'Deals',
-                    'title' => (string) ($deal->title ?: $deal->deal_number),
-                    'subtitle' => ($deal->deal_number ? $deal->deal_number . ' • ' : '') . ucfirst((string) $deal->stage),
-                    'url' => route('crm.deals.show', $deal->id),
-                    'icon' => 'feather-target',
-                ];
-            }
-        }
-
-        // Quotations
-        if ($this->hasAnyPermission($user, ['crm.quotations.view', 'crm.quotations.create'])) {
-            $quotations = \App\Domains\CRM\Models\Quotation::query()
-                ->select(['id', 'quotation_number', 'total_amount', 'status'])
-                ->where('quotation_number', 'like', "{$query}%")
-                ->limit($limit)
-                ->get();
-
-            foreach ($quotations as $quotation) {
-                $results[] = [
-                    'category' => 'Quotations',
-                    'title' => (string) $quotation->quotation_number,
-                    'subtitle' => 'Status: ' . ucfirst((string) $quotation->status) . ($quotation->total_amount ? ' • ' . number_format((float) $quotation->total_amount, 2) : ''),
-                    'url' => route('crm.quotations.show', $quotation->id),
-                    'icon' => 'feather-file-text',
-                ];
-            }
-        }
-
-        return $results;
-    }
-
-    /**
-     * Search Sales Domain
-     *
-     * @return list<array{category: string, title: string, subtitle: string, url: string, icon: string}>
-     */
-    private function searchSales(User $user, string $query, int $limit): array
-    {
-        $results = [];
 
         // Sales Orders
         if ($this->hasAnyPermission($user, ['sales.orders.view', 'sales.orders.create'])) {
@@ -760,102 +650,6 @@ class GlobalSearchService
                     'subtitle' => ($journal->reference_type ? 'Type: ' . $journal->reference_type . ' • ' : '') . 'Status: ' . ucfirst((string) $journal->status),
                     'url' => route('accounting.journals.show', $journal->id),
                     'icon' => 'feather-file',
-                ];
-            }
-        }
-
-        return $results;
-    }
-
-    /**
-     * Search HRMS Domain
-     *
-     * @return list<array{category: string, title: string, subtitle: string, url: string, icon: string}>
-     */
-    private function searchHrms(User $user, string $query, int $limit): array
-    {
-        $results = [];
-
-        // Employees
-        if ($this->hasAnyPermission($user, ['hrms.employees.view', 'hrms.employees.create', 'hr.employees.manage'])) {
-            $employeeQuery = \App\Domains\HRMS\Models\Employee::query()
-                ->select(['id', 'employee_id', 'full_name', 'job_title', 'office_email', 'status'])
-                ->where(function ($q) use ($query) {
-                    $q->where('employee_id', 'like', "{$query}%")
-                      ->orWhere('full_name', 'like', "%{$query}%")
-                      ->orWhere('office_email', 'like', "%{$query}%");
-                });
-
-            // Scope results to the user's authorized organizational boundary
-            $employeeQuery = app(\App\Domains\HRMS\Services\HrmsScopeService::class)->applyEmployeeScope($employeeQuery, $user);
-
-            $employees = $employeeQuery
-                ->limit($limit)
-                ->get();
-
-            foreach ($employees as $emp) {
-                $results[] = [
-                    'category' => 'Employees',
-                    'title' => (string) ($emp->full_name ?: $emp->employee_id),
-                    'subtitle' => 'ID: ' . $emp->employee_id . ($emp->job_title ? ' • ' . $emp->job_title : '') . ($emp->office_email ? ' • ' . $emp->office_email : ''),
-                    'url' => route('hrms.employees.show', $emp->id),
-                    'icon' => 'feather-user',
-                ];
-            }
-        }
-
-        return $results;
-    }
-
-    /**
-     * Search Projects Domain
-     *
-     * @return list<array{category: string, title: string, subtitle: string, url: string, icon: string}>
-     */
-    private function searchProjects(User $user, string $query, int $limit): array
-    {
-        $results = [];
-
-        // Projects
-        if ($this->hasAnyPermission($user, ['projects.projects.view', 'projects.view'])) {
-            $projects = \App\Domains\Projects\Models\Project::query()
-                ->select(['id', 'project_code', 'name', 'status'])
-                ->where(function ($q) use ($query) {
-                    $q->where('project_code', 'like', "{$query}%")
-                      ->orWhere('name', 'like', "%{$query}%");
-                })
-                ->limit($limit)
-                ->get();
-
-            foreach ($projects as $project) {
-                $results[] = [
-                    'category' => 'Projects',
-                    'title' => (string) $project->name,
-                    'subtitle' => 'Code: ' . ($project->project_code ?: 'N/A') . ' • ' . ucfirst((string) $project->status),
-                    'url' => route('projects.show', $project->id),
-                    'icon' => 'feather-briefcase',
-                ];
-            }
-        }
-
-        // Tasks
-        if ($this->hasAnyPermission($user, ['projects.projects.view', 'projects.tasks.view'])) {
-            $tasks = \App\Domains\Projects\Models\Task::query()
-                ->select(['id', 'task_code', 'title', 'status'])
-                ->where(function ($q) use ($query) {
-                    $q->where('task_code', 'like', "{$query}%")
-                      ->orWhere('title', 'like', "%{$query}%");
-                })
-                ->limit($limit)
-                ->get();
-
-            foreach ($tasks as $task) {
-                $results[] = [
-                    'category' => 'Tasks',
-                    'title' => (string) $task->title,
-                    'subtitle' => ($task->task_code ? 'Code: ' . $task->task_code . ' • ' : '') . ucfirst((string) $task->status),
-                    'url' => route('projects.tasks.show', $task->id),
-                    'icon' => 'feather-check-square',
                 ];
             }
         }

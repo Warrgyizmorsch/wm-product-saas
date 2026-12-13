@@ -13,7 +13,7 @@ class InvoiceRepository
 
         $query = Invoice::query()
             ->where('tenant_id', $tenantId)
-            ->with(['customer.crmAccount', 'salesOrder.customer']);
+            ->with(['customer', 'salesOrder.customer']);
 
         if (!empty($filters['search'])) {
             $search = trim($filters['search']);

@@ -5,9 +5,6 @@ namespace App\Domains\Sales\Services;
 use App\Domains\Sales\Models\SalesOrder;
 use App\Domains\Sales\Repositories\SalesOrderRepository;
 use App\Domains\Inventory\Models\Product;
-use App\Domains\CRM\Models\Quotation;
-use App\Domains\CRM\Models\Lead;
-use App\Domains\CRM\Models\CrmDeal;
 use App\Domains\CRM\Models\Customer;
 use App\Domains\HRMS\Models\Company;
 use App\Models\GstConfiguration;
@@ -221,33 +218,6 @@ class SalesOrderService
 
             $salesOrder = $this->salesOrders->create($data);
             $salesOrder->items()->createMany($itemsData);
-
-            if (!empty($data['quotation_id'])) {
-                $quotation = Quotation::find($data['quotation_id']);
-                if ($quotation) {
-                    $quotation->update(['status' => 'Converted']);
-                    if ($quotation->lead_id) {
-                        $lead = Lead::find($quotation->lead_id);
-                        if ($lead) {
-                            $lead->update([
-                                'status' => 'Converted',
-                                'is_customer' => true,
-                                'converted_at' => now(),
-                            ]);
-                        }
-                    }
-                    if ($quotation->crm_deal_id) {
-                        $deal = CrmDeal::find($quotation->crm_deal_id);
-                        if ($deal) {
-                            $deal->update([
-                                'stage' => 'Won',
-                                'probability' => 100,
-                                'estimated_value' => $salesOrder->total_amount,
-                            ]);
-                        }
-                    }
-                }
-            }
 
             if (! $skipInterCompany) {
                 app(InterCompanyService::class)->handleSalesOrderCreated($salesOrder);

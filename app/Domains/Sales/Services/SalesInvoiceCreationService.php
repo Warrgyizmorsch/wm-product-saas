@@ -207,7 +207,7 @@ class SalesInvoiceCreationService
                 InvoiceItem::create($line);
             }
 
-            return $invoice->load(['items.product', 'customer', 'project']);
+            return $invoice->load(['items.product', 'customer']);
         });
     }
 

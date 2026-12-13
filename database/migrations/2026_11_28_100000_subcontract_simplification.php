@@ -67,7 +67,10 @@ return new class extends Migration
         foreach (self::OP_TABLES as $tableName) {
             $this->dropServiceProductForeignKey($tableName);
             Schema::table($tableName, function (Blueprint $table) use ($tableName) {
-                $drop = array_values(array_filter(self::OLD_OP_COLUMNS, fn ($column) => Schema::hasColumn($tableName, $column)));
+                $columns = DB::getDriverName() === 'sqlite'
+                    ? array_diff(self::OLD_OP_COLUMNS, ['subcontract_service_product_id'])
+                    : self::OLD_OP_COLUMNS;
+                $drop = array_values(array_filter($columns, fn ($column) => Schema::hasColumn($tableName, $column)));
                 if ($drop !== []) {
                     $table->dropColumn($drop);
                 }
@@ -202,7 +205,7 @@ return new class extends Migration
 
     private function dropServiceProductForeignKey(string $tableName): void
     {
-        if (!Schema::hasColumn($tableName, 'subcontract_service_product_id')) {
+        if (DB::getDriverName() === 'sqlite' || !Schema::hasColumn($tableName, 'subcontract_service_product_id')) {
             return;
         }
         foreach (Schema::getForeignKeys($tableName) as $foreignKey) {

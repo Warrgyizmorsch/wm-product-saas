@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Domains\CRM\Models\Quotation;
 use App\Domains\Sales\Models\Invoice;
 use App\Models\WhatsAppConfiguration;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -259,57 +258,6 @@ class WhatsAppService
                 'status' => 'offline',
             ];
         }
-    }
-
-    public function sendQuotation(Quotation $quotation, string $mobile, ?string $customCaption = null, $customPdfFile = null): array
-    {
-        $quotation->load(['items.product', 'lead', 'crmDeal', 'crmAccount']);
-
-        if ($customPdfFile && method_exists($customPdfFile, 'isValid') && $customPdfFile->isValid()) {
-            $pdfBinary = file_get_contents($customPdfFile->getRealPath());
-            $filename = $customPdfFile->getClientOriginalName() ?: "Quotation_{$quotation->quotation_number}.pdf";
-        } else {
-            $pdf = Pdf::loadView('modules.crm.quotations.pdf', compact('quotation'));
-            $pdfBinary = $pdf->output();
-            $filename = "Quotation_{$quotation->quotation_number}.pdf";
-        }
-
-        $dealTitle = $quotation->crmDeal?->title ?: ($quotation->lead?->title ?: 'your enquiry');
-        $totalFormatted = format_currency($quotation->total_amount);
-
-        $defaultCaption = "Dear Valued Client,\n\n"
-            . "Please find attached Quotation *{$quotation->quotation_number}* for *{$dealTitle}* (Total: *{$totalFormatted}*).\n\n"
-            . "👉 *Please respond with one of the options below:*\n"
-            . "1️⃣ Reply *1* or *ACCEPT* to Accept Quotation\n"
-            . "2️⃣ Reply *2* or *REJECT [reason]* to Reject Quotation\n\n"
-            . "Thank you,\nSales Team";
-
-        $caption = $customCaption ?: $defaultCaption;
-
-        $cleanMobile = preg_replace('/\D/', '', trim($mobile));
-        if (strlen($cleanMobile) === 10) {
-            $cleanMobile = '91' . $cleanMobile;
-        }
-
-        $updateData = ['phone' => $cleanMobile ?: $mobile];
-        if (in_array($quotation->status, ['Draft', 'Approved', 'Pending Approval'])) {
-            $updateData['status'] = 'Quotation Sent';
-        }
-        $quotation->update($updateData);
-
-        if (isset($updateData['status'])) {
-            try {
-                app(\App\Domains\CRM\Services\QuotationService::class)->handleQuotationStatusChange($quotation, 'Quotation Sent');
-            } catch (\Throwable $e) {
-            }
-        }
-
-        return $this->sendDocument(
-            mobile: $mobile,
-            binary: $pdfBinary,
-            filename: $filename,
-            caption: $caption
-        );
     }
 
     public function sendInvoice(Invoice $invoice, string $mobile, ?string $customCaption = null, $customPdfFile = null): array

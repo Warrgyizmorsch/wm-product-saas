@@ -32,14 +32,6 @@
                     @endforeach
                 </select>
             </x-ui.filter-field>
-            <x-ui.filter-field label="Project" col="col-md-3">
-                <select name="project_id" class="form-select form-select-sm">
-                    <option value="" @selected(!$projectId)>All Projects</option>
-                    @foreach ($projects as $p)
-                        <option value="{{ $p->id }}" @selected($projectId == $p->id)>{{ $p->project_code ? $p->project_code . ' — ' : '' }}{{ $p->name }}</option>
-                    @endforeach
-                </select>
-            </x-ui.filter-field>
         </x-ui.filter-toolbar>
     </x-ui.card>
 

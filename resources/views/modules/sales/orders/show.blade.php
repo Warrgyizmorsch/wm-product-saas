@@ -435,22 +435,6 @@
                     </li>
                 @endif
 
-                @if ($order->projects && $order->projects->isNotEmpty())
-                    <li><hr class="dropdown-divider my-1"></li>
-                    <li>
-                        <a class="dropdown-item py-1.5 fs-13" href="{{ route('projects.show', $order->projects->first()->project_code) }}">
-                            <i class="feather-folder me-2 text-info"></i>{{ __('projects.view_project') }} ({{ $order->projects->first()->project_code }})
-                        </a>
-                    </li>
-                @elseif (!in_array($order->status, ['Draft', 'Cancelled', 'Short-Closed']) && auth()->user()->can('create', \App\Domains\Projects\Models\Project::class))
-                    <li><hr class="dropdown-divider my-1"></li>
-                    <li>
-                        <button type="button" class="dropdown-item py-1.5 fs-13" data-bs-toggle="modal" data-bs-target="#convertToProjectModal">
-                            <i class="feather-folder-plus me-2 text-primary"></i>{{ __('projects.convert_to_project') }}
-                        </button>
-                    </li>
-                @endif
-
                 @if (in_array($order->status, ['Confirmed', 'Partially Shipped', 'In Fulfillment']))
                     <li><hr class="dropdown-divider my-1"></li>
                     <li>
@@ -596,17 +580,6 @@
                             <strong>Order Date:</strong>
                             {{ $order->order_date ? $order->order_date->format('d/m/Y') : '—' }}
                         </span>
-                        @if($order->quotation)
-                            <span>&bull;</span>
-                            <span>
-                                <i class="feather-file-text me-1 text-info"></i>
-                                <strong>Quotation Ref:</strong>
-                                <a href="{{ route('crm.quotations.show', $order->quotation_id) }}"
-                                    class="text-primary fw-bold hover-underline">
-                                    {{ $order->quotation->quotation_number }}
-                                </a>
-                            </span>
-                        @endif
                         @if($order->payment_terms)
                             <span>&bull;</span>
                             <span class="badge bg-soft-info text-info px-2 py-0.5 fs-11">
@@ -1676,40 +1649,6 @@
             </div>
         </div>
     </div>
-
-    @if (!in_array($order->status, ['Draft', 'Cancelled']) && auth()->user()->can('create', \App\Domains\Projects\Models\Project::class))
-        <x-ui.modal id="convertToProjectModal" :title="'<i class=\'feather-folder-plus me-2 text-primary\'></i>' . __('projects.convert_to_project')" :centered="true" size="lg" :formAction="route('sales.orders.convert-to-project', $order->id)" formMethod="POST">
-
-            <p class="text-muted fs-13 mb-3">
-                {{ __('projects.convert_so_to_project_desc', ['order' => $order->sales_order_number]) ?: "Convert this Sales Order into a Project. Delivery milestones will be created for each order line item automatically." }}
-            </p>
-
-            <div class="row g-3">
-                <div class="col-12">
-                    <x-ui.odoo-form-ui type="input" name="project_name" :label="__('projects.project_name')" :value="'Delivery: ' . $order->sales_order_number" :required="true" />
-                </div>
-                <div class="col-md-6">
-                    <x-ui.odoo-form-ui type="input" inputType="date" name="start_date" :label="__('projects.start_date')"
-                        :value="$order->order_date ? $order->order_date->format('Y-m-d') : date('Y-m-d')" />
-                </div>
-                <div class="col-md-6">
-                    <x-ui.odoo-form-ui type="input" inputType="date" name="end_date" :label="__('projects.end_date')"
-                        :value="$order->shipment_date ? $order->shipment_date->format('Y-m-d') : date('Y-m-d', strtotime('+30 days'))" />
-                </div>
-                <div class="col-12">
-                    <x-ui.odoo-form-ui type="input" inputType="number" step="0.01" name="budget_amount"
-                        :label="__('projects.budget_amount')" :value="$order->total_amount" />
-                </div>
-            </div>
-
-            <x-slot:footer>
-                <x-ui.button variant="light" size="sm" data-bs-dismiss="modal">{{ __('crm.cancel') }}</x-ui.button>
-                <x-ui.button type="submit" variant="primary" size="sm" class="fw-bold" icon="feather-check-circle">
-                    {{ __('projects.create_project') }}
-                </x-ui.button>
-            </x-slot:footer>
-        </x-ui.modal>
-    @endif
 
     <!-- Short-Close Order Modal -->
     @if (in_array($order->status, ['Confirmed', 'Partially Shipped', 'In Fulfillment']))

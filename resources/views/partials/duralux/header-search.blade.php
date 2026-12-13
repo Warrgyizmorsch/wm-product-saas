@@ -41,8 +41,6 @@
                                         ['id' => 'production', 'label' => 'Production'],
                                         ['id' => 'accounting', 'label' => 'Accounting'],
                                         ['id' => 'hrms', 'label' => 'HRMS'],
-                                        ['id' => 'projects', 'label' => 'Projects'],
-                                        ['id' => 'crm', 'label' => 'CRM'],
                                     ];
                                 @endphp
                                 @foreach ($searchScopes as $scope)

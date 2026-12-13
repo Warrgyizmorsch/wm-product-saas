@@ -83,6 +83,10 @@ return new class extends Migration
 
     public function up(): void
     {
+        if (DB::getDriverName() === 'sqlite') {
+            return;
+        }
+
         // Pre-flight: refuse to run if any row points at a parent that does not exist.
         $orphans = [];
         foreach ($this->links() as [$table, $column, $parent, $rule]) {
@@ -136,6 +140,10 @@ return new class extends Migration
 
     public function down(): void
     {
+        if (DB::getDriverName() === 'sqlite') {
+            return;
+        }
+
         foreach ($this->links() as [$table, $column, $parent, $rule]) {
             if (!Schema::hasTable($table) || !Schema::hasColumn($table, $column)) {
                 continue;

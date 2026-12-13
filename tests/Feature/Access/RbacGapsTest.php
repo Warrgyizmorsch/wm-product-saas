@@ -2,7 +2,6 @@
 
 namespace Tests\Feature\Access;
 
-use App\Domains\HRMS\Models\ExpenseCategory;
 use App\Models\Access\Role;
 use App\Models\Access\UserRole;
 use App\Models\Tenant;
@@ -44,24 +43,9 @@ class RbacGapsTest extends TestCase
         return $this->actingAs($user)->withHeader('X-Tenant', 'acme');
     }
 
-    public function test_expense_categories_need_the_expense_policy_permission(): void
+    public function test_scanner_page_needs_permission(): void
     {
-        $this->signedIn($this->staff)->post(route('hrms.expense-categories.store'), ['name' => 'Travel', 'code' => 'TRV'])->assertForbidden();
-        $this->assertDatabaseMissing('expense_categories', ['code' => 'TRV']);
-
-        $this->signedIn($this->owner)->post(route('hrms.expense-categories.store'), ['name' => 'Travel', 'code' => 'TRV'])->assertRedirect();
-        $category = ExpenseCategory::query()->withoutGlobalScopes()->where('code', 'TRV')->firstOrFail();
-
-        $this->signedIn($this->staff)->put(route('hrms.expense-categories.update', $category), ['name' => 'Hacked', 'code' => 'TRV'])->assertForbidden();
-        $this->signedIn($this->staff)->delete(route('hrms.expense-categories.destroy', $category))->assertForbidden();
-        $this->assertSame('Travel', $category->fresh()->name);
-    }
-
-    public function test_probation_crm_activities_and_scanner_pages_need_permission(): void
-    {
-        foreach (['hrms.probation.index', 'crm.activities.index', 'production.mes.scanner.index'] as $route) {
-            $this->signedIn($this->staff)->get(route($route))->assertForbidden();
-        }
+        $this->signedIn($this->staff)->get(route('production.mes.scanner.index'))->assertForbidden();
 
         $this->signedIn($this->owner)->get(route('production.mes.scanner.index'))->assertOk();
     }
@@ -107,14 +91,14 @@ class RbacGapsTest extends TestCase
         $this->assertTrue($access->allows($engineer, 'production.routing.create', $context));
         $this->assertFalse($access->allows($engineer, 'production.routing.approve', $context));
 
-        // Role text never makes a tenant user a platform admin or bypasses Projects RBAC.
+        // Role text never makes a tenant user a platform admin or bypasses tenant RBAC.
         $fakeSuper = User::create(['tenant_id' => $this->tenant->id, 'name' => 'Fake', 'email' => 'fake@acme.test', 'password' => bcrypt('password'), 'role' => 'super_admin']);
         $this->assertFalse($access->allows($fakeSuper, 'platform.tenants.manage'));
-        $this->assertFalse($access->allows($fakeSuper, 'projects.dashboard.view', $context));
-        $this->assertFalse($access->allows($fakeSuper, 'projects.reports.view', $context));
+        $this->assertFalse($access->allows($fakeSuper, 'accounting.journals.view', $context));
+        $this->assertFalse($access->allows($fakeSuper, 'accounting.reports.view', $context));
 
         $fakeAdmin = User::create(['tenant_id' => $this->tenant->id, 'name' => 'FakeAdmin', 'email' => 'fakeadmin@acme.test', 'password' => bcrypt('password'), 'role' => 'admin']);
-        $this->assertFalse($access->allows($fakeAdmin, 'projects.dashboard.view', $context));
-        $this->assertFalse($access->allows($fakeAdmin, 'projects.reports.view', $context));
+        $this->assertFalse($access->allows($fakeAdmin, 'accounting.journals.view', $context));
+        $this->assertFalse($access->allows($fakeAdmin, 'accounting.reports.view', $context));
     }
 }

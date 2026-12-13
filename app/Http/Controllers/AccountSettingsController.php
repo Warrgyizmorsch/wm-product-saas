@@ -69,7 +69,7 @@ class AccountSettingsController extends Controller
         // Resolve linked HRMS employee if present
         $employee = null;
         if (class_exists(\App\Domains\HRMS\Models\Employee::class)) {
-            $employee = $user->relationLoaded('employee')
+            $employee = ($user->relationLoaded('employee') && $user->employee)
                 ? $user->employee
                 : \App\Domains\HRMS\Models\Employee::resolveForUser($user);
         }

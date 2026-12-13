@@ -205,11 +205,11 @@ class AccessAuthorizationTest extends TestCase
     public function tenant_owner_can_deny_and_then_allow_a_specific_permission_override_for_a_user(): void
     {
         $target = $this->createUserWithRole('overridden@example.com', 'sales_executive', $this->tenant);
-        $permission = Permission::where('name', 'crm.leads.create')->firstOrFail();
+        $permission = Permission::where('name', 'sales.orders.create')->firstOrFail();
 
-        // sales_executive is granted crm.leads.create at tenant scope by RbacSeeder,
+        // sales_executive is granted sales.orders.create at tenant scope by RbacSeeder,
         // so an explicit deny override should block it despite the role grant.
-        $this->assertTrue(app(\App\Services\Access\AccessService::class)->allows($target, 'crm.leads.create', [
+        $this->assertTrue(app(\App\Services\Access\AccessService::class)->allows($target, 'sales.orders.create', [
             'tenant_id' => $this->tenant->id,
         ]));
 
@@ -228,7 +228,7 @@ class AccessAuthorizationTest extends TestCase
             'reason' => 'Under investigation',
         ]);
 
-        $this->assertFalse(app(\App\Services\Access\AccessService::class)->allows($target->fresh(), 'crm.leads.create', [
+        $this->assertFalse(app(\App\Services\Access\AccessService::class)->allows($target->fresh(), 'sales.orders.create', [
             'tenant_id' => $this->tenant->id,
         ]));
 
@@ -245,7 +245,7 @@ class AccessAuthorizationTest extends TestCase
             'permission_id' => $permission->id,
         ]);
 
-        $this->assertTrue(app(\App\Services\Access\AccessService::class)->allows($target->fresh(), 'crm.leads.create', [
+        $this->assertTrue(app(\App\Services\Access\AccessService::class)->allows($target->fresh(), 'sales.orders.create', [
             'tenant_id' => $this->tenant->id,
         ]));
     }
@@ -402,7 +402,7 @@ class AccessAuthorizationTest extends TestCase
     public function super_admin_can_edit_a_system_roles_permissions(): void
     {
         $systemRole = Role::query()->whereNull('tenant_id')->where('slug', 'sales_executive')->firstOrFail();
-        $permission = Permission::where('name', 'crm.leads.view')->firstOrFail();
+        $permission = Permission::where('name', 'sales.orders.view')->firstOrFail();
 
         $response = $this->actingAs($this->superAdmin)->withHeader('X-Tenant', 'test-tenant')
             ->put(route('access.roles.permissions.update', $systemRole), [

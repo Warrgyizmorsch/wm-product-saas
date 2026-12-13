@@ -12,7 +12,7 @@ use Database\Seeders\RbacSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
-/** The app-style sidebar: inside CRM you see only CRM's menu, opened on the page you are on. */
+/** The app-style sidebar: inside Sales you see only Sales's menu, opened on the page you are on. */
 class AppMenuTest extends TestCase
 {
     use RefreshDatabase;
@@ -65,33 +65,33 @@ class AppMenuTest extends TestCase
         return array_values(array_filter($routes));
     }
 
-    public function test_inside_crm_only_crm_menus_are_listed_and_the_current_group_is_open(): void
+    public function test_inside_sales_only_sales_menus_are_listed_and_the_current_group_is_open(): void
     {
-        $nav = $this->nav($this->owner, 'crm.leads.index');
+        $nav = $this->nav($this->owner, 'sales.orders.index');
 
-        $this->assertSame('crm', $nav['app']);
+        $this->assertSame('sales', $nav['app']);
         $this->assertNotEmpty($nav['items']);
 
         foreach ($nav['items'] as $item) {
-            $this->assertSame('crm', $item['app'], $item['label']);
+            $this->assertSame('sales', $item['app'], $item['label']);
         }
 
         $routes = $this->routes($nav);
-        $this->assertContains('crm.leads.index', $routes);
-        $this->assertContains('crm.dashboard', $routes);
+        $this->assertContains('sales.orders.index', $routes);
+        $this->assertContains('crm.customers.index', $routes);
         $this->assertNotContains('inventory.products.index', $routes);
         $this->assertNotContains('production.orders.index', $routes);
         $this->assertNotContains('accounting.dashboard', $routes);
 
-        // The current page is highlighted, and its screens are listed directly (no "CRM" group inside the CRM app).
+        // The current page is highlighted, and its screens are listed directly (no "Sales" group inside the Sales app).
         $active = collect($nav['items'])->filter(fn (array $item) => $item['active']);
         $this->assertCount(1, $active);
-        $this->assertSame('crm.leads.index', $active->first()['route']);
+        $this->assertSame('sales.orders.index', $active->first()['route']);
     }
 
     public function test_a_group_named_like_its_app_is_replaced_by_its_screens(): void
     {
-        foreach (['crm.leads.index' => 'CRM', 'purchase.orders.index' => 'Purchase', 'inventory.products.index' => 'Inventory', 'sales.orders.index' => 'Sales'] as $route => $app) {
+        foreach (['purchase.orders.index' => 'Purchase', 'inventory.products.index' => 'Inventory', 'sales.orders.index' => 'Sales'] as $route => $app) {
             $nav = $this->nav($this->owner, $route);
 
             foreach ($nav['items'] as $item) {
@@ -108,17 +108,15 @@ class AppMenuTest extends TestCase
     public function test_each_module_page_selects_its_own_app(): void
     {
         $expected = [
-            'crm.dashboard' => 'crm',
-            'crm.quotations.index' => 'sales',         // Quotations are listed under Sales
+            'crm.customers.index' => 'sales',
             'sales.orders.index' => 'sales',
             'supply-chain.dashboard' => 'inventory',
             'inventory.products.index' => 'inventory',
             'purchase.orders.index' => 'purchase',
             'grns.index' => 'purchase',
             'production.orders.index' => 'production',
-            'hrms.dashboard' => 'hrms',
+            'hrms.org.index' => 'hrms',
             'accounting.dashboard' => 'accounting',
-            'projects.index' => 'projects',
             'access.users.index' => 'admin',
             'platform.plans.index' => 'admin',
         ];
@@ -131,7 +129,7 @@ class AppMenuTest extends TestCase
     public function test_a_page_outside_the_menu_still_belongs_to_its_apps_prefix(): void
     {
         $this->assertSame('hrms', $this->nav($this->owner, 'hrms.somewhere.unlisted')['app']);
-        $this->assertSame('crm', $this->nav($this->owner, 'crm.leads.create')['app']);
+        $this->assertSame('sales', $this->nav($this->owner, 'crm.somewhere.unlisted')['app']);
     }
 
     public function test_workspace_pages_show_the_whole_menu(): void
@@ -148,7 +146,7 @@ class AppMenuTest extends TestCase
     public function test_users_only_get_the_apps_their_role_reaches(): void
     {
         $all = array_keys($this->nav($this->owner, 'dashboard')['apps']);
-        foreach (['crm', 'sales', 'inventory', 'purchase', 'production', 'hrms', 'accounting'] as $app) {
+        foreach (['sales', 'inventory', 'purchase', 'production', 'hrms', 'accounting'] as $app) {
             $this->assertContains($app, $all, $app);
         }
 
@@ -156,10 +154,10 @@ class AppMenuTest extends TestCase
         // links — Payment Terms, Email & SMTP, WhatsApp — carry no permission in menu.php today.)
         $none = $this->makeUser('plain@acme.test', null);
         $this->assertSame(['admin'], array_keys($this->nav($none, 'dashboard')['apps']));
-        $this->assertNull($this->nav($none, 'crm.dashboard')['app']);
+        $this->assertNull($this->nav($none, 'sales.orders.index')['app']);
 
         $sales = array_keys($this->nav($this->makeUser('sales@acme.test', 'sales_manager'), 'dashboard')['apps']);
-        $this->assertContains('crm', $sales);
+        $this->assertContains('sales', $sales);
         $this->assertNotContains('production', $sales);
         $this->assertNotContains('accounting', $sales);
     }
@@ -168,7 +166,7 @@ class AppMenuTest extends TestCase
     {
         $apps = $this->nav($this->owner, 'dashboard')['apps'];
 
-        $this->assertSame(route('crm.dashboard'), $apps['crm']['url']);
+        $this->assertSame(route('crm.customers.index'), $apps['sales']['url']);
         $this->assertSame(route('supply-chain.dashboard'), $apps['inventory']['url']);
 
         foreach ($apps as $key => $app) {
@@ -178,24 +176,24 @@ class AppMenuTest extends TestCase
 
     public function test_the_current_app_is_marked_in_the_app_list(): void
     {
-        $apps = $this->nav($this->owner, 'crm.leads.index')['apps'];
+        $apps = $this->nav($this->owner, 'sales.orders.index')['apps'];
 
-        $this->assertTrue($apps['crm']['active']);
-        $this->assertFalse($apps['sales']['active']);
+        $this->assertTrue($apps['sales']['active']);
+        $this->assertFalse($apps['purchase']['active']);
     }
 
     public function test_the_sidebar_and_launcher_render_for_both_modes(): void
     {
         // Inside an app the sidebar expands that app under its group caption and
         // lists every other app under "Enterprise Modules" (ui-reference/code.html).
-        $apps = $this->nav($this->owner, 'crm.dashboard')['apps'];
-        $crm = $this->actingAs($this->owner)->get(route('crm.dashboard'))->assertOk();
-        $crm->assertSee('data-nav-app="crm"', false);
-        $crm->assertSee('Revenue Cycle');
-        $crm->assertSee('Enterprise Modules');
-        $crm->assertSee('data-app="sales"', false);
-        $crm->assertSee($apps['sales']['url'], false);
-        $crm->assertDontSee('data-app="crm"', false);
+        $apps = $this->nav($this->owner, 'sales.orders.index')['apps'];
+        $sales = $this->actingAs($this->owner)->get(route('sales.orders.index'))->assertOk();
+        $sales->assertSee('data-nav-app="sales"', false);
+        $sales->assertSee('Revenue Cycle');
+        $sales->assertSee('Enterprise Modules');
+        $sales->assertSee('data-app="purchase"', false);
+        $sales->assertSee($apps['purchase']['url'], false);
+        $sales->assertDontSee('data-app="sales"', false);
 
         $home = $this->actingAs($this->owner)->get(route('dashboard'))->assertOk();
         $home->assertDontSee('data-nav-app=', false);

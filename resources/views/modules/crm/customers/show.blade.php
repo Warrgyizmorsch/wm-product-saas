@@ -23,12 +23,6 @@
                 {{ __('crm.create_new_invoice') }}
             </x-ui.button>
         @endif
-        @if($customer->crmAccount)
-            <x-ui.button href="{{ route('crm.accounts.show', $customer->crmAccount->id) }}" variant="secondary"
-                icon="feather-briefcase">
-                {{ __('crm.view_account') }}
-            </x-ui.button>
-        @endif
         <a href="{{ route('crm.customers.edit', $customer) }}"
             class="btn btn-primary px-3 d-inline-flex align-items-center">
             <i class="feather-edit me-1.5"></i>{{ __('crm.edit') ?? 'Edit Customer' }}
@@ -59,13 +53,6 @@
                                     size="sm" />
                             @endif
 
-                            @if($customer->crmAccount)
-                                <span class="badge bg-soft-info text-info border fs-11 px-2.5 py-1 ms-2"
-                                    title="{{ __('crm.linked_crm_account') }}">
-                                    <i class="feather-building me-1.5"></i>{{ __('crm.account_colon') }}
-                                    <strong>{{ $customer->crmAccount->name }}</strong>
-                                </span>
-                            @endif
                             <x-inter-company.party-badge :party="$customer" />
                         </div>
 
@@ -83,11 +70,6 @@
                             @if($customer->email)
                                 <span><i class="feather-mail me-1 text-primary"></i><a href="mailto:{{ $customer->email }}"
                                         class="text-primary fw-semibold">{{ $customer->email }}</a></span>
-                                <span class="text-black-50">•</span>
-                            @endif
-                            @if($customer->crmAccount?->owner)
-                                <span><i class="feather-user me-1 text-primary"></i>{{ __('crm.account_manager') }}: <strong
-                                        class="text-dark">{{ $customer->crmAccount->owner->name }}</strong></span>
                             @endif
                         </div>
 
@@ -235,9 +217,7 @@
                                     @foreach($invoices as $inv)
                                         @php
                                             $linkedSO = $inv->salesOrder;
-                                            $linkedDeal = $linkedSO?->quotation?->deal;
                                             $soNo = $linkedSO ? ($linkedSO->sales_order_number ?: ($linkedSO->so_number ?: ('SO-' . str_pad($linkedSO->id, 4, '0', STR_PAD_LEFT)))) : null;
-                                            $dealNo = $linkedDeal ? ($linkedDeal->deal_number ?: ('DL-' . str_pad($linkedDeal->id, 4, '0', STR_PAD_LEFT))) : null;
                                         @endphp
                                         <tr>
                                             <td class="font-monospace fw-bold text-primary">
@@ -250,24 +230,6 @@
                                             </td>
                                             <td>
                                                 <div class="d-flex flex-column gap-2 py-1">
-                                                    @if($dealNo)
-                                                        <div>
-                                                            <span class="fs-10 text-muted uppercase me-1">Deal:</span>
-                                                            @if(Route::has('crm.deals.show'))
-                                                                <a href="{{ route('crm.deals.show', $linkedDeal->id) }}"
-                                                                    class="badge bg-soft-info text-info text-decoration-none fw-bold px-2.5 py-1.5 d-inline-flex align-items-center"
-                                                                    title="Title: {{ $linkedDeal->title }}">
-                                                                    <i class="feather-git-branch me-1"></i>{{ $dealNo }}
-                                                                </a>
-                                                            @else
-                                                                <span
-                                                                    class="badge bg-soft-info text-info fw-bold px-2.5 py-1.5 d-inline-flex align-items-center"
-                                                                    title="{{ $linkedDeal->title }}"><i
-                                                                        class="feather-git-branch me-1"></i>{{ $dealNo }}</span>
-                                                            @endif
-                                                        </div>
-                                                    @endif
-
                                                     @if($soNo)
                                                         <div>
                                                             <span class="fs-10 text-muted uppercase me-1">SO:</span>
@@ -281,7 +243,7 @@
                                                                     class="badge bg-soft-primary text-primary font-monospace px-2.5 py-1.5 d-inline-flex align-items-center">{{ $soNo }}</span>
                                                             @endif
                                                         </div>
-                                                    @elseif(!$dealNo)
+                                                    @else
                                                         <span class="text-muted fs-12">— {{ __('crm.direct_invoice') }} —</span>
                                                     @endif
                                                 </div>
@@ -359,9 +321,6 @@
                                         @php
                                             $firstAlloc = $pay->allocations->first();
                                             $payInv = $firstAlloc?->invoice;
-                                            $paySO = $firstAlloc?->salesOrder ?: $payInv?->salesOrder;
-                                            $payDeal = $paySO?->quotation?->deal;
-                                            $dealNo = $payDeal ? ($payDeal->deal_number ?: ('DL-' . str_pad($payDeal->id, 4, '0', STR_PAD_LEFT))) : null;
                                         @endphp
                                         <tr>
                                             <td class="font-monospace fw-bold text-success">
@@ -371,25 +330,6 @@
                                             </td>
                                             <td>
                                                 <div class="d-flex flex-column gap-2 py-1">
-                                                    @if($dealNo)
-                                                        <div>
-                                                            <span
-                                                                class="fs-10 text-muted uppercase me-1">{{ __('crm.deal_colon') }}</span>
-                                                            @if(Route::has('crm.deals.show'))
-                                                                <a href="{{ route('crm.deals.show', $payDeal->id) }}"
-                                                                    class="badge bg-soft-info text-info text-decoration-none fw-bold px-2.5 py-1.5 d-inline-flex align-items-center"
-                                                                    title="Title: {{ $payDeal->title }}">
-                                                                    <i class="feather-git-branch me-1"></i>{{ $dealNo }}
-                                                                </a>
-                                                            @else
-                                                                <span
-                                                                    class="badge bg-soft-info text-info fw-bold px-2.5 py-1.5 d-inline-flex align-items-center"
-                                                                    title="{{ $payDeal->title }}"><i
-                                                                        class="feather-git-branch me-1"></i>{{ $dealNo }}</span>
-                                                            @endif
-                                                        </div>
-                                                    @endif
-
                                                     @if($payInv)
                                                         <div>
                                                             <span
@@ -404,7 +344,7 @@
                                                                     class="badge bg-soft-primary text-primary font-monospace px-2.5 py-1.5 d-inline-flex align-items-center">{{ $payInv->invoice_number }}</span>
                                                             @endif
                                                         </div>
-                                                    @elseif(!$dealNo)
+                                                    @else
                                                         <span class="text-muted fs-12">— {{ __('crm.advance_general_receipt') }}
                                                             —</span>
                                                     @endif
@@ -474,8 +414,6 @@
                                     @foreach($salesOrders as $so)
                                         @php
                                             $orderNo = $so->sales_order_number ?: ($so->so_number ?: ($so->order_number ?: ('SO-' . str_pad($so->id, 4, '0', STR_PAD_LEFT))));
-                                            $linkedDeal = $so->quotation?->deal;
-                                            $dealNo = $linkedDeal ? ($linkedDeal->deal_number ?: ('DL-' . str_pad($linkedDeal->id, 4, '0', STR_PAD_LEFT))) : null;
                                         @endphp
                                         <tr>
                                             <td class="font-monospace fw-bold text-primary">
@@ -488,43 +426,7 @@
                                             </td>
                                             <td>
                                                 <div class="d-flex flex-column gap-2 py-1">
-                                                    @if($dealNo)
-                                                        <div>
-                                                            <span
-                                                                class="fs-10 text-muted uppercase me-1">{{ __('crm.deal_colon') }}</span>
-                                                            @if(Route::has('crm.deals.show'))
-                                                                <a href="{{ route('crm.deals.show', $linkedDeal->id) }}"
-                                                                    class="badge bg-soft-info text-info text-decoration-none fw-bold px-2.5 py-1.5 d-inline-flex align-items-center"
-                                                                    title="Title: {{ $linkedDeal->title }}">
-                                                                    <i class="feather-git-branch me-1"></i>{{ $dealNo }}
-                                                                </a>
-                                                            @else
-                                                                <span
-                                                                    class="badge bg-soft-info text-info fw-bold px-2.5 py-1.5 d-inline-flex align-items-center"
-                                                                    title="{{ $linkedDeal->title }}"><i
-                                                                        class="feather-git-branch me-1"></i>{{ $dealNo }}</span>
-                                                            @endif
-                                                        </div>
-                                                    @endif
-
-                                                    @if($so->quotation)
-                                                        <div>
-                                                            <span
-                                                                class="fs-10 text-muted uppercase me-1">{{ __('crm.quote_colon') }}</span>
-                                                            @if(Route::has('crm.quotations.show'))
-                                                                <a href="{{ route('crm.quotations.show', $so->quotation->id) }}"
-                                                                    class="badge bg-soft-secondary text-secondary font-monospace text-decoration-none px-2.5 py-1.5 d-inline-flex align-items-center">
-                                                                    <i
-                                                                        class="feather-file-text me-1"></i>{{ $so->quotation->quotation_number }}
-                                                                </a>
-                                                            @else
-                                                                <span
-                                                                    class="badge bg-soft-secondary text-secondary font-monospace px-2.5 py-1.5 d-inline-flex align-items-center">{{ $so->quotation->quotation_number }}</span>
-                                                            @endif
-                                                        </div>
-                                                    @elseif(!$dealNo)
-                                                        <span class="text-muted fs-12">— {{ __('crm.direct_order') }} —</span>
-                                                    @endif
+                                                    <span class="text-muted fs-12">— {{ __('crm.direct_order') }} —</span>
                                                 </div>
                                             </td>
                                             <td>{{ $so->order_date ? \Carbon\Carbon::parse($so->order_date)->format('d/m/Y') : '—' }}
@@ -582,20 +484,13 @@
                         $ledgerRows = collect();
                         foreach ($invoices as $inv) {
                             $linkedSO = $inv->salesOrder;
-                            $linkedDeal = $linkedSO?->quotation?->deal;
                             $soNo = $linkedSO ? ($linkedSO->sales_order_number ?: ($linkedSO->so_number ?: ('SO-' . str_pad($linkedSO->id, 4, '0', STR_PAD_LEFT)))) : null;
-                            $dealNo = $linkedDeal ? ($linkedDeal->deal_number ?: ('DL-' . str_pad($linkedDeal->id, 4, '0', STR_PAD_LEFT))) : null;
-                            $dealTitle = $linkedDeal ? ($linkedDeal->title ?: $linkedDeal->name) : null;
-                            $dealId = $linkedDeal?->id;
 
                             $ledgerRows->push([
                                 'date' => $inv->invoice_date ?: $inv->created_at,
                                 'type' => 'Invoice',
                                 'reference' => $inv->invoice_number,
                                 'description' => 'Sales Invoice #' . $inv->invoice_number,
-                                'deal_no' => $dealNo,
-                                'deal_title' => $dealTitle,
-                                'deal_id' => $dealId,
                                 'so_no' => $soNo,
                                 'debit' => floatval($inv->total_amount),
                                 'credit' => 0.00,
@@ -603,11 +498,7 @@
                         }
                         foreach ($salesReturns ?? [] as $ret) {
                             $linkedSO = $ret->salesOrder;
-                            $linkedDeal = $linkedSO?->quotation?->deal;
                             $soNo = $linkedSO ? ($linkedSO->sales_order_number ?: ($linkedSO->so_number ?: ('SO-' . str_pad($linkedSO->id, 4, '0', STR_PAD_LEFT)))) : null;
-                            $dealNo = $linkedDeal ? ($linkedDeal->deal_number ?: ('DL-' . str_pad($linkedDeal->id, 4, '0', STR_PAD_LEFT))) : null;
-                            $dealTitle = $linkedDeal ? ($linkedDeal->title ?: $linkedDeal->name) : null;
-                            $dealId = $linkedDeal?->id;
 
                             $retTaxable = (float) $ret->items->sum(fn($i) => floatval($i->quantity) * floatval($i->unit_price));
                             $taxAmt = round($retTaxable * 0.18, 2);
@@ -618,9 +509,6 @@
                                     'type' => 'Credit Note',
                                     'reference' => $ret->return_number ?: ('RET-' . str_pad($ret->id, 4, '0', STR_PAD_LEFT)),
                                     'description' => 'Sales Return / Credit Note #' . ($ret->return_number ?: ('RET-' . str_pad($ret->id, 4, '0', STR_PAD_LEFT))),
-                                    'deal_no' => $dealNo,
-                                    'deal_title' => $dealTitle,
-                                    'deal_id' => $dealId,
                                     'so_no' => $soNo,
                                     'debit' => 0.00,
                                     'credit' => $retAmount,
@@ -631,10 +519,6 @@
                             $firstAlloc = $pay->allocations->first();
                             $payInv = $firstAlloc?->invoice;
                             $paySO = $firstAlloc?->salesOrder ?: $payInv?->salesOrder;
-                            $payDeal = $paySO?->quotation?->deal;
-                            $dealNo = $payDeal ? ($payDeal->deal_number ?: ('DL-' . str_pad($payDeal->id, 4, '0', STR_PAD_LEFT))) : null;
-                            $dealTitle = $payDeal ? ($payDeal->title ?: $payDeal->name) : null;
-                            $dealId = $payDeal?->id;
                             $soNo = $paySO ? ($paySO->sales_order_number ?: ($paySO->so_number ?: ('SO-' . str_pad($paySO->id, 4, '0', STR_PAD_LEFT)))) : null;
 
                             $ledgerRows->push([
@@ -642,9 +526,6 @@
                                 'type' => 'Payment Receipt',
                                 'reference' => $pay->payment_number ?: ('RCP-' . str_pad($pay->id, 4, '0', STR_PAD_LEFT)),
                                 'description' => 'Payment Received (' . ($pay->payment_method ?: 'Bank') . ')' . ($payInv ? ' against INV #' . $payInv->invoice_number : ''),
-                                'deal_no' => $dealNo,
-                                'deal_title' => $dealTitle,
-                                'deal_id' => $dealId,
                                 'so_no' => $soNo,
                                 'debit' => 0.00,
                                 'credit' => floatval($pay->amount),
@@ -695,32 +576,13 @@
                                             <td class="font-monospace text-dark fw-bold">{{ $row['reference'] }}</td>
                                             <td>{{ $row['description'] }}</td>
                                             <td>
-                                                @if($row['deal_no'] || $row['so_no'])
+                                                @if($row['so_no'])
                                                     <div class="d-flex flex-column gap-2 py-1">
-                                                        @if($row['deal_no'])
-                                                            <div>
-                                                                @if($row['deal_id'] && Route::has('crm.deals.show'))
-                                                                    <a href="{{ route('crm.deals.show', $row['deal_id']) }}"
-                                                                        class="badge bg-soft-info text-info text-decoration-none fw-bold px-2.5 py-1.5 d-inline-flex align-items-center"
-                                                                        title="Title: {{ $row['deal_title'] }}">
-                                                                        <i class="feather-git-branch me-1"></i>{{ $row['deal_no'] }}
-                                                                    </a>
-                                                                @else
-                                                                    <span
-                                                                        class="badge bg-soft-info text-info fw-bold px-2.5 py-1.5 d-inline-flex align-items-center"
-                                                                        title="{{ $row['deal_title'] }}"><i
-                                                                            class="feather-git-branch me-1"></i>{{ $row['deal_no'] }}</span>
-                                                                @endif
-                                                            </div>
-                                                        @endif
-
-                                                        @if($row['so_no'])
-                                                            <div>
-                                                                <span
-                                                                    class="badge bg-soft-primary text-primary font-monospace px-2.5 py-1.5 d-inline-flex align-items-center"><i
-                                                                        class="feather-shopping-cart me-1"></i>{{ $row['so_no'] }}</span>
-                                                            </div>
-                                                        @endif
+                                                        <div>
+                                                            <span
+                                                                class="badge bg-soft-primary text-primary font-monospace px-2.5 py-1.5 d-inline-flex align-items-center"><i
+                                                                    class="feather-shopping-cart me-1"></i>{{ $row['so_no'] }}</span>
+                                                        </div>
                                                     </div>
                                                 @else
                                                     <span class="text-muted">—</span>

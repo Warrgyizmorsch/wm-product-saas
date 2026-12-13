@@ -76,26 +76,17 @@
                                 data-self-company-found="{{ ($scStatus['found'] ?? false) ? '1' : '0' }}"
                                 data-self-company-name="{{ $scStatus['target_name'] ?? '' }}"
                                 data-self-company-warning="{{ $scStatus['warning'] ?? '' }}"
-                                @selected(old('customer_id', $prefillQuotation?->customer_id ?? request('customer_id')) == $c->id)>
+                                @selected(old('customer_id', request('customer_id')) == $c->id)>
                                 {{ $c->name }} ({{ $c->email ?: $c->phone ?: 'No Contact' }})
                             </option>
                         @endforeach
                     </x-ui.odoo-form-ui>
                     <x-inter-company.order-party-alert selectId="customerSelect" targetType="Purchase Order" />
 
-                    <x-ui.odoo-form-ui type="select" :label="__('crm.quotation_ref')" name="quotation_id" id="quotationSelect">
-                        <option value="">{{ __('crm.select_quotation_ref') }}</option>
-                        @foreach ($quotations as $q)
-                            <option value="{{ $q->id }}" @selected(old('quotation_id', $prefillQuotation?->id) == $q->id)>
-                                {{ $q->quotation_number }} - {{ $q->customer?->name }} ({{ format_currency($q->total_amount) }})
-                            </option>
-                        @endforeach
-                    </x-ui.odoo-form-ui>
-
                     <x-ui.odoo-form-ui type="select" :label="__('crm.sales_rep')" name="sales_person_id">
                         <option value="">{{ __('crm.select_sales_rep') }}</option>
                         @foreach ($salesReps as $u)
-                            <option value="{{ $u->id }}" @selected(old('sales_person_id', $prefillQuotation?->sales_person_id) == $u->id)>
+                            <option value="{{ $u->id }}" @selected(old('sales_person_id') == $u->id)>
                                 {{ $u->name }}
                             </option>
                         @endforeach
@@ -110,7 +101,7 @@
                     <x-ui.odoo-form-ui type="select" :label="__('crm.payment_terms')" name="payment_terms" id="paymentTermsSelect">
                         <option value="">{{ __('crm.choose_payment_terms') }}</option>
                         @foreach ($paymentTerms as $pt)
-                            <option value="{{ $pt->name }}" data-due-days="{{ $pt->due_days }}" @selected(old('payment_terms', $prefillQuotation?->crmDeal?->payment_terms ?? $prefillQuotation?->payment_terms) == $pt->name)>
+                            <option value="{{ $pt->name }}" data-due-days="{{ $pt->due_days }}" @selected(old('payment_terms') == $pt->name)>
                                 {{ $pt->display_name }}
                             </option>
                         @endforeach
@@ -121,46 +112,22 @@
                 <div class="col-md-6">
                     @php
                         $defaultDiscountType = 'item_wise';
-                        if ($prefillQuotation) {
-                            if ($prefillQuotation->effective_discount_type === 'item_wise') {
-                                $defaultDiscountType = 'item_wise';
-                            } elseif ($prefillQuotation->effective_discount_type === 'none') {
-                                $defaultDiscountType = 'without_discount';
-                            } elseif ($prefillQuotation->effective_discount_type === 'order_wise') {
-                                $defaultDiscountType = 'order_wise';
-                            } elseif ($prefillQuotation->items->sum('discount') > 0) {
-                                $defaultDiscountType = 'item_wise';
-                            } elseif ((float)$prefillQuotation->discount > 0) {
-                                $defaultDiscountType = 'order_wise';
-                            } else {
-                                $defaultDiscountType = 'without_discount';
-                            }
-                        }
-
                         $defaultTaxType = 'item_wise_tax';
-                        if ($prefillQuotation && $prefillQuotation->tax_type === 'exempt') {
-                            $defaultTaxType = 'without_tax';
-                        }
-
                         $defaultGstType = 'cgst_sgst';
-                        if ($prefillQuotation && $prefillQuotation->tax_type === 'inter_state') {
-                            $defaultGstType = 'igst';
-                        } else {
-                            $initialCustId = old('customer_id', $prefillQuotation?->customer_id ?? request('customer_id'));
-                            if ($initialCustId) {
-                                $initialCust = $customers->firstWhere('id', $initialCustId);
-                                if ($initialCust) {
-                                    $iCustGstin = strtoupper(trim((string) ($initialCust->gstin ?? $initialCust->tax_number ?? '')));
-                                    $iCustClean = preg_replace('/[^0-9A-Za-z]/', '', $iCustGstin);
-                                    $iCustPrefix = substr($iCustClean, 0, 2);
-                                    if (!empty($companyGstPrefix) && !empty($iCustPrefix)) {
-                                        $defaultGstType = ($companyGstPrefix === $iCustPrefix) ? 'cgst_sgst' : 'igst';
-                                    }
+                        $initialCustId = old('customer_id', request('customer_id'));
+                        if ($initialCustId) {
+                            $initialCust = $customers->firstWhere('id', $initialCustId);
+                            if ($initialCust) {
+                                $iCustGstin = strtoupper(trim((string) ($initialCust->gstin ?? $initialCust->tax_number ?? '')));
+                                $iCustClean = preg_replace('/[^0-9A-Za-z]/', '', $iCustGstin);
+                                $iCustPrefix = substr($iCustClean, 0, 2);
+                                if (!empty($companyGstPrefix) && !empty($iCustPrefix)) {
+                                    $defaultGstType = ($companyGstPrefix === $iCustPrefix) ? 'cgst_sgst' : 'igst';
                                 }
                             }
                         }
 
-                        $defaultTaxMode = $prefillQuotation?->effective_tax_mode ?? 'exclusive';
+                        $defaultTaxMode = 'exclusive';
                     @endphp
 
                     <x-ui.odoo-form-ui type="select" :label="__('crm.discount_option')" name="discount_type" id="discountTypeSelect" :required="true">
@@ -262,7 +229,7 @@
                             <div class="d-flex justify-content-between align-items-center mb-3 d-none" id="summaryDiscountRow">
                                 <span class="text-muted fs-13 fw-semibold" id="summaryDiscountLabel">{{ __('crm.less_item_discounts') }}</span>
                                 <input type="text" id="calcDiscountDisplay" class="form-control form-control-sm text-end fw-bold text-danger" style="width: 150px; height: 34px; border: 1px solid #cbd5e1; border-radius: 4px; background-color: #f8fafc;" readonly value="-0.00">
-                                <input type="number" name="discount" id="discountInput" class="form-control form-control-sm text-end fw-bold text-danger d-none" style="width: 150px; height: 34px; border: 1px solid #cbd5e1; border-radius: 4px;" value="{{ old('discount', $prefillQuotation ? round(convert_from_base($prefillQuotation->discount), 2) : 0) }}" step="0.01">
+                                <input type="number" name="discount" id="discountInput" class="form-control form-control-sm text-end fw-bold text-danger d-none" style="width: 150px; height: 34px; border: 1px solid #cbd5e1; border-radius: 4px;" value="{{ old('discount', 0) }}" step="0.01">
                             </div>
 
                             <!-- 3. Items Taxable Value -->
@@ -359,16 +326,6 @@
                 }
                 if (shipping) {
                     $('textarea[name="shipping_address"]').val(shipping);
-                }
-            });
-
-            // Redirect on quotation reference select
-            $('#quotationSelect').on('change', function() {
-                const quotationId = $(this).val();
-                if (quotationId) {
-                    window.location.href = "{{ route('sales.orders.create') }}?quotation_id=" + quotationId;
-                } else {
-                    window.location.href = "{{ route('sales.orders.create') }}";
                 }
             });
 
@@ -795,28 +752,7 @@
                 applyCustomerGstAndAddress(true);
             }
 
-            // Prefill order items
-            @php
-                $mappedPrefillItems = $prefillQuotation ? $prefillQuotation->items->map(function($item) {
-                    return [
-                        'id' => $item->id,
-                        'product_id' => $item->product_id,
-                        'description' => $item->description,
-                        'quantity' => $item->quantity,
-                        'unit_price' => convert_from_base($item->unit_price),
-                        'tax_rate' => $item->tax_rate,
-                        'discount' => convert_from_base($item->discount ?? 0),
-                    ];
-                }) : [];
-            @endphp
-            const prefillItems = @json($mappedPrefillItems);
-            if (prefillItems.length > 0) {
-                prefillItems.forEach(function(item) {
-                    addRow(item);
-                });
-            } else {
-                addRow();
-            }
+            addRow();
 
             // Fast Barcode Scan Lookup for Sales Orders
             function handleOrderBarcodeScan() {

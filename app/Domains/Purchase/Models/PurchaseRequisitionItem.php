@@ -51,11 +51,6 @@ class PurchaseRequisitionItem extends Model
         return $this->belongsTo(SalesOrderItem::class, 'sales_order_item_id');
     }
 
-    public function projectTask(): BelongsTo
-    {
-        return $this->belongsTo(\App\Domains\Projects\Models\Task::class, 'project_task_id');
-    }
-
     public function product(): BelongsTo
     {
         return $this->belongsTo(Product::class, 'product_id');

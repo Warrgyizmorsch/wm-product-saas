@@ -260,7 +260,7 @@ class LoginController extends Controller
                 ->exists();
         }
 
-        $accessibleModules = $accessService->allowedModulesFor($user) ?? ['hrms', 'purchase', 'sales', 'crm', 'inventory', 'accounting', 'production', 'projects'];
+        $accessibleModules = $accessService->allowedModulesFor($user) ?? ['purchase', 'sales', 'inventory', 'accounting', 'production'];
 
         $payload = [
             'user' => [

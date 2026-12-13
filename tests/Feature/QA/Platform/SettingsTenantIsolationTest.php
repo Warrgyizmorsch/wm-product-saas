@@ -7,7 +7,6 @@ use App\Domains\Platform\Models\PaymentTerm;
 use App\Domains\Platform\Models\Transporter;
 use App\Models\EmailConfiguration;
 use App\Models\GstConfiguration;
-use App\Models\MetaConfiguration;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
@@ -114,27 +113,19 @@ class SettingsTenantIsolationTest extends TestCase
         Mail::assertNothingSent();
     }
 
-    public function test_meta_and_gst_settings_of_another_tenant_cannot_be_deleted(): void
+    public function test_gst_settings_of_another_tenant_cannot_be_deleted(): void
     {
-        $this->asA()->post(route('platform.metaSettings.store'), [
-            'name' => 'A Meta', 'access_token' => 'EAA-a', 'default_source' => 'facebook', 'default_priority' => 'high',
-        ]);
         $this->asA()->post(route('platform.gstSettings.store'), [
             'provider' => 'sandbox', 'environment' => 'sandbox', 'auth_type' => 'api_key',
             'seller_gstin' => '08AAAAA0000A1Z5', 'legal_name' => 'A Pvt Ltd', 'address_line1' => 'Line 1',
             'location' => 'Udaipur', 'pincode' => '313001', 'state_code' => '08',
         ]);
 
-        $meta = MetaConfiguration::withoutGlobalScopes()->where('tenant_id', $this->tenantA->id)->firstOrFail();
         $gst = GstConfiguration::query()->where('tenant_id', $this->tenantA->id)->firstOrFail();
 
-        // MetaSettingController::destroy catches every exception and redirects
-        // with a flash error, so judge by the data rather than the status.
-        $this->asB()->delete(route('platform.metaSettings.destroy', $meta->id));
         $this->assertDenied($this->asB()->delete(route('platform.gstSettings.destroy', $gst->id)), 'gst destroy');
         $this->assertDenied($this->asB()->postJson(route('platform.gstSettings.test', $gst->id)), 'gst test');
 
-        $this->assertNotNull(MetaConfiguration::withoutGlobalScopes()->find($meta->id));
         $this->assertNotNull(GstConfiguration::query()->find($gst->id));
     }
 

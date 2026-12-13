@@ -46,7 +46,7 @@ class PublicWebhookSecurityTest extends TestCase
     public function test_whatsapp_webhook_cannot_forge_an_outbound_message(): void
     {
         $this->withHeader('X-Tenant', $this->tenantA->slug)
-            ->postJson(route('crm.whatsapp.webhook'), [
+            ->postJson(route('platform.whatsapp.webhook'), [
                 'sender_number' => '919999999999',
                 'message_body' => 'We have refunded you in full',
                 'direction' => 'outbound',
@@ -56,29 +56,5 @@ class PublicWebhookSecurityTest extends TestCase
             'direction' => 'outbound',
             'message_body' => 'We have refunded you in full',
         ]);
-    }
-
-    public function test_meta_webhook_handshake_does_not_echo_the_challenge_for_a_wrong_verify_token(): void
-    {
-        $response = $this->get(route('webhooks.meta-leadgen', [
-            'hub_mode' => 'subscribe',
-            'hub_verify_token' => 'definitely-wrong',
-            'hub_challenge' => 'CHALLENGE-123',
-        ]));
-
-        $this->assertStringNotContainsString('CHALLENGE-123', (string) $response->getContent());
-        $this->assertNotSame(200, $response->getStatusCode());
-    }
-
-    public function test_meta_webhook_ignores_an_unsigned_lead_payload(): void
-    {
-        $leadsBefore = \App\Domains\CRM\Models\Lead::withoutGlobalScopes()->count();
-
-        $this->postJson(route('webhooks.meta-leadgen'), [
-            'object' => 'page',
-            'entry' => [['id' => '123', 'changes' => [['field' => 'leadgen', 'value' => ['leadgen_id' => '999', 'page_id' => '123']]]]],
-        ]);
-
-        $this->assertSame($leadsBefore, \App\Domains\CRM\Models\Lead::withoutGlobalScopes()->count());
     }
 }

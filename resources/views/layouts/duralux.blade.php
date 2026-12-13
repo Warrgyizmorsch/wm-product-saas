@@ -281,8 +281,7 @@
                 // Get master from select attr first, then fallback to selected option attr, then fallback by element ID
                 var master = select.attr('data-master')
                     || select.data('master')
-                    || select.find('option[value="__ADD_NEW__"]').attr('data-master')
-                    || (select.attr('id') === 'crm_contact_id' ? 'contact' : null);
+                    || select.find('option[value="__ADD_NEW__"]').attr('data-master');
 
                 if (!master) return;
 
@@ -663,7 +662,6 @@
 
     <script src="{{ asset('assets/js/dynamic-geography.js') }}"></script>
     <script src="{{ asset('assets/js/tax-identity-formatter.js') }}?v={{ @filemtime(public_path('assets/js/tax-identity-formatter.js')) }}"></script>
-    <script src="{{ asset('assets/js/crm-meeting-location-picker.js') }}?v={{ @filemtime(public_path('assets/js/crm-meeting-location-picker.js')) }}"></script>
     <script>
         // Global safety: automatically hoist any opened Bootstrap modal to document.body
         // to prevent CSS stacking context traps (e.g. nested inside .nxl-container or .main-content)

@@ -60,14 +60,11 @@ class NotificationControllerTest extends TestCase
     public function test_module_badge_classes(): void
     {
         $expected = [
-            'hrms' => 'bg-soft-primary text-primary',
             'purchase' => 'bg-soft-info text-info',
             'production' => 'bg-soft-warning text-warning',
             'sales' => 'bg-soft-success text-success',
-            'crm' => 'bg-soft-danger text-danger',
             'inventory' => 'bg-soft-purple text-purple',
             'accounting' => 'bg-soft-dark text-dark',
-            'projects' => 'bg-soft-secondary text-secondary',
             'unknown' => 'bg-soft-secondary text-dark',
         ];
         foreach (array_keys($expected) as $module) {

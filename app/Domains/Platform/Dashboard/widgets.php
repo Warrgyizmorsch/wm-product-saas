@@ -40,10 +40,8 @@ return [
             $plan = tenant_allowed_modules();
             $links = [
                 ['Accounting dashboard', 'accounting.dashboard', 'accounting', 'accounting.reports.view'],
-                ['CRM dashboard', 'crm.dashboard', 'crm', 'crm.leads.view'],
                 ['Supply chain dashboard', 'supply-chain.dashboard', 'inventory', 'inventory.products.view'],
                 ['Production dashboard', 'production.dashboard', 'production', 'production.intelligence.view'],
-                ['HRMS dashboard', 'hrms.dashboard', 'hrms', 'hrms.employees.view'],
             ];
 
             return ['rows' => collect($links)

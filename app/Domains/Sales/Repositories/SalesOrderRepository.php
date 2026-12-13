@@ -14,7 +14,7 @@ class SalesOrderRepository
 {
     public function find(int $id): ?SalesOrder
     {
-        return SalesOrder::withoutGlobalScope('rbac_scope')->with(['customer', 'salesPerson', 'quotation', 'items.product', 'items.warehouse'])->find($id);
+        return SalesOrder::withoutGlobalScope('rbac_scope')->with(['customer', 'salesPerson', 'items.product', 'items.warehouse'])->find($id);
     }
 
     public function findWithDetails(int $id): SalesOrder
@@ -22,7 +22,6 @@ class SalesOrderRepository
         return SalesOrder::withoutGlobalScope('rbac_scope')->with([
             'customer', 
             'salesPerson', 
-            'quotation', 
             'items.product', 
             'items.warehouse',
             'materialRequirements.items', 
@@ -74,7 +73,7 @@ class SalesOrderRepository
 
         $query = SalesOrder::query()
             ->where('tenant_id', $tenantId)
-            ->with(['customer.crmAccount', 'quotation', 'invoices', 'dispatches', 'salesPerson']);
+            ->with(['customer', 'invoices', 'dispatches', 'salesPerson']);
 
         if (!empty($filters['search'])) {
             $search = trim($filters['search']);

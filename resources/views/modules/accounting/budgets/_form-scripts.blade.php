@@ -42,13 +42,11 @@
                 $mappedAccounts = $accounts->map(fn ($a) => ['id' => $a->id, 'code' => $a->code, 'name' => $a->name]);
                 $mappedCostCenters = $costCenters->map(fn ($c) => ['id' => $c->id, 'code' => $c->code, 'name' => $c->name]);
                 $mappedDepartments = $departments->map(fn ($d) => ['id' => $d->id, 'name' => $d->name]);
-                $mappedProjects = $projects->map(fn ($p) => ['id' => $p->id, 'name' => $p->name]);
                 $existingLines = ($budget ?? null)
                     ? $budget->lines->map(fn ($l) => [
                         'chart_of_account_id' => $l->chart_of_account_id,
                         'cost_center_id' => $l->cost_center_id,
                         'department_id' => $l->department_id,
-                        'project_id' => $l->project_id,
                         'amount' => $l->amount,
                     ])
                     : [];
@@ -56,7 +54,6 @@
             const accountsList = @json($mappedAccounts);
             const costCentersList = @json($mappedCostCenters);
             const departmentsList = @json($mappedDepartments);
-            const projectsList = @json($mappedProjects);
             const existingLines = @json($existingLines);
 
             function escapeHtml(string) {
@@ -87,14 +84,13 @@
             function buildDimensionValueOptions(type, selectedId) {
                 if (type === 'cost_center') return dimensionOptions(costCentersList, selectedId, 'code_name');
                 if (type === 'department') return dimensionOptions(departmentsList, selectedId, 'name');
-                if (type === 'project') return dimensionOptions(projectsList, selectedId, 'name');
                 return '<option value="">—</option>';
             }
 
             function getRowHtml(index, line) {
                 line = line || {};
-                const dimensionType = line.cost_center_id ? 'cost_center' : (line.department_id ? 'department' : (line.project_id ? 'project' : ''));
-                const dimensionId = line.cost_center_id || line.department_id || line.project_id || '';
+                const dimensionType = line.cost_center_id ? 'cost_center' : (line.department_id ? 'department' : '');
+                const dimensionId = line.cost_center_id || line.department_id || '';
 
                 return `
                     <tr class="item-row" data-row-id="${index}">
@@ -108,7 +104,6 @@
                                 <option value="" ${dimensionType === '' ? 'selected' : ''}>None</option>
                                 <option value="cost_center" ${dimensionType === 'cost_center' ? 'selected' : ''}>Cost Center</option>
                                 <option value="department" ${dimensionType === 'department' ? 'selected' : ''}>Department</option>
-                                <option value="project" ${dimensionType === 'project' ? 'selected' : ''}>Project</option>
                             </select>
                         </td>
                         <td>
@@ -135,7 +130,7 @@
 
             function renameDimensionValueSelect(row, type) {
                 const select = row.find('.dimension-value-select');
-                const fieldName = type === 'department' ? 'department_id' : (type === 'project' ? 'project_id' : 'cost_center_id');
+                const fieldName = type === 'department' ? 'department_id' : 'cost_center_id';
                 select.attr('name', `lines[${row.data('row-id')}][${fieldName}]`);
             }
 
@@ -175,7 +170,6 @@
                     chart_of_account_id: $row.find('.account-select').val(),
                     cost_center_id: dimensionType === 'cost_center' ? dimensionId : null,
                     department_id: dimensionType === 'department' ? dimensionId : null,
-                    project_id: dimensionType === 'project' ? dimensionId : null,
                     amount: $row.find('.amount-input').val(),
                 });
                 newRow.insertAfter($row);
@@ -195,7 +189,7 @@
                 $('#itemsTable tbody').append(newRow);
 
                 if (line) {
-                    const type = line.cost_center_id ? 'cost_center' : (line.department_id ? 'department' : (line.project_id ? 'project' : ''));
+                    const type = line.cost_center_id ? 'cost_center' : (line.department_id ? 'department' : '');
                     renameDimensionValueSelect(newRow, type);
                 }
 

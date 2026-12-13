@@ -35,7 +35,7 @@ class ModuleUninstallTest extends TestCase
 
         $this->plan = Plan::create([
             'name' => 'Uninstall Test', 'slug' => 'uninstall-test', 'price' => 0, 'currency' => 'INR',
-            'billing_cycle' => 'monthly', 'features' => ['crm', 'sales'], 'is_active' => true,
+            'billing_cycle' => 'monthly', 'features' => ['sales'], 'is_active' => true,
         ]);
 
         $this->tenant = Tenant::create([
@@ -124,23 +124,23 @@ class ModuleUninstallTest extends TestCase
     {
         $payment = SubscriptionPayment::create([
             'tenant_id' => $this->tenant->id, 'plan_id' => $this->plan->id,
-            'purpose' => SubscriptionPayment::PURPOSE_MODULE_ADDON, 'modules' => ['projects'],
+            'purpose' => SubscriptionPayment::PURPOSE_MODULE_ADDON, 'modules' => ['production'],
             'gateway' => 'fake', 'gateway_order_id' => 'order_p', 'amount' => 99900,
             'currency' => 'INR', 'status' => SubscriptionPayment::STATUS_PAID,
         ]);
-        $this->modules->install($this->tenant, ['projects'], $payment, null, TenantModule::BILLING_LIFETIME);
+        $this->modules->install($this->tenant, ['production'], $payment, null, TenantModule::BILLING_LIFETIME);
 
-        $this->uninstall('projects');
-        $this->reinstall('projects');
+        $this->uninstall('production');
+        $this->reinstall('production');
 
-        $this->assertSame($payment->id, TenantModule::query()->where('module', 'projects')->sole()->subscription_payment_id);
+        $this->assertSame($payment->id, TenantModule::query()->where('module', 'production')->sole()->subscription_payment_id);
     }
 
     public function test_a_plan_module_cannot_be_uninstalled(): void
     {
-        $this->uninstall('crm')->assertSessionHas('error', 'CRM is included in your plan — change your plan to remove it.');
+        $this->uninstall('sales')->assertSessionHas('error', 'Sales is included in your plan — change your plan to remove it.');
 
-        $this->assertContains('crm', $this->allowed());
+        $this->assertContains('sales', $this->allowed());
     }
 
     public function test_a_module_another_installed_module_needs_cannot_be_uninstalled(): void
@@ -151,7 +151,7 @@ class ModuleUninstallTest extends TestCase
         $this->uninstall('production')->assertSessionHas('success');
         $this->uninstall('inventory')->assertSessionHas('success');
 
-        $this->assertEqualsCanonicalizing(['crm', 'sales'], $this->allowed());
+        $this->assertEqualsCanonicalizing(['sales'], $this->allowed());
     }
 
     public function test_reinstall_needs_its_requirements_back_first(): void
@@ -168,14 +168,14 @@ class ModuleUninstallTest extends TestCase
 
     public function test_a_module_never_bought_cannot_be_reinstalled_for_free(): void
     {
-        $this->reinstall('hrms')->assertSessionHas('error');
+        $this->reinstall('accounting')->assertSessionHas('error');
 
-        $this->assertNotContains('hrms', $this->allowed());
+        $this->assertNotContains('accounting', $this->allowed());
     }
 
     public function test_uninstalling_twice_or_an_unknown_module_is_rejected(): void
     {
-        $this->uninstall('hrms')->assertSessionHas('error', 'HR & Payroll is not installed.');
+        $this->uninstall('accounting')->assertSessionHas('error', 'Accounting is not installed.');
         $this->uninstall('platform')->assertNotFound();
     }
 

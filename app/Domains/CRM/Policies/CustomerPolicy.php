@@ -25,11 +25,9 @@ class CustomerPolicy
 
     public function view(User $user, Customer $customer): bool
     {
-        $ownerId = $customer->crmAccount?->owner_id;
-
         return $this->access->allows($user, 'crm.customers.view', [
             'tenant_id'     => $customer->tenant_id,
-            'owner_id'      => $ownerId,
+            'owner_id'      => null,
             'branch_id'     => $customer->branch_id,
             'department_id' => $user->department_id,
             'company_id'    => $customer->company_id,
@@ -49,11 +47,9 @@ class CustomerPolicy
 
     public function update(User $user, Customer $customer): bool
     {
-        $ownerId = $customer->crmAccount?->owner_id;
-
         return $this->access->allows($user, 'crm.customers.update', [
             'tenant_id'     => $customer->tenant_id,
-            'owner_id'      => $ownerId,
+            'owner_id'      => null,
             'branch_id'     => $customer->branch_id,
             'department_id' => $user->department_id,
             'company_id'    => $customer->company_id,
@@ -62,11 +58,9 @@ class CustomerPolicy
 
     public function delete(User $user, Customer $customer): bool
     {
-        $ownerId = $customer->crmAccount?->owner_id;
-
         return $this->access->allows($user, 'crm.customers.delete', [
             'tenant_id'     => $customer->tenant_id,
-            'owner_id'      => $ownerId,
+            'owner_id'      => null,
             'branch_id'     => $customer->branch_id,
             'department_id' => $user->department_id,
             'company_id'    => $customer->company_id,

@@ -9,7 +9,6 @@ use App\Models\Concerns\BelongsToTenant;
 use App\Models\Concerns\HasInterCompanyOrder;
 use App\Models\User;
 use App\Domains\CRM\Models\Customer;
-use App\Domains\CRM\Models\Quotation;
 use App\Domains\Production\Models\ProductionOrder;
 use App\Domains\Purchase\Models\PurchaseRequisition;
 use Illuminate\Database\Eloquent\Casts\Attribute;
@@ -27,11 +26,7 @@ class SalesOrder extends BaseModel
 
     public function applyRbacScope(Builder $builder, User $user): void
     {
-        $builder->where(function (Builder $sub) use ($user) {
-            $sub->where('sales_orders.sales_person_id', $user->id)
-                ->orWhereHas('customer.crmAccount', fn($caq) => $caq->where('owner_id', $user->id))
-                ->orWhereHas('quotation', fn($qq) => $qq->where('sales_person_id', $user->id));
-        });
+        $builder->where('sales_orders.sales_person_id', $user->id);
     }
 
     protected static function boot()
@@ -138,11 +133,6 @@ class SalesOrder extends BaseModel
         return $this->belongsTo(Customer::class);
     }
 
-    public function quotation(): BelongsTo
-    {
-        return $this->belongsTo(Quotation::class);
-    }
-
     public function salesPerson(): BelongsTo
     {
         return $this->belongsTo(User::class, 'sales_person_id');
@@ -186,11 +176,6 @@ class SalesOrder extends BaseModel
     public function purchaseRequisitions(): HasMany
     {
         return $this->hasMany(PurchaseRequisition::class, 'sales_order_id');
-    }
-
-    public function projects(): HasMany
-    {
-        return $this->hasMany(\App\Domains\Projects\Models\Project::class, 'sales_order_id');
     }
 
     public function hasOnlyServices(): bool

@@ -12,7 +12,6 @@
         ['label' => __('ui.sales_invoice'), 'icon' => 'feather-file-plus', 'route' => 'sales.invoices.create'],
         ['label' => 'Sales Order', 'icon' => 'feather-shopping-cart', 'route' => 'sales.orders.create'],
         ['label' => 'Purchase Order', 'icon' => 'feather-truck', 'route' => 'purchase.orders.create'],
-        ['label' => 'Lead', 'icon' => 'feather-user-plus', 'route' => 'crm.leads.create'],
         ['label' => __('ui.customer'), 'icon' => 'feather-users', 'route' => 'crm.customers.create'],
         ['label' => 'Product', 'icon' => 'feather-box', 'route' => 'inventory.products.create'],
         ['label' => __('ui.stock_adjustment'), 'icon' => 'feather-package', 'route' => 'inventory.adjustments.create'],

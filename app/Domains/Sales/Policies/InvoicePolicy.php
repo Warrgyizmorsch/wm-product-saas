@@ -25,8 +25,7 @@ class InvoicePolicy
 
     public function view(User $user, Invoice $invoice): bool
     {
-        $ownerId = $invoice->salesOrder?->sales_person_id
-            ?? $invoice->customer?->crmAccount?->owner_id;
+        $ownerId = $invoice->salesOrder?->sales_person_id;
 
         return $this->access->allows($user, 'sales.invoices.view', [
             'tenant_id'     => $invoice->tenant_id,
@@ -50,8 +49,7 @@ class InvoicePolicy
 
     public function update(User $user, Invoice $invoice): bool
     {
-        $ownerId = $invoice->salesOrder?->sales_person_id
-            ?? $invoice->customer?->crmAccount?->owner_id;
+        $ownerId = $invoice->salesOrder?->sales_person_id;
 
         return $this->access->allows($user, 'sales.invoices.create', [
             'tenant_id'     => $invoice->tenant_id,
@@ -64,8 +62,7 @@ class InvoicePolicy
 
     public function send(User $user, Invoice $invoice): bool
     {
-        $ownerId = $invoice->salesOrder?->sales_person_id
-            ?? $invoice->customer?->crmAccount?->owner_id;
+        $ownerId = $invoice->salesOrder?->sales_person_id;
 
         return $this->access->allows($user, 'sales.invoices.send', [
             'tenant_id'     => $invoice->tenant_id,

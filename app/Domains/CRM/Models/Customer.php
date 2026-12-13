@@ -22,16 +22,8 @@ class Customer extends BaseModel
 
     public function applyRbacScope(Builder $builder, User $user): void
     {
-        $builder->whereHas('crmAccount', fn($aq) => $aq->where('owner_id', $user->id));
+        // Customers are shared tenant/company parties without CRM Account ownership.
     }
-
-    /**
-     * Set to TRUE before Customer::create() inside deal conversion
-     * to prevent the boot hook from auto-creating a duplicate CrmAccount.
-     * Reset to FALSE immediately after. Direct customer creation leaves
-     * this as FALSE so the hook runs normally.
-     */
-    public static bool $skipAccountAutoCreate = false;
 
     protected $fillable = [
         'tenant_id',
@@ -58,46 +50,6 @@ class Customer extends BaseModel
         'is_self_company' => 'boolean',
         'self_company_id' => 'integer',
     ];
-
-    protected static function boot()
-    {
-        parent::boot();
-
-        static::created(function ($customer) {
-            // Skip when called from deal conversion or direct account creation
-            if (static::$skipAccountAutoCreate) {
-                return;
-            }
-
-            $alreadyExists = CrmAccount::where('tenant_id', $customer->tenant_id)
-                ->where('customer_id', $customer->id)
-                ->exists();
-
-            if (!$alreadyExists) {
-                CrmAccount::create([
-                    'tenant_id' => $customer->tenant_id,
-                    'company_id' => $customer->company_id,
-                    'branch_id' => $customer->branch_id,
-                    'customer_id' => $customer->id,
-                    'name' => $customer->name,
-                    'email' => $customer->email,
-                    'phone' => $customer->phone,
-                    'gstin' => $customer->gstin,
-                    'billing_address' => $customer->billing_address ?? null,
-                    'shipping_address' => $customer->shipping_address ?? null,
-                    'status' => strtolower($customer->status ?: 'active') === 'active' ? 'active' : 'inactive',
-                    'is_self_company' => (bool) ($customer->is_self_company ?? false),
-                    'self_company_id' => $customer->self_company_id,
-                    'owner_id' => auth()->id() ?? 1,
-                ]);
-            }
-        });
-    }
-
-    public function crmAccount()
-    {
-        return $this->hasOne(CrmAccount::class, 'customer_id');
-    }
 
     public function salesOrders()
     {

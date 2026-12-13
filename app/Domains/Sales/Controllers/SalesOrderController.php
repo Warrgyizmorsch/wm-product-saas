@@ -7,7 +7,6 @@ use App\Domains\Sales\Services\MaterialRequirementService;
 use App\Domains\Sales\Repositories\SalesOrderRepository;
 use App\Domains\Sales\Models\SalesOrder;
 use App\Domains\CRM\Models\Customer;
-use App\Domains\CRM\Models\Quotation;
 use App\Domains\Inventory\Models\Product;
 use App\Domains\Inventory\Models\Warehouse;
 use App\Domains\Platform\Models\PaymentTerm;
@@ -56,46 +55,11 @@ class SalesOrderController extends Controller
     {
         $this->authorize('create', SalesOrder::class);
 
-        $prefillQuotation = null;
-        if ($request->has('quotation_id')) {
-            $prefillQuotation = Quotation::query()
-                ->with(['items.product', 'lead', 'crmAccount', 'crmDeal.account', 'crmDeal.contact', 'salesOrder'])
-                ->find($request->input('quotation_id'));
-
-            if ($prefillQuotation) {
-                // If quotation already converted, redirect to the existing sales order to prevent duplicates
-                if ($prefillQuotation->salesOrder) {
-                    return redirect()
-                        ->route('sales.orders.show', $prefillQuotation->salesOrder->id)
-                        ->with('info', "Quotation {$prefillQuotation->quotation_number} has already been converted to Sales Order {$prefillQuotation->salesOrder->sales_order_number}.");
-                }
-
-                // Ensure customer object & ID are resolved/synced for the quotation
-                $prefillCustomer = $prefillQuotation->customer;
-                if (!$prefillCustomer) {
-                    $dealId = $prefillQuotation->crm_deal_id;
-                    $convertUrl = $dealId
-                        ? route('crm.deals.showConvertForm', $dealId)
-                        : route('crm.quotations.showConvertForm', $prefillQuotation->id);
-
-                    return redirect($convertUrl)->with('warning', 'Please convert this quotation/deal to a customer before creating a Sales Order.');
-                }
-            }
-        }
-
         $customers = Customer::query()->orderBy('name')->get();
         $tenantId = tenant_id() ?? auth()->user()?->tenant_id ?? 1;
         $selfCompanyStatuses = app(InterCompanyService::class)->resolveStatusesForCollection($customers, (int) $tenantId);
         $products = Product::query()->where('status', 'active')->get();
         $salesReps = User::query()->orderBy('name')->get();
-
-        $quotations = Quotation::query()
-            ->where('is_current', true)
-            ->whereIn('status', ['Accepted', 'Won'])
-            ->whereDoesntHave('salesOrder')
-            ->latest()
-            ->get()
-            ->filter(fn($q) => !empty($q->customer));
 
         $warehouses = Warehouse::query()->orderBy('name')->get();
         $paymentTerms = PaymentTerm::query()->where('is_active', true)->orderBy('due_days')->get();
@@ -105,9 +69,7 @@ class SalesOrderController extends Controller
             'products' => $products,
             'warehouses' => $warehouses,
             'salesReps' => $salesReps,
-            'quotations' => $quotations,
             'paymentTerms' => $paymentTerms,
-            'prefillQuotation' => $prefillQuotation,
             'nextOrderNumber' => $this->salesOrders->getNextSalesOrderNumber(),
             'selfCompanyStatuses' => $selfCompanyStatuses,
         ]);
@@ -119,7 +81,6 @@ class SalesOrderController extends Controller
 
         $validated = $request->validate([
             'customer_id' => ['required', 'exists:customers,id'],
-            'quotation_id' => ['nullable', 'exists:quotations,id'],
             'sales_person_id' => ['nullable', 'exists:users,id'],
             'sales_order_number' => ['required', 'string', 'max:255'],
             'order_date' => ['required', 'date'],
@@ -152,15 +113,6 @@ class SalesOrderController extends Controller
             'items.*.product_id.required' => 'Please select a valid Product from the dropdown for each item line.',
             'items.*.product_id.exists' => 'The selected product does not exist in inventory.',
         ]);
-
-        if (!empty($validated['quotation_id'])) {
-            $existingOrder = SalesOrder::where('quotation_id', $validated['quotation_id'])->first();
-            if ($existingOrder) {
-                return back()->withInput()->withErrors([
-                    'quotation_id' => "This quotation has already been converted to Sales Order {$existingOrder->sales_order_number}."
-                ]);
-            }
-        }
 
         $order = $this->salesOrders->create($validated, $request->input('items', []));
 
@@ -234,11 +186,10 @@ class SalesOrderController extends Controller
         $selfCompanyStatuses = app(InterCompanyService::class)->resolveStatusesForCollection($customers, (int) $tenantId);
         $products = Product::query()->where('status', 'active')->get();
         $salesReps = User::query()->orderBy('name')->get();
-        $quotations = Quotation::query()->where('is_current', true)->whereIn('status', ['Approved', 'Accepted'])->latest()->get();
         $warehouses = Warehouse::query()->orderBy('name')->get();
         $paymentTerms = PaymentTerm::query()->where('is_active', true)->orderBy('due_days')->get();
 
-        return view('modules.sales.orders.edit', compact('order', 'customers', 'products', 'warehouses', 'salesReps', 'quotations', 'paymentTerms', 'selfCompanyStatuses'));
+        return view('modules.sales.orders.edit', compact('order', 'customers', 'products', 'warehouses', 'salesReps', 'paymentTerms', 'selfCompanyStatuses'));
     }
 
     public function update(Request $request, int|string $id): RedirectResponse
@@ -260,7 +211,6 @@ class SalesOrderController extends Controller
 
         $validated = $request->validate([
             'customer_id' => ['required', 'exists:customers,id'],
-            'quotation_id' => ['nullable', 'exists:quotations,id'],
             'sales_person_id' => ['nullable', 'exists:users,id'],
             'sales_order_number' => ['required', 'string', 'max:255'],
             'order_date' => ['required', 'date'],
@@ -403,50 +353,5 @@ class SalesOrderController extends Controller
         $this->salesOrders->delete($order);
 
         return redirect()->route('sales.orders.index')->with('success', 'Sales Order deleted successfully.');
-    }
-
-    public function convertToProject(Request $request, SalesOrder|int|string $order, \App\Domains\Sales\Services\SalesOrderProjectBridgeService $bridgeService): RedirectResponse
-    {
-        $order = $order instanceof SalesOrder ? $order : $this->orderRepo->find((int) $order);
-        if (!$order)
-            abort(404, 'Sales Order not found.');
-
-        $this->authorize('view', $order);
-        $this->authorize('create', \App\Domains\Projects\Models\Project::class);
-
-        if (in_array($order->status, ['Draft', 'Cancelled'])) {
-            return back()->withErrors(['status' => 'Draft or Cancelled Sales Orders cannot be converted to a Delivery Project.']);
-        }
-
-        if ($order->projects()->exists()) {
-            return back()->withErrors(['conversion' => 'A Delivery Project has already been created for this Sales Order.']);
-        }
-
-        $validated = $request->validate([
-            'project_name' => 'nullable|string|max:255',
-            'manager_id' => 'nullable|integer|exists:users,id',
-            'start_date' => 'nullable|date',
-            'end_date' => 'nullable|date|after_or_equal:start_date',
-            'budget_amount' => 'nullable|numeric|min:0',
-            'cost_center_id' => 'nullable|integer|exists:cost_centers,id',
-        ]);
-
-        $customData = array_filter([
-            'name' => $validated['project_name'] ?? null,
-            'manager_id' => $validated['manager_id'] ?? null,
-            'start_date' => $validated['start_date'] ?? null,
-            'end_date' => $validated['end_date'] ?? null,
-            'budget_amount' => $validated['budget_amount'] ?? null,
-            'cost_center_id' => $validated['cost_center_id'] ?? null,
-        ]);
-
-        try {
-            $project = $bridgeService->convertSalesOrderToProject($order, $customData);
-
-            return redirect()->route('projects.show', $project->project_code)
-                ->with('success', "Delivery Project {$project->project_code} created successfully from Sales Order {$order->sales_order_number}.");
-        } catch (\Exception $e) {
-            return back()->withErrors(['conversion' => $e->getMessage()]);
-        }
     }
 }

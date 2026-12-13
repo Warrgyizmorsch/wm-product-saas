@@ -44,16 +44,6 @@ class NotificationController extends Controller
             return response()->json(['unread_count' => 0, 'notifications' => []]);
         }
 
-        // Check and dispatch any due CRM follow-ups / meetings for this user
-        try {
-            app(\App\Domains\CRM\Services\CrmFollowupReminderService::class)->dispatchDueReminders(
-                tenantId: $user->tenant_id ?? (function_exists('tenant_id') ? tenant_id() : null),
-                userId: $user->id
-            );
-        } catch (\Throwable $e) {
-            // Silently continue if CRM reminder check fails
-        }
-
         $unreadCount = Notification::forUser($user->id)->unread()->count();
 
         $notifications = Notification::forUser($user->id)
@@ -64,14 +54,11 @@ class NotificationController extends Controller
             ->map(function ($n) {
                 $module = strtolower($n->module ?? 'system');
                 $badgeClass = match ($module) {
-                    'hrms' => 'bg-soft-primary text-primary',
                     'purchase' => 'bg-soft-info text-info',
                     'production' => 'bg-soft-warning text-warning',
                     'sales' => 'bg-soft-success text-success',
-                    'crm' => 'bg-soft-danger text-danger',
                     'inventory' => 'bg-soft-purple text-purple',
                     'accounting' => 'bg-soft-dark text-dark',
-                    'projects' => 'bg-soft-secondary text-secondary',
                     default => 'bg-soft-secondary text-dark',
                 };
 

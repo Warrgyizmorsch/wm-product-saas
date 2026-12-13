@@ -69,15 +69,6 @@
                     </x-ui.odoo-form-ui>
                     <x-inter-company.order-party-alert selectId="customerSelect" targetType="Purchase Order" />
 
-                    <x-ui.odoo-form-ui type="select" :label="__('crm.quotation_ref')" name="quotation_id" id="quotationSelect">
-                        <option value="">{{ __('crm.select_quotation_ref') }}</option>
-                        @foreach ($quotations as $q)
-                            <option value="{{ $q->id }}" @selected(old('quotation_id', $order->quotation_id) == $q->id)>
-                                {{ $q->quotation_number }} - {{ $q->customer?->name }} ({{ format_currency($q->total_amount) }})
-                            </option>
-                        @endforeach
-                    </x-ui.odoo-form-ui>
-
                     <x-ui.odoo-form-ui type="select" :label="__('crm.sales_rep')" name="sales_person_id">
                         <option value="">{{ __('crm.select_sales_rep') }}</option>
                         @foreach ($salesReps as $u)
@@ -289,15 +280,6 @@
 @push('scripts')
     <script>
         $(document).ready(function() {
-            // Select2 Initialization is automated by odoo-select2 class
-            // Redirect on quotation reference select if changed
-            $('#quotationSelect').on('change', function() {
-                const quotationId = $(this).val();
-                if (quotationId && quotationId != "{{ $order->quotation_id }}") {
-                    window.location.href = "{{ route('sales.orders.create') }}?quotation_id=" + quotationId;
-                }
-            });
-
             let rowIndex = 0;
 
             // Load products securely

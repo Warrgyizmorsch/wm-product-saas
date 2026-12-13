@@ -133,7 +133,7 @@ class GlobalSearchTest extends TestCase
         $this->withHeaders(['X-Tenant' => $this->tenantA->slug]);
         $this->actingAs($this->ownerA);
 
-        $response = $this->getJson('/global-search?q=Acme&module=crm');
+        $response = $this->getJson('/global-search?q=Acme&module=sales');
         $response->assertOk();
 
         $titles = collect($response->json('results'))->pluck('title')->toArray();
@@ -146,7 +146,7 @@ class GlobalSearchTest extends TestCase
         $this->withHeaders(['X-Tenant' => $this->tenantB->slug]);
         $this->actingAs($this->ownerB);
 
-        $responseB = $this->getJson('/global-search?q=Acme&module=crm');
+        $responseB = $this->getJson('/global-search?q=Acme&module=sales');
         $responseB->assertOk();
 
         $titlesB = collect($responseB->json('results'))->pluck('title')->toArray();
@@ -250,8 +250,8 @@ class GlobalSearchTest extends TestCase
         $this->assertContains('Products', $invCategories);
         $this->assertNotContains('Customers', $invCategories);
 
-        // Search CRM only
-        $crmResponse = $this->getJson('/global-search?q=GlobalAlpha&module=crm');
+        // Search Sales (includes Customers) only
+        $crmResponse = $this->getJson('/global-search?q=GlobalAlpha&module=sales');
         $crmResponse->assertOk();
         $crmCategories = collect($crmResponse->json('results'))->pluck('category')->unique()->toArray();
 

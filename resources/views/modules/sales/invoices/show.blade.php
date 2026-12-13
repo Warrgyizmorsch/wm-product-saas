@@ -148,15 +148,9 @@
 
         @php
             $clientPhone = $invoice->customer?->phone 
-                ?: ($invoice->salesOrder?->customer?->phone 
-                ?: ($invoice->customer?->crmAccount?->phone 
-                ?: ($invoice->salesOrder?->quotation?->phone 
-                ?: ($invoice->salesOrder?->quotation?->prepared_for_phone !== '—' ? $invoice->salesOrder?->quotation?->prepared_for_phone : ''))));
+                ?: ($invoice->salesOrder?->customer?->phone ?: '');
             $clientEmail = $invoice->customer?->email 
-                ?: ($invoice->salesOrder?->customer?->email 
-                ?: ($invoice->customer?->crmAccount?->email 
-                ?: ($invoice->salesOrder?->quotation?->email 
-                ?: ($invoice->salesOrder?->quotation?->prepared_for_email !== '—' ? $invoice->salesOrder?->quotation?->prepared_for_email : ''))));
+                ?: ($invoice->salesOrder?->customer?->email ?: '');
         @endphp
 
         <!-- MORE Dropdown Button -->
@@ -932,9 +926,7 @@
                 <div class="row g-4 mb-4 fs-12 text-dark">
                     @php
                         $customerGstin = $invoice->customer?->gstin ?: ($invoice->salesOrder?->customer?->gstin ?: null);
-                        $acc = $invoice->customer?->crmAccount;
-                        $accAddress = $acc ? implode(', ', array_filter([$acc->street, $acc->city, $acc->state ? ($acc->state . ($acc->zip_code ? ' - ' . $acc->zip_code : '')) : $acc->zip_code, $acc->country])) : null;
-                        $displayBilling = $invoice->billing_address ?: ($invoice->salesOrder?->billing_address ?: ($invoice->customer?->billing_address ?: $accAddress));
+                        $displayBilling = $invoice->billing_address ?: ($invoice->salesOrder?->billing_address ?: ($invoice->customer?->billing_address ?: null));
                         $displayShipping = $invoice->shipping_address ?: ($invoice->salesOrder?->shipping_address ?: ($invoice->customer?->shipping_address ?: null));
                         $isSameAddress = empty($displayShipping) || trim($displayShipping) === trim($displayBilling);
                         $supply = app(\App\Domains\Accounting\Services\Gst\Gstr1ReturnService::class)->supplyFor($invoice->customer ?? $invoice->salesOrder?->customer);

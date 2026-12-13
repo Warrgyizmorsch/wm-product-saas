@@ -159,7 +159,6 @@ class SalesOrderApiController extends Controller
 
         $validator = Validator::make($input, [
             'customer_id'       => ['required', 'integer'],
-            'quotation_id'      => ['nullable', 'integer'],
             'order_date'        => ['required', 'date'],
             'shipment_date'     => ['nullable', 'date'],
             'delivery_date'     => ['nullable', 'date'],
@@ -203,7 +202,7 @@ class SalesOrderApiController extends Controller
         $validated = $validator->validated();
 
         $customerForCheck = Customer::withoutGlobalScopes()->where('tenant_id', $tenantId)->find($validated['customer_id']);
-        $forceDraft = $customerForCheck && ($customerForCheck->is_self_company || $customerForCheck->crmAccount?->is_self_company);
+        $forceDraft = $customerForCheck && $customerForCheck->is_self_company;
 
         $order = DB::transaction(function () use ($validated, $tenantId, $companyId, $branchId, $forceDraft) {
             // Auto generate SO number
@@ -275,7 +274,6 @@ class SalesOrderApiController extends Controller
                 'company_id'         => $companyId,
                 'branch_id'          => $branchId,
                 'customer_id'        => $validated['customer_id'],
-                'quotation_id'       => $validated['quotation_id'] ?? null,
                 'sales_order_number' => $soNumber,
                 'order_date'         => $validated['order_date'],
                 'shipment_date'      => $validated['shipment_date'] ?? null,
@@ -339,7 +337,6 @@ class SalesOrderApiController extends Controller
                 'salesPerson',
                 'items.product',
                 'items.warehouse',
-                'quotation',
             ])
             ->find($id);
 
@@ -836,9 +833,7 @@ class SalesOrderApiController extends Controller
         }
 
         $authUser = auth()->user();
-        $ownerId = $order->sales_person_id
-            ?? $order->quotation?->sales_person_id
-            ?? $order->customer?->crmAccount?->owner_id;
+        $ownerId = $order->sales_person_id;
 
         if ($authUser && !app(\App\Services\Access\AccessService::class)->allows($authUser, 'sales.orders.view', [
             'tenant_id' => $tenantId,
@@ -884,9 +879,7 @@ class SalesOrderApiController extends Controller
         }
 
         $authUser = auth()->user();
-        $ownerId = $order->sales_person_id
-            ?? $order->quotation?->sales_person_id
-            ?? $order->customer?->crmAccount?->owner_id;
+        $ownerId = $order->sales_person_id;
 
         if ($authUser && !app(\App\Services\Access\AccessService::class)->allows($authUser, 'sales.orders.view', [
             'tenant_id' => $tenantId,
@@ -937,71 +930,6 @@ class SalesOrderApiController extends Controller
             new \App\Exports\SalesOrderExport($tenantId, $request->all()),
             'sales_orders_export_' . date('Y-m-d_His') . '.xlsx'
         );
-    }
-
-    /**
-     * POST /api/sales/orders/{id}/convert-to-project
-     */
-    public function convertToProject(Request $request, int $id, \App\Domains\Sales\Services\SalesOrderProjectBridgeService $bridgeService): JsonResponse
-    {
-        [$tenantId] = $this->resolveTenantContext();
-        $order = SalesOrder::where('tenant_id', $tenantId)->find($id);
-
-        if (!$order) {
-            return response()->json(['success' => false, 'message' => 'Sales Order not found'], 404);
-        }
-
-        $this->authorize('view', $order);
-        $this->authorize('create', \App\Domains\Projects\Models\Project::class);
-
-        if (in_array($order->status, ['Draft', 'Cancelled'])) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Draft or Cancelled Sales Orders cannot be converted to a Delivery Project.'
-            ], 422);
-        }
-
-        if ($order->projects()->exists()) {
-            return response()->json([
-                'success' => false,
-                'message' => 'A Delivery Project has already been created for this Sales Order.'
-            ], 422);
-        }
-
-        $validator = Validator::make($request->all(), [
-            'project_name'   => 'nullable|string|max:255',
-            'manager_id'     => 'nullable|integer|exists:users,id',
-            'start_date'     => 'nullable|date',
-            'end_date'       => 'nullable|date|after_or_equal:start_date',
-            'budget_amount'  => 'nullable|numeric|min:0',
-            'cost_center_id' => 'nullable|integer|exists:cost_centers,id',
-        ]);
-
-        if ($validator->fails()) {
-            return response()->json(['success' => false, 'message' => 'Validation error', 'errors' => $validator->errors()], 422);
-        }
-
-        $validated = $validator->validated();
-        $customData = array_filter([
-            'name'           => $validated['project_name'] ?? null,
-            'manager_id'     => $validated['manager_id'] ?? null,
-            'start_date'     => $validated['start_date'] ?? null,
-            'end_date'       => $validated['end_date'] ?? null,
-            'budget_amount'  => $validated['budget_amount'] ?? null,
-            'cost_center_id' => $validated['cost_center_id'] ?? null,
-        ]);
-
-        try {
-            $project = $bridgeService->convertSalesOrderToProject($order, $customData);
-
-            return response()->json([
-                'success' => true,
-                'message' => "Delivery Project {$project->project_code} created successfully from Sales Order {$order->sales_order_number}.",
-                'data'    => $project,
-            ], 201);
-        } catch (\Exception $e) {
-            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
-        }
     }
 
     /**

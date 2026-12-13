@@ -51,7 +51,6 @@ Route::prefix('api/sales')->name('api.sales.')->group(function () {
         Route::post('/{id}/short-close', [SalesOrderApiController::class, 'shortClose'])->name('short-close');
         Route::post('/{id}/convert-to-invoice', [SalesOrderApiController::class, 'convertToInvoice'])->name('convert-to-invoice');
         Route::post('/{id}/convert-to-dispatch', [SalesOrderApiController::class, 'convertToDispatch'])->name('convert-to-dispatch');
-        Route::post('/{id}/convert-to-project', [SalesOrderApiController::class, 'convertToProject'])->name('convert-to-project');
         Route::get('/{id}/download-pdf', [SalesOrderApiController::class, 'downloadPdf'])->name('download-pdf');
         Route::delete('/{id}', [SalesOrderApiController::class, 'destroy'])->name('destroy');
         Route::post('/{id}/restore', [SalesOrderApiController::class, 'restore'])->name('restore');
@@ -135,3 +134,10 @@ Route::prefix('api/sales')->name('api.sales.')->group(function () {
     });
 
 });
+
+Route::prefix('api/sales/self-companies')
+    ->name('api.crm.self-companies.')
+    ->group(function () {
+        Route::get('/check', [\App\Http\Controllers\InterCompanyController::class, 'check'])->name('check');
+        Route::get('/options', [\App\Http\Controllers\InterCompanyController::class, 'options'])->name('options');
+    });

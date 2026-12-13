@@ -22,10 +22,7 @@ class CustomerPaymentExport implements FromCollection, WithHeadings, WithMapping
 
         $currentUser = auth()->user();
         if ($currentUser && !app(\App\Services\Access\AccessService::class)->allows($currentUser, 'sales.payments.view', ['tenant_id' => $this->tenantId])) {
-            $query->where(function ($q) use ($currentUser) {
-                $q->whereHas('customer.crmAccount', fn($caq) => $caq->where('owner_id', $currentUser->id))
-                  ->orWhereHas('allocations.salesOrder', fn($soq) => $soq->where('sales_person_id', $currentUser->id));
-            });
+            $query->whereHas('allocations.salesOrder', fn($soq) => $soq->where('sales_person_id', $currentUser->id));
         }
 
         // 1. Status Filter

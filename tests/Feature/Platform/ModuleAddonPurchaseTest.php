@@ -40,7 +40,7 @@ class ModuleAddonPurchaseTest extends TestCase
 
         $this->plan = Plan::create([
             'name' => 'Addon Test', 'slug' => 'addon-test', 'price' => 0, 'currency' => 'INR',
-            'billing_cycle' => 'monthly', 'features' => ['crm', 'sales', 'inventory'], 'is_active' => true,
+            'billing_cycle' => 'monthly', 'features' => ['sales', 'inventory'], 'is_active' => true,
         ]);
 
         $this->tenant = $this->makeTenant('acme');
@@ -99,11 +99,11 @@ class ModuleAddonPurchaseTest extends TestCase
 
     public function test_checkout_charges_only_for_modules_not_yet_installed(): void
     {
-        $response = $this->checkout(['crm', 'production', 'hrms'])->assertOk();
+        $response = $this->checkout(['sales', 'production', 'accounting'])->assertOk();
 
         $payment = SubscriptionPayment::query()->sole();
         $this->assertSame(SubscriptionPayment::PURPOSE_MODULE_ADDON, $payment->purpose);
-        $this->assertSame(['production', 'hrms'], $payment->modules);
+        $this->assertSame(['production', 'accounting'], $payment->modules);
         $this->assertSame(2 * 999 * 100, $payment->amount);
         $this->assertSame(SubscriptionPayment::STATUS_CREATED, $payment->status);
         $response->assertJson(['order_id' => $payment->gateway_order_id, 'amount' => 2 * 999 * 100]);
@@ -120,7 +120,7 @@ class ModuleAddonPurchaseTest extends TestCase
 
     public function test_checkout_rejects_modules_that_are_already_installed(): void
     {
-        $this->checkout(['crm', 'sales'])->assertStatus(422);
+        $this->checkout(['sales', 'inventory'])->assertStatus(422);
 
         $this->assertSame(0, SubscriptionPayment::query()->count());
     }
@@ -167,13 +167,13 @@ class ModuleAddonPurchaseTest extends TestCase
         $this->assertSame(['production'], $this->addons($this->tenant));
         $this->assertSame($payment->id, TenantModule::query()->sole()->subscription_payment_id);
         $this->assertSame($this->owner->id, TenantModule::query()->sole()->installed_by);
-        $this->assertEqualsCanonicalizing(['crm', 'sales', 'inventory', 'production'], tenant_allowed_modules());
+        $this->assertEqualsCanonicalizing(['sales', 'inventory', 'production'], tenant_allowed_modules());
 
         // Starter masters for the new module were filled ...
         $this->assertSame(2, DB::table('production_shifts')->where('tenant_id', $this->tenant->id)->count());
 
         // ... without touching the Plan other tenants share, or the tenant's plan.
-        $this->assertSame(['crm', 'sales', 'inventory'], $this->plan->fresh()->features);
+        $this->assertSame(['sales', 'inventory'], $this->plan->fresh()->features);
         $this->assertSame($this->plan->id, $this->tenant->plan_id);
     }
 

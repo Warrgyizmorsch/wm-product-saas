@@ -25,8 +25,7 @@ class DispatchOrderPolicy
 
     public function view(User $user, DispatchOrder $dispatch): bool
     {
-        $ownerId = $dispatch->salesOrder?->sales_person_id
-            ?? $dispatch->customer?->crmAccount?->owner_id;
+        $ownerId = $dispatch->salesOrder?->sales_person_id;
 
         return $this->access->allows($user, 'sales.dispatches.view', [
             'tenant_id'     => $dispatch->tenant_id,

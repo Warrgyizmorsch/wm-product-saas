@@ -159,40 +159,10 @@ class AppServiceProvider extends ServiceProvider
             \App\Domains\Production\Repositories\DeliveryChallanRepository::class
         );
 
-        // ── HRMS: Repositories ───────────────────────────────────────────
+        // ── HRMS Core Repositories (Org & Fixed Assets) ──────────────────
         $this->app->bind(
             \App\Domains\HRMS\Repositories\AssetRepositoryInterface::class,
             \App\Domains\HRMS\Repositories\AssetRepository::class
-        );
-
-        $this->app->bind(
-            \App\Domains\HRMS\Repositories\AttendanceRepositoryInterface::class,
-            \App\Domains\HRMS\Repositories\AttendanceRepository::class
-        );
-
-        $this->app->bind(
-            \App\Domains\HRMS\Repositories\EmployeeRepositoryInterface::class,
-            \App\Domains\HRMS\Repositories\EmployeeRepository::class
-        );
-
-        $this->app->bind(
-            \App\Domains\HRMS\Repositories\SalaryStructureRepositoryInterface::class,
-            \App\Domains\HRMS\Repositories\SalaryStructureRepository::class
-        );
-
-        $this->app->bind(
-            \App\Domains\HRMS\Repositories\RosterRepositoryInterface::class,
-            \App\Domains\HRMS\Repositories\RosterRepository::class
-        );
-
-        $this->app->bind(
-            \App\Domains\HRMS\Repositories\BiometricDeviceRepositoryInterface::class,
-            \App\Domains\HRMS\Repositories\BiometricDeviceRepository::class
-        );
-
-        $this->app->bind(
-            \App\Domains\HRMS\Repositories\LeaveStructureRepositoryInterface::class,
-            \App\Domains\HRMS\Repositories\LeaveStructureRepository::class
         );
 
         $this->app->bind(
@@ -200,217 +170,10 @@ class AppServiceProvider extends ServiceProvider
             \App\Domains\HRMS\Repositories\OrgRepository::class
         );
 
-        $this->app->bind(
-            \App\Domains\HRMS\Repositories\LeaveRequestRepositoryInterface::class,
-            \App\Domains\HRMS\Repositories\LeaveRequestRepository::class
-        );
-
-        $this->app->bind(
-            \App\Domains\HRMS\Repositories\WfhRequestRepositoryInterface::class,
-            \App\Domains\HRMS\Repositories\WfhRequestRepository::class
-        );
-
-        $this->app->bind(
-            \App\Domains\HRMS\Repositories\DocumentMasterRepositoryInterface::class,
-            \App\Domains\HRMS\Repositories\DocumentMasterRepository::class
-        );
-
-        $this->app->bind(
-            \App\Domains\HRMS\Repositories\HolidayCalendarRepositoryInterface::class,
-            \App\Domains\HRMS\Repositories\HolidayCalendarRepository::class
-        );
-
-        $this->app->bind(
-            \App\Domains\HRMS\Repositories\ShiftChangeRequestRepositoryInterface::class,
-            \App\Domains\HRMS\Repositories\ShiftChangeRequestRepository::class
-        );
-
-        $this->app->bind(
-            \App\Domains\HRMS\Repositories\OvertimeRequestRepositoryInterface::class,
-            \App\Domains\HRMS\Repositories\OvertimeRequestRepository::class
-        );
-
-        $this->app->bind(
-            \App\Domains\HRMS\Repositories\KraKpiRepositoryInterface::class,
-            \App\Domains\HRMS\Repositories\KraKpiRepository::class
-        );
-
-        $this->app->bind(
-            \App\Domains\HRMS\Repositories\RecruitmentRepositoryInterface::class,
-            \App\Domains\HRMS\Repositories\RecruitmentRepository::class
-        );
-
-        $this->app->bind(
-            \App\Domains\HRMS\Repositories\PayrollRunRepositoryInterface::class,
-            \App\Domains\HRMS\Repositories\PayrollRunRepository::class
-        );
-
-        $this->app->bind(
-            \App\Domains\HRMS\Repositories\TravelExpenseRepositoryInterface::class,
-            \App\Domains\HRMS\Repositories\TravelExpenseRepository::class
-        );
-
-        $this->app->bind(
-            \App\Domains\HRMS\Repositories\PipRepositoryInterface::class,
-            \App\Domains\HRMS\Repositories\PipRepository::class
-        );
-
-        $this->app->bind(
-            \App\Domains\HRMS\Repositories\ProbationRepositoryInterface::class,
-            \App\Domains\HRMS\Repositories\ProbationRepository::class
-        );
-
-        $this->app->bind(
-            \App\Domains\HRMS\Repositories\EmployeeExitRepositoryInterface::class,
-            \App\Domains\HRMS\Repositories\EmployeeExitRepository::class
-        );
-
-        $this->app->bind(
-            \App\Domains\HRMS\Repositories\AttendanceCorrectionRepositoryInterface::class,
-            \App\Domains\HRMS\Repositories\AttendanceCorrectionRepository::class
-        );
-
-        $this->app->bind(
-            \App\Domains\HRMS\Repositories\BroadcastRepositoryInterface::class,
-            \App\Domains\HRMS\Repositories\BroadcastRepository::class
-        );
-
-        $this->app->bind(
-            \App\Domains\HRMS\Repositories\PenalizationPolicyRepositoryInterface::class,
-            \App\Domains\HRMS\Repositories\PenalizationPolicyRepository::class
-        );
-
-        $this->app->bind(
-            \App\Domains\HRMS\Repositories\LeaveEncashmentRepositoryInterface::class,
-            \App\Domains\HRMS\Repositories\LeaveEncashmentRepository::class
-        );
-
-        $this->app->bind(
-            \App\Domains\HRMS\Repositories\GoalRepositoryInterface::class,
-            \App\Domains\HRMS\Repositories\GoalRepository::class
-        );
-
-        $this->app->bind(
-            \App\Domains\HRMS\Repositories\Feedback360RepositoryInterface::class,
-            \App\Domains\HRMS\Repositories\Feedback360Repository::class
-        );
-
-        $this->app->bind(
-            \App\Domains\HRMS\Repositories\DocumentRepositoryInterface::class,
-            \App\Domains\HRMS\Repositories\DocumentRepository::class
-        );
-
-        $this->app->bind(
-            \App\Domains\HRMS\Repositories\HelpdeskKbRepositoryInterface::class,
-            \App\Domains\HRMS\Repositories\HelpdeskKbRepository::class
-        );
-
-        $this->app->bind(
-            \App\Domains\HRMS\Repositories\HelpdeskTicketRepositoryInterface::class,
-            \App\Domains\HRMS\Repositories\HelpdeskTicketRepository::class
-        );
-
-        $this->app->bind(
-            \App\Domains\HRMS\Repositories\ExpensePolicyRepositoryInterface::class,
-            \App\Domains\HRMS\Repositories\ExpensePolicyRepository::class
-        );
-
-        $this->app->bind(
-            \App\Domains\HRMS\Repositories\EmployeeProfileRequestRepositoryInterface::class,
-            \App\Domains\HRMS\Repositories\EmployeeProfileRequestRepository::class
-        );
-
-        $this->app->bind(
-            \App\Domains\HRMS\Repositories\ExitClearancePolicyRepositoryInterface::class,
-            \App\Domains\HRMS\Repositories\ExitClearancePolicyRepository::class
-        );
-
-        $this->app->bind(
-            \App\Domains\HRMS\Repositories\SopRepositoryInterface::class,
-            \App\Domains\HRMS\Repositories\SopRepository::class
-        );
-
-        // ── Projects: Project ─────────────────────────────────────────────────
-        $this->app->bind(
-            \App\Domains\Projects\Repositories\ProjectRepositoryInterface::class,
-            \App\Domains\Projects\Repositories\ProjectRepository::class
-        );
-
-        // ── Projects: Activity Log ────────────────────────────────────────────
-        $this->app->bind(
-            \App\Domains\Projects\Repositories\ActivityLogRepositoryInterface::class,
-            \App\Domains\Projects\Repositories\ActivityLogRepository::class
-        );
-            // ── Production: KPI Targets ───────────────────────────────────────────
+        // ── Production: KPI Targets ───────────────────────────────────────────
         $this->app->bind(
             \App\Domains\Production\Repositories\KpiTargetRepositoryInterface::class,
             \App\Domains\Production\Repositories\KpiTargetRepository::class
-        );
-
-        // ── Projects: Project Member ──────────────────────────────────────────
-        $this->app->bind(
-            \App\Domains\Projects\Repositories\ProjectMemberRepositoryInterface::class,
-            \App\Domains\Projects\Repositories\ProjectMemberRepository::class
-        );
-
-        // ── Projects: Milestone ───────────────────────────────────────────────
-        $this->app->bind(
-            \App\Domains\Projects\Repositories\MilestoneRepositoryInterface::class,
-            \App\Domains\Projects\Repositories\MilestoneRepository::class
-        );
-
-        // ── Projects: Task List ───────────────────────────────────────────────
-        $this->app->bind(
-            \App\Domains\Projects\Repositories\TaskListRepositoryInterface::class,
-            \App\Domains\Projects\Repositories\TaskListRepository::class
-        );
-
-        // ── Projects: Task ─────────────────────────────────────────────────────
-        $this->app->bind(
-            \App\Domains\Projects\Repositories\TaskRepositoryInterface::class,
-            \App\Domains\Projects\Repositories\TaskRepository::class
-        );
-
-        // ── Projects: Sub Task ────────────────────────────────────────────────
-        $this->app->bind(
-            \App\Domains\Projects\Repositories\SubTaskRepositoryInterface::class,
-            \App\Domains\Projects\Repositories\SubTaskRepository::class
-        );
-
-        // ── Projects: Task Dependency ─────────────────────────────────────────
-        $this->app->bind(
-            \App\Domains\Projects\Repositories\TaskDependencyRepositoryInterface::class,
-            \App\Domains\Projects\Repositories\TaskDependencyRepository::class
-        );
-
-        // ── Projects: Time Log ────────────────────────────────────────────────
-        $this->app->bind(
-            \App\Domains\Projects\Repositories\TimeLogRepositoryInterface::class,
-            \App\Domains\Projects\Repositories\TimeLogRepository::class
-        );
-
-        // ── Projects: Issue ───────────────────────────────────────────────────
-        $this->app->bind(
-            \App\Domains\Projects\Repositories\IssueRepositoryInterface::class,
-            \App\Domains\Projects\Repositories\IssueRepository::class
-        );
-
-        // ── Projects: Document ────────────────────────────────────────────────
-        $this->app->bind(
-            \App\Domains\Projects\Repositories\ProjectDocumentRepositoryInterface::class,
-            \App\Domains\Projects\Repositories\ProjectDocumentRepository::class
-        );
-
-        // ── Projects: Review / UAT ────────────────────────────────────────────
-        $this->app->bind(
-            \App\Domains\Projects\Repositories\ProjectReviewRepositoryInterface::class,
-            \App\Domains\Projects\Repositories\ProjectReviewRepository::class
-        );
-
-        // ── Projects: Change Request ──────────────────────────────────────────
-        $this->app->bind(
-            \App\Domains\Projects\Repositories\ChangeRequestRepositoryInterface::class,
-            \App\Domains\Projects\Repositories\ChangeRequestRepository::class
         );
 
 
@@ -723,34 +486,6 @@ class AppServiceProvider extends ServiceProvider
             \App\Domains\HRMS\Listeners\CreateAssetFromGrnLine::class
         );
 
-        \Illuminate\Support\Facades\Event::listen(
-            \App\Domains\Production\Events\ProductionOrderCompleted::class,
-            \App\Domains\Projects\Listeners\SyncProductionTaskCompletionListener::class
-        );
-
-        // ── Project Management Event Notifications ───────────────────────────
-        foreach ([
-            \App\Domains\Projects\Events\TaskAssigned::class,
-            \App\Domains\Projects\Events\TaskCompleted::class,
-            \App\Domains\Projects\Events\IssueAssigned::class,
-            \App\Domains\Projects\Events\IssueLogged::class,
-            \App\Domains\Projects\Events\IssueResolved::class,
-            \App\Domains\Projects\Events\IssueRetested::class,
-            \App\Domains\Projects\Events\MilestoneCompleted::class,
-            \App\Domains\Projects\Events\TimesheetSubmitted::class,
-            \App\Domains\Projects\Events\TimesheetApproved::class,
-            \App\Domains\Projects\Events\TimesheetRejected::class,
-            \App\Domains\Projects\Events\ProjectReviewRequested::class,
-            \App\Domains\Projects\Events\ProjectReviewSignedOff::class,
-            \App\Domains\Projects\Events\ChangeRequestCreated::class,
-            \App\Domains\Projects\Events\ProjectClosed::class,
-        ] as $projectEventClass) {
-            \Illuminate\Support\Facades\Event::listen(
-                $projectEventClass,
-                \App\Domains\Projects\Listeners\ProjectNotificationListener::class
-            );
-        }
-
 
         // ── Accounting dashboard cache: any journal change can move a figure ──
         $flushAccountingDashboard = function ($model): void {
@@ -769,7 +504,6 @@ class AppServiceProvider extends ServiceProvider
             \App\Domains\Accounting\Listeners\ProvisionCostCentersAndAssetCategories::class,
             \App\Domains\Platform\Listeners\ProvisionPaymentTerms::class,
             \App\Domains\Platform\Listeners\ProvisionDashboardLayout::class,
-            \App\Domains\CRM\Listeners\ProvisionCrmDefaults::class,
             \App\Domains\Inventory\Listeners\ProvisionInventoryDefaults::class,
             \App\Domains\Production\Listeners\ProvisionProductionDefaults::class,
             \App\Domains\HRMS\Listeners\ProvisionHrmsDefaults::class,
@@ -900,33 +634,8 @@ class AppServiceProvider extends ServiceProvider
         );
 
         \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\CRM\Models\Lead::class,
-            \App\Domains\CRM\Policies\LeadPolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\CRM\Models\CrmDeal::class,
-            \App\Domains\CRM\Policies\CrmDealPolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\CRM\Models\CrmAccount::class,
-            \App\Domains\CRM\Policies\CrmAccountPolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
             \App\Domains\CRM\Models\Customer::class,
             \App\Domains\CRM\Policies\CustomerPolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\CRM\Models\Quotation::class,
-            \App\Domains\CRM\Policies\QuotationPolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\CRM\Models\DealStatus::class,
-            \App\Domains\CRM\Policies\DealStatusPolicy::class
         );
 
         \Illuminate\Support\Facades\Gate::policy(
@@ -1098,57 +807,6 @@ class AppServiceProvider extends ServiceProvider
             \App\Domains\Sales\Policies\SalesReturnPolicy::class
         );
 
-        // ── Projects Policies ─────────────────────────────────────────────────
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\Projects\Models\Project::class,
-            \App\Domains\Projects\Policies\ProjectPolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\Projects\Models\ProjectMember::class,
-            \App\Domains\Projects\Policies\ProjectMemberPolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\Projects\Models\Milestone::class,
-            \App\Domains\Projects\Policies\MilestonePolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\Projects\Models\TaskList::class,
-            \App\Domains\Projects\Policies\TaskListPolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\Projects\Models\Task::class,
-            \App\Domains\Projects\Policies\TaskPolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\Projects\Models\TimeLog::class,
-            \App\Domains\Projects\Policies\TimeLogPolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\Projects\Models\Issue::class,
-            \App\Domains\Projects\Policies\IssuePolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\Projects\Models\ProjectDocument::class,
-            \App\Domains\Projects\Policies\ProjectDocumentPolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\Projects\Models\ProjectReview::class,
-            \App\Domains\Projects\Policies\ProjectReviewPolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\Projects\Models\ChangeRequest::class,
-            \App\Domains\Projects\Policies\ChangeRequestPolicy::class
-        );
-
 
         // ── Accounting Policies ────────────────────────────────────────────────
         \Illuminate\Support\Facades\Gate::policy(
@@ -1206,128 +864,15 @@ class AppServiceProvider extends ServiceProvider
             \App\Domains\Platform\Policies\CurrencyPolicy::class
         );
 
-        // ── HRMS Policies ────────────────────────────────────────────────────
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\HRMS\Models\PayrollRun::class,
-            \App\Domains\HRMS\Policies\PayrollRunPolicy::class
-        );
-
+        // ── Core Organization & Asset Policies ───────────────────────────────
         \Illuminate\Support\Facades\Gate::policy(
             \App\Domains\HRMS\Models\Company::class,
             \App\Domains\HRMS\Policies\OrgPolicy::class
         );
 
         \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\HRMS\Models\LeavePlan::class,
-            \App\Domains\HRMS\Policies\LeaveStructurePolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\HRMS\Models\Roster::class,
-            \App\Domains\HRMS\Policies\RosterPolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\HRMS\Models\AttendancePenalty::class,
-            \App\Domains\HRMS\Policies\PenalizationPolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\HRMS\Models\BiometricDevice::class,
-            \App\Domains\HRMS\Policies\BiometricDevicePolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\HRMS\Models\DocumentMaster::class,
-            \App\Domains\HRMS\Policies\DocumentMasterPolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\HRMS\Models\DocumentCategory::class,
-            \App\Domains\HRMS\Policies\DocumentMasterPolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\HRMS\Models\DocumentTemplate::class,
-            \App\Domains\HRMS\Policies\DocumentMasterPolicy::class
-        );
-
-
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\HRMS\Models\Document::class,
-            \App\Domains\HRMS\Policies\DocumentPolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\HRMS\Models\HolidayCalendar::class,
-            \App\Domains\HRMS\Policies\HolidayPolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\HRMS\Models\ExpensePolicy::class,
-            \App\Domains\HRMS\Policies\ExpensePolicyPolicy::class
-        );
-
-
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\HRMS\Models\ExitClearanceTemplate::class,
-            \App\Domains\HRMS\Policies\ExitClearancePolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\HRMS\Models\SalaryStructure::class,
-            \App\Domains\HRMS\Policies\SalaryStructurePolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\HRMS\Models\PerformanceImprovementPlan::class,
-            \App\Domains\HRMS\Policies\PipPolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\HRMS\Models\EmployeeExit::class,
-            \App\Domains\HRMS\Policies\EmployeeExitPolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
             \App\Domains\HRMS\Models\Asset::class,
             \App\Domains\HRMS\Policies\AssetPolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\HRMS\Models\Broadcast::class,
-            \App\Domains\HRMS\Policies\BroadcastPolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\HRMS\Models\SopDocument::class,
-            \App\Domains\HRMS\Policies\SopPolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\HRMS\Models\Goal::class,
-            \App\Domains\HRMS\Policies\GoalPolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\HRMS\Models\Feedback360Cycle::class,
-            \App\Domains\HRMS\Policies\Feedback360Policy::class
-        );
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\HRMS\Models\Feedback360Participant::class,
-            \App\Domains\HRMS\Policies\Feedback360Policy::class
-        );
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\HRMS\Models\Feedback360Nomination::class,
-            \App\Domains\HRMS\Policies\Feedback360Policy::class
-        );
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\HRMS\Models\Feedback360Competency::class,
-            \App\Domains\HRMS\Policies\Feedback360Policy::class
-        );
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\HRMS\Models\Feedback360Question::class,
-            \App\Domains\HRMS\Policies\Feedback360Policy::class
         );
 
         // ── Fixed Asset Policies ────────────────────────────────────────────
@@ -1366,11 +911,5 @@ class AppServiceProvider extends ServiceProvider
             \App\Models\Access\Role::class,
             \App\Domains\Access\Policies\RolePolicy::class
         );
-
-        if ($this->app->runningInConsole()) {
-            $this->commands([
-                \App\Domains\HRMS\Commands\CheckDocumentExpiryCommand::class,
-            ]);
-        }
     }
 }

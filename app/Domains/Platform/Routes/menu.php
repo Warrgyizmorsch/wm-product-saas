@@ -27,8 +27,6 @@ return [
             ['label' => 'Email & SMTP Setup', 'route' => 'platform.emailSettings.index', 'permission' => 'tenant.settings.manage'],
             ['label' => 'WhatsApp Web Setup', 'route' => 'platform.whatsappSettings.index', 'permission' => 'tenant.settings.manage'],
             ['label' => 'GST & E-Invoice Setup', 'route' => 'platform.gstSettings.index', 'permission' => 'tenant.settings.manage'],
-            ['label' => 'Meta Lead Ads Setup', 'route' => 'platform.metaSettings.index', 'permission' => 'tenant.settings.manage'],
-            ['label' => 'Twilio Telephony Setup', 'route' => 'platform.twilioSettings.index', 'permission' => 'tenant.settings.manage'],
         ],
     ],
     [

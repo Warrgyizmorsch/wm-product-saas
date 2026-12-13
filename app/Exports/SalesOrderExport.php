@@ -18,15 +18,11 @@ class SalesOrderExport implements FromCollection, WithHeadings, WithMapping, Sho
     public function collection()
     {
         $query = SalesOrder::where('tenant_id', $this->tenantId)
-            ->with(['customer', 'salesPerson', 'quotation', 'invoices', 'dispatches']);
+            ->with(['customer', 'salesPerson', 'invoices', 'dispatches']);
 
         $currentUser = auth()->user();
         if ($currentUser && !app(\App\Services\Access\AccessService::class)->allows($currentUser, 'sales.orders.view', ['tenant_id' => $this->tenantId])) {
-            $query->where(function ($q) use ($currentUser) {
-                $q->where('sales_person_id', $currentUser->id)
-                  ->orWhereHas('customer.crmAccount', fn($caq) => $caq->where('owner_id', $currentUser->id))
-                  ->orWhereHas('quotation', fn($qq) => $qq->where('sales_person_id', $currentUser->id));
-            });
+            $query->where('sales_person_id', $currentUser->id);
         }
 
         // 1. Status Filter
@@ -95,7 +91,6 @@ class SalesOrderExport implements FromCollection, WithHeadings, WithMapping, Sho
             'customer_name'      => 'Customer Name',
             'company_name'       => 'Company Name',
             'customer_gstin'     => 'Customer GSTIN',
-            'quotation_number'   => 'Linked Quotation',
             'order_date'         => 'Order Date',
             'shipment_date'      => 'Expected Shipment Date',
             'payment_terms'      => 'Payment Terms',
@@ -145,7 +140,6 @@ class SalesOrderExport implements FromCollection, WithHeadings, WithMapping, Sho
             'customer_name'      => $order->customer?->name ?? '—',
             'company_name'       => $order->customer?->company_name ?? '—',
             'customer_gstin'     => $order->customer?->gstin ?? '—',
-            'quotation_number'   => $order->quotation?->quotation_number ?? '—',
             'order_date'         => $order->order_date ? date('Y-m-d', strtotime($order->order_date)) : '—',
             'shipment_date'      => $order->shipment_date ? date('Y-m-d', strtotime($order->shipment_date)) : '—',
             'payment_terms'      => \App\Domains\Platform\Models\PaymentTerm::getLabel($order->payment_terms),

@@ -99,8 +99,10 @@ class ProfileAndAccountSettingsTest extends TestCase
 
         $response->assertOk();
         $response->assertSee('Jane Doe');
-        $response->assertSee('Exit & NOC');
-        $response->assertSee('PIP Plans');
+        $response->assertSee($employee->employee_id);
+        $response->assertSee('+91 9999988888');
+        $response->assertDontSee('Exit & NOC');
+        $response->assertDontSee('PIP Plans');
         $response->assertSee('Security & Password');
         $response->assertSee('Activity & Sessions');
     }

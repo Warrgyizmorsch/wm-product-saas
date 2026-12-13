@@ -16,7 +16,7 @@ use Symfony\Component\HttpFoundation\Response;
 class SecurityHeaders
 {
     /** Public pages that customers embed on their own sites in an iframe. */
-    private const EMBEDDABLE = ['forms/*', 'embed/*', 'api/crm/public/*'];
+    private const EMBEDDABLE = [];
 
     public function handle(Request $request, Closure $next): Response
     {

@@ -29,7 +29,7 @@ class PlanFeatureGateTest extends TestCase
 
         $this->plan = Plan::create([
             'name' => 'Standard', 'slug' => 'standard-gate', 'price' => 0, 'currency' => 'INR', 'billing_cycle' => 'monthly',
-            'features' => ['crm', 'sales', 'inventory', 'purchase'], 'excluded_features' => ['purchase.returns'], 'is_active' => true,
+            'features' => ['sales', 'inventory', 'purchase'], 'excluded_features' => ['purchase.returns'], 'is_active' => true,
         ]);
         $this->tenant = Tenant::create(['name' => 'Acme', 'slug' => 'acme', 'status' => 'active', 'plan' => 'standard-gate', 'plan_id' => $this->plan->id]);
 
@@ -73,8 +73,8 @@ class PlanFeatureGateTest extends TestCase
         $gate = app(PlanFeatureGate::class);
 
         $this->assertSame('accounting.vouchers', $gate->featureFor('accounting.vouchers.contra.post'));
-        $this->assertSame('hrms.payroll', $gate->featureFor('hr.payroll.view'));
-        $this->assertSame('hrms.payroll', $gate->featureFor('hrms.payroll_runs.manage'));
+        $this->assertSame('sales.orders', $gate->featureFor('sales.orders.confirm'));
+        $this->assertSame('purchase.orders', $gate->featureFor('purchase.orders.approve'));
         $this->assertSame('grns', $gate->featureFor('grns.approve'));
         $this->assertSame('fixed_assets', $gate->featureFor('fixed_assets.depreciation.post'));
         $this->assertNull($gate->featureFor('access.users.create'));

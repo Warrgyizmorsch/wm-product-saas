@@ -20,12 +20,9 @@ class ExportRegistry
             'plans' => ProductionPlanExport::availableColumns(),
             'wip' => ProductionWipExport::availableColumns(),
             'schedules' => ProductionScheduleExport::availableColumns(),
-            'deals' => DealExport::availableColumns(),
-            'accounts' => AccountExport::availableColumns(),
             'customers' => CustomerExport::availableColumns(),
             'invoices' => InvoiceExport::availableColumns(),
             'sales-orders' => SalesOrderExport::availableColumns(),
-            'quotations' => QuotationExport::availableColumns(),
             'dispatches' => DispatchOrderExport::availableColumns(),
             'customer-payments' => CustomerPaymentExport::availableColumns(),
             'sales-returns' => SalesReturnExport::availableColumns(),
@@ -46,8 +43,6 @@ class ExportRegistry
             'stock-transactions' => StockTransactionExport::availableColumns(),
             'material-requests' => MaterialRequestExport::availableColumns(),
             'batches' => BatchExport::availableColumns(),
-            // Visitor Management
-            'visitor-passes' => VisitorPassExport::availableColumns(),
             default => [],
         };
     }
@@ -68,12 +63,9 @@ class ExportRegistry
             'plans' => 'Production Plans',
             'wip' => 'Work-In-Progress (WIP)',
             'schedules' => 'Production Schedules',
-            'deals' => 'CRM Deals & Opportunities',
-            'accounts' => 'Company Accounts',
             'customers' => 'Customer Directory',
             'invoices' => 'Sales Invoices & E-Invoices',
             'sales-orders' => 'Sales Orders',
-            'quotations' => 'Quotations & Proformas',
             'dispatches' => 'Dispatch Orders & Challans',
             'customer-payments' => 'Customer Payment Receipts',
             'sales-returns' => 'Sales Returns & Credit Notes',
@@ -94,8 +86,6 @@ class ExportRegistry
             'stock-transactions' => 'Stock Movement Ledger',
             'material-requests' => 'Production Material Requisition Slips',
             'batches' => 'Batches & Expiry Tracking',
-            // Visitor Management
-            'visitor-passes' => 'Visitor Gate Passes & Logs',
             default => ucfirst(str_replace('-', ' ', $type)),
         };
     }

@@ -75,7 +75,6 @@ return [
             ['label' => 'Financials'],
             ['label' => 'Sales Analytics'],
             ['label' => 'Inventory Aging'],
-            ['label' => 'Payroll Summary'],
         ],
     ],
 ];

@@ -13,7 +13,7 @@ class CustomerPaymentRepository
 
         $query = CustomerPayment::query()
             ->where('tenant_id', $tenantId)
-            ->with(['customer.crmAccount', 'allocations.invoice']);
+            ->with(['customer', 'allocations.invoice']);
 
         if (!empty($filters['search'])) {
             $search = trim($filters['search']);

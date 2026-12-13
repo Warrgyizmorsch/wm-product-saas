@@ -115,12 +115,8 @@
                         <tr>
                             <td class="ps-3">
                                 <div>
-                                    @php
-                                        $accId = $customer->crmAccount?->id;
-                                        $accRoute = $accId ? route('crm.accounts.show', $accId) : route('crm.customers.show', $customer);
-                                    @endphp
                                     <div class="d-flex align-items-center flex-wrap gap-1.5">
-                                        <a href="{{ $accRoute }}" class="fw-bold text-dark hover-primary">{{ $customer->name }}</a>
+                                        <a href="{{ route('crm.customers.show', $customer) }}" class="fw-bold text-dark hover-primary">{{ $customer->name }}</a>
                                         <x-inter-company.party-badge :party="$customer" :compact="true" />
                                     </div>
                                     @if($customer->company_name && $customer->company_name !== $customer->name)
@@ -154,12 +150,6 @@
                             </td>
                             <td class="text-end pe-3">
                                 <x-ui.action-dropdown align="end">
-                                    <x-slot:extraActions>
-                                        <a href="{{ $accRoute }}" class="btn btn-xs btn-soft-primary fw-bold text-nowrap px-2 py-1 fs-11" style="height: 28px; line-height: 20px; display: inline-flex; align-items: center;">
-                                            {{ __('crm.view_account') }}
-                                        </a>
-                                    </x-slot:extraActions>
-
                                     @can('update', $customer)
                                     <li>
                                         <a href="{{ route('crm.customers.edit', $customer) }}" class="dropdown-item py-1.5 text-primary">

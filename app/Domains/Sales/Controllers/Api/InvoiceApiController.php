@@ -286,8 +286,7 @@ class InvoiceApiController extends Controller
         }
 
         $authUser = auth()->user();
-        $ownerId = $invoice->salesOrder?->sales_person_id
-            ?? $invoice->customer?->crmAccount?->owner_id;
+        $ownerId = $invoice->salesOrder?->sales_person_id;
 
         if ($authUser && !app(\App\Services\Access\AccessService::class)->allows($authUser, 'sales.invoices.view', [
             'tenant_id' => $tenantId,
@@ -461,8 +460,7 @@ class InvoiceApiController extends Controller
         }
 
         $authUser = auth()->user();
-        $ownerId = $invoice->salesOrder?->sales_person_id
-            ?? $invoice->customer?->crmAccount?->owner_id;
+        $ownerId = $invoice->salesOrder?->sales_person_id;
 
         if ($authUser && !app(\App\Services\Access\AccessService::class)->allows($authUser, 'sales.invoices.view', [
             'tenant_id' => $tenantId,
@@ -513,8 +511,7 @@ class InvoiceApiController extends Controller
         }
 
         $authUser = auth()->user();
-        $ownerId = $invoice->salesOrder?->sales_person_id
-            ?? $invoice->customer?->crmAccount?->owner_id;
+        $ownerId = $invoice->salesOrder?->sales_person_id;
 
         if ($authUser && !app(\App\Services\Access\AccessService::class)->allows($authUser, 'sales.invoices.view', [
             'tenant_id' => $tenantId,
@@ -556,8 +553,7 @@ class InvoiceApiController extends Controller
         }
 
         $authUser = auth()->user();
-        $ownerId = $invoice->salesOrder?->sales_person_id
-            ?? $invoice->customer?->crmAccount?->owner_id;
+        $ownerId = $invoice->salesOrder?->sales_person_id;
 
         if ($authUser && !app(\App\Services\Access\AccessService::class)->allows($authUser, 'sales.invoices.view', [
             'tenant_id' => $tenantId,
@@ -597,8 +593,7 @@ class InvoiceApiController extends Controller
         }
 
         $authUser = auth()->user();
-        $ownerId = $invoice->salesOrder?->sales_person_id
-            ?? $invoice->customer?->crmAccount?->owner_id;
+        $ownerId = $invoice->salesOrder?->sales_person_id;
 
         if ($authUser && !app(\App\Services\Access\AccessService::class)->allows($authUser, 'sales.invoices.view', [
             'tenant_id' => $tenantId,
@@ -718,8 +713,7 @@ class InvoiceApiController extends Controller
         }
 
         $authUser = auth()->user();
-        $ownerId = $invoice->salesOrder?->sales_person_id
-            ?? $invoice->customer?->crmAccount?->owner_id;
+        $ownerId = $invoice->salesOrder?->sales_person_id;
 
         if ($authUser && !app(\App\Services\Access\AccessService::class)->allows($authUser, 'sales.invoices.view', [
             'tenant_id' => $tenantId,
@@ -779,8 +773,7 @@ class InvoiceApiController extends Controller
         }
 
         $authUser = auth()->user();
-        $ownerId = $invoice->salesOrder?->sales_person_id
-            ?? $invoice->customer?->crmAccount?->owner_id;
+        $ownerId = $invoice->salesOrder?->sales_person_id;
 
         if ($authUser && !app(\App\Services\Access\AccessService::class)->allows($authUser, 'sales.invoices.view', [
             'tenant_id' => $tenantId,
@@ -854,8 +847,7 @@ class InvoiceApiController extends Controller
         }
 
         $authUser = auth()->user();
-        $ownerId = $invoice->salesOrder?->sales_person_id
-            ?? $invoice->customer?->crmAccount?->owner_id;
+        $ownerId = $invoice->salesOrder?->sales_person_id;
 
         if ($authUser && !app(\App\Services\Access\AccessService::class)->allows($authUser, 'sales.invoices.view', [
             'tenant_id' => $tenantId,

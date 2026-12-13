@@ -49,10 +49,6 @@ class TenantProvisioningTest extends TestCase
         $this->assertGreaterThan(0, $counts['chart_of_accounts']);
         $this->assertSame(4, $counts['cost_centers']);
         $this->assertGreaterThanOrEqual(5, $counts['asset_categories']);
-
-        // CRM statuses are global system defaults
-        $this->assertSame(5, DB::table('lead_statuses')->whereNull('tenant_id')->count());
-        $this->assertSame(6, DB::table('deal_statuses')->whereNull('tenant_id')->count());
     }
 
     public function test_running_it_again_adds_nothing_and_keeps_renamed_accounts(): void
@@ -89,8 +85,6 @@ class TenantProvisioningTest extends TestCase
         $this->assertSame(4, \App\Domains\Accounting\Models\CostCenter::query()->count());
         $this->assertGreaterThan(0, \App\Domains\Accounting\Models\ChartOfAccount::query()->count());
         $this->assertSame(1, \App\Domains\Accounting\Models\FiscalYear::query()->count());
-        $this->assertSame(5, \App\Domains\CRM\Models\LeadStatus::query()->count());
-        $this->assertSame(6, \App\Domains\CRM\Models\DealStatus::query()->count());
         $this->assertSame(12, \App\Domains\Inventory\Models\Uom::query()->count());
         $this->assertSame(6, \App\Domains\Platform\Models\PaymentTerm::query()->count());
         $this->assertSame(0, DB::table('asset_categories')->where('tenant_id', $tenant->id)->where('company_id', '!=', $companyId)->count());
@@ -108,7 +102,7 @@ class TenantProvisioningTest extends TestCase
 
     public function test_only_the_modules_in_the_plan_get_their_masters(): void
     {
-        $tenant = $this->tenantOnPlan('crm-only', ['crm', 'inventory', 'hrms']);
+        $tenant = $this->tenantOnPlan('inventory-only', ['sales', 'inventory']);
 
         app(TenantProvisioner::class)->provision($tenant);
 
@@ -119,20 +113,20 @@ class TenantProvisioningTest extends TestCase
         $this->assertSame(0, $counts['cost_centers']);
         $this->assertSame(0, $counts['asset_categories']);
         $this->assertSame(0, $counts['production_shifts']);
-        $this->assertSame(0, $counts['payment_terms']);
+        $this->assertSame(6, $counts['payment_terms']);
         $this->assertSame(0, DB::table('accounting_tax_rates')->where('tenant_id', $tenant->id)->count());
         $this->assertGreaterThan(0, DB::table('departments')->where('tenant_id', $tenant->id)->count());
     }
 
     public function test_switching_to_a_bigger_plan_fills_the_new_modules(): void
     {
-        $tenant = $this->tenantOnPlan('grow', ['crm']);
+        $tenant = $this->tenantOnPlan('grow', ['sales']);
         app(TenantProvisioner::class)->provision($tenant);
         $this->assertSame(0, $this->counts($tenant)['chart_of_accounts']);
 
         $bigger = \App\Domains\Platform\Models\Plan::create([
             'name' => 'Big', 'slug' => 'big', 'price' => 0, 'currency' => 'INR',
-            'billing_cycle' => 'monthly', 'features' => ['crm', 'accounting'], 'is_active' => true,
+            'billing_cycle' => 'monthly', 'features' => ['sales', 'accounting'], 'is_active' => true,
         ]);
 
         app(\App\Domains\Platform\Services\TenantService::class)->switchOwnPlan($tenant, $bigger->id);
@@ -149,12 +143,10 @@ class TenantProvisioningTest extends TestCase
         $adminTenant = $this->makeTenant('platform-home');
         $newTenant = $this->makeTenant('acme');
         app(TenantContext::class)->set($adminTenant);
-        // Not zero: old migrations insert lead/deal statuses for tenant_id 1.
         $adminBefore = $this->counts($adminTenant);
 
         app(TenantProvisioner::class)->provision($newTenant);
 
-        $this->assertSame(5, \App\Domains\CRM\Models\LeadStatus::query()->count());
         $this->assertSame($adminBefore, $this->counts($adminTenant));
         $this->assertSame($adminTenant->id, app(TenantContext::class)->id());
     }
@@ -182,7 +174,7 @@ class TenantProvisioningTest extends TestCase
 
         $this->artisan('tenant:provision', ['--all' => true])->assertSuccessful();
 
-        $this->assertSame(6, \App\Domains\CRM\Models\DealStatus::query()->count());
+        $this->assertSame(6, $this->counts($tenant)['payment_terms']);
     }
 
     public function test_the_command_rejects_an_unknown_slug(): void

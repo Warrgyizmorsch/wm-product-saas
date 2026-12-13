@@ -3,7 +3,6 @@
 namespace App\Http\Controllers;
 
 use App\Models\WhatsAppMessage;
-use App\Services\WhatsAppBotService;
 use App\Services\WhatsAppService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -12,8 +11,7 @@ use Illuminate\View\View;
 class WhatsAppController extends Controller
 {
     public function __construct(
-        protected WhatsAppService $waService,
-        protected WhatsAppBotService $botService
+        protected WhatsAppService $waService
     ) {}
 
     public function index(): View
@@ -113,15 +111,6 @@ class WhatsAppController extends Controller
             'status'        => $direction === 'inbound' ? 'received' : 'sent',
             'received_at'   => now(),
         ]);
-
-        // Trigger Interactive WhatsApp Bot for Inbound Messages
-        if ($direction === 'inbound' && !empty($senderNumber) && !empty($messageBody)) {
-            try {
-                $this->botService->handleIncomingMessage($config, $senderNumber, $senderName, $messageBody, $messageId);
-            } catch (\Throwable $e) {
-                \Illuminate\Support\Facades\Log::error('WhatsApp Bot Execution Error: ' . $e->getMessage());
-            }
-        }
 
         return response()->json([
             'status'     => 'success',

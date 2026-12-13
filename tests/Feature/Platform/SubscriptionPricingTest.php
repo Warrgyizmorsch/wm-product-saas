@@ -34,7 +34,7 @@ class SubscriptionPricingTest extends TestCase
 
         $this->plan = Plan::create([
             'name' => 'Standard', 'slug' => 'standard-test', 'price' => 0, 'currency' => 'INR',
-            'billing_cycle' => 'monthly', 'features' => ['crm', 'sales'], 'is_active' => true,
+            'billing_cycle' => 'monthly', 'features' => ['purchase', 'sales'], 'is_active' => true,
             'monthly_price_per_user' => 2500, 'yearly_price_per_user' => 1250,
         ]);
 
@@ -85,7 +85,7 @@ class SubscriptionPricingTest extends TestCase
 
     public function test_modules_the_plan_includes_or_the_tenant_owns_for_life_are_not_charged(): void
     {
-        $quote = $this->pricing->quote($this->plan, 'monthly', 3, ['crm', 'inventory', 'production'], ['production']);
+        $quote = $this->pricing->quote($this->plan, 'monthly', 3, ['purchase', 'inventory', 'production'], ['production']);
 
         $this->assertSame(['plan', 'addon'], array_column($quote->lines, 'type'));
         $this->assertSame(['inventory'], $quote->addonModules());
@@ -156,13 +156,13 @@ class SubscriptionPricingTest extends TestCase
         app(TenantContext::class)->set($tenant);
         $modules = app(TenantModuleService::class);
 
-        $modules->install($tenant, ['projects'], null, null, TenantModule::BILLING_LIFETIME);
-        $modules->uninstall($tenant, 'projects');
-        $modules->reinstall($tenant, 'projects');
-        $modules->install($tenant, ['hrms']);
+        $modules->install($tenant, ['accounting'], null, null, TenantModule::BILLING_LIFETIME);
+        $modules->uninstall($tenant, 'accounting');
+        $modules->reinstall($tenant, 'accounting');
+        $modules->install($tenant, ['inventory']);
 
         $this->assertSame(
-            ['hrms' => TenantModule::BILLING_RECURRING, 'projects' => TenantModule::BILLING_LIFETIME],
+            ['accounting' => TenantModule::BILLING_LIFETIME, 'inventory' => TenantModule::BILLING_RECURRING],
             TenantModule::query()->orderBy('module')->pluck('billing', 'module')->all(),
         );
     }
@@ -175,14 +175,14 @@ class SubscriptionPricingTest extends TestCase
 
         $this->actingAs($admin)->put(route('platform.module-prices.update'), [
             'prices' => [
-                'hrms' => ['monthly_price_per_user' => '350', 'yearly_price_per_user' => '', 'is_active' => '1'],
+                'accounting' => ['monthly_price_per_user' => '350', 'yearly_price_per_user' => '', 'is_active' => '1'],
                 'inventory' => ['monthly_price_per_user' => '400', 'yearly_price_per_user' => '300', 'is_active' => '0'],
             ],
         ])->assertRedirect(route('platform.module-prices.index'));
 
-        $hrms = ModulePrice::query()->where('module', 'hrms')->sole();
-        $this->assertSame(350, $hrms->monthly_price_per_user);
-        $this->assertNull($hrms->yearly_price_per_user);
+        $accounting = ModulePrice::query()->where('module', 'accounting')->sole();
+        $this->assertSame(350, $accounting->monthly_price_per_user);
+        $this->assertNull($accounting->yearly_price_per_user);
         $this->assertFalse(ModulePrice::query()->where('module', 'inventory')->sole()->is_active);
     }
 
@@ -195,10 +195,10 @@ class SubscriptionPricingTest extends TestCase
         UserRole::create(['user_id' => $owner->id, 'role_id' => Role::query()->whereNull('tenant_id')->where('slug', 'tenant_owner')->firstOrFail()->id, 'tenant_id' => $tenant->id]);
 
         $this->withHeader('X-Tenant', 'acme')->actingAs($owner)
-            ->put(route('platform.module-prices.update'), ['prices' => ['hrms' => ['monthly_price_per_user' => '1']]])
+            ->put(route('platform.module-prices.update'), ['prices' => ['accounting' => ['monthly_price_per_user' => '1']]])
             ->assertForbidden();
 
-        $this->assertNull(ModulePrice::query()->where('module', 'hrms')->sole()->monthly_price_per_user);
+        $this->assertNull(ModulePrice::query()->where('module', 'accounting')->sole()->monthly_price_per_user);
     }
 
     public function test_plan_form_saves_per_user_prices(): void
@@ -208,7 +208,7 @@ class SubscriptionPricingTest extends TestCase
         $this->actingAs($admin)->put(route('platform.plans.update', $this->plan), [
             'name' => 'Standard', 'slug' => 'standard-test', 'billing_cycle' => 'monthly', 'price' => 0,
             'monthly_price_per_user' => '3000', 'yearly_price_per_user' => '',
-            'features' => ['crm'], 'is_active' => '1',
+            'features' => ['sales'], 'is_active' => '1',
         ])->assertRedirect(route('platform.plans.index'));
 
         $plan = $this->plan->fresh();
@@ -219,7 +219,7 @@ class SubscriptionPricingTest extends TestCase
     public function test_plan_form_saves_usage_limits_and_drops_blank_ones(): void
     {
         $admin = $this->platformAdmin();
-        $base = ['name' => 'Standard', 'slug' => 'standard-test', 'billing_cycle' => 'monthly', 'price' => 0, 'features' => ['crm'], 'is_active' => '1'];
+        $base = ['name' => 'Standard', 'slug' => 'standard-test', 'billing_cycle' => 'monthly', 'price' => 0, 'features' => ['sales'], 'is_active' => '1'];
 
         $this->actingAs($admin)->put(route('platform.plans.update', $this->plan), $base + ['limits' => ['warehouses' => '3', 'products' => '']])
             ->assertRedirect(route('platform.plans.index'));
@@ -235,13 +235,13 @@ class SubscriptionPricingTest extends TestCase
     public function test_a_failed_save_only_refills_the_form_that_was_submitted(): void
     {
         $admin = $this->platformAdmin();
-        $other = Plan::create(['name' => 'Other Tier', 'slug' => 'other-tier', 'price' => 0, 'currency' => 'INR', 'billing_cycle' => 'monthly', 'features' => ['crm'], 'is_active' => true]);
+        $other = Plan::create(['name' => 'Other Tier', 'slug' => 'other-tier', 'price' => 0, 'currency' => 'INR', 'billing_cycle' => 'monthly', 'features' => ['sales'], 'is_active' => true]);
         $formId = 'editPlanForm'.$this->plan->id;
 
         // 150/month and 1800 "per month" yearly is a yearly total in the wrong field — rejected.
         $this->actingAs($admin)->from(route('platform.plans.index'))->put(route('platform.plans.update', $this->plan), [
             '_form' => $formId, 'name' => 'Leaky Name', 'slug' => 'leaky', 'billing_cycle' => 'monthly', 'price' => 0,
-            'monthly_price_per_user' => 150, 'yearly_price_per_user' => 1800, 'features' => ['crm'],
+            'monthly_price_per_user' => 150, 'yearly_price_per_user' => 1800, 'features' => ['sales'],
         ])->assertSessionHasErrors('yearly_price_per_user');
 
         $html = $this->actingAs($admin)->get(route('platform.plans.index'))->assertOk()->getContent();
@@ -254,7 +254,7 @@ class SubscriptionPricingTest extends TestCase
     public function test_plan_form_saves_minimum_users_and_rejects_one_above_the_maximum(): void
     {
         $admin = $this->platformAdmin();
-        $base = ['name' => 'Standard', 'slug' => 'standard-test', 'billing_cycle' => 'monthly', 'price' => 0, 'features' => ['crm'], 'is_active' => '1'];
+        $base = ['name' => 'Standard', 'slug' => 'standard-test', 'billing_cycle' => 'monthly', 'price' => 0, 'features' => ['sales'], 'is_active' => '1'];
 
         $this->actingAs($admin)->put(route('platform.plans.update', $this->plan), $base + ['min_users' => '5', 'max_users' => ''])
             ->assertRedirect(route('platform.plans.index'));
@@ -268,7 +268,7 @@ class SubscriptionPricingTest extends TestCase
     public function test_plan_form_stores_unticked_features_as_excluded_and_keeps_them_without_the_picker(): void
     {
         $admin = $this->platformAdmin();
-        $base = ['name' => 'Standard', 'slug' => 'standard-test', 'billing_cycle' => 'monthly', 'price' => 0, 'features' => ['crm', 'purchase'], 'is_active' => '1'];
+        $base = ['name' => 'Standard', 'slug' => 'standard-test', 'billing_cycle' => 'monthly', 'price' => 0, 'features' => ['sales', 'purchase'], 'is_active' => '1'];
         $all = app(\App\Domains\Platform\Services\PlanFeatureGate::class)->keys();
 
         $this->actingAs($admin)->put(route('platform.plans.update', $this->plan), $base + [
@@ -291,7 +291,7 @@ class SubscriptionPricingTest extends TestCase
 
     public function test_a_plan_without_its_own_price_costs_the_sum_of_its_modules(): void
     {
-        ModulePrice::query()->where('module', 'crm')->update(['monthly_price_per_user' => 30, 'yearly_price_per_user' => 25]);
+        ModulePrice::query()->where('module', 'purchase')->update(['monthly_price_per_user' => 30, 'yearly_price_per_user' => 25]);
         ModulePrice::query()->where('module', 'sales')->update(['monthly_price_per_user' => 40, 'yearly_price_per_user' => 35]);
         $this->plan->update(['monthly_price_per_user' => null, 'yearly_price_per_user' => null]);
         $plan = $this->plan->fresh();
@@ -307,7 +307,7 @@ class SubscriptionPricingTest extends TestCase
 
     public function test_a_bundle_with_an_unpriced_module_is_not_sold(): void
     {
-        ModulePrice::query()->where('module', 'crm')->update(['monthly_price_per_user' => 30]);
+        ModulePrice::query()->where('module', 'purchase')->update(['monthly_price_per_user' => 30]);
         $this->plan->update(['monthly_price_per_user' => null, 'yearly_price_per_user' => null]);
         $plan = $this->plan->fresh();
 
@@ -320,15 +320,15 @@ class SubscriptionPricingTest extends TestCase
         $admin = $this->platformAdmin();
 
         $this->actingAs($admin)->put(route('platform.module-prices.update'), [
-            'prices' => ['crm' => ['monthly_price_per_user' => '30', 'yearly_price_per_user' => '360', 'is_active' => '1']],
+            'prices' => ['purchase' => ['monthly_price_per_user' => '30', 'yearly_price_per_user' => '360', 'is_active' => '1']],
         ])->assertSessionHasErrors([
-            'prices.crm.yearly_price_per_user' => 'CRM: the billed-yearly price is per user per month and cannot be more than the monthly price (₹30). For ₹360 per user per year, enter ₹30.',
+            'prices.purchase.yearly_price_per_user' => 'Purchase: the billed-yearly price is per user per month and cannot be more than the monthly price (₹30). For ₹360 per user per year, enter ₹30.',
         ]);
-        $this->assertNull(ModulePrice::query()->where('module', 'crm')->sole()->yearly_price_per_user);
+        $this->assertNull(ModulePrice::query()->where('module', 'purchase')->sole()->yearly_price_per_user);
 
         $this->actingAs($admin)->put(route('platform.plans.update', $this->plan), [
             'name' => 'Standard', 'slug' => 'standard-test', 'billing_cycle' => 'monthly', 'price' => 0,
-            'monthly_price_per_user' => '2500', 'yearly_price_per_user' => '30000', 'features' => ['crm'], 'is_active' => '1',
+            'monthly_price_per_user' => '2500', 'yearly_price_per_user' => '30000', 'features' => ['sales'], 'is_active' => '1',
         ])->assertSessionHasErrors('yearly_price_per_user');
         $this->assertSame(1250, $this->plan->fresh()->yearly_price_per_user);
     }
@@ -344,7 +344,7 @@ class SubscriptionPricingTest extends TestCase
 
         $pro = Plan::create([
             'name' => 'Pro', 'slug' => 'pro-test', 'price' => 0, 'currency' => 'INR', 'billing_cycle' => 'monthly',
-            'features' => ['crm', 'sales', 'inventory'], 'is_active' => true, 'monthly_price_per_user' => 4000,
+            'features' => ['purchase', 'sales', 'inventory'], 'is_active' => true, 'monthly_price_per_user' => 4000,
         ]);
 
         // Legacy price is 0, but the plan is sold per user → no free switch.
@@ -375,7 +375,7 @@ class SubscriptionPricingTest extends TestCase
             ->assertSee('₹300 /user/month billed yearly', false)
             // Per-user priced modules are no longer sold with the one-time checkbox.
             ->assertDontSee('value="inventory" class="form-check-input erp-app-tile-check"', false)
-            ->assertSee('value="purchase" class="form-check-input erp-app-tile-check"', false)
+            ->assertSee('value="accounting" class="form-check-input erp-app-tile-check"', false)
             ->assertDontSee('Switch to Standard');
     }
 }

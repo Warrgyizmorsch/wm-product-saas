@@ -444,12 +444,7 @@
             notifTag
         );
 
-        // 5. If user is currently on approvals or gate desk page, trigger auto-refresh if function exists
-        if (window.location.pathname.includes('/visitor/approvals') || window.location.pathname.includes('/visitor')) {
-            if (typeof refreshVisitorTable === 'function') {
-                refreshVisitorTable();
-            }
-        }
+        // 5. No-op hook preserved for future live table refreshers
     }
 
     // Initialize Pusher if key is available
@@ -466,91 +461,11 @@
                 }
             });
 
-            const visitorEvents = [
-                'visitor.approval_request',
-                'visitor.approved',
-                'visitor.rejected',
-                'visitor.checked_in',
-                'visitor.arrived',
-                'visitor.pre_registered',
-                'visitor.meeting_started',
-                'visitor.checked_out',
-                'visitor.visit_extended',
-                'visitor.incident_reported',
-                'visitor.host_ping'
-            ];
-
             const systemUserEvents = [
                 'notification',
-                // CRM Events
-                'crm.lead.assigned',
-                'crm.lead.created',
-                'crm.lead.followup_due',
-                'crm.deal.followup_due',
-                'crm.lead.followup_upcoming',
-                'crm.deal.followup_upcoming',
-                // HRMS Events
-                'hrms.leave.applied',
-                'hrms.leave.approved',
-                'hrms.leave.rejected',
-                'hrms.leave.cancellation_requested',
-                'hrms.leave.cancellation_approved',
-                'hrms.leave.cancellation_denied',
-                'hrms.wfh.applied',
-                'hrms.wfh.approved',
-                'hrms.wfh.rejected',
-                'hrms.attendance.regularization_applied',
-                'hrms.attendance.regularization_approved',
-                'hrms.attendance.regularization_rejected',
-                'hrms.overtime.applied',
-                'hrms.overtime.approved',
-                'hrms.overtime.rejected',
-                'hrms.shift_change.applied',
-                'hrms.shift_change.approved',
-                'hrms.shift_change.rejected',
-                'hrms.travel.applied',
-                'hrms.travel.approved',
-                'hrms.travel.rejected',
-                'hrms.expense.submitted',
-                'hrms.expense.approved',
-                'hrms.expense.rejected',
-                'hrms.expense.settled',
-                'hrms.payroll.processed',
-                'hrms.payslip.published',
-                'hrms.ticket.created',
-                'hrms.ticket.reply',
-                'hrms.ticket.resolved',
-                'hrms.ticket.closed',
-                'hrms.broadcast.published',
-                'hrms.employee.onboarded',
-                'hrms.probation.confirmed',
-                'hrms.probation.extended',
-                'hrms.probation.terminated',
-                'hrms.resignation.submitted',
-                'hrms.resignation.approved',
-                'hrms.resignation.rejected',
-                'hrms.kra_kpi.submitted',
-                'hrms.kra_kpi.approved',
-                'hrms.goal.approved',
-                // Projects Events
-                'project.task.assigned',
-                'project.task.completed',
-                'project.issue.assigned',
-                'project.issue.logged',
-                'project.issue.resolved',
-                'project.milestone.completed',
-                'project.timesheet.submitted',
-                'project.timesheet.approved',
-                'project.timesheet.rejected',
-                'project.review.requested',
-                'project.review.signed_off',
-                'project.change_request.created',
-                'project.closed',
-                // Visitor Events
-                ...visitorEvents
             ];
 
-            // 1. User Channel (User-specific real-time alerts for HRMS, CRM, System)
+            // 1. User Channel (User-specific real-time alerts)
             if (currentUserId > 0) {
                 const userChannelName = 'private-user-' + currentUserId;
                 const userChannel = pusher.subscribe(userChannelName);
@@ -570,18 +485,6 @@
                         }
                     });
                 }
-            }
-
-            // 2. Tenant Visitor Channel (Gate desk & general security alerts)
-            if (currentTenantId > 0) {
-                const tenantChannelName = 'private-visitor-tenant-' + currentTenantId;
-                const tenantChannel = pusher.subscribe(tenantChannelName);
-
-                visitorEvents.forEach(ev => {
-                    tenantChannel.bind(ev, function(data) {
-                        handleLiveNotificationEvent(ev, data);
-                    });
-                });
             }
 
             console.log('[Pusher] Initialized successfully on cluster:', pusherCluster);

@@ -212,21 +212,6 @@ class ProductionOrder extends BaseModel
         return $this->belongsTo(\App\Domains\Sales\Models\SalesOrderItem::class, 'sales_order_item_id');
     }
 
-    public function project(): BelongsTo
-    {
-        return $this->belongsTo(\App\Domains\Projects\Models\Project::class, 'project_id');
-    }
-
-    public function projectMilestone(): BelongsTo
-    {
-        return $this->belongsTo(\App\Domains\Projects\Models\Milestone::class, 'project_milestone_id');
-    }
-
-    public function projectTask(): BelongsTo
-    {
-        return $this->belongsTo(\App\Domains\Projects\Models\Task::class, 'project_task_id');
-    }
-
     public function bom(): BelongsTo
     {
         return $this->belongsTo(ProductionBom::class, 'bom_id')->withoutGlobalScopes();

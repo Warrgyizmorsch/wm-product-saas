@@ -87,36 +87,9 @@ class ProductionOrderController extends Controller
 
         $quantityParam = $request->query('quantity');
 
-        $projectId = $request->query('project_id');
-        $projectTaskId = $request->query('project_task_id');
-
-        $project = null;
-        $projectTask = null;
-        $projectMilestone = null;
-
-        if ($projectTaskId) {
-            $projectTask = \App\Domains\Projects\Models\Task::where('tenant_id', $tenantId)
-                ->with(['project', 'milestone.salesOrderItem.product'])
-                ->find($projectTaskId);
-            if ($projectTask) {
-                $project = $projectTask->project;
-                $projectMilestone = $projectTask->milestone;
-                $projectId = $project?->id;
-
-                if (!$productId && $projectMilestone?->salesOrderItem) {
-                    $productId = $projectMilestone->salesOrderItem->product_id;
-                }
-                if (!$quantityParam && $projectMilestone?->salesOrderItem) {
-                    $quantityParam = $projectMilestone->salesOrderItem->quantity;
-                }
-            }
-        } elseif ($projectId) {
-            $project = \App\Domains\Projects\Models\Project::where('tenant_id', $tenantId)->find($projectId);
-        }
-
         $selectedProductId = old('product_id', $productId ?? $selectedRequest?->product_id);
         $selectedQty = old('quantity_ordered', $quantityParam ?? $selectedRequest?->quantity_requested);
-        $selectedSoItemId = old('sales_order_item_id', $selectedRequest?->materialRequirementItem?->sales_order_item_id ?? $projectMilestone?->sales_order_item_id);
+        $selectedSoItemId = old('sales_order_item_id', $selectedRequest?->materialRequirementItem?->sales_order_item_id);
 
         if (!$selectedProductId && $salesOrderItems->isNotEmpty()) {
             $firstItem = $salesOrderItems->first();
@@ -152,10 +125,7 @@ class ProductionOrderController extends Controller
             'selectedRequest',
             'selectedProductId',
             'selectedQty',
-            'selectedSoItemId',
-            'project',
-            'projectTask',
-            'projectMilestone'
+            'selectedSoItemId'
         ));
     }
 
@@ -498,16 +468,6 @@ class ProductionOrderController extends Controller
             ? $salesOrder->items->filter(fn ($item) => $item->product && in_array($item->product->supplier_method, ['manufacture', 'both'], true))
             : collect();
 
-        $project = $order->project_id
-            ? \App\Domains\Projects\Models\Project::where('tenant_id', $tenantId)->find($order->project_id)
-            : null;
-        $projectTask = $order->project_task_id
-            ? \App\Domains\Projects\Models\Task::where('tenant_id', $tenantId)->with('project')->find($order->project_task_id)
-            : null;
-        $projectMilestone = $order->project_milestone_id
-            ? \App\Domains\Projects\Models\Milestone::where('tenant_id', $tenantId)->find($order->project_milestone_id)
-            : null;
-
         // what is saved on the order's own (level 1) operations = the Tab 1 choices, so the workspace opens with them ticked
         $ownOps = $order->operations->where('bom_level', 1);
         $editOps = $ownOps->pluck('routing_operation_id')->filter()->map(fn ($v) => (int) $v)->unique()->values()->all();
@@ -532,9 +492,6 @@ class ProductionOrderController extends Controller
             'productionOrderRequestId',
             'salesOrder',
             'salesOrderItems',
-            'project',
-            'projectTask',
-            'projectMilestone',
             'selectedProductId',
             'selectedQty',
             'selectedSoItemId',

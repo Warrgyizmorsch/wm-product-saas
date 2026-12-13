@@ -240,7 +240,7 @@ class User extends Authenticatable
 
     public function syncWithEmployee(?\App\Domains\HRMS\Models\Employee $employee = null): void
     {
-        $employee = $employee ?: ($this->relationLoaded('employee') ? $this->employee : \App\Domains\HRMS\Models\Employee::resolveForUser($this));
+        $employee = $employee ?: ($this->relationLoaded('employee') && $this->employee ? $this->employee : \App\Domains\HRMS\Models\Employee::resolveForUser($this));
         if (! $employee) {
             return;
         }
@@ -271,7 +271,7 @@ class User extends Authenticatable
     protected static function booted(): void
     {
         static::saved(function (self $user) {
-            if ($user->isDirty('email') && !empty($user->email)) {
+            if (! $user->wasRecentlyCreated && $user->isDirty('email') && !empty($user->email)) {
                 $employee = $user->employee;
                 if ($employee && $employee->office_email !== $user->email) {
                     $emailExists = \App\Domains\HRMS\Models\Employee::where('office_email', $user->email)

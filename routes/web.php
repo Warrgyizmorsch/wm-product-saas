@@ -22,38 +22,6 @@ Route::post('/webhooks/razorpay', [RazorpayWebhookController::class, 'handle'])
     ->middleware('throttle:60,1')
     ->name('webhooks.razorpay');
 
-// Public Meta (Facebook & Instagram) Lead Ads Webhook Route (GET for handshake verification, POST for lead ingestion)
-Route::match(['get', 'post'], '/webhooks/meta-leadgen', [\App\Domains\Platform\Controllers\MetaWebhookController::class, 'handle'])
-    ->middleware('throttle:120,1')
-    ->name('webhooks.meta-leadgen');
-Route::match(['get', 'post'], '/api/webhooks/meta-leadgen', [\App\Domains\Platform\Controllers\MetaWebhookController::class, 'handle'])
-    ->middleware('throttle:120,1')
-    ->name('api.webhooks.meta-leadgen');
-
-// Public Biometric ADMS Webhook Route (for physical terminals pushing punch records)
-Route::match(['get', 'post'], '/api/hrms/biometric/webhook', [\App\Domains\HRMS\Controllers\Api\BiometricWebhookController::class, 'handleAdmsRequest'])
-    ->middleware('throttle:60,1')
-    ->name('api.hrms.biometric.webhook');
-Route::match(['get', 'post'], '/hrms/biometric/webhook', [\App\Domains\HRMS\Controllers\Api\BiometricWebhookController::class, 'handleAdmsRequest'])
-    ->middleware('throttle:60,1')
-    ->name('hrms.biometric.webhook');
-// Public Web-to-Lead Form, Floating Widget JS & API Endpoints
-Route::get('/forms/lead-capture/{tenant}', [\App\Domains\CRM\Controllers\WebToLeadController::class, 'renderForm'])
-    ->name('forms.lead-capture');
-Route::get('/forms/lead/{tenant}', [\App\Domains\CRM\Controllers\WebToLeadController::class, 'renderForm']);
-Route::get('/forms/config/{tenant}', [\App\Domains\CRM\Controllers\WebToLeadController::class, 'getFormConfig'])
-    ->name('forms.lead-config');
-Route::get('/api/crm/public/form-config/{tenant}', [\App\Domains\CRM\Controllers\WebToLeadController::class, 'getFormConfig'])
-    ->name('api.crm.public.form-config');
-Route::get('/embed/lead-widget.js', [\App\Domains\CRM\Controllers\WebToLeadController::class, 'renderWidgetJs'])
-    ->name('embed.lead-widget');
-Route::match(['post', 'options'], '/forms/lead-capture', [\App\Domains\CRM\Controllers\WebToLeadController::class, 'submit'])
-    ->middleware('throttle:public-lead-form')
-    ->name('forms.lead-capture.submit');
-Route::match(['post', 'options'], '/api/crm/public/lead-capture', [\App\Domains\CRM\Controllers\WebToLeadController::class, 'submit'])
-    ->middleware('throttle:public-lead-form')
-    ->name('api.crm.public.lead-capture');
-
 // Platform console for the SaaS owner's staff — deliberately outside the
 // `tenant` group, so no tenant is resolved and screens see every tenant.
 Route::prefix('admin')->group(app_path('Domains/Platform/Routes/admin.php'));
@@ -77,7 +45,6 @@ Route::middleware(['tenant'])->group(function (): void {
     // Public WhatsApp Webhook Route for Node.js Bridge
     Route::middleware(['throttle:60,1'])->group(function (): void {
         Route::post('/platform/whatsapp/webhook', [\App\Http\Controllers\WhatsAppController::class, 'handleWebhook'])->name('platform.whatsapp.webhook');
-        Route::post('/crm/whatsapp/webhook', [\App\Http\Controllers\WhatsAppController::class, 'handleWebhook'])->name('crm.whatsapp.webhook');
     });
 
     Route::middleware(['auth', 'company', 'branch', 'billing.active'])->group(function (): void {

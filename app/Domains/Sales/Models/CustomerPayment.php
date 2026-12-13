@@ -19,10 +19,7 @@ class CustomerPayment extends BaseModel
 
     public function applyRbacScope(Builder $builder, User $user): void
     {
-        $builder->where(function (Builder $sub) use ($user) {
-            $sub->whereHas('customer.crmAccount', fn($caq) => $caq->where('crm_accounts.owner_id', $user->id))
-                ->orWhereHas('allocations.salesOrder', fn($soq) => $soq->where('sales_orders.sales_person_id', $user->id));
-        });
+        $builder->whereHas('allocations.salesOrder', fn($soq) => $soq->where('sales_orders.sales_person_id', $user->id));
     }
 
     protected $fillable = [

@@ -29,20 +29,12 @@ class MenuPermissionCoverageTest extends TestCase
     private const ALLOWED_UNGATED_ROUTES = [
         // Workspace & Module Dashboards — every authenticated user with module access can view.
         'dashboard',
-        'crm.dashboard',
         'supply-chain.dashboard',
 
         // Purchase — no controller-level check.
         'purchase.rfqs.savings',
         'purchase.requisitions.pending-items',
         'grns.pending',
-
-        // CRM — no permission/policy exists for these entities yet.
-        'crm.deals.index',
-        'crm.accounts.index',
-        'crm.masters.lead-statuses.index',
-        'crm.masters.deal-statuses.index',
-        'crm.settings.index',
 
         // Inventory — policy classes exist for some of these but are never invoked.
         'inventory.mrp-shortage.index',
@@ -83,12 +75,6 @@ class MenuPermissionCoverageTest extends TestCase
         'platform.payment-terms.index',
         'platform.emailSettings.index',
         'platform.whatsappSettings.index',
-
-        // HRMS — self-service actions gated only by an Employee record, not a
-        // permission (MesController-style "own record" routes).
-        'hrms.assets-module.my-assets',
-        'hrms.attendance.myAttendance',
-        'hrms.payroll.mySalary',
     ];
 
     public function test_every_route_linked_menu_entry_is_gated(): void

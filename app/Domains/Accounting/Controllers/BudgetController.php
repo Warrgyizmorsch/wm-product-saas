@@ -9,7 +9,6 @@ use App\Domains\Accounting\Repositories\BudgetRepositoryInterface;
 use App\Domains\Accounting\Services\BudgetService;
 use App\Domains\Accounting\Services\ChartOfAccountsService;
 use App\Domains\HRMS\Models\Department;
-use App\Domains\Projects\Models\Project;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -134,7 +133,6 @@ class BudgetController extends Controller
             'lines.*.chart_of_account_id' => ['required', 'integer', tenant_exists('chart_of_accounts')],
             'lines.*.cost_center_id' => ['nullable', 'integer', tenant_exists('cost_centers')],
             'lines.*.department_id' => ['nullable', 'integer', tenant_exists('departments')],
-            'lines.*.project_id' => ['nullable', 'integer', tenant_exists('projects')],
             'lines.*.amount' => ['required', 'numeric', 'min:0.01'],
         ]);
     }
@@ -146,7 +144,7 @@ class BudgetController extends Controller
             'accounts' => $this->accounts->active(),
             'costCenters' => CostCenter::active()->orderBy('code')->get(),
             'departments' => Department::orderBy('name')->get(),
-            'projects' => Project::orderBy('name')->get(),
+            'projects' => collect(),
         ];
     }
 }

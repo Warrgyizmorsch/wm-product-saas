@@ -59,15 +59,8 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $middleware->validateCsrfTokens(except: [
             'purchase/rfq-portal/*/submit',
-            'crm/whatsapp/webhook',
             'platform/whatsapp/webhook',
             'webhooks/razorpay',
-            'webhooks/meta-leadgen',
-            'api/webhooks/meta-leadgen',
-            'hrms/biometric/webhook',
-            'forms/lead-capture',
-            'forms/lead-capture/*',
-            'api/crm/public/lead-capture',
             'api/*',
         ]);
 

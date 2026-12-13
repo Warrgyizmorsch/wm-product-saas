@@ -23,16 +23,13 @@ use Illuminate\Database\Seeder;
  */
 class PlanCatalogSeeder extends Seeder
 {
-    public const CORE_MODULES = ['crm', 'sales', 'inventory', 'purchase', 'accounting'];
+    public const CORE_MODULES = ['sales', 'inventory', 'purchase', 'accounting'];
 
-    public const ALL_MODULES = ['crm', 'sales', 'inventory', 'purchase', 'production', 'hrms', 'accounting', 'projects', 'visitor'];
+    public const ALL_MODULES = ['sales', 'inventory', 'purchase', 'production', 'accounting'];
 
     /** Rupees per user per month: [monthly billing, yearly billing]. */
     public const ADDON_PRICES = [
-        'hrms' => [199, 159],
-        'projects' => [149, 119],
         'production' => [299, 239],
-        'visitor' => [99, 79],
     ];
 
     public function run(): void
@@ -100,13 +97,6 @@ class PlanCatalogSeeder extends Seeder
                     'production.mes',
                     'production.intelligence',
                     'production.cost_adjustment',
-                    'hrms.biometric_devices',
-                    'hrms.feedback_360',
-                    'hrms.pip',
-                    'hrms.helpdesk',
-                    'projects.billing',
-                    'projects.changerequests',
-                    'projects.reviews',
                 ],
                 'limits' => ['companies' => 3, 'branches' => 10, 'warehouses' => 10, 'products' => 25000, 'customers' => 50000, 'invoices_per_month' => 5000],
                 'max_storage_mb' => 25600,

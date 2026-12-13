@@ -25,9 +25,7 @@ class SalesOrderPolicy
 
     public function view(User $user, SalesOrder $order): bool
     {
-        $ownerId = $order->sales_person_id
-            ?? $order->quotation?->sales_person_id
-            ?? $order->customer?->crmAccount?->owner_id;
+        $ownerId = $order->sales_person_id;
 
         return $this->access->allows($user, 'sales.orders.view', [
             'tenant_id'     => $order->tenant_id,
@@ -55,9 +53,7 @@ class SalesOrderPolicy
             return false;
         }
 
-        $ownerId = $order->sales_person_id
-            ?? $order->quotation?->sales_person_id
-            ?? $order->customer?->crmAccount?->owner_id;
+        $ownerId = $order->sales_person_id;
 
         return $this->access->allows($user, 'sales.orders.update', [
             'tenant_id'     => $order->tenant_id,
@@ -70,9 +66,7 @@ class SalesOrderPolicy
 
     public function delete(User $user, SalesOrder $order): bool
     {
-        $ownerId = $order->sales_person_id
-            ?? $order->quotation?->sales_person_id
-            ?? $order->customer?->crmAccount?->owner_id;
+        $ownerId = $order->sales_person_id;
 
         return $this->access->allows($user, 'sales.orders.delete', [
             'tenant_id'     => $order->tenant_id,
@@ -85,9 +79,7 @@ class SalesOrderPolicy
 
     public function confirm(User $user, SalesOrder $order): bool
     {
-        $ownerId = $order->sales_person_id
-            ?? $order->quotation?->sales_person_id
-            ?? $order->customer?->crmAccount?->owner_id;
+        $ownerId = $order->sales_person_id;
 
         return $this->access->allows($user, 'sales.orders.confirm', [
             'tenant_id'     => $order->tenant_id,
@@ -100,9 +92,7 @@ class SalesOrderPolicy
 
     public function cancel(User $user, SalesOrder $order): bool
     {
-        $ownerId = $order->sales_person_id
-            ?? $order->quotation?->sales_person_id
-            ?? $order->customer?->crmAccount?->owner_id;
+        $ownerId = $order->sales_person_id;
 
         return $this->access->allows($user, 'sales.orders.cancel', [
             'tenant_id'     => $order->tenant_id,

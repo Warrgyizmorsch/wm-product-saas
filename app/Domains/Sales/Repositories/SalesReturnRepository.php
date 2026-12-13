@@ -13,7 +13,7 @@ class SalesReturnRepository
 
         $query = SalesReturn::query()
             ->where('tenant_id', $tenantId)
-            ->with(['customer.crmAccount', 'salesOrder']);
+            ->with(['customer', 'salesOrder']);
 
         if (!empty($filters['search'])) {
             $search = trim($filters['search']);

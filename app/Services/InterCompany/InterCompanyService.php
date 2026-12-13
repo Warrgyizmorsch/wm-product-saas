@@ -4,7 +4,6 @@ namespace App\Services\InterCompany;
 
 use App\Core\Branch\BranchContext;
 use App\Core\Company\CompanyContext;
-use App\Domains\CRM\Models\CrmAccount;
 use App\Domains\CRM\Models\Customer;
 use App\Domains\HRMS\Models\Branch;
 use App\Domains\HRMS\Models\Company;
@@ -310,14 +309,14 @@ class InterCompanyService
             return null;
         }
 
-        $salesOrder->loadMissing(['customer.crmAccount', 'items.product']);
+        $salesOrder->loadMissing(['customer', 'items.product']);
         $customer = $salesOrder->customer;
 
         if (! $customer) {
             return null;
         }
 
-        $isSelf = (bool) ($customer->is_self_company || $customer->crmAccount?->is_self_company);
+        $isSelf = (bool) $customer->is_self_company;
         if (! $isSelf) {
             return null;
         }
@@ -328,11 +327,11 @@ class InterCompanyService
         $partyForLookup = (object) [
             'tenant_id' => $tenantId,
             'is_self_company' => true,
-            'self_company_id' => $customer->self_company_id ?? $customer->crmAccount?->self_company_id,
-            'company_name' => $customer->company_name ?: $customer->crmAccount?->name ?: $customer->name,
+            'self_company_id' => $customer->self_company_id,
+            'company_name' => $customer->company_name ?: $customer->name,
             'name' => $customer->name,
-            'gstin' => $customer->gstin ?: $customer->crmAccount?->gstin,
-            'email' => $customer->email ?: $customer->crmAccount?->email,
+            'gstin' => $customer->gstin,
+            'email' => $customer->email,
         ];
 
         $resolution = $this->resolvePartyStatus($partyForLookup);
@@ -450,8 +449,8 @@ class InterCompanyService
             return null;
         }
 
-        $salesOrder->loadMissing(['customer.crmAccount']);
-        $isSelf = (bool) ($salesOrder->customer?->is_self_company || $salesOrder->customer?->crmAccount?->is_self_company);
+        $salesOrder->loadMissing(['customer']);
+        $isSelf = (bool) $salesOrder->customer?->is_self_company;
 
         if (! $isSelf) {
             if ($salesOrder->is_inter_company) {
@@ -1072,40 +1071,20 @@ class InterCompanyService
         $fallbackEmail = 'intercompany-' . ($sourceId ?: 'party') . '@internal.local';
         $ownerFallback = auth()->id() ?? User::withoutGlobalScopes()->where('tenant_id', $tenantId)->value('id') ?? 1;
 
-        Customer::$skipAccountAutoCreate = true;
-        try {
-            $customer = Customer::create([
-                'tenant_id' => $tenantId,
-                'company_id' => $targetCompany->id,
-                'branch_id' => $targetBranch?->id,
-                'name' => $sourceName,
-                'company_name' => $sourceCompany?->legal_name ?: $sourceName,
-                'email' => $sourceCompany?->email ?: $fallbackEmail,
-                'phone' => $digitsPhone !== '' ? substr($digitsPhone, 0, 20) : null,
-                'gstin' => $sourceCompany?->gst_number ?: null,
-                'billing_address' => $sourceCompany?->address ?: null,
-                'shipping_address' => $sourceCompany?->address ?: null,
-                'status' => 'active',
-                'is_self_company' => true,
-                'self_company_id' => $sourceId,
-            ]);
-        } finally {
-            Customer::$skipAccountAutoCreate = false;
-        }
-
-        CrmAccount::withoutGlobalScopes()->create([
+        $customer = Customer::create([
             'tenant_id' => $tenantId,
             'company_id' => $targetCompany->id,
             'branch_id' => $targetBranch?->id,
-            'customer_id' => $customer->id,
-            'name' => $customer->name,
-            'email' => $customer->email,
-            'phone' => $customer->phone,
-            'gstin' => $customer->gstin,
+            'name' => $sourceName,
+            'company_name' => $sourceCompany?->legal_name ?: $sourceName,
+            'email' => $sourceCompany?->email ?: $fallbackEmail,
+            'phone' => $digitsPhone !== '' ? substr($digitsPhone, 0, 20) : null,
+            'gstin' => $sourceCompany?->gst_number ?: null,
+            'billing_address' => $sourceCompany?->address ?: null,
+            'shipping_address' => $sourceCompany?->address ?: null,
             'status' => 'active',
             'is_self_company' => true,
             'self_company_id' => $sourceId,
-            'owner_id' => $ownerFallback,
         ]);
 
         return $customer;

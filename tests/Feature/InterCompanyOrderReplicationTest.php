@@ -5,7 +5,6 @@ namespace Tests\Feature;
 use App\Core\Branch\BranchContext;
 use App\Core\Company\CompanyContext;
 use App\Core\Tenant\TenantContext;
-use App\Domains\CRM\Models\CrmAccount;
 use App\Domains\CRM\Models\Customer;
 use App\Domains\HRMS\Models\Branch;
 use App\Domains\HRMS\Models\Company;
@@ -18,13 +17,13 @@ use App\Models\Access\Role;
 use App\Models\Access\UserRole;
 use App\Models\Tenant;
 use App\Models\User;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Notification;
 use Tests\TestCase;
 
 class InterCompanyOrderReplicationTest extends TestCase
 {
-    use DatabaseTransactions;
+    use RefreshDatabase;
 
     private Tenant $tenant;
     private Tenant $otherTenant;
@@ -43,6 +42,7 @@ class InterCompanyOrderReplicationTest extends TestCase
         parent::setUp();
 
         Notification::fake();
+        $this->seed(\Database\Seeders\RbacSeeder::class);
 
         $suffix = substr(str_replace('.', '', uniqid('', true)), -6);
 
@@ -247,8 +247,6 @@ class InterCompanyOrderReplicationTest extends TestCase
         $this->assertTrue((bool) $missingCustomer->is_self_company);
         $this->assertNull($missingCustomer->self_company_id);
         $this->assertFalse($missingCustomer->resolveSelfCompanyStatus()['found']);
-        $this->assertNotNull($missingCustomer->crmAccount);
-        $this->assertTrue((bool) $missingCustomer->crmAccount->is_self_company);
 
         // Customer index & show render Company Not Found badge/banner
         $this->actAsCompanyA()->get(route('crm.customers.index'))
@@ -286,34 +284,36 @@ class InterCompanyOrderReplicationTest extends TestCase
             ->assertOk()
             ->assertSee('Internal Self Company Linked');
 
-        // 3. Save a valid self-company CRM Account via web POST
-        $respAccount = $this->actAsCompanyA()->post(route('crm.accounts.store'), [
-            'name' => $this->companyB->company_name,
-            'email' => 'beta-acct-' . uniqid() . '@example.com',
+        // 3. Save a valid self-company Customer via web POST
+        $respCustLinked = $this->actAsCompanyA()->post(route('crm.customers.store'), [
+            'name' => 'Beta Distribution Contact',
+            'company_name' => $this->companyB->company_name,
+            'email' => 'beta-cust-' . uniqid() . '@example.com',
+            'phone' => '9876500003',
             'status' => 'active',
             'is_self_company' => '1',
             'self_company_id' => $this->companyB->id,
         ]);
-        $respAccount->assertRedirect();
+        $respCustLinked->assertRedirect(route('crm.customers.index'));
 
-        $linkedAccount = CrmAccount::withoutGlobalScopes()
+        $linkedCustomer = Customer::withoutGlobalScopes()
             ->where('tenant_id', $this->tenant->id)
-            ->where('name', $this->companyB->company_name)
+            ->where('company_name', $this->companyB->company_name)
             ->where('company_id', $this->companyA->id)
             ->firstOrFail();
 
-        $this->assertTrue($linkedAccount->resolveSelfCompanyStatus()['found']);
-        $this->actAsCompanyA()->get(route('crm.accounts.show', $linkedAccount))
+        $this->assertTrue($linkedCustomer->resolveSelfCompanyStatus()['found']);
+        $this->actAsCompanyA()->get(route('crm.customers.show', $linkedCustomer))
             ->assertOk()
             ->assertSee('Internal Self Company Linked');
 
-        // 4. Delete Company B from DB -> linkedVendor and linkedAccount dynamically show Company Not Found!
+        // 4. Delete Company B from DB -> linkedVendor and linkedCustomer dynamically show Company Not Found!
         $this->companyB->delete();
 
         $linkedVendor->refresh();
-        $linkedAccount->refresh();
+        $linkedCustomer->refresh();
         $this->assertFalse($linkedVendor->resolveSelfCompanyStatus()['found']);
-        $this->assertFalse($linkedAccount->resolveSelfCompanyStatus()['found']);
+        $this->assertFalse($linkedCustomer->resolveSelfCompanyStatus()['found']);
 
         $this->actAsCompanyA()->get(route('purchase.vendors.index'))
             ->assertOk()

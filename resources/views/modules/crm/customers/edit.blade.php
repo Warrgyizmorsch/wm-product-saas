@@ -118,13 +118,6 @@
                                         <div class="invalid-feedback">{{ $message }}</div>
                                     @enderror
                                 </div>
-
-                                @if($customer->crmAccount)
-                                    <div class="alert alert-soft-primary border p-3 rounded mt-3 fs-12 text-secondary">
-                                        <i class="feather-briefcase text-primary me-1"></i>
-                                        {{ __('crm.linked_to_crm_account') }}: <strong>{{ $customer->crmAccount->name }}</strong> ({{ $customer->crmAccount->account_number }})
-                                    </div>
-                                @endif
                             </div>
                         </div>
                     </div>

@@ -488,13 +488,6 @@
             <!-- Right Box: Order References -->
             <td class="info-box">
                 <div class="box-title">ORDER REFERENCES & SCHEDULE:</div>
-                
-                @if ($order->quotation)
-                    <div class="ref-row">
-                        <span class="ref-label">Quotation Ref:</span>
-                        <span class="ref-val" style="color: #2563eb;">{{ $order->quotation->quotation_number }}</span>
-                    </div>
-                @endif
 
                 <div class="ref-row">
                     <span class="ref-label">Pricing Mode:</span>

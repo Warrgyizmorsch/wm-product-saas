@@ -4,7 +4,6 @@ namespace App\Domains\Sales\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Domains\CRM\Models\Customer;
-use App\Domains\CRM\Models\CrmAccount;
 use App\Domains\Sales\Models\SalesOrder;
 use App\Domains\Sales\Models\Invoice;
 use App\Domains\Sales\Models\CustomerPayment;
@@ -54,11 +53,6 @@ class CustomerApiController extends Controller
         $query = Customer::query()
             ->where('tenant_id', $tenantId)
             ->withCount(['salesOrders', 'invoices', 'payments']);
-
-        $authUser = auth()->user();
-        if ($authUser && !app(\App\Services\Access\AccessService::class)->allows($authUser, 'crm.customers.view', ['tenant_id' => $tenantId])) {
-            $query->whereHas('crmAccount', fn($q) => $q->where('owner_id', $authUser->id));
-        }
 
         // Search
         if ($search = $request->input('search')) {
@@ -203,7 +197,7 @@ class CustomerApiController extends Controller
         $authUser = auth()->user();
         if ($authUser && !app(\App\Services\Access\AccessService::class)->allows($authUser, 'crm.customers.view', [
             'tenant_id' => $tenantId,
-            'owner_id'  => $customer->crmAccount?->owner_id,
+            'owner_id'  => null,
         ])) {
             return response()->json([
                 'success' => false,
@@ -266,7 +260,7 @@ class CustomerApiController extends Controller
         $authUser = auth()->user();
         if ($authUser && !app(\App\Services\Access\AccessService::class)->allows($authUser, 'crm.customers.update', [
             'tenant_id' => $tenantId,
-            'owner_id'  => $customer->crmAccount?->owner_id,
+            'owner_id'  => null,
         ])) {
             return response()->json([
                 'success' => false,
@@ -319,12 +313,6 @@ class CustomerApiController extends Controller
 
         $customer->update($validated);
         $freshCustomer = $customer->fresh();
-        if ($freshCustomer->crmAccount) {
-            $freshCustomer->crmAccount->update([
-                'is_self_company' => (bool) $freshCustomer->is_self_company,
-                'self_company_id' => $freshCustomer->self_company_id,
-            ]);
-        }
 
         $openingWarning = app(\App\Domains\CRM\Services\CustomerOpeningBalanceService::class)->trySync($freshCustomer);
         $selfStatus = $interCompany->resolvePartyStatus($freshCustomer);
@@ -357,7 +345,7 @@ class CustomerApiController extends Controller
         $authUser = auth()->user();
         if ($authUser && !app(\App\Services\Access\AccessService::class)->allows($authUser, 'crm.customers.delete', [
             'tenant_id' => $tenantId,
-            'owner_id'  => $customer->crmAccount?->owner_id,
+            'owner_id'  => null,
         ])) {
             return response()->json([
                 'success' => false,

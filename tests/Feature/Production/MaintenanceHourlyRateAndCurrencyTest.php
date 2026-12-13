@@ -6,10 +6,6 @@ use App\Core\Tenant\TenantContext;
 use App\Domains\HRMS\Models\Branch;
 use App\Domains\HRMS\Models\Company;
 use App\Domains\HRMS\Models\Employee;
-use App\Domains\HRMS\Models\PayGroup;
-use App\Domains\HRMS\Models\SalaryComponent;
-use App\Domains\HRMS\Models\SalaryStructure;
-use App\Domains\HRMS\Models\SalaryStructureItem;
 use App\Domains\Production\Models\Machine;
 use App\Domains\Production\Models\ProductionMaintenanceWorkOrder;
 use App\Domains\Production\Models\ProductionMaintenanceWorkOrderAssignment;
@@ -126,105 +122,6 @@ class MaintenanceHourlyRateAndCurrencyTest extends TestCase
         $this->woService = app(MaintenanceWorkOrderService::class);
     }
 
-    /**
-     * Helper to set up a technician user with employee record and salary structure.
-     */
-    private function createTechnicianWithSalary(
-        float $annualCtc,
-        string $calcType,
-        float $componentValue,
-        string $componentCode = 'BASIC'
-    ): User {
-        $user = User::create([
-            'tenant_id'  => $this->tenant->id,
-            'company_id' => $this->company->id,
-            'branch_id'  => $this->branch->id,
-            'name'       => 'Vikram Technician',
-            'email'      => 'tech_' . uniqid() . '@example.com',
-            'password'   => bcrypt('password'),
-            'role'       => 'technician',
-        ]);
-
-        $payGroup = PayGroup::create([
-            'tenant_id'  => $this->tenant->id,
-            'company_id' => $this->company->id,
-            'name'       => 'Standard Tech Group',
-        ]);
-
-        $structure = SalaryStructure::create([
-            'tenant_id'    => $this->tenant->id,
-            'company_id'   => $this->company->id,
-            'pay_group_id' => $payGroup->id,
-            'name'         => 'Tech Salary Structure',
-            'status'       => true,
-            'min_ctc'      => 100000,
-            'max_ctc'      => 5000000,
-        ]);
-
-        $component = SalaryComponent::create([
-            'tenant_id'        => $this->tenant->id,
-            'company_id'       => $this->company->id,
-            'name'             => 'Basic Salary',
-            'code'             => $componentCode,
-            'type'             => 'earning',
-            'calculation_type' => $calcType,
-            'status'           => true,
-        ]);
-
-        SalaryStructureItem::create([
-            'tenant_id'           => $this->tenant->id,
-            'salary_structure_id' => $structure->id,
-            'salary_component_id' => $component->id,
-            'calculation_type'    => $calcType,
-            'value'               => $componentValue,
-            'status'              => true,
-        ]);
-
-        Employee::create([
-            'tenant_id'           => $this->tenant->id,
-            'user_id'             => $user->id,
-            'company_id'          => $this->company->id,
-            'branch_id'           => $this->branch->id,
-            'employee_id'         => 'EMP-' . uniqid(),
-            'full_name'           => $user->name,
-            'gender'              => 'male',
-            'date_of_joining'     => '2025-01-01',
-            'pay_group_id'        => $payGroup->id,
-            'salary_structure_id' => $structure->id,
-            'current_salary'      => $annualCtc,
-        ]);
-
-        return $user->fresh();
-    }
-
-    public function test_percentage_of_ctc_basic_component_derives_correct_monetary_hourly_rate(): void
-    {
-        // Vikram: Annual CTC = 1,800,000 INR. Basic = 50% of CTC.
-        // Annual Basic = 900,000 INR. Monthly Basic = 75,000 INR.
-        // Working hours = 208. Hourly rate in INR = 75,000 / 208 = 360.5769... => 360.58 INR.
-        $tech = $this->createTechnicianWithSalary(1800000.00, 'percentage_of_ctc', 50.00);
-
-        // When requesting rate in INR:
-        $rateInr = $this->woService->calculateTechnicianHourlyRate($tech, 'INR');
-        $this->assertEquals(360.58, $rateInr);
-
-        // When requesting rate in base USD (rate 80.0):
-        // 360.5769 / 80 = 4.5072 => 4.51 USD
-        $rateUsd = $this->woService->calculateTechnicianHourlyRate($tech, 'USD');
-        $this->assertEquals(4.51, $rateUsd);
-    }
-
-    public function test_fixed_basic_component_derives_correct_hourly_rate(): void
-    {
-        // Technician with Annual CTC 600,000 INR and fixed basic item of 300,000 (annual)
-        // Monthly Basic = 300,000 / 12 = 25,000 INR.
-        // Hourly rate in INR = 25,000 / 208 = 120.19 INR.
-        $tech = $this->createTechnicianWithSalary(600000.00, 'fixed', 300000.00);
-
-        $rateInr = $this->woService->calculateTechnicianHourlyRate($tech, 'INR');
-        $this->assertEquals(120.19, $rateInr);
-    }
-
     public function test_missing_employee_or_salary_structure_safely_returns_zero(): void
     {
         // User with no employee profile
@@ -243,28 +140,11 @@ class MaintenanceHourlyRateAndCurrencyTest extends TestCase
         $this->assertEquals(0.00, $rateNull);
     }
 
-    public function test_configured_working_hours_per_month_is_respected(): void
+    public function test_create_view_displays_active_currency(): void
     {
-        // Custom working hours: 160 hours/month (40 hrs/wk * 4 wks)
-        Config::set('production.maintenance_working_hours_per_month', 160.0);
-
-        // Annual CTC = 1,200,000 INR. 50% basic = 600,000/yr => 50,000/mo.
-        // Hourly = 50,000 / 160 = 312.50 INR.
-        $tech = $this->createTechnicianWithSalary(1200000.00, 'percentage_of_ctc', 50.00);
-
-        $rate = $this->woService->calculateTechnicianHourlyRate($tech, 'INR');
-        $this->assertEquals(312.50, $rate);
-    }
-
-    public function test_create_view_displays_calculated_hourly_rate_and_active_currency(): void
-    {
-        $tech = $this->createTechnicianWithSalary(1800000.00, 'percentage_of_ctc', 50.00);
-
         $response = $this->get(route('production.maintenance.work-orders.create'));
 
         $response->assertStatus(200);
-        // Should contain data-rate="360.58" and active currency symbol "₹"
-        $response->assertSee('data-rate="360.58"', false);
         $response->assertSee('₹', false);
     }
 

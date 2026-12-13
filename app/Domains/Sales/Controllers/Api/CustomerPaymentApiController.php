@@ -271,7 +271,7 @@ class CustomerPaymentApiController extends Controller
         }
 
         $authUser = auth()->user();
-        $ownerId = $payment->customer?->crmAccount?->owner_id;
+        $ownerId = null;
 
         if ($authUser && !app(\App\Services\Access\AccessService::class)->allows($authUser, 'sales.payments.view', [
             'tenant_id' => $tenantId,
@@ -302,7 +302,7 @@ class CustomerPaymentApiController extends Controller
         }
 
         $authUser = auth()->user();
-        $ownerId = $payment->customer?->crmAccount?->owner_id;
+        $ownerId = null;
 
         if ($authUser && !app(\App\Services\Access\AccessService::class)->allows($authUser, 'sales.payments.view', [
             'tenant_id' => $tenantId,
@@ -338,7 +338,7 @@ class CustomerPaymentApiController extends Controller
         }
 
         $authUser = auth()->user();
-        $ownerId = $payment->customer?->crmAccount?->owner_id;
+        $ownerId = null;
 
         if ($authUser && !app(\App\Services\Access\AccessService::class)->allows($authUser, 'sales.payments.view', [
             'tenant_id' => $tenantId,

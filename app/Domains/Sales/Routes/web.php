@@ -19,7 +19,6 @@ Route::prefix('sales')
         Route::post('orders/{order}/confirm', [SalesOrderController::class, 'confirm'])->name('orders.confirm');
         Route::post('orders/{order}/cancel', [SalesOrderController::class, 'cancel'])->name('orders.cancel');
         Route::post('orders/{order}/short-close', [SalesOrderController::class, 'shortClose'])->name('orders.short-close');
-        Route::post('orders/{order}/convert-to-project', [SalesOrderController::class, 'convertToProject'])->name('orders.convert-to-project');
         Route::get('orders/{order}/download', [SalesOrderController::class, 'downloadPdf'])->name('orders.download');
 
         // Material Requirements Routes (Alias Redirects to /inventory/material-requirements)
@@ -116,4 +115,22 @@ Route::prefix('sales')
         // Sales Settings Routes
         Route::get('settings', [\App\Domains\Sales\Controllers\SalesSettingsController::class, 'index'])->name('settings.index');
         Route::post('settings/invoicing-policy', [\App\Domains\Sales\Controllers\SalesSettingsController::class, 'updateInvoicingPolicy'])->name('settings.update-invoicing-policy');
+    });
+
+// Customers & Self-Company Check (hosted under Sales until Company/Clients/Vendors tab is introduced)
+Route::prefix('sales')
+    ->group(function (): void {
+        Route::get('customers', [\App\Domains\CRM\Controllers\CustomerController::class, 'index'])->name('crm.customers.index');
+        Route::get('customers/export', [\App\Domains\CRM\Controllers\CustomerController::class, 'export'])->name('crm.customers.export');
+        Route::get('customers/create', [\App\Domains\CRM\Controllers\CustomerController::class, 'create'])->name('crm.customers.create');
+        Route::post('customers', [\App\Domains\CRM\Controllers\CustomerController::class, 'store'])->name('crm.customers.store');
+        Route::post('customers/quick-create', [\App\Domains\CRM\Controllers\CustomerController::class, 'quickCreate'])->name('crm.customers.quick-create');
+        Route::get('customers/{customer}', [\App\Domains\CRM\Controllers\CustomerController::class, 'show'])->name('crm.customers.show');
+        Route::get('customers/{customer}/edit', [\App\Domains\CRM\Controllers\CustomerController::class, 'edit'])->name('crm.customers.edit');
+        Route::put('customers/{customer}', [\App\Domains\CRM\Controllers\CustomerController::class, 'update'])->name('crm.customers.update');
+        Route::patch('customers/{customer}/status', [\App\Domains\CRM\Controllers\CustomerController::class, 'updateStatus'])->name('crm.customers.updateStatus');
+        Route::get('customers/{customer}/toggle-status', [\App\Domains\CRM\Controllers\CustomerController::class, 'toggleStatus'])->name('crm.customers.toggleStatus');
+
+        Route::get('self-companies/check', [\App\Http\Controllers\InterCompanyController::class, 'check'])->name('crm.self-companies.check');
+        Route::get('self-companies/options', [\App\Http\Controllers\InterCompanyController::class, 'options'])->name('crm.self-companies.options');
     });

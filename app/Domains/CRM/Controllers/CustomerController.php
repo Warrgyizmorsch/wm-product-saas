@@ -35,7 +35,7 @@ class CustomerController extends Controller
         $activeCount = (clone $countsQuery)->whereIn('status', ['active', 'Active'])->count();
         $inactiveCount = (clone $countsQuery)->whereIn('status', ['inactive', 'Inactive'])->count();
 
-        $query = Customer::query()->where('tenant_id', $tenantId)->with('crmAccount');
+        $query = Customer::query()->where('tenant_id', $tenantId);
 
         if ($search = $request->input('search')) {
             $query->where(function ($q) use ($search) {
@@ -166,13 +166,11 @@ class CustomerController extends Controller
     {
         $this->authorize('view', $customer);
 
-        $customer->load(['crmAccount.contacts', 'crmAccount.owner']);
-
-        $invoices = $customer->invoices()->with(['salesOrder.quotation.deal', 'customer'])->latest()->get();
+        $invoices = $customer->invoices()->with(['salesOrder', 'customer'])->latest()->get();
         $payments = $customer->payments()->with(['allocations.invoice', 'allocations.salesOrder'])->latest()->get();
-        $salesOrders = $customer->salesOrders()->with(['quotation.deal', 'items'])->latest()->get();
+        $salesOrders = $customer->salesOrders()->with(['items'])->latest()->get();
         $salesReturns = \App\Domains\Sales\Models\SalesReturn::where('customer_id', $customer->id)
-            ->with(['salesOrder.quotation.deal'])
+            ->with(['salesOrder'])
             ->latest()
             ->get();
 
@@ -207,8 +205,8 @@ class CustomerController extends Controller
             $overdueAmount = $summary['overdue'];
         }
 
-        $creditLimit = floatval($customer->crmAccount?->credit_limit ?? 0);
-        $availableCredit = max(0, $creditLimit - $outstandingBalance);
+        $creditLimit = 0.0;
+        $availableCredit = 0.0;
         $selfCompanyStatus = app(InterCompanyService::class)->resolvePartyStatus($customer);
 
         return view('modules.crm.customers.show', compact(
@@ -232,7 +230,6 @@ class CustomerController extends Controller
     public function edit(Customer $customer): View
     {
         $this->authorize('update', $customer);
-        $customer->load('crmAccount');
         $tenantId = $customer->tenant_id ?? tenant_id() ?? app(TenantContext::class)->id() ?? 1;
         $interCompany = app(InterCompanyService::class);
         $tenantCompanies = $interCompany->tenantCompanies((int) $tenantId);
@@ -274,18 +271,6 @@ class CustomerController extends Controller
         $validated = array_merge($validated, $selfCompanyPrep['attributes']);
 
         $customer->update($validated);
-
-        if ($customer->crmAccount) {
-            $customer->crmAccount->update([
-                'name' => $validated['name'],
-                'email' => $validated['email'],
-                'phone' => $validated['phone'] ?? null,
-                'gstin' => $validated['gstin'] ?? null,
-                'status' => $validated['status'],
-                'is_self_company' => $customer->is_self_company,
-                'self_company_id' => $customer->self_company_id,
-            ]);
-        }
 
         $openingWarning = app(\App\Domains\CRM\Services\CustomerOpeningBalanceService::class)->trySync($customer);
         $warning = $interCompany->combineWarnings($openingWarning, $selfCompanyPrep['warning']);

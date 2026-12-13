@@ -78,8 +78,8 @@ class TrialBalanceController extends Controller
             'totals' => $totals,
             'costCenters' => CostCenter::active()->orderBy('code')->get(),
             'costCenterId' => $costCenterId,
-            'projects' => \App\Domains\Projects\Models\Project::query()->orderBy('name')->get(['id', 'project_code', 'name']),
-            'projectId' => $projectId,
+            'projects' => collect(),
+            'projectId' => null,
             'basis' => $basis,
             'openingDifference' => $period
                 ? app(\App\Domains\Accounting\Services\OpeningBalanceService::class)->differenceBalance((int) (tenant_id() ?? auth()->user()->tenant_id),\Illuminate\Support\Carbon::parse($period->end_date))

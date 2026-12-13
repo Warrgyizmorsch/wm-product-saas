@@ -65,12 +65,6 @@ class JournalEntry extends BaseModel
         return $this->belongsTo(CostCenter::class, 'cost_center_id');
     }
 
-    /** Optional Project dimension; a read-only reference into the Projects module. */
-    public function project(): BelongsTo
-    {
-        return $this->belongsTo(\App\Domains\Projects\Models\Project::class, 'project_id');
-    }
-
     public function bankReconciliation(): BelongsTo
     {
         return $this->belongsTo(BankReconciliation::class, 'bank_reconciliation_id');

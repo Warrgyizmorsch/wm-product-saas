@@ -59,64 +59,6 @@ class StoreProductionOrderRequest extends FormRequest
 
             // PO-IMPL-05 (PO-02 / PO-07): blocking BOM / Routing checks + selection completeness
             $this->validateProductionOrderEngineering($validator, $tenantId);
-            $targetCompanyId = $this->input('company_id') ?? company_id() ?? (class_exists(\App\Core\Company\CompanyContext::class) ? app(\App\Core\Company\CompanyContext::class)->id() : null);
-            $targetBranchId = $this->input('branch_id') ?? branch_id() ?? (class_exists(\App\Core\Branch\BranchContext::class) ? app(\App\Core\Branch\BranchContext::class)->id() : null);
-
-            $projectId = $this->input('project_id');
-            $projectTaskId = $this->input('project_task_id');
-            $projectMilestoneId = $this->input('project_milestone_id');
-
-            if ($projectTaskId) {
-                $task = \App\Domains\Projects\Models\Task::where('tenant_id', $tenantId)->find($projectTaskId);
-                if (! $task) {
-                    $validator->errors()->add('project_task_id', 'Project task not found or belongs to a different tenant.');
-                    return;
-                }
-
-                if ($projectId && (int) $task->project_id !== (int) $projectId) {
-                    $validator->errors()->add('project_task_id', 'Project task does not belong to the selected project.');
-                }
-
-                if ($targetCompanyId && $task->company_id && (int) $targetCompanyId !== (int) $task->company_id) {
-                    $validator->errors()->add('project_task_id', __('projects.company_mismatch_error') ?: 'Project task belongs to a different company.');
-                }
-
-                if ($targetBranchId && $task->branch_id && (int) $targetBranchId !== (int) $task->branch_id) {
-                    $validator->errors()->add('project_task_id', __('projects.branch_mismatch_error') ?: 'Project task belongs to a different branch.');
-                }
-
-                if (! $projectId) {
-                    $projectId = $task->project_id;
-                }
-            }
-
-            if ($projectId) {
-                $project = \App\Domains\Projects\Models\Project::where('tenant_id', $tenantId)->find($projectId);
-                if (! $project) {
-                    $validator->errors()->add('project_id', 'Project not found or belongs to a different tenant.');
-                    return;
-                }
-
-                if ($targetCompanyId && $project->company_id && (int) $targetCompanyId !== (int) $project->company_id) {
-                    $validator->errors()->add('project_id', __('projects.company_mismatch_error') ?: 'Project belongs to a different company.');
-                }
-
-                if ($targetBranchId && $project->branch_id && (int) $targetBranchId !== (int) $project->branch_id) {
-                    $validator->errors()->add('project_id', __('projects.branch_mismatch_error') ?: 'Project belongs to a different branch.');
-                }
-            }
-
-            if ($projectMilestoneId) {
-                $milestone = \App\Domains\Projects\Models\Milestone::where('tenant_id', $tenantId)->find($projectMilestoneId);
-                if (! $milestone) {
-                    $validator->errors()->add('project_milestone_id', 'Project milestone not found or belongs to a different tenant.');
-                    return;
-                }
-
-                if ($projectId && (int) $milestone->project_id !== (int) $projectId) {
-                    $validator->errors()->add('project_milestone_id', 'Project milestone does not belong to the selected project.');
-                }
-            }
         });
     }
 }

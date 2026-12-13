@@ -33,12 +33,12 @@ class BillingCheckoutTest extends TestCase
 
         $this->standard = Plan::create([
             'name' => 'Standard', 'slug' => 'standard-co', 'price' => 0, 'currency' => 'INR', 'billing_cycle' => 'monthly',
-            'features' => ['crm', 'sales'], 'is_active' => true, 'sort_order' => 1,
+            'features' => ['sales'], 'is_active' => true, 'sort_order' => 1,
             'monthly_price_per_user' => 2500, 'yearly_price_per_user' => 1250,
         ]);
         Plan::create([
             'name' => 'Legacy Flat', 'slug' => 'legacy-flat', 'price' => 999, 'currency' => 'INR', 'billing_cycle' => 'monthly',
-            'features' => ['crm'], 'is_active' => true,
+            'features' => ['sales'], 'is_active' => true,
         ]);
 
         ModulePrice::query()->where('module', 'inventory')->update(['monthly_price_per_user' => 400, 'yearly_price_per_user' => 300]);
@@ -175,9 +175,9 @@ class BillingCheckoutTest extends TestCase
 
     public function test_an_add_on_not_for_sale_is_rejected(): void
     {
-        $this->quote(['modules' => ['hrms']])
+        $this->quote(['modules' => ['accounting']])
             ->assertStatus(422)
-            ->assertJsonValidationErrors(['modules' => "HR & Payroll isn't sold as an add-on on yearly billing."]);
+            ->assertJsonValidationErrors(['modules' => "Accounting isn't sold as an add-on on yearly billing."]);
     }
 
     public function test_quote_and_checkout_need_the_subscription_permission(): void

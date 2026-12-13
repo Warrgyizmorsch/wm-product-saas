@@ -92,7 +92,7 @@ class NavigationMenuTest extends TestCase
 
         $this->assertContains('Chart of Accounts', $labels);
         $this->assertContains('Production Orders', $labels);
-        $this->assertContains('HRMS Masters', $labels);
+        $this->assertContains('Org Structure', $labels);
         $this->assertContains('Users', $labels);
         $this->assertNotContains('Tenants', $labels);
         $this->assertNotContains('Plans', $labels);
@@ -102,70 +102,51 @@ class NavigationMenuTest extends TestCase
     {
         $ownerLabels = $this->labels($this->menu($this->owner));
 
-        foreach (['Audit Logs', 'Posting Failures', 'Activities', 'Employee Exits', 'Advance Payments', 'Knowledge Base', 'Lot Traceability', 'Quality Plans', 'KPI Targets'] as $label) {
+        foreach (['Audit Logs', 'Posting Failures', 'Advance Payments', 'Lot Traceability', 'Quality Plans'] as $label) {
             $this->assertContains($label, $ownerLabels);
         }
 
         $staffLabels = $this->labels($this->menu($this->makeUser('staff2@acme.test', 'sales_executive')));
-        $this->assertContains('Tickets', $staffLabels);
-        $this->assertNotContains('Knowledge Base', $staffLabels);
-        $this->assertNotContains('Employee Exits', $staffLabels);
+        $this->assertContains('Sales Orders', $staffLabels);
+        $this->assertNotContains('Audit Logs', $staffLabels);
+        $this->assertNotContains('Posting Failures', $staffLabels);
 
-        // A user with no role at all (so no hrms.self_service.use grant) gets none of the self-service HRMS screens.
+        // A user with no role at all sees neither Sales Orders nor Audit Logs.
         $noRoleLabels = $this->labels($this->menu($this->makeUser('staff3@acme.test', null)));
-        $this->assertNotContains('Tickets', $noRoleLabels);
+        $this->assertNotContains('Sales Orders', $noRoleLabels);
+        $this->assertNotContains('Audit Logs', $noRoleLabels);
     }
 
     public function test_modules_outside_the_tenants_plan_are_hidden(): void
     {
-        $plan = Plan::create(['name' => 'CRM Only', 'slug' => 'crm-only', 'features' => ['crm'], 'is_active' => true]);
+        $plan = Plan::create(['name' => 'Sales Only', 'slug' => 'sales-only', 'features' => ['sales'], 'is_active' => true]);
         $this->tenant->forceFill(['plan_id' => $plan->id])->save();
         app(TenantContext::class)->set($this->tenant->fresh());
 
         $labels = $this->labels($this->menu($this->owner));
 
-        $this->assertContains('Leads', $labels);
+        $this->assertContains('Sales Orders', $labels);
         $this->assertNotContains('Chart of Accounts', $labels);
         $this->assertNotContains('Production Orders', $labels);
         // A group pinned to a module disappears whole, including its non-gated child.
         $this->assertNotContains('Transporters Master', $labels);
     }
 
-    public function test_hr_admin_entries_need_an_hr_admin_permission(): void
+    public function test_org_structure_entries_need_org_permission(): void
     {
         $staff = $this->makeUser('staff@acme.test', 'sales_executive');
 
         $labels = $this->labels($this->menu($staff));
 
-        $this->assertContains('My Attendance', $labels);
-        $this->assertNotContains('HRMS Masters', $labels);
-        $this->assertNotContains('Employees Attendance', $labels);
+        $this->assertContains('Sales Orders', $labels);
+        $this->assertNotContains('Org Structure', $labels);
         $this->assertNotContains('Users', $labels);
-    }
 
-    public function test_hrms_self_service_screens_need_an_explicit_permission(): void
-    {
-        $noRoleUser = $this->makeUser('bare@acme.test', null);
-        $noRoleLabels = $this->labels($this->menu($noRoleUser));
-
-        foreach (['HRMS Dashboard', 'My Attendance', 'My Assets', 'Leave', 'WFH', 'Shift & Overtime', 'Travel & Expenses', 'Broadcasts', 'Tickets', 'My Payslips'] as $label) {
-            $this->assertNotContains($label, $noRoleLabels);
-        }
-
-        // Any working-staff role (seeded with hrms.self_service.use) sees the full self-service set.
-        $staffUser = $this->makeUser('staffer@acme.test', 'sales_executive');
-        $staffLabels = $this->labels($this->menu($staffUser));
-
-        foreach (['HRMS Dashboard', 'My Attendance', 'My Assets', 'Leave', 'WFH', 'Shift & Overtime', 'Travel & Expenses', 'Broadcasts', 'Tickets', 'My Payslips'] as $label) {
-            $this->assertContains($label, $staffLabels);
-        }
-
-        // An HR admin sees the self-service screens too via hr.settings.manage, without needing the self-service grant itself.
         $hrManager = $this->makeUser('hr-manager@acme.test', 'hr_manager');
-        $this->assertContains('HRMS Dashboard', $this->labels($this->menu($hrManager)));
+        $this->assertContains('Org Structure', $this->labels($this->menu($hrManager)));
     }
 
-    public function test_accountant_does_not_see_purchase_or_hrms_admin_screens(): void
+    public function test_accountant_does_not_see_purchase_or_org_admin_screens(): void
     {
         $accountant = $this->makeUser('accountant@acme.test', 'accountant');
 
@@ -176,18 +157,10 @@ class NavigationMenuTest extends TestCase
         foreach ([
             'Vendors / Suppliers', 'purchase.rfqs', 'ui.purchase_requests', 'purchase.purchase_orders',
             'purchase.vendor_bills', 'purchase.vendor_payments', 'Purchase Returns', 'Landed Cost Vouchers',
-            'GRN (Goods Receipts)', 'Purchase Approvals',
-            'HRMS Masters', 'Employees', 'Documents', 'Employees Attendance', 'Employees Assets', 'Payroll Processing',
+            'GRN (Goods Receipts)', 'Purchase Approvals', 'Org Structure',
         ] as $label) {
             $this->assertNotContains($label, $labels);
         }
-
-        // An Accountant is still a working-staff member (hrms.self_service.use is
-        // seeded to every functional role), so their own Leave/Attendance/Payslip
-        // self-service screens stay visible — just none of the HRMS/Purchase admin screens.
-        $this->assertContains('My Attendance', $labels);
-        $this->assertContains('My Payslips', $labels);
-        $this->assertContains('Leave', $labels);
     }
 
     public function test_purchase_manager_sees_purchase_and_grn_screens_gated_by_permission(): void
@@ -197,26 +170,25 @@ class NavigationMenuTest extends TestCase
         $labels = $this->labels($this->menu($manager));
 
         $this->assertContains('Vendors / Suppliers', $labels);
-        $this->assertContains('GRN (Goods Receipts)', $labels);
+        $this->assertContains('Goods Receipts (GRN)', $labels);
     }
 
-    public function test_crm_and_sales_entries_are_gated_by_permission(): void
+    public function test_sales_entries_are_gated_by_permission(): void
     {
-        // sales_executive holds crm.leads.view and sales.orders.view only at
-        // SCOPE_OWN (RbacSeeder) — this also exercises MenuBuilder::permitted()
-        // supplying the user's own id/branch/department/company as context, since
-        // a sidebar link has no specific record to check an OWN-scoped grant against.
+        // sales_executive holds sales.orders.view at SCOPE_OWN (RbacSeeder) — this
+        // also exercises MenuBuilder::permitted() supplying the user's own
+        // id/branch/department/company as context.
         $salesExecutive = $this->makeUser('sales-exec@acme.test', 'sales_executive');
         $salesLabels = $this->labels($this->menu($salesExecutive));
 
-        foreach (['Leads', 'Customers', 'Quotations', 'Sales Orders', 'Invoices', 'Receipts (Payments)', 'Sales Returns'] as $label) {
+        foreach (['Customers', 'Sales Orders', 'Invoices', 'Receipts (Payments)', 'Sales Returns'] as $label) {
             $this->assertContains($label, $salesLabels);
         }
 
-        $accountant = $this->makeUser('accountant-crm@acme.test', 'accountant');
+        $accountant = $this->makeUser('accountant-sales@acme.test', 'accountant');
         $accountantLabels = $this->labels($this->menu($accountant));
 
-        foreach (['Leads', 'Customers', 'Quotations', 'Sales Orders', 'Invoices', 'Receipts (Payments)', 'Sales Returns'] as $label) {
+        foreach (['Customers', 'Sales Orders', 'Invoices', 'Receipts (Payments)', 'Sales Returns'] as $label) {
             $this->assertNotContains($label, $accountantLabels);
         }
     }
@@ -272,12 +244,12 @@ class NavigationMenuTest extends TestCase
 
     public function test_placeholders_are_hidden_unless_switched_on(): void
     {
-        $this->assertNotContains('Subscriptions', $this->labels($this->menu($this->owner)));
+        $this->assertNotContains('Workflows', $this->labels($this->menu($this->owner)));
         $this->assertNotContains('Reports & BI', $this->labels($this->menu($this->owner)));
 
         config(['navigation.show_placeholders' => true]);
 
-        $this->assertContains('Subscriptions', $this->labels($this->menu($this->owner)));
+        $this->assertContains('Workflows', $this->labels($this->menu($this->owner)));
     }
 
     public function test_entries_for_missing_routes_are_dropped_and_labels_fall_back_to_their_default(): void
@@ -294,9 +266,9 @@ class NavigationMenuTest extends TestCase
 
     public function test_detail_pages_highlight_their_menu_entry(): void
     {
-        $onLead = $this->menu($this->owner, 'crm.leads.show');
-        $this->assertTrue($this->find($onLead, 'Leads')['active']);
-        $this->assertTrue($this->find($onLead, 'CRM')['active']);
+        $onOrder = $this->menu($this->owner, 'sales.orders.show');
+        $this->assertTrue($this->find($onOrder, 'Sales Orders')['active']);
+        $this->assertTrue($this->find($onOrder, 'Sales')['active']);
 
         $onWorkCenter = $this->menu($this->owner, 'production.mes.work-centers.show');
         $this->assertTrue($this->find($onWorkCenter, 'Work Center Board')['active']);

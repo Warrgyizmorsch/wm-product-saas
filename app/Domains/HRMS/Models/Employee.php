@@ -3,7 +3,6 @@
 namespace App\Domains\HRMS\Models;
 
 use App\Core\Database\BaseModel;
-use App\Domains\HRMS\Traits\HasHrmsScope;
 use App\Models\Tenant;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -13,7 +12,7 @@ use Carbon\Carbon;
 
 class Employee extends BaseModel
 {
-    use SoftDeletes, HasHrmsScope;
+    use SoftDeletes;
 
     protected $fillable = [
 
@@ -322,26 +321,6 @@ class Employee extends BaseModel
         return $this->belongsTo(Designation::class);
     }
 
-    public function payGroup(): BelongsTo
-    {
-        return $this->belongsTo(PayGroup::class, 'pay_group_id');
-    }
-
-    public function salaryStructure(): BelongsTo
-    {
-        return $this->belongsTo(SalaryStructure::class, 'salary_structure_id');
-    }
-
-    public function leavePlan(): BelongsTo
-    {
-        return $this->belongsTo(LeavePlan::class, 'leave_plan_id');
-    }
-
-    public function attendancePenalty(): BelongsTo
-    {
-        return $this->belongsTo(AttendancePenalty::class, 'attendance_penalty_id');
-    }
-
     public function reportingManager(): BelongsTo
     {
         return $this->belongsTo(Employee::class, 'reporting_manager_id');
@@ -352,34 +331,9 @@ class Employee extends BaseModel
         return $this->hasMany(Employee::class, 'reporting_manager_id');
     }
 
-    public function documents(): \Illuminate\Database\Eloquent\Relations\MorphMany
-    {
-        return $this->morphMany(Document::class, 'documentable');
-    }
-
-    public function employmentHistories(): HasMany
-    {
-        return $this->hasMany(EmployeeEmploymentHistory::class)->orderBy('start_date', 'desc');
-    }
-
     public function assets(): HasMany
     {
         return $this->hasMany(Asset::class, 'assigned_employee_id');
-    }
-
-    public function allocations(): HasMany
-    {
-        return $this->hasMany(AssetAllocation::class, 'employee_id');
-    }
-
-    public function attendances(): HasMany
-    {
-        return $this->hasMany(Attendance::class, 'employee_id');
-    }
-
-    public function assetRequests(): HasMany
-    {
-        return $this->hasMany(AssetRequest::class, 'employee_id')->orderBy('request_date', 'desc');
     }
 
     public function managedBranches(): HasMany
@@ -395,46 +349,6 @@ class Employee extends BaseModel
     public function headedDepartments(): HasMany
     {
         return $this->hasMany(Department::class, 'head_employee_id');
-    }
-
-    public function probationEvaluations(): HasMany
-    {
-        return $this->hasMany(EmployeeProbationEvaluation::class, 'employee_id')->orderBy('evaluation_date', 'desc');
-    }
-
-    public function profileUpdateRequests(): HasMany
-    {
-        return $this->hasMany(EmployeeProfileUpdateRequest::class, 'employee_id')->latest('id');
-    }
-
-    public function pendingProfileUpdateRequest(): \Illuminate\Database\Eloquent\Relations\HasOne
-    {
-        return $this->hasOne(EmployeeProfileUpdateRequest::class, 'employee_id')->where('status', 'pending')->latest('id');
-    }
-
-    public function exits(): HasMany
-    {
-        return $this->hasMany(EmployeeExit::class, 'employee_id')->orderBy('created_at', 'desc');
-    }
-
-    public function activeExit()
-    {
-        return $this->hasOne(EmployeeExit::class, 'employee_id')->whereNotIn('status', ['rejected', 'cancelled'])->latestOfMany();
-    }
-
-    public function fnfSettlements(): HasMany
-    {
-        return $this->hasMany(EmployeeFnfSettlement::class, 'employee_id')->orderBy('calculation_date', 'desc');
-    }
-
-    public function exitDocuments(): HasMany
-    {
-        return $this->hasMany(EmployeeExitDocument::class, 'employee_id')->orderBy('issue_date', 'desc');
-    }
-
-    public function pipPlans(): HasMany
-    {
-        return $this->hasMany(PerformanceImprovementPlan::class, 'employee_id')->latest('created_at');
     }
 
     public function getFirstNameAttribute(): string
@@ -514,209 +428,6 @@ class Employee extends BaseModel
         return $this->date_of_joining;
     }
 
-    /**
-     * Migrate the employee to a new leave plan and reconcile balances.
-     */
-    public function migrateToLeavePlan($oldPlanId, $newPlanId, $action = 'transfer', $unusedAction = 'carry')
-    {
-        if (empty($newPlanId) || (int) $oldPlanId === (int) $newPlanId) {
-            return;
-        }
-
-        $oldPlan = \App\Domains\HRMS\Models\LeavePlan::with('types')->find($oldPlanId);
-        $newPlan = \App\Domains\HRMS\Models\LeavePlan::with('types')->find($newPlanId);
-
-        if (!$newPlan) {
-            return;
-        }
-
-        // Fetch current balances for the employee
-        $oldBalances = \App\Domains\HRMS\Models\LeaveBalance::where('employee_id', $this->id)->get();
-        $oldBalancesMap = $oldBalances->keyBy('leave_type_id');
-
-        // Map old types by code
-        $oldTypesMap = $oldPlan ? $oldPlan->types->keyBy('code') : collect();
-        
-        // Calculate passed & remaining months in current cycle (based on new plan's effective date)
-        $startOfYear = \Carbon\Carbon::now()->startOfYear();
-        if ($newPlan->effective_from) {
-            $startOfYear = \Carbon\Carbon::parse($newPlan->effective_from);
-            $now = \Carbon\Carbon::now();
-            $diffInYears = $startOfYear->diffInYears($now);
-            $startOfYear->addYears($diffInYears);
-            if ($startOfYear->isAfter($now)) {
-                $startOfYear->subYear();
-            }
-        }
-        
-        $monthsPassed = min(12, max(0, $startOfYear->diffInMonths(\Carbon\Carbon::now())));
-        $monthsRemaining = 12 - $monthsPassed;
-
-        $oldCycleStart = null;
-        if ($oldPlan) {
-            if ($oldPlan->last_renewed_at) {
-                $oldCycleStart = \Carbon\Carbon::parse($oldPlan->last_renewed_at);
-            } elseif ($oldPlan->effective_from) {
-                $startDate = \Carbon\Carbon::parse($oldPlan->effective_from);
-                $now = \Carbon\Carbon::now();
-                $diffInYears = $startDate->diffInYears($now);
-                $oldCycleStart = $startDate->copy()->addYears($diffInYears);
-                if ($oldCycleStart->isAfter($now)) {
-                    $oldCycleStart->subYear();
-                }
-            }
-        }
-
-        $processedNewTypeIds = [];
-
-        foreach ($newPlan->types as $newType) {
-            // Find matching old type by case-insensitive code or name
-            $oldType = null;
-            if ($oldPlan && $oldPlan->types) {
-                $oldType = $oldPlan->types->first(function ($t) use ($newType) {
-                    return strcasecmp(trim((string)$t->code), trim((string)$newType->code)) === 0;
-                });
-                if (!$oldType) {
-                    $oldType = $oldPlan->types->first(function ($t) use ($newType) {
-                        return strcasecmp(trim((string)$t->name), trim((string)$newType->name)) === 0;
-                    });
-                }
-            }
-
-            $oldBalance = $oldType ? $oldBalancesMap->get($oldType->id) : null;
-
-            $newAllocated = floatval($newType->quota);
-            $newUsed = 0.0;
-            $newEncashed = 0.0;
-
-            if ($oldBalance) {
-                $newUsed = floatval($oldBalance->used ?? 0);
-                $newEncashed = floatval($oldBalance->encashed ?? 0);
-            }
-
-            // Re-link employee's existing leave requests from the old leave type to the new leave type
-            // ONLY if they belong to the current active cycle of the old plan (i.e. on or after $oldCycleStart)
-            if ($oldType) {
-                $reqQuery = \App\Domains\HRMS\Models\LeaveRequest::where('employee_id', $this->id)
-                    ->where('leave_type_id', $oldType->id);
-                if ($oldCycleStart) {
-                    $reqQuery->where('start_date', '>=', $oldCycleStart);
-                }
-                $reqQuery->update(['leave_type_id' => $newType->id]);
-
-                // Also re-link LeaveEncashments for the same cycle
-                $encQuery = \App\Domains\HRMS\Models\LeaveEncashment::where('employee_id', $this->id)
-                    ->where('leave_type_id', $oldType->id);
-                if ($oldCycleStart) {
-                    $encQuery->where('created_at', '>=', $oldCycleStart);
-                }
-                $encQuery->update(['leave_type_id' => $newType->id]);
-            }
-
-            // Determine if we should calculate based on accruals
-            if ($oldBalance && $oldType) {
-                $oldRules = $oldType->rules ?? [];
-                $accrualRate = $oldRules['accrual']['rate'] ?? 'immediate';
-                $accrualFrequency = $oldRules['accrual']['frequency'] ?? 'monthly';
-
-                // Calculate old accrued quota up to now
-                $oldAccruedQuota = floatval($oldType->quota);
-                if ($accrualRate === 'periodic') {
-                    if ($accrualFrequency === 'monthly') {
-                        $oldAccruedQuota = ($oldType->quota / 12.0) * $monthsPassed;
-                    } elseif ($accrualFrequency === 'quarterly') {
-                        $quartersPassed = floor($monthsPassed / 3.0);
-                        $oldAccruedQuota = ($oldType->quota / 4.0) * $quartersPassed;
-                    } elseif ($accrualFrequency === 'half_yearly') {
-                        $halfYearsPassed = floor($monthsPassed / 6.0);
-                        $oldAccruedQuota = ($oldType->quota / 2.0) * $halfYearsPassed;
-                    } elseif ($accrualFrequency === 'yearly') {
-                        $oldAccruedQuota = ($monthsPassed >= 12) ? floatval($oldType->quota) : 0.0;
-                    } else {
-                        $oldAccruedQuota = ($oldType->quota / 12.0) * $monthsPassed;
-                    }
-                } elseif ($accrualRate === 'attendance') {
-                    $oldAccruedQuota = ($oldType->quota / 12.0) * $monthsPassed;
-                }
-
-                // Unused accrued leaves
-                $netAccruedUnused = $oldAccruedQuota - $newUsed;
-
-                // Carry forward rules (action & limit)
-                $oldAction = $oldRules['yearend']['action'] ?? 'lapse';
-                $maxCarry = floatval($oldRules['yearend']['max_carry'] ?? 999.0);
-
-                if ($netAccruedUnused > 0) {
-                    if ($unusedAction === 'carry' && $oldAction === 'carry_forward') {
-                        $oldUnused = min($netAccruedUnused, $maxCarry);
-                    } elseif ($unusedAction === 'encash') {
-                        $encashableDays = round($netAccruedUnused * 2) / 2;
-                        if ($encashableDays > 0.0) {
-                            \App\Domains\HRMS\Models\LeaveEncashment::create([
-                                'tenant_id' => $this->tenant_id,
-                                'company_id' => $this->company_id,
-                                'employee_id' => $this->id,
-                                'leave_type_id' => $newType->id,
-                                'requested_days' => $encashableDays,
-                                'status' => 'approved',
-                                'reason' => 'Plan transition automatic encashment (Migrated to ' . $newPlan->name . ')',
-                                'approved_by' => auth()->id() ?? $this->user_id,
-                                'approved_at' => now(),
-                            ]);
-                            $newEncashed += $encashableDays;
-                        }
-                        $oldUnused = 0.0;
-                    } else {
-                        $oldUnused = 0.0; // Lapsed
-                    }
-                } else {
-                    // Excess leaves taken are carried forward as a negative deduction
-                    $oldUnused = $netAccruedUnused;
-                }
-            } else {
-                $oldUnused = 0.0;
-            }
-
-            if ($action === 'prorate') {
-                // New plan prorated quota for remaining months
-                $newProratedQuota = ($newType->quota / 12.0) * $monthsRemaining;
-                $newAllocated = $newProratedQuota + $oldUnused + $newUsed;
-            } else {
-                // Full quota
-                $newAllocated = floatval($newType->quota) + $oldUnused + $newUsed;
-            }
-
-            // Round the final allocated balance to the nearest 0.5 (half day or full day)
-            $newAllocated = round($newAllocated * 2) / 2;
-
-            // Create or update LeaveBalance
-            $newBalance = \App\Domains\HRMS\Models\LeaveBalance::updateOrCreate([
-                'tenant_id' => $this->tenant_id,
-                'company_id' => $this->company_id,
-                'employee_id' => $this->id,
-                'leave_type_id' => $newType->id,
-            ], [
-                'allocated' => round($newAllocated, 2),
-                'used' => round($newUsed, 2),
-                'encashed' => round($newEncashed, 2),
-            ]);
-
-            $processedNewTypeIds[] = $newType->id;
-        }
-
-        // Clean up or remove old balance records that are not in the new plan
-        foreach ($oldBalances as $oldBal) {
-            if (!in_array($oldBal->leave_type_id, $processedNewTypeIds)) {
-                $oldBal->delete();
-            }
-        }
-    }
-
-    public function rosters(): HasMany
-    {
-        return $this->hasMany(\App\Domains\HRMS\Models\ShiftRoster::class, 'employee_id');
-    }
-
     public function defaultShift(): BelongsTo
     {
         return $this->belongsTo(\App\Domains\Production\Models\ProductionShift::class, 'shift_id');
@@ -747,32 +458,7 @@ class Employee extends BaseModel
         $dateStr = $carbonDate->format('Y-m-d');
         $dayOfWeek = (int) $carbonDate->dayOfWeek;
 
-        // 1. Check for specific date override in shift_rosters
-        if ($this->relationLoaded('rosters')) {
-            $roster = $this->rosters->first(function ($r) use ($dateStr) {
-                $rDate = $r->date instanceof \Carbon\Carbon ? $r->date->format('Y-m-d') : (string) $r->date;
-                return $rDate === $dateStr;
-            });
-        } else {
-            $roster = \App\Domains\HRMS\Models\ShiftRoster::where([
-                'employee_id' => $this->id,
-                'date' => $dateStr
-            ])->first();
-        }
-
-        if ($roster) {
-            if (is_null($roster->shift_id) || $roster->shift_id === 0 || $roster->shift_id === 'off') {
-                return null; // Day Off override
-            }
-            $shiftModel = ($roster->relationLoaded('shift') && $roster->shift) 
-                ? $roster->shift 
-                : \App\Domains\Production\Models\ProductionShift::find($roster->shift_id);
-            if ($shiftModel) {
-                return $shiftModel;
-            }
-        }
-
-        // 2. Check for weekly pattern default (fallback to 'off' for Sunday if not explicitly set)
+        // 1. Check for weekly pattern default (fallback to 'off' for Sunday if not explicitly set)
         $pattern = is_array($this->weekly_pattern) 
             ? $this->weekly_pattern 
             : (is_string($this->weekly_pattern) ? json_decode($this->weekly_pattern, true) : null);
@@ -802,13 +488,8 @@ class Employee extends BaseModel
             }
         }
 
-        // 3. Fall back to general default shift
+        // 2. Fall back to general default shift
         return $this->defaultShift ?? $this->shift;
-    }
-
-    public function revisions(): HasMany
-    {
-        return $this->hasMany(SalaryRevision::class, 'employee_id')->orderBy('effective_date', 'desc');
     }
 
     /**
