@@ -637,6 +637,8 @@ class BasicSetupFlowTest extends TestCase
             'purchase_requisitions',
             'purchase_requisition_items',
             'purchase_rfqs',
+            'stock_reservations',
+            'product_families',
         ] as $droppedTable) {
             $this->assertFalse(Schema::hasTable($droppedTable), "Obsolete table [{$droppedTable}] should have been dropped.");
         }
@@ -672,7 +674,7 @@ class BasicSetupFlowTest extends TestCase
                 ->where('tenant_id', $demoTenant->id)
                 ->where('branch_id', $branch->id)
                 ->where('type', 'raw_material')
-                ->whereNull('family')
+                ->where('sku', 'like', 'RM-%')
                 ->get();
             $this->assertCount(4, $rms);
             $this->assertTrue($rms->every(fn ($p) => $p->uom_id === $mtUom->id));
@@ -680,10 +682,15 @@ class BasicSetupFlowTest extends TestCase
             $bags = Product::withoutGlobalScopes()
                 ->where('tenant_id', $demoTenant->id)
                 ->where('branch_id', $branch->id)
-                ->where('family', 'PB')
+                ->where('sku', 'like', 'PB-%')
+                ->with('uom')
                 ->get();
             $this->assertCount(4, $bags);
             $this->assertTrue($bags->every(fn ($p) => $p->uom_id === $nosUom->id));
+            $bag1000 = $bags->firstWhere('weight', 1000.0);
+            $this->assertNotNull($bag1000);
+            $this->assertStringContainsString('100 NOS', $bag1000->formatStockBreakdown());
+            $this->assertStringNotContainsString('MT', $bag1000->formatStockBreakdown());
 
             $heads = Product::withoutGlobalScopes()
                 ->where('tenant_id', $demoTenant->id)
@@ -693,6 +700,7 @@ class BasicSetupFlowTest extends TestCase
                 ->get();
             $this->assertCount(5, $heads);
             $this->assertEquals(3.5, round((float) $heads->first()->total_stock, 4));
+            $this->assertEquals('Weight', $heads->first()->attributes_config[0]['name'] ?? null);
 
             $children = Product::withoutGlobalScopes()
                 ->where('tenant_id', $demoTenant->id)
@@ -702,12 +710,78 @@ class BasicSetupFlowTest extends TestCase
                 ->whereNotNull('parent_id')
                 ->get();
             $this->assertCount(20, $children);
-            $this->assertTrue($children->every(fn ($p) => $p->uom_id === $mtUom->id && $p->bag_product_id !== null));
+            $this->assertTrue($children->every(fn ($p) => $p->uom_id === $mtUom->id && $p->bag_product_id !== null && (float) $p->weight > 0));
         }
 
         // No sales/purchase/accounting transactions seeded
         foreach (['sales_orders', 'invoices', 'dispatch_orders', 'purchase_orders', 'vendor_bills', 'journals'] as $txTable) {
             $this->assertEquals(0, DB::table($txTable)->where('tenant_id', $demoTenant->id)->count(), "Expected 0 rows in [{$txTable}].");
         }
+    }
+
+    public function test_creating_variant_product_with_weight_attribute_auto_matches_nos_empty_bag_and_shows_clean_ui(): void
+    {
+        app(TenantContext::class)->set($this->tenant);
+        $nosUom = Uom::create(['tenant_id' => $this->tenant->id, 'name' => 'Numbers', 'code' => 'NOS']);
+
+        $emptyBag25 = Product::create([
+            'tenant_id' => $this->tenant->id,
+            'name' => 'Empty 25 kg Bag',
+            'sku' => 'PB-25-TEST',
+            'type' => 'raw_material',
+            'uom_id' => $nosUom->id,
+            'weight' => 25,
+            'weight_unit' => 'kg',
+            'status' => 'active',
+        ]);
+        StockService::recordInflow($this->tenant->id, $emptyBag25->id, $this->warehouse->id, 100.0, 12, 'Seed Opening');
+
+        $this->assertSame('100 NOS (25 kg capacity)', $emptyBag25->refresh()->formatStockBreakdown());
+
+        $this->actingAs($this->admin)
+            ->withHeader('X-Tenant', $this->tenant->slug)
+            ->post(route('inventory.products.store'), [
+                'name' => 'Calcite Powder',
+                'variation_type' => 'Variant',
+                'supplier_method' => 'manufacture',
+                'type' => 'finished_good',
+                'uom_id' => $this->mtUom->id,
+                'selling_price' => 6000,
+                'cost_price' => 3500,
+                'attributes' => [
+                    ['name' => 'Color', 'options' => ['White']],
+                    ['name' => 'Weight', 'options' => ['25kg']],
+                ],
+                'variants' => [
+                    [
+                        'attributes' => 'Color: White, Weight: 25kg',
+                        'sku' => 'CALC-WHT-25',
+                        'selling_price' => 6200,
+                        'cost_price' => 3600,
+                        'opening_stock' => 2.0,
+                        'reorder_point' => 0.5,
+                    ],
+                ],
+            ])
+            ->assertRedirect(route('inventory.products.index'));
+
+        $variant = Product::where('sku', 'CALC-WHT-25')->firstOrFail();
+        $this->assertEquals(25.0, (float) $variant->weight);
+        $this->assertEquals($emptyBag25->id, $variant->resolveEmptyBagProduct()?->id);
+
+        // Grouped vs All SKUs view mode on products index & Edit no hardcoded Red/Blue fallback
+        $this->actingAs($this->admin)
+            ->withHeader('X-Tenant', $this->tenant->slug)
+            ->get(route('inventory.products.index', ['view' => 'all']))
+            ->assertOk()
+            ->assertSee('CALC-WHT-25')
+            ->assertSee('100 NOS (25 kg capacity)');
+
+        $this->actingAs($this->admin)
+            ->withHeader('X-Tenant', $this->tenant->slug)
+            ->get(route('inventory.products.create'))
+            ->assertOk()
+            ->assertDontSee('value="Red"')
+            ->assertDontSee('value="Blue"');
     }
 }

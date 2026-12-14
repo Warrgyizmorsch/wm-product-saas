@@ -390,49 +390,14 @@ class DispatchOrderService
                 $netNewReservation = max(0.0, $qtyToReserve - $coveredByMR);
 
                 if ($mrItem && $coveredByMR > 0) {
-                    // Consume MR reservation so it transfers into DO reservation without double counting
                     $mrItem->decrement('quantity_reserved', $coveredByMR);
-
-                    $mrRes = \App\Domains\Inventory\Models\StockReservation::where('tenant_id', $tenantId)
-                        ->where('product_id', $item->product_id)
-                        ->whereIn('reference_type', ['DeliveryOrder', 'MaterialRequirement'])
-                        ->where('reference_id', $mrItem->material_requirement_id)
-                        ->where('status', 'Active')
-                        ->first();
-
-                    if ($mrRes) {
-                        $remQty = max(0.0, (float)$mrRes->reserved_qty - $coveredByMR);
-                        if ($remQty <= 0.0001) {
-                            $mrRes->update(['reserved_qty' => 0, 'status' => 'Completed']);
-                        } else {
-                            $mrRes->update(['reserved_qty' => $remQty]);
-                        }
-                    }
                 }
 
                 if ($netNewReservation > 0) {
-                    // Reserve additional unreserved stock
-                    StockService::reserveStock(
-                        $tenantId,
-                        (int) $item->product_id,
-                        (int) $item->warehouse_id,
-                        $netNewReservation,
-                        'DispatchOrder',
-                        (int) $dispatch->id,
-                        (int) $item->id
-                    );
-                } else {
-                    // Create active StockReservation record for DO without adding duplicate warehouse reserved_qty
-                    \App\Domains\Inventory\Models\StockReservation::create([
-                        'tenant_id' => $tenantId,
-                        'product_id' => $item->product_id,
-                        'warehouse_id' => $item->warehouse_id,
-                        'reference_type' => 'DispatchOrder',
-                        'reference_id' => $dispatch->id,
-                        'reference_item_id' => $item->id,
-                        'reserved_qty' => $qtyToReserve,
-                        'status' => 'Active',
-                    ]);
+                    $avail = StockService::getAvailableStock((int) $item->product_id, (int) $item->warehouse_id);
+                    if ($netNewReservation > $avail + 0.0001) {
+                        throw new \InvalidArgumentException("Cannot dispatch {$netNewReservation}. Only {$avail} available stock on hand in this warehouse.");
+                    }
                 }
 
 
@@ -534,16 +499,6 @@ class DispatchOrderService
                                     throw new Exception("Cannot increase quantity by {$diff} units for product '{$doItem->product?->name}'. Insufficient available stock ({$unreservedAvail}).");
                                 }
 
-                                StockService::reserveStock(
-                                    $tenantId,
-                                    (int) $doItem->product_id,
-                                    (int) $doItem->warehouse_id,
-                                    $diff,
-                                    'DispatchOrder',
-                                    (int) $dispatch->id,
-                                    (int) $doItem->id
-                                );
-
                                 if ($mrItem) {
                                     $mrItem->increment('quantity_reserved', $diff);
                                 }
@@ -619,21 +574,6 @@ class DispatchOrderService
                     $whStock->update([
                         'reserved_qty' => $newReserved,
                         'available_qty' => max(0.0, (float) $whStock->quantity - $newReserved),
-                    ]);
-                }
-
-                // Fulfill active StockReservation records ONLY for this Dispatch Order
-                $reservations = \App\Domains\Inventory\Models\StockReservation::where('tenant_id', $tenantId)
-                    ->where('product_id', $item->product_id)
-                    ->where('reference_type', 'DispatchOrder')
-                    ->where('reference_id', $dispatch->id)
-                    ->where('status', 'Active')
-                    ->get();
-
-                foreach ($reservations as $res) {
-                    $res->update([
-                        'reserved_qty' => 0,
-                        'status' => 'Completed',
                     ]);
                 }
 
@@ -881,16 +821,6 @@ class DispatchOrderService
                         'available_qty' => max(0.0, (float) $whStock->quantity - $newReserved),
                     ]);
                 }
-
-                // Void stock reservations tied to this DO
-                \App\Domains\Inventory\Models\StockReservation::where('tenant_id', $tenantId)
-                    ->where('reference_type', 'DispatchOrder')
-                    ->where('reference_id', $dispatch->id)
-                    ->where('status', 'Active')
-                    ->update([
-                        'reserved_qty' => 0,
-                        'status' => 'Cancelled',
-                    ]);
 
                 // Revert allocated_qty on SalesOrderItem
                 $soItem = $item->salesOrderItem;

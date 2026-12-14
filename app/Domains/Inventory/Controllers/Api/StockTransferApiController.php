@@ -123,14 +123,8 @@ class StockTransferApiController extends Controller
                 ->where('warehouse_id', $validated['from_warehouse_id'])
                 ->first();
 
-            $reserved = \App\Domains\Inventory\Models\StockReservation::where('tenant_id', $tenantId)
-                ->where('product_id', $item['product_id'])
-                ->where('warehouse_id', $validated['from_warehouse_id'])
-                ->where('status', 'Active')
-                ->sum('reserved_qty');
-
             $physicalQty = (float)($stock?->quantity ?? 0);
-            $availableQty = max(0, $physicalQty - (float)$reserved);
+            $availableQty = max(0.0, $physicalQty - (float)($stock?->reserved_qty ?? 0));
 
             if ((float)$item['quantity'] > $availableQty) {
                 $prod = \App\Domains\Inventory\Models\Product::where('tenant_id', $tenantId)->find($item['product_id']);
@@ -190,18 +184,6 @@ class StockTransferApiController extends Controller
                     'batch_id'          => $item['batch_id'] ?? null,
                     'serial_numbers'    => $serialArray,
                 ]);
-
-                // Reserve stock in source warehouse for this transfer
-                \App\Domains\Inventory\Services\StockService::reserveStock(
-                    tenantId: $tenantId,
-                    productId: (int)$item['product_id'],
-                    warehouseId: (int)$validated['from_warehouse_id'],
-                    qty: (float)$item['quantity'],
-                    referenceType: 'StockTransfer',
-                    referenceId: $st->id,
-                    referenceItemId: $stItem->id,
-                    selectedSerials: $serialArray ?? []
-                );
             }
 
             return $st->load(['items.product', 'fromWarehouse', 'toWarehouse']);

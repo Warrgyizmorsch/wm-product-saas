@@ -199,11 +199,6 @@
                                 <i class="feather-list me-1"></i>{{ __('inventory.stock_ledger') }}
                             </button>
                         </li>
-                        <li class="nav-item" role="presentation">
-                            <button class="nav-link fw-bold" id="reservations-tab" data-bs-toggle="tab" data-bs-target="#reservations-pane" type="button" role="tab" aria-controls="reservations-pane" aria-selected="false">
-                                <i class="feather-bookmark me-1"></i>{{ __('inventory.reservations') }}
-                            </button>
-                        </li>
                         @if($product->track_serial_number)
                             <li class="nav-item" role="presentation">
                                 <button class="nav-link fw-bold" id="serials-tab" data-bs-toggle="tab" data-bs-target="#serials-pane" type="button" role="tab" aria-controls="serials-pane" aria-selected="false">
@@ -942,53 +937,6 @@
                                 </div>
                             </div>
                         @endif
-
-                        <!-- Tab 7: Reservations -->
-                        <div class="tab-pane fade" id="reservations-pane" role="tabpanel" aria-labelledby="reservations-tab">
-                            <div class="d-flex justify-content-between align-items-center mb-3">
-                                <div>
-                                    <h6 class="fw-bold mb-0 text-dark">{{ __('inventory.active_stock_reservations') }}</h6>
-                                    <p class="text-muted fs-12 mb-0">{{ __('inventory.reservations_help') }}</p>
-                                </div>
-                            </div>
-                            <div class="table-responsive">
-                                <table class="table table-bordered align-middle">
-                                    <thead class="table-light text-muted">
-                                        <tr>
-                                            <th>{{ __('inventory.date') }}</th>
-                                            <th>{{ __('inventory.reserved_for') }}</th>
-                                            <th>{{ __('inventory.warehouse') }}</th>
-                                            <th class="text-end">{{ __('inventory.reserved_qty') }}</th>
-                                            <th>{{ __('inventory.status') }}</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody class="fs-13 text-dark">
-                                        @forelse($product->stockReservations->where('status', 'Active') as $res)
-                                            <tr>
-                                                <td>{{ $res->created_at->format('Y-m-d h:i A') }}</td>
-                                                <td>
-                                                    <span class="fw-semibold text-primary">{{ $res->reference_type }}</span>
-                                                    <span class="text-muted font-monospace">#{{ $res->reference_id }}</span>
-                                                </td>
-                                                <td>{{ $res->warehouse ? $res->warehouse->name : 'N/A' }}</td>
-                                                <td class="text-end fw-bold text-warning">{{ number_format($res->reserved_qty, 0) }}</td>
-                                                <td>
-                                                    @if($res->status === 'Active')
-                                                        <span class="badge bg-soft-warning text-warning">{{ __('inventory.active_hold') }}</span>
-                                                    @else
-                                                        <span class="badge bg-soft-success text-success">{{ $res->status }}</span>
-                                                    @endif
-                                                </td>
-                                            </tr>
-                                        @empty
-                                            <tr>
-                                                <td colspan="5" class="text-center py-4 text-muted">{{ __('inventory.no_active_reservations') }}</td>
-                                            </tr>
-                                        @endforelse
-                                    </tbody>
-                                </table>
-                            </div>
-                        </div>
                     </div>
                 </div>
             </div>

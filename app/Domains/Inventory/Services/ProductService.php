@@ -22,6 +22,7 @@ class ProductService
     public function createProduct(array $validated, int $tenantId, array $requestInput = []): Product
     {
         return DB::transaction(function () use ($validated, $tenantId, $requestInput) {
+            $validated['item_type'] = $validated['item_type'] ?? 'Goods';
             $isService = ($validated['item_type'] ?? '') === 'Service';
             $isFamilyHead = ! $isService && empty($validated['parent_id']) && (! empty($validated['is_family_head']) || $validated['variation_type'] === 'Variant');
             $parentId = (! $isService && ! $isFamilyHead && ! empty($validated['parent_id'])) ? (int) $validated['parent_id'] : null;
@@ -98,7 +99,7 @@ class ProductService
                         }
                     }
                 } elseif ($openingStock > 0) {
-                    $defaultWarehouse = Warehouse::ensureDefaultWarehouse($tenantId);
+                    $defaultWarehouse = $this->resolveBranchWarehouse($tenantId);
                     StockService::recordInflow(
                         $tenantId,
                         $parentProduct->id,
@@ -111,7 +112,7 @@ class ProductService
             } else {
                 $submittedVariants = $requestInput['variants'] ?? $validated['variants'] ?? [];
                 if (!empty($submittedVariants)) {
-                    $defaultWarehouse = Warehouse::ensureDefaultWarehouse($tenantId);
+                    $defaultWarehouse = $this->resolveBranchWarehouse($tenantId);
 
                     foreach ($submittedVariants as $idx => $vData) {
                         $variantSku = trim($vData['sku'] ?? '');
@@ -119,6 +120,9 @@ class ProductService
                             continue;
                         }
                         $attrLabel = trim($vData['attributes'] ?? '');
+                        $variantWeight = isset($vData['weight']) && is_numeric($vData['weight']) && (float) $vData['weight'] > 0
+                            ? (float) $vData['weight']
+                            : $this->extractWeightKgFromLabel($attrLabel);
                         $variantProduct = $this->productRepo->create([
                             'tenant_id' => $tenantId,
                             'parent_id' => $parentProduct->id,
@@ -128,6 +132,9 @@ class ProductService
                             'item_type' => $parentProduct->item_type,
                             'variation_type' => 'Single',
                             'uom_id' => $parentProduct->uom_id,
+                            'weight' => $variantWeight,
+                            'weight_unit' => $variantWeight ? ($vData['weight_unit'] ?? 'kg') : null,
+                            'bag_size_kg' => $variantWeight,
                             'status' => $vData['status'] ?? 'active',
                             'selling_price' => !empty($vData['selling_price']) ? convert_to_base((float)$vData['selling_price']) : $parentProduct->selling_price,
                             'cost_price' => !empty($vData['cost_price']) ? convert_to_base((float)$vData['cost_price']) : $parentProduct->cost_price,
@@ -256,7 +263,7 @@ class ProductService
                 }
 
                 $submittedVariants = $requestInput['variants'] ?? [];
-                $defaultWarehouse = Warehouse::ensureDefaultWarehouse($tenantId);
+                $defaultWarehouse = $this->resolveBranchWarehouse($tenantId);
                 $processedIds = [];
 
                 foreach ($submittedVariants as $vData) {
@@ -264,6 +271,9 @@ class ProductService
                     $variantSku = trim($vData['sku'] ?? '');
                     $attrLabel = trim($vData['attributes'] ?? '');
                     $name = $product->name . ($attrLabel ? " ({$attrLabel})" : '');
+                    $vWeight = isset($vData['weight']) && is_numeric($vData['weight']) && (float) $vData['weight'] > 0
+                        ? (float) $vData['weight']
+                        : $this->extractWeightKgFromLabel($attrLabel);
                     $vSelling = isset($vData['selling_price']) && is_numeric($vData['selling_price']) ? convert_to_base((float)$vData['selling_price']) : $product->selling_price;
                     $vCost = isset($vData['cost_price']) && is_numeric($vData['cost_price']) ? convert_to_base((float)$vData['cost_price']) : $product->cost_price;
                     $vReorder = isset($vData['reorder_point']) && is_numeric($vData['reorder_point']) ? (float)$vData['reorder_point'] : 0;
@@ -288,6 +298,10 @@ class ProductService
                             'reorder_point' => $vReorder,
                             'opening_stock' => $vOpening,
                             'opening_stock_rate' => $vCost,
+                            'weight' => $vWeight ?? $variant->weight,
+                            'weight_unit' => ($vWeight ?? $variant->weight) ? ($vData['weight_unit'] ?? $variant->weight_unit ?? 'kg') : null,
+                            'bag_size_kg' => $vWeight ?? $variant->bag_size_kg,
+                            'variant_values' => $attrLabel !== '' ? ['label' => $attrLabel] : $variant->variant_values,
                             'status' => $vData['status'] ?? 'active',
                             'type' => $validated['type'],
                             'supplier_method' => $validated['supplier_method'] ?? 'buy',
@@ -344,6 +358,9 @@ class ProductService
                             'item_type' => $product->item_type,
                             'variation_type' => 'Single',
                             'uom_id' => $validated['uom_id'] ?? null,
+                            'weight' => $vWeight,
+                            'weight_unit' => $vWeight ? ($vData['weight_unit'] ?? 'kg') : null,
+                            'bag_size_kg' => $vWeight,
                             'status' => 'active',
                             'selling_price' => $vSelling,
                             'cost_price' => $vCost,
@@ -666,5 +683,36 @@ class ProductService
             'status' => 'active',
             'variation_type' => 'Single',
         ]);
+    }
+
+    private function resolveBranchWarehouse(int $tenantId): Warehouse
+    {
+        if ($branchId = branch_id()) {
+            $branchWarehouse = Warehouse::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->orderByDesc('is_default')
+                ->orderBy('id')
+                ->first();
+            if ($branchWarehouse) {
+                return $branchWarehouse;
+            }
+        }
+
+        return Warehouse::ensureDefaultWarehouse($tenantId);
+    }
+
+    private function extractWeightKgFromLabel(string $label): ?float
+    {
+        if (preg_match('/(\d+(?:\.\d+)?)\s*(kg|kgs|g|gm|gms)\b/i', $label, $m)) {
+            $val = (float) $m[1];
+            return str_starts_with(strtolower($m[2]), 'g') ? round($val / 1000.0, 4) : $val;
+        }
+
+        if (preg_match('/\bweight\s*:\s*(\d+(?:\.\d+)?)\b/i', $label, $m)) {
+            return (float) $m[1];
+        }
+
+        return null;
     }
 }

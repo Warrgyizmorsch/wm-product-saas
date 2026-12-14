@@ -10,11 +10,13 @@ use Illuminate\Database\Eloquent\Collection;
 class ProductRepository
 {
     /**
-     * Get paginated parent products for main index listing.
+     * Get paginated products for main index listing (parent/standalone by default, or all SKUs when requested).
      */
     public function getPaginatedProducts(array $filters = [], int $perPage = 10): LengthAwarePaginator
     {
-        $query = Product::query()->whereNull('parent_id')->with(['uom', 'variants.uom', 'variants.warehouseStocks', 'variants.images', 'variants.primaryImage', 'images', 'primaryImage', 'warehouseStocks']);
+        $query = Product::query()
+            ->when(empty($filters['include_variants']) && ($filters['view'] ?? 'grouped') !== 'all', fn ($q) => $q->whereNull('parent_id'))
+            ->with(['uom', 'parent', 'variants.uom', 'variants.warehouseStocks', 'variants.images', 'variants.primaryImage', 'images', 'primaryImage', 'warehouseStocks']);
 
         if (!empty($filters['search'])) {
             $search = trim($filters['search']);
@@ -73,7 +75,6 @@ class ProductRepository
             'serialNumbers.transactionOut',
             'batches.warehouse',
             'batches.stockTransactions',
-            'stockReservations.warehouse'
         ]);
 
         if ($product->isHeadProduct()) {

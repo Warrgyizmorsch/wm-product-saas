@@ -110,11 +110,10 @@
                         </div>
 
                         <div class="mb-3">
-                            <label class="form-label fw-bold fs-11 text-uppercase text-muted mb-1">{{ __('inventory.item_type') }}</label>
-                            <x-ui.odoo-form-ui type="select" name="item_type">
-                                <option value="">{{ __('inventory.all_item_types') }}</option>
-                                <option value="Goods" {{ request('item_type') === 'Goods' ? 'selected' : '' }}>{{ __('inventory.goods_physical') }}</option>
-                                <option value="Service" {{ request('item_type') === 'Service' ? 'selected' : '' }}>{{ __('inventory.service') }}</option>
+                            <label class="form-label fw-bold fs-11 text-uppercase text-muted mb-1">Display Mode</label>
+                            <x-ui.odoo-form-ui type="select" name="view">
+                                <option value="grouped" {{ request('view', 'grouped') !== 'all' ? 'selected' : '' }}>Grouped (Parents &amp; Standalone)</option>
+                                <option value="all" {{ request('view') === 'all' ? 'selected' : '' }}>All SKUs (Include Variations)</option>
                             </x-ui.odoo-form-ui>
                         </div>
 
@@ -141,14 +140,13 @@
             <x-ui.odoo-form-ui type="table" id="productsTable">
                 <thead>
                     <tr>
-                        <th style="min-width: 260px; max-width: 360px; width: 32%;">{{ __('inventory.item_name_sku') }}</th>
-                        <th style="width: 100px; white-space: nowrap;">{{ __('inventory.type') }}</th>
+                        <th style="min-width: 240px; max-width: 340px;">{{ __('inventory.item_name_sku') }}</th>
                         <th style="width: 130px; white-space: nowrap;">{{ __('inventory.material_type') }}</th>
-                        <th style="width: 100px; white-space: nowrap;">{{ __('inventory.variation') }}</th>
-                        <th class="text-end" style="width: 120px; white-space: nowrap;">{{ __('inventory.selling_price') }}</th>
-                        <th class="text-end" style="width: 120px; white-space: nowrap;">{{ __('inventory.cost_price') }}</th>
-                        <th class="text-end" style="width: 130px; white-space: nowrap;">{{ __('inventory.stock_on_hand') }}</th>
-                        <th style="width: 100px; white-space: nowrap;">{{ __('inventory.status') }}</th>
+                        <th style="width: 120px; white-space: nowrap;">{{ __('inventory.variation') }}</th>
+                        <th class="text-end" style="width: 110px; white-space: nowrap;">{{ __('inventory.selling_price') }}</th>
+                        <th class="text-end" style="width: 110px; white-space: nowrap;">{{ __('inventory.cost_price') }}</th>
+                        <th class="text-end" style="min-width: 200px; max-width: 310px;">{{ __('inventory.stock_on_hand') }}</th>
+                        <th style="width: 90px; white-space: nowrap;">{{ __('inventory.status') }}</th>
                         <th class="text-end pe-4" style="width: 80px; white-space: nowrap;">{{ __('inventory.action') }}</th>
                     </tr>
                 </thead>
@@ -184,8 +182,8 @@
                                                 </div>
                                             @endif
                                         </a>
-                                        @if($product->variation_type === 'Variant')
-                                            <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-primary border border-white text-white p-1" style="font-size: 9px; line-height: 1; transform: translate(-30%, -30%) !important;" title="{{ $product->variants->count() }} {{ __('inventory.variants') }}">
+                                        @if($product->isHeadProduct())
+                                            <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-primary border border-white text-white p-1" style="font-size: 9px; line-height: 1; transform: translate(-30%, -30%) !important;" title="Contains {{ $product->variants->count() }} {{ Str::plural('variation', $product->variants->count()) }}">
                                                 <i class="feather-layers" style="font-size: 8px;"></i>
                                             </span>
                                         @elseif($photoCount > 1)
@@ -200,19 +198,15 @@
                                         </a>
                                         <div class="d-flex align-items-center gap-2 mt-0.5 text-truncate">
                                             <span class="text-muted font-monospace fs-11 text-truncate">{{ $product->sku ?: '—' }}</span>
+                                            @if($product->parent)
+                                                <span class="badge bg-soft-light text-muted border fs-10">{{ $product->parent->name }}</span>
+                                            @endif
                                             @if($product->barcode)
                                                 <span class="text-muted fs-11 font-monospace d-none d-md-inline" title="Barcode: {{ $product->barcode }}"><i class="feather-maximize-2 fs-10 me-1"></i>{{ $product->barcode }}</span>
                                             @endif
                                         </div>
                                     </div>
                                 </div>
-                            </td>
-                            <td class="text-nowrap" style="white-space: nowrap;">
-                                @if($product->item_type === 'Goods')
-                                    <span class="badge bg-soft-info text-info px-2 py-0.5 fs-11 fw-semibold">{{ __('inventory.goods') }}</span>
-                                @else
-                                    <span class="badge bg-soft-warning text-warning px-2 py-0.5 fs-11 fw-semibold">{{ __('inventory.service') }}</span>
-                                @endif
                             </td>
                             <td class="text-nowrap" style="white-space: nowrap;">
                                 @php
@@ -233,10 +227,10 @@
                             <td class="text-nowrap" style="white-space: nowrap;">
                                 @if($product->isHeadProduct())
                                     <span class="badge bg-soft-primary text-primary px-2 py-0.5 fs-11 fw-semibold">
-                                        Head ({{ $product->variants->count() }} {{ Str::plural('child', $product->variants->count()) }})
+                                        Variants ({{ $product->variants->count() }})
                                     </span>
-                                @elseif($product->bag_size_kg)
-                                    <span class="badge bg-soft-info text-info px-2 py-0.5 fs-11 fw-semibold">{{ rtrim(rtrim(number_format($product->bag_size_kg, 2), '0'), '.') }} kg Pack</span>
+                                @elseif($product->effectiveBagSizeKg())
+                                    <span class="badge bg-soft-info text-info px-2 py-0.5 fs-11 fw-semibold">{{ rtrim(rtrim(number_format($product->effectiveBagSizeKg(), 2), '0'), '.') }} kg</span>
                                 @else
                                     <span class="badge bg-soft-secondary text-dark border border-secondary-subtle px-2 py-0.5 fs-11 fw-semibold">{{ __('inventory.single') }}</span>
                                 @endif
@@ -247,21 +241,17 @@
                             <td class="text-end text-muted text-nowrap" style="white-space: nowrap;">
                                 {{ format_currency($product->cost_price) }}
                             </td>
-                            <td class="text-end text-nowrap" style="white-space: nowrap;">
-                                @if($product->item_type === 'Service')
-                                    <span class="text-muted">N/A</span>
-                                @else
-                                    <span class="fw-bold {{ $product->total_stock <= $product->reorder_point ? 'text-danger' : 'text-success' }}">
-                                        {{ $product->formatStockBreakdown() }}
-                                    </span>
-                                    @if($product->isHeadProduct() && $product->variants->isNotEmpty())
-                                        <div class="fs-10 text-muted mt-0.5">
-                                            {{ $product->variants->map(fn ($v) => $v->name . ': ' . ($v->effectiveBagSizeKg() ? rtrim(rtrim(number_format($v->bagsCount(), 1), '0'), '.') . ' bags' : rtrim(rtrim(number_format($v->total_stock, 3), '0'), '.') . ' MT'))->join(' · ') }}
-                                        </div>
-                                    @endif
+                            <td class="text-end align-top" style="min-width: 200px; max-width: 310px; white-space: normal;">
+                                <span class="fw-bold d-block {{ $product->total_stock <= $product->reorder_point ? 'text-danger' : 'text-success' }}">
+                                    {{ $product->formatStockBreakdown() }}
                                     @if($product->total_stock <= $product->reorder_point)
                                         <i class="feather-alert-triangle text-danger ms-1" title="Below Reorder Point ({{ number_format($product->reorder_point, 2) }})"></i>
                                     @endif
+                                </span>
+                                @if($product->isHeadProduct() && $product->variants->isNotEmpty())
+                                    <div class="fs-11 text-muted mt-1 lh-sm text-wrap">
+                                        {{ $product->variants->map(fn ($v) => ($v->variant_values['label'] ?? $v->name) . ': ' . ($v->effectiveBagSizeKg() ? rtrim(rtrim(number_format($v->bagsCount(), 1), '0'), '.') . ' bags' : rtrim(rtrim(number_format($v->total_stock, 3), '0'), '.') . ' MT'))->join(' · ') }}
+                                    </div>
                                 @endif
                             </td>
                             <td class="text-nowrap" style="white-space: nowrap;">
@@ -309,7 +299,7 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="9" class="text-center py-5 text-muted">
+                            <td colspan="8" class="text-center py-5 text-muted">
                                 <i class="feather-box fs-1 d-block mb-3 text-light"></i>
                                 {{ __('inventory.no_items_found') }}
                             </td>

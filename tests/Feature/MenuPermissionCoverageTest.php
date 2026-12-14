@@ -37,7 +37,6 @@ class MenuPermissionCoverageTest extends TestCase
         'inventory.transfers.index',
         'inventory.adjustments.index',
         'inventory.transactions.index',
-        'inventory.reservations.index',
         'inventory.barcodes.index',
         'inventory.reports.low-stock',
         'inventory.reports.valuation',

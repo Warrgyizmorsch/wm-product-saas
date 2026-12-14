@@ -176,13 +176,25 @@ class Product extends BaseModel
         return in_array($code, ['kg', 'kgs', 'kilogram', 'kilograms'], true);
     }
 
+    public function isNosUom(): bool
+    {
+        $code = strtolower(trim((string) ($this->uom?->code ?? $this->uom?->name ?? '')));
+        return in_array($code, ['nos', 'no', 'numbers', 'number', 'pcs', 'pc', 'piece', 'pieces', 'bag', 'bags'], true);
+    }
+
     public function toMetricTons(float $qty): float
     {
+        if ($this->isNosUom()) {
+            return 0.0;
+        }
         return $this->isKgUom() ? round($qty / 1000.0, 4) : round($qty, 4);
     }
 
     public function toKilograms(?float $mtQty = null): float
     {
+        if ($this->isNosUom()) {
+            return 0.0;
+        }
         $mt = $mtQty ?? $this->toMetricTons($this->total_stock);
         return round($mt * 1000.0, 2);
     }
@@ -202,6 +214,9 @@ class Product extends BaseModel
 
     public function bagsCount(?float $qtyInProductUom = null): float
     {
+        if ($this->isNosUom()) {
+            return round((float) ($qtyInProductUom ?? $this->total_stock), 2);
+        }
         $bagKg = $this->effectiveBagSizeKg();
         if (! $bagKg || $bagKg <= 0) {
             return 0.0;
@@ -234,14 +249,19 @@ class Product extends BaseModel
 
         $baseQuery = fn () => self::withoutGlobalScopes()
             ->where('tenant_id', $this->tenant_id)
+            ->where('id', '!=', $this->id)
             ->where('type', 'raw_material')
             ->where('status', 'active')
             ->where(function ($q) {
-                $q->where('family', ProductFamily::BAG_CODE)
-                    ->orWhere('sku', 'like', '%PB-%');
+                $q->where('family', 'PB')
+                    ->orWhere('sku', 'like', '%PB-%')
+                    ->orWhereHas('uom', fn ($u) => $u->whereIn(
+                        \Illuminate\Support\Facades\DB::raw('LOWER(code)'),
+                        ['nos', 'bag', 'bags', 'numbers']
+                    ));
             })
             ->where(function ($q) use ($bagKg) {
-                $q->where('bag_size_kg', $bagKg)->orWhere('weight', $bagKg);
+                $q->where('weight', $bagKg)->orWhere('bag_size_kg', $bagKg);
             })
             ->orderBy('id');
 
@@ -265,6 +285,18 @@ class Product extends BaseModel
     public function formatStockBreakdown(?float $qty = null): string
     {
         $stock = $qty ?? $this->total_stock;
+
+        if ($this->isNosUom()) {
+            $fmtCount = rtrim(rtrim(number_format($stock, 2, '.', ','), '0'), '.') ?: '0';
+            $uomCode = strtoupper(trim((string) ($this->uom?->code ?: 'NOS')));
+            if ($this->type === 'raw_material' && (float) ($this->weight ?? 0) > 0) {
+                $wt = rtrim(rtrim(number_format((float) $this->weight, 2, '.', ''), '0'), '.');
+                return "{$fmtCount} {$uomCode} ({$wt} kg capacity)";
+            }
+
+            return "{$fmtCount} {$uomCode}";
+        }
+
         $mt = $this->toMetricTons($stock);
         $kg = $this->toKilograms($mt);
         $fmtMt = rtrim(rtrim(number_format($mt, 3, '.', ','), '0'), '.') ?: '0';
@@ -294,11 +326,6 @@ class Product extends BaseModel
     public function batches(): HasMany
     {
         return $this->hasMany(Batch::class, 'product_id');
-    }
-
-    public function stockReservations(): HasMany
-    {
-        return $this->hasMany(StockReservation::class, 'product_id');
     }
 
     public function uom(): BelongsTo

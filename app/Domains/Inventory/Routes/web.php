@@ -2,7 +2,6 @@
 
 use Illuminate\Support\Facades\Route;
 use App\Domains\Inventory\Controllers\ProductController;
-use App\Domains\Inventory\Controllers\ProductFamilyController;
 use App\Domains\Inventory\Controllers\UomController;
 use App\Domains\Inventory\Controllers\WarehouseController;
 use App\Domains\Inventory\Controllers\SerialNumberController;
@@ -12,7 +11,6 @@ use App\Domains\Inventory\Controllers\StockAdjustmentController;
 use App\Domains\Inventory\Controllers\StockTransactionController;
 use App\Domains\Inventory\Controllers\InventoryReportController;
 use App\Domains\Inventory\Controllers\BarcodeController;
-use App\Domains\Inventory\Controllers\StockReservationController;
 use App\Domains\Sales\Controllers\DispatchOrderController;
 use App\Domains\Inventory\Controllers\SupplyChainDashboardController;
 use App\Domains\Inventory\Controllers\RemnantController;
@@ -47,14 +45,6 @@ Route::prefix('inventory')
         Route::get('serial-numbers', [SerialNumberController::class, 'index'])->name('serial-numbers.index');
         Route::get('batches/export', [BatchController::class, 'export'])->middleware('throttle:30,1')->name('batches.export');
         Route::get('batches', [BatchController::class, 'index'])->name('batches.index');
-
-        // Product families (which products belong to which family)
-        Route::get('families', [ProductFamilyController::class, 'index'])->name('families.index');
-        Route::get('families/create', [ProductFamilyController::class, 'create'])->name('families.create');
-        Route::post('families', [ProductFamilyController::class, 'store'])->name('families.store');
-        Route::get('families/{family}/edit', [ProductFamilyController::class, 'edit'])->name('families.edit');
-        Route::put('families/{family}', [ProductFamilyController::class, 'update'])->name('families.update');
-        Route::delete('families/{family}', [ProductFamilyController::class, 'destroy'])->name('families.destroy');
 
         // Warehouses
         Route::get('warehouses/export', [WarehouseController::class, 'export'])->middleware('throttle:30,1')->name('warehouses.export');
@@ -104,10 +94,6 @@ Route::prefix('inventory')
         Route::get('barcodes', [BarcodeController::class, 'index'])->name('barcodes.index');
         Route::get('barcodes/serials/{product}', [BarcodeController::class, 'getSerials'])->name('barcodes.serials');
         Route::post('barcodes/print', [BarcodeController::class, 'print'])->name('barcodes.print');
-
-        // Stock Reservations
-        Route::get('reservations', [StockReservationController::class, 'index'])->name('reservations.index');
-        Route::post('reservations/{reservation}/release', [StockReservationController::class, 'release'])->name('reservations.release');
 
         // Transporter Master Routes (/inventory/transporters)
         Route::get('transporters', [\App\Domains\Platform\Controllers\TransporterController::class, 'index'])->name('transporters.index');

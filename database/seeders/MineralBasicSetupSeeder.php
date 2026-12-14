@@ -10,7 +10,6 @@ use App\Domains\HRMS\Models\Branch;
 use App\Domains\HRMS\Models\BusinessUnit;
 use App\Domains\HRMS\Models\Company;
 use App\Domains\Inventory\Models\Product;
-use App\Domains\Inventory\Models\ProductFamily;
 use App\Domains\Inventory\Models\ProductWarehouseStock;
 use App\Domains\Inventory\Models\Uom;
 use App\Domains\Inventory\Models\Warehouse;
@@ -123,11 +122,6 @@ class MineralBasicSetupSeeder extends Seeder
             $uoms = $this->ensureUoms($tenant->id);
             $this->ensureShifts($tenant->id);
             $this->ensureBaseCostCenters($tenant->id);
-
-            ProductFamily::query()->firstOrCreate(
-                ['tenant_id' => $tenant->id, 'code' => ProductFamily::BAG_CODE],
-                ['name' => 'Packing Bags']
-            );
 
             foreach (self::ORG_BLUEPRINT as $companySpec) {
                 $company = Company::withoutGlobalScopes()->updateOrCreate(
@@ -323,6 +317,8 @@ class MineralBasicSetupSeeder extends Seeder
                     'cost_price' => $spec['cost'],
                     'selling_price' => $spec['cost'] * 1.15,
                     'unit_cost' => $spec['cost'],
+                    'opening_stock' => $spec['stock'],
+                    'opening_stock_rate' => $spec['cost'],
                     'status' => 'active',
                 ]
             );
@@ -330,7 +326,7 @@ class MineralBasicSetupSeeder extends Seeder
             $this->seedLightStockIfEmpty($tenantId, $rm->id, $warehouseId, $spec['stock'], $spec['cost']);
         }
 
-        // 2. Empty Packing Bags (UOM = NOS, 25/50/500/1000 kg)
+        // 2. Empty Packing Bags (UOM = NOS, weight = 25/50/500/1000 kg)
         $emptyBagsBySize = [];
         foreach (self::BAG_PACK_SPECS as $sizeKg => $pack) {
             $bag = Product::withoutGlobalScopes()->updateOrCreate(
@@ -338,20 +334,20 @@ class MineralBasicSetupSeeder extends Seeder
                 [
                     'company_id' => $companyId,
                     'branch_id' => $branchId,
-                    'family' => ProductFamily::BAG_CODE,
                     'name' => $pack['bag_name'],
                     'type' => 'raw_material',
                     'supplier_method' => 'trade',
                     'item_type' => 'Goods',
                     'variation_type' => 'Single',
                     'is_family_head' => false,
-                    'bag_size_kg' => (float) $sizeKg,
                     'weight' => (float) $sizeKg,
                     'weight_unit' => 'kg',
                     'uom_id' => $uoms['nos']->id,
                     'cost_price' => $pack['bag_cost'],
                     'selling_price' => $pack['bag_cost'] * 1.2,
                     'unit_cost' => $pack['bag_cost'],
+                    'opening_stock' => $pack['bag_stock'],
+                    'opening_stock_rate' => $pack['bag_cost'],
                     'status' => 'active',
                 ]
             );
@@ -360,7 +356,7 @@ class MineralBasicSetupSeeder extends Seeder
             $this->seedLightStockIfEmpty($tenantId, $bag->id, $warehouseId, $pack['bag_stock'], $pack['bag_cost']);
         }
 
-        // 3. 5 Head Finished Goods x 4 Pack Sizes (25, 50, 500, 1000 kg) = 20 Child SKUs in MT
+        // 3. 5 Finished Goods x 4 Weight Variations (25, 50, 500, 1000 kg) = 20 Child SKUs in MT
         for ($fgIdx = 1; $fgIdx <= 5; $fgIdx++) {
             $baseCostMt = 3000.0 + ($fgIdx * 250.0);
             $baseSellMt = 4800.0 + ($fgIdx * 350.0);
@@ -376,6 +372,9 @@ class MineralBasicSetupSeeder extends Seeder
                     'item_type' => 'Goods',
                     'variation_type' => 'Variant',
                     'is_family_head' => true,
+                    'attributes_config' => [
+                        ['name' => 'Weight', 'values' => ['25 kg', '50 kg', '500 kg', '1000 kg']],
+                    ],
                     'uom_id' => $uoms['mt']->id,
                     'cost_price' => $baseCostMt,
                     'selling_price' => $baseSellMt,
@@ -387,18 +386,20 @@ class MineralBasicSetupSeeder extends Seeder
 
             foreach (self::BAG_PACK_SPECS as $sizeKg => $pack) {
                 $bagRm = $emptyBagsBySize[$sizeKg];
+                $attrLabel = "Weight: {$pack['label']}";
                 $child = Product::withoutGlobalScopes()->updateOrCreate(
                     ['tenant_id' => $tenantId, 'sku' => "FG-{$fgIdx}-{$sizeKg}KG-{$branchCode}"],
                     [
                         'company_id' => $companyId,
                         'branch_id' => $branchId,
                         'parent_id' => $head->id,
-                        'name' => "Finished Good {$fgIdx} - {$pack['label']} Bags",
+                        'name' => "Finished Good {$fgIdx} ({$attrLabel})",
                         'type' => 'finished_good',
                         'supplier_method' => 'both',
                         'item_type' => 'Goods',
                         'variation_type' => 'Single',
                         'is_family_head' => false,
+                        'variant_values' => ['label' => $attrLabel],
                         'bag_size_kg' => (float) $sizeKg,
                         'weight' => (float) $sizeKg,
                         'weight_unit' => 'kg',
@@ -407,6 +408,8 @@ class MineralBasicSetupSeeder extends Seeder
                         'cost_price' => $baseCostMt,
                         'selling_price' => $baseSellMt,
                         'unit_cost' => $baseCostMt,
+                        'opening_stock' => $pack['fg_stock_mt'],
+                        'opening_stock_rate' => $baseCostMt,
                         'gst_rate' => 18,
                         'status' => 'active',
                     ]

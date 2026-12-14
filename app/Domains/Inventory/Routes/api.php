@@ -9,7 +9,6 @@ use App\Domains\Inventory\Controllers\Api\BatchApiController;
 use App\Domains\Inventory\Controllers\Api\SerialNumberApiController;
 use App\Domains\Inventory\Controllers\Api\StockLedgerApiController;
 use App\Domains\Inventory\Controllers\Api\InventoryReportApiController;
-use App\Domains\Inventory\Controllers\Api\StockReservationApiController;
 use App\Domains\Inventory\Controllers\Api\BarcodeApiController;
 use App\Domains\Inventory\Controllers\Api\UomApiController;
 use App\Domains\Inventory\Controllers\Api\SupplyChainDashboardApiController;
@@ -119,12 +118,6 @@ Route::prefix('api/inventory')->middleware(['throttle:60,1'])->name('api.invento
         Route::get('/valuation/export', [InventoryReportApiController::class, 'exportValuationReport'])->name('valuation.export');
         Route::get('/expiry', [InventoryReportApiController::class, 'expiryReport'])->name('expiry');
         Route::get('/expiry/export', [InventoryReportApiController::class, 'exportExpiryReport'])->name('expiry.export');
-    });
-
-    // Stock Reservations APIs
-    Route::prefix('reservations')->name('reservations.')->group(function () {
-        Route::get('/', [StockReservationApiController::class, 'index'])->name('index');
-        Route::post('/{id}/release', [StockReservationApiController::class, 'release'])->name('release');
     });
 
     // Barcode APIs

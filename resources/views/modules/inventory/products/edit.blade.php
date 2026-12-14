@@ -263,12 +263,7 @@
                         </div>
                     </div>
 
-                    <!-- Radio Type Selector in Zoho style (Readonly in edit mode to preserve references) -->
-                    <div class="custom-radio-group mb-3">
-                        <span class="custom-radio-label">{{ __('inventory.item_type') }}</span>
-                        <span class="fw-semibold text-dark">{{ $product->item_type }}</span>
-                        <input type="hidden" name="item_type" value="{{ $product->item_type }}">
-                    </div>
+                    <input type="hidden" name="item_type" value="{{ $product->item_type ?: 'Goods' }}">
 
                     <!-- Variation type (Readonly) -->
                     <div class="custom-radio-group mb-4">
@@ -317,29 +312,7 @@
                                 <option value="semi_finished" {{ $product->type === 'semi_finished' ? 'selected' : '' }}>{{ __('inventory.semi_finished') }}</option>
                                 <option value="raw_material" {{ $product->type === 'raw_material' ? 'selected' : '' }}>{{ __('inventory.raw_material') }}</option>
                                 <option value="component" {{ $product->type === 'component' ? 'selected' : '' }}>{{ __('inventory.component') }}</option>
-                                <option value="service" {{ $product->type === 'service' ? 'selected' : '' }}>{{ __('inventory.service') }}</option>
                             </x-ui.odoo-form-ui>
-
-                            <div class="physical-goods-only border rounded p-3 mb-3 bg-light-subtle">
-                                <h6 class="fw-bold text-primary mb-2 fs-12"><i class="feather-layers me-1"></i>Head / Child Product &amp; Bag Packing</h6>
-                                <div class="form-check mb-2">
-                                    <input class="form-check-input" type="checkbox" name="is_family_head" value="1" id="isFamilyHeadCheck" @checked(old('is_family_head', $product->is_family_head))>
-                                    <label class="form-check-label fw-semibold fs-12" for="isFamilyHeadCheck">Head Product (rolls up child stock, holds no direct stock)</label>
-                                </div>
-                                <x-ui.odoo-form-ui type="select" label="Parent / Head Product (Optional)" name="parent_id">
-                                    <option value="">Standalone Product (No Parent)</option>
-                                    @foreach($headProducts ?? [] as $hp)
-                                        <option value="{{ $hp->id }}" @selected(old('parent_id', $product->parent_id) == $hp->id)>{{ $hp->name }} ({{ $hp->sku }})</option>
-                                    @endforeach
-                                </x-ui.odoo-form-ui>
-                                <x-ui.odoo-form-ui type="input" label="Bag Size (kg)" name="bag_size_kg" inputType="number" step="any" min="0.001" placeholder="e.g., 25 or 50" :value="old('bag_size_kg', $product->bag_size_kg)" />
-                                <x-ui.odoo-form-ui type="select" label="Empty Bag Raw Material" name="bag_product_id">
-                                    <option value="">Auto-match by bag weight or select...</option>
-                                    @foreach($bagRawMaterials ?? [] as $bagRm)
-                                        <option value="{{ $bagRm->id }}" @selected(old('bag_product_id', $product->bag_product_id) == $bagRm->id)>{{ $bagRm->name }} ({{ $bagRm->sku }})</option>
-                                    @endforeach
-                                </x-ui.odoo-form-ui>
-                            </div>
 
 
                             <x-ui.odoo-form-ui type="select" :label="__('inventory.status')" name="status" required="true">
@@ -537,7 +510,7 @@
                     @else
                         <!-- Dynamic Attributes & Options Builder (Variant Master Product Edit) -->
                         <div id="variantsSection" class="border-top pt-4 mt-4">
-                            <div class="d-flex justify-content-between align-items-center mb-3">
+                            <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
                                 <h6 class="fw-bold text-primary mb-0"><i class="feather-git-branch me-2"></i>{{ __('inventory.attributes_options_builder') }}</h6>
                                 <div class="d-flex gap-2 align-items-center">
                                     @if(isset($product) && $product->id && $product->item_type === 'Goods')
@@ -549,6 +522,9 @@
                                             {{ __('inventory.warehouse_stock') }}
                                         </x-ui.button>
                                     @endif
+                                    <button type="button" class="btn btn-sm btn-light border text-muted" id="toggleVariantExampleBtn" title="Preview how attributes generate variations">
+                                        <i class="feather-eye me-1"></i>Example
+                                    </button>
                                     <x-ui.button 
                                         type="button" 
                                         variant="soft-primary" 
@@ -560,13 +536,22 @@
                                 </div>
                             </div>
 
+                            <div id="variantExampleBox" class="alert alert-light border small mb-3" style="display: none;">
+                                <div class="fw-semibold text-dark mb-1"><i class="feather-info me-1 text-primary"></i>How Variations Work (Read-Only Example)</div>
+                                <div class="text-muted">
+                                    <div>&bull; <strong>Pack sizes only:</strong> Attribute <code>Weight</code> with values <code>25 kg</code>, <code>50 kg</code>, <code>500 kg</code> &rarr; creates 3 SKUs (each sets Weight in kg so production auto-deducts the matching empty bag).</div>
+                                    <div class="mt-1">&bull; <strong>Color + Weight:</strong> <code>Color: White, Pink</code> &times; <code>Weight: 25 kg, 50 kg</code> &rarr; creates 4 SKUs (<code>White / 25 kg</code>, <code>White / 50 kg</code>, <code>Pink / 25 kg</code>, <code>Pink / 50 kg</code>).</div>
+                                </div>
+                            </div>
+
                             <!-- Attributes List -->
                             <div id="attributesContainer">
                                 @php
                                     $attributesConfig = $product->attributes_config ?? [];
                                     if (empty($attributesConfig)) {
-                                        $attributesConfig = [['name' => 'Color', 'values' => ['Red', 'Blue']]];
+                                        $attributesConfig = [['name' => 'Weight', 'values' => []]];
                                     }
+                                    $defaultAttrOptions = ['Weight', 'Color', 'Size', 'Material', 'Style'];
                                 @endphp
 
                                 @foreach($attributesConfig as $idx => $attr)
@@ -574,19 +559,20 @@
                                         <div class="row align-items-center">
                                             <div class="col-md-3">
                                                 <label class="fs-12 fw-bold text-dark mb-1">{{ __('inventory.attribute_name') }}</label>
-                                                @php $attrName = $attr['name'] ?? ''; @endphp
+                                                @php $attrName = $attr['name'] ?? 'Weight'; @endphp
                                                 <select name="attributes[{{ $idx }}][name]" class="form-select form-select-sm attribute-name-select" style="border-radius: 0;">
+                                                    <option value="Weight" {{ $attrName === 'Weight' ? 'selected' : '' }}>Weight</option>
                                                     <option value="Color" {{ $attrName === 'Color' ? 'selected' : '' }}>Color</option>
                                                     <option value="Size" {{ $attrName === 'Size' ? 'selected' : '' }}>Size</option>
                                                     <option value="Material" {{ $attrName === 'Material' ? 'selected' : '' }}>Material</option>
                                                     <option value="Style" {{ $attrName === 'Style' ? 'selected' : '' }}>Style</option>
-                                                    <option value="Custom" {{ !in_array($attrName, ['Color', 'Size', 'Material', 'Style']) ? 'selected' : '' }}>Custom...</option>
+                                                    <option value="Custom" {{ !in_array($attrName, $defaultAttrOptions) ? 'selected' : '' }}>Custom...</option>
                                                 </select>
                                                 <input type="text" class="form-control form-control-sm attribute-custom-name mt-1" 
-                                                       value="{{ !in_array($attrName, ['Color', 'Size', 'Material', 'Style']) ? $attrName : '' }}" 
+                                                       value="{{ !in_array($attrName, $defaultAttrOptions) ? $attrName : '' }}" 
                                                        placeholder="Custom Attribute Name" 
-                                                       style="{{ !in_array($attrName, ['Color', 'Size', 'Material', 'Style']) ? 'display: block;' : 'display: none;' }} border-radius: 0;"
-                                                       @if(!in_array($attrName, ['Color', 'Size', 'Material', 'Style'])) name="attributes[{{ $idx }}][name]" @endif>
+                                                       style="{{ !in_array($attrName, $defaultAttrOptions) ? 'display: block;' : 'display: none;' }} border-radius: 0;"
+                                                       @if(!in_array($attrName, $defaultAttrOptions)) name="attributes[{{ $idx }}][name]" @endif>
                                             </div>
                                             <div class="col-md-8">
                                                 <label class="fs-12 fw-bold text-dark mb-1">{{ __('inventory.options_help') }}</label>
@@ -599,7 +585,7 @@
                                                             </span>
                                                         @endforeach
                                                     </span>
-                                                    <input type="text" class="tag-input" placeholder="{{ __('inventory.options_placeholder') }}">
+                                                    <input type="text" class="tag-input" placeholder="e.g. 25 kg, 50 kg, 500 kg (press Enter or Comma)">
                                                 </div>
                                             </div>
                                             <div class="col-md-1 text-center mt-3 mt-md-0">
@@ -900,6 +886,10 @@
                 generateMatrix();
             });
 
+            $('#toggleVariantExampleBtn').on('click', function() {
+                $('#variantExampleBox').slideToggle(150);
+            });
+
             // Handle Add Attribute row
             $('#addAttributeBtn').on('click', function() {
                 const html = `
@@ -908,8 +898,9 @@
                             <div class="col-md-3">
                                 <label class="fs-12 fw-bold text-dark mb-1">Attribute Name</label>
                                 <select name="attributes[${attributeIndex}][name]" class="form-select form-select-sm attribute-name-select" style="border-radius: 0;">
-                                    <option value="Size">Size</option>
+                                    <option value="Weight">Weight</option>
                                     <option value="Color">Color</option>
+                                    <option value="Size">Size</option>
                                     <option value="Material">Material</option>
                                     <option value="Style">Style</option>
                                     <option value="Custom">Custom...</option>

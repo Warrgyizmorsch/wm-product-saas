@@ -7,7 +7,6 @@ use App\Domains\Inventory\Models\ProductWarehouseStock;
 use App\Domains\Inventory\Models\StockTransaction;
 use App\Domains\Inventory\Models\SerialNumber;
 use App\Domains\Inventory\Models\Batch;
-use App\Domains\Inventory\Models\StockReservation;
 use App\Domains\Inventory\Events\StockOutflowRecorded;
 use Illuminate\Support\Facades\DB;
 
@@ -45,9 +44,8 @@ class StockService
         ?int $referenceItemId = null,
         ?string $expiresAt = null,
         array $selectedSerials = []
-    ): StockReservation {
-        return DB::transaction(function () use ($tenantId, $productId, $warehouseId, $qty, $referenceType, $referenceId, $referenceItemId, $expiresAt, $selectedSerials) {
-            // 0. Calculate actually available stock to reserve (only for physical serial/batch constraints)
+    ): ?object {
+        DB::transaction(function () use ($tenantId, $productId, $warehouseId, $qty) {
             $stock = ProductWarehouseStock::query()
                 ->where('tenant_id', $tenantId)
                 ->where('product_id', $productId)
@@ -55,131 +53,20 @@ class StockService
                 ->lockForUpdate()
                 ->first();
 
-            $availableToReserve = 0.0;
-            if ($stock) {
-                $availableToReserve = max(0.0, (float)$stock->quantity - (float)$stock->reserved_qty);
-            }
+            $availableToReserve = $stock
+                ? max(0.0, (float) $stock->quantity - (float) $stock->reserved_qty)
+                : 0.0;
 
             if ($qty > $availableToReserve + 0.0001) {
                 throw new \InvalidArgumentException("Cannot reserve {$qty}. Only {$availableToReserve} available stock on hand in this warehouse.");
             }
-
-            $product = Product::withoutGlobalScopes()->find($productId);
-
-            // 1. Mark matching serial numbers as 'Reserved' if tracked (must have sufficient available physical serials)
-            if ($product && $product->track_serial_number) {
-                $query = SerialNumber::query()
-                    ->where('tenant_id', $tenantId)
-                    ->where('product_id', $productId)
-                    ->where('warehouse_id', $warehouseId)
-                    ->where('status', 'Available')
-                    ->lockForUpdate();
-
-                if (!empty($selectedSerials)) {
-                    $query->whereIn('serial_number', $selectedSerials);
-                } else {
-                    $query->limit((int)$qty);
-                }
-
-                $serials = $query->get();
-
-                if ($serials->count() < (int)$qty) {
-                    throw new \InvalidArgumentException("Cannot reserve {$qty} serial(s). Only {$serials->count()} available serial(s) found in this warehouse.");
-                }
-
-                foreach ($serials as $serial) {
-                    $serial->update([
-                        'status' => 'Reserved',
-                        'material_requirement_item_id' => ($referenceType === 'DeliveryOrder' || $referenceType === 'MaterialRequirement') ? $referenceItemId : $serial->material_requirement_item_id,
-                    ]);
-                }
-            }
-
-            // 2. Adjust batch availability if batch tracked (must have sufficient available physical batch stock)
-            if ($product && $product->track_batch) {
-                $batches = Batch::query()
-                    ->where('tenant_id', $tenantId)
-                    ->where('product_id', $productId)
-                    ->where('warehouse_id', $warehouseId)
-                    ->where('available_qty', '>', 0)
-                    ->orderBy('expiry_date', 'asc')
-                    ->lockForUpdate()
-                    ->get();
-
-                $totalBatchAvail = (float)$batches->sum('available_qty');
-                if ($qty > $totalBatchAvail + 0.0001) {
-                    throw new \InvalidArgumentException("Cannot reserve {$qty} batch units. Only {$totalBatchAvail} available batch stock found in this warehouse.");
-                }
-
-                $remainingToReserve = $qty;
-                foreach ($batches as $batch) {
-                    if ($remainingToReserve <= 0) break;
-                    $avail = (float)$batch->available_qty;
-                    if ($avail >= $remainingToReserve) {
-                        $batch->decrement('available_qty', $remainingToReserve);
-                        $remainingToReserve = 0;
-                    } else {
-                        $batch->update(['available_qty' => 0]);
-                        $remainingToReserve -= $avail;
-                    }
-                }
-            }
-
-            $qtyToReserve = $qty;
-
-            // 3. Create or update the active reservation record
-            $reservation = StockReservation::query()
-                ->where('tenant_id', $tenantId)
-                ->where('product_id', $productId)
-                ->where('warehouse_id', $warehouseId)
-                ->where('reference_type', $referenceType)
-                ->where('reference_id', $referenceId)
-                ->when($referenceItemId, function ($q) use ($referenceItemId) {
-                    return $q->where('reference_item_id', $referenceItemId);
-                })
-                ->where('status', 'Active')
-                ->first();
-
-            if ($reservation) {
-                $reservation->increment('reserved_qty', $qtyToReserve);
-            } else {
-                $reservation = StockReservation::create([
-                    'tenant_id' => $tenantId,
-                    'product_id' => $productId,
-                    'warehouse_id' => $warehouseId,
-                    'reference_type' => $referenceType,
-                    'reference_id' => $referenceId,
-                    'reference_item_id' => $referenceItemId,
-                    'reserved_qty' => $qtyToReserve,
-                    'status' => 'Active',
-                    'expires_at' => $expiresAt ? date('Y-m-d H:i:s', strtotime($expiresAt)) : null,
-                ]);
-            }
-
-            // 4. Adjust warehouse stock reservations
-            if ($stock) {
-                $stock->increment('reserved_qty', $qtyToReserve);
-                $stock->update([
-                    'available_qty' => max(0.0, (float)$stock->quantity - (float)$stock->reserved_qty)
-                ]);
-            } else {
-                ProductWarehouseStock::create([
-                    'tenant_id' => $tenantId,
-                    'product_id' => $productId,
-                    'warehouse_id' => $warehouseId,
-                    'quantity' => 0.0000,
-                    'reserved_qty' => $qtyToReserve,
-                    'available_qty' => 0.0000,
-                    'unit_cost' => 0.0000,
-                ]);
-            }
-
-            return $reservation;
         });
+
+        return null;
     }
 
     /**
-     * Release previously reserved stock (e.g. order cancelled or fulfilled).
+     * Release previously reserved stock (no-op now that stock reservations are removed).
      */
     public static function releaseStock(
         int $tenantId,
@@ -190,98 +77,7 @@ class StockService
         int $referenceId,
         ?int $referenceItemId = null
     ): void {
-        DB::transaction(function () use ($tenantId, $productId, $warehouseId, $qty, $referenceType, $referenceId, $referenceItemId) {
-            $reservation = StockReservation::query()
-                ->where('tenant_id', $tenantId)
-                ->where('product_id', $productId)
-                ->where('warehouse_id', $warehouseId)
-                ->where('reference_type', $referenceType)
-                ->where('reference_id', $referenceId)
-                ->when($referenceItemId, function ($q) use ($referenceItemId) {
-                    return $q->where('reference_item_id', $referenceItemId);
-                })
-                ->where('status', 'Active')
-                ->first();
-
-            if (!$reservation) return;
-
-            $reservedQty = (float)$reservation->reserved_qty;
-            $releaseQty = min($qty, $reservedQty);
-
-            // Revert warehouse stocks
-            $stock = ProductWarehouseStock::query()
-                ->where('tenant_id', $tenantId)
-                ->where('product_id', $productId)
-                ->where('warehouse_id', $warehouseId)
-                ->lockForUpdate()
-                ->first();
-
-            if ($stock) {
-                $newReserved = max(0.0, (float)$stock->reserved_qty - $releaseQty);
-                $stock->update([
-                    'reserved_qty' => $newReserved,
-                    'available_qty' => max(0.0, (float)$stock->quantity - $newReserved)
-                ]);
-            }
-
-            // Revert reservation model status
-            if ($reservedQty <= $releaseQty) {
-                $reservation->update([
-                    'reserved_qty' => 0,
-                    'status' => 'Completed'
-                ]);
-            } else {
-                $reservation->decrement('reserved_qty', $releaseQty);
-            }
-
-            // Restore serial statuses if tracked
-            $product = Product::find($productId);
-            if ($product && $product->track_serial_number) {
-                $query = SerialNumber::query()
-                    ->where('tenant_id', $tenantId)
-                    ->where('product_id', $productId)
-                    ->where('warehouse_id', $warehouseId)
-                    ->where('status', 'Reserved');
-
-                if ($referenceItemId && ($referenceType === 'DeliveryOrder' || $referenceType === 'MaterialRequirement')) {
-                    $query->where('material_requirement_item_id', $referenceItemId);
-                }
-
-                $serials = $query->limit((int)$releaseQty)->get();
-
-                foreach ($serials as $serial) {
-                    $serial->update([
-                        'status' => 'Available',
-                        'material_requirement_item_id' => null,
-                    ]);
-                }
-            }
-
-            // Restore batch availability if tracked
-            if ($product && $product->track_batch) {
-                // Find batches for the product and warehouse
-                $batches = Batch::query()
-                    ->where('tenant_id', $tenantId)
-                    ->where('product_id', $productId)
-                    ->where('warehouse_id', $warehouseId)
-                    ->orderBy('expiry_date', 'asc')
-                    ->get();
-
-                $remainingToRestore = $releaseQty;
-                foreach ($batches as $batch) {
-                    if ($remainingToRestore <= 0) break;
-                    $batchTotal = (float)$batch->quantity;
-                    $batchAvail = (float)$batch->available_qty;
-                    $capacity = $batchTotal - $batchAvail;
-
-                    if ($capacity > 0) {
-                        $restore = min($remainingToRestore, $capacity);
-                        $batch->increment('available_qty', $restore);
-                        $remainingToRestore -= $restore;
-                    }
-                }
-            }
-        });
+        // Reservations are disabled in this streamlined setup.
     }
 
     /**

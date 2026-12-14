@@ -250,12 +250,7 @@
                         </div>
                     </div>
 
-                    <!-- Radio Type Selector in Zoho style -->
-                    <div class="custom-radio-group mb-3">
-                        <span class="custom-radio-label">{{ __('inventory.item_type') }} <span class="text-danger">*</span></span>
-                        <x-ui.radio name="item_type" value="Goods" :label="__('inventory.goods_physical_product')" :checked="old('item_type', 'Goods') === 'Goods'" />
-                        <x-ui.radio name="item_type" value="Service" :label="__('inventory.service_labor')" :checked="old('item_type') === 'Service'" />
-                    </div>
+                    <input type="hidden" name="item_type" value="Goods">
 
                     <!-- Variation type in Zoho style -->
                     <div class="custom-radio-group mb-4">
@@ -292,35 +287,11 @@
                                 @endforeach
                             </x-ui.odoo-form-ui>
 
-                            <div class="physical-goods-only border rounded p-3 mb-3 bg-light-subtle">
-                                <h6 class="fw-bold text-primary mb-2 fs-12"><i class="feather-layers me-1"></i>Head / Child Product &amp; Bag Packing</h6>
-                                <div class="form-check mb-2">
-                                    <input class="form-check-input" type="checkbox" name="is_family_head" value="1" id="isFamilyHeadCheck" @checked(old('is_family_head'))>
-                                    <label class="form-check-label fw-semibold fs-12" for="isFamilyHeadCheck">Head Product (calculates stock from child pack sizes, holds no own stock)</label>
-                                </div>
-                                <div class="child-packing-fields">
-                                    <x-ui.odoo-form-ui type="select" label="Parent / Head Product (Optional)" name="parent_id" :errorText="$errors->first('parent_id')">
-                                        <option value="">Standalone Product (No Parent)</option>
-                                        @foreach($headProducts ?? [] as $hp)
-                                            <option value="{{ $hp->id }}" @selected(old('parent_id') == $hp->id)>{{ $hp->name }} ({{ $hp->sku }})</option>
-                                        @endforeach
-                                    </x-ui.odoo-form-ui>
-                                    <x-ui.odoo-form-ui type="input" label="Bag Size (kg)" name="bag_size_kg" inputType="number" step="any" min="0.001" placeholder="e.g., 25 or 50" :value="old('bag_size_kg')" helper-text="Used to convert MT to Bag count and auto-consume empty bags." :errorText="$errors->first('bag_size_kg')" />
-                                    <x-ui.odoo-form-ui type="select" label="Empty Bag Raw Material" name="bag_product_id" helper-text="Deducted automatically when producing/packing this product." :errorText="$errors->first('bag_product_id')">
-                                        <option value="">Auto-match by bag weight or select...</option>
-                                        @foreach($bagRawMaterials ?? [] as $bagRm)
-                                            <option value="{{ $bagRm->id }}" @selected(old('bag_product_id') == $bagRm->id)>{{ $bagRm->name }} ({{ $bagRm->sku }})</option>
-                                        @endforeach
-                                    </x-ui.odoo-form-ui>
-                                </div>
-                            </div>
-
                             <x-ui.odoo-form-ui type="select" :label="__('inventory.material_type')" name="type" required="true" :errorText="$errors->first('type')">
                                 <option value="finished_good" {{ old('type', 'finished_good') === 'finished_good' ? 'selected' : '' }}>{{ __('inventory.finished_good_std') }}</option>
                                 <option value="semi_finished" {{ old('type') === 'semi_finished' ? 'selected' : '' }}>{{ __('inventory.semi_finished_comp') }}</option>
                                 <option value="raw_material" {{ old('type') === 'raw_material' ? 'selected' : '' }}>{{ __('inventory.raw_material_purch') }}</option>
-                                <option value="component" {{ old('type', 'component') === 'component' ? 'selected' : '' }}>{{ __('inventory.component_spare') }}</option>
-                                <option value="service" {{ old('type') === 'service' ? 'selected' : '' }} style="display:none;">{{ __('inventory.service') }}</option>
+                                <option value="component" {{ old('type') === 'component' ? 'selected' : '' }}>{{ __('inventory.component_spare') }}</option>
                             </x-ui.odoo-form-ui>
 
 
@@ -507,21 +478,34 @@
 
                     <!-- Zoho Dynamic Variants Section (Only relevant when variation_type is 'Variant') -->
                     <div id="variantsSection" class="border-top pt-4 mt-4" style="display: none;">
-                        <div class="d-flex justify-content-between align-items-center mb-3">
+                        <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
                             <h6 class="fw-bold text-primary mb-0"><i class="feather-git-branch me-2"></i>{{ __('inventory.attributes_options_builder') }}</h6>
-                            <x-ui.button type="button" variant="soft-primary" size="sm" id="addAttributeBtn" icon="feather-plus">
-                                {{ __('inventory.add_attribute') }}
-                            </x-ui.button>
+                            <div class="d-flex gap-2 align-items-center">
+                                <button type="button" class="btn btn-sm btn-light border text-muted" id="toggleVariantExampleBtn" title="Preview how attributes generate variations">
+                                    <i class="feather-eye me-1"></i>Example
+                                </button>
+                                <x-ui.button type="button" variant="soft-primary" size="sm" id="addAttributeBtn" icon="feather-plus">
+                                    {{ __('inventory.add_attribute') }}
+                                </x-ui.button>
+                            </div>
+                        </div>
+
+                        <div id="variantExampleBox" class="alert alert-light border small mb-3" style="display: none;">
+                            <div class="fw-semibold text-dark mb-1"><i class="feather-info me-1 text-primary"></i>How Variations Work (Read-Only Example)</div>
+                            <div class="text-muted">
+                                <div>&bull; <strong>Pack sizes only:</strong> Attribute <code>Weight</code> with values <code>25 kg</code>, <code>50 kg</code>, <code>500 kg</code> &rarr; creates 3 SKUs (each sets Weight in kg so production auto-deducts the matching empty bag).</div>
+                                <div class="mt-1">&bull; <strong>Color + Weight:</strong> <code>Color: White, Pink</code> &times; <code>Weight: 25 kg, 50 kg</code> &rarr; creates 4 SKUs (<code>White / 25 kg</code>, <code>White / 50 kg</code>, <code>Pink / 25 kg</code>, <code>Pink / 50 kg</code>).</div>
+                            </div>
                         </div>
 
                         <!-- Attributes List -->
                         <div id="attributesContainer">
-                            <!-- Template Row 1 (Preloaded: Color) -->
                             <div class="attribute-card" data-index="0">
                                 <div class="row align-items-center">
                                     <div class="col-md-3">
                                         <label class="fs-12 fw-bold text-dark mb-1">{{ __('inventory.attribute_name') }}</label>
                                         <select name="attributes[0][name]" class="form-select form-select-sm attribute-name-select" style="border-radius: 0;">
+                                            <option value="Weight" selected>Weight</option>
                                             <option value="Color">Color</option>
                                             <option value="Size">Size</option>
                                             <option value="Material">Material</option>
@@ -533,17 +517,8 @@
                                     <div class="col-md-8">
                                         <label class="fs-12 fw-bold text-dark mb-1">{{ __('inventory.options_help') }}</label>
                                         <div class="tag-input-container">
-                                            <span class="tags-wrapper">
-                                                <span class="tag-badge" data-val="Red">
-                                                    Red <span class="remove-tag">&times;</span>
-                                                    <input type="hidden" name="attributes[0][options][]" value="Red">
-                                                </span>
-                                                <span class="tag-badge" data-val="Blue">
-                                                    Blue <span class="remove-tag">&times;</span>
-                                                    <input type="hidden" name="attributes[0][options][]" value="Blue">
-                                                </span>
-                                            </span>
-                                            <input type="text" class="tag-input" placeholder="{{ __('inventory.options_placeholder') }}">
+                                            <span class="tags-wrapper"></span>
+                                            <input type="text" class="tag-input" placeholder="e.g. 25 kg, 50 kg, 500 kg (press Enter or Comma)">
                                         </div>
                                     </div>
                                     <div class="col-md-1 text-center mt-3 mt-md-0">
@@ -753,40 +728,26 @@
             }
 
             function toggleSections() {
-                const itemType = $('input[name="item_type"]:checked').val();
+                const itemType = $('input[name="item_type"]').val() || 'Goods';
                 const variationType = $('input[name="variation_type"]:checked').val();
 
                 filterUomOptions();
 
                 const hsnLabel = $('input[name="hsn_sac"]').closest('.odoo-form-group').find('.odoo-form-label');
-                if (itemType === 'Service') {
-                    hsnLabel.html('SAC Code');
-                    $('input[name="hsn_sac"]').attr('placeholder', 'e.g. 9983 (SAC)');
-                    $('.physical-goods-only').hide();
-                    $('.supplier-method-container').hide();
-                    $('select[name="preferred_vendor_id"]').closest('.odoo-form-group').hide();
-                    $('select[name="type"]').val('service').trigger('change').closest('.odoo-form-group').hide();
-                    $('#inventorySection').hide();
-                    $('#warehouseStocksSection').hide();
-                    $('select[name="inventory_account"]').prop('required', false);
-                    $('.variant-stock-col').hide();
+                hsnLabel.html('HSN Code');
+                $('input[name="hsn_sac"]').attr('placeholder', 'e.g. 8471 (HSN)');
+                $('.physical-goods-only').show();
+                $('.supplier-method-container').show();
+                $('select[name="preferred_vendor_id"]').closest('.odoo-form-group').show();
+                $('select[name="type"]').closest('.odoo-form-group').show();
+                $('.variant-stock-col').show();
+                $('#inventorySection').show();
+                $('select[name="inventory_account"]').prop('required', false);
+
+                if (variationType === 'Single') {
+                    $('#warehouseStocksSection').show();
                 } else {
-                    hsnLabel.html('HSN Code');
-                    $('input[name="hsn_sac"]').attr('placeholder', 'e.g. 8471 (HSN)');
-                    $('.physical-goods-only').show();
-                    $('.supplier-method-container').show();
-                    $('select[name="preferred_vendor_id"]').closest('.odoo-form-group').show();
-                    $('select[name="type"]').closest('.odoo-form-group').show();
-                    $('.variant-stock-col').show();
-
-                    $('#inventorySection').show();
-                    $('select[name="inventory_account"]').prop('required', false);
-
-                    if (variationType === 'Single') {
-                        $('#warehouseStocksSection').show();
-                    } else {
-                        $('#warehouseStocksSection').hide();
-                    }
+                    $('#warehouseStocksSection').hide();
                 }
 
                 if (variationType === 'Variant') {
@@ -795,13 +756,15 @@
                     $('#variantsSection').show();
                     generateMatrix();
                 } else {
-                    if (itemType !== 'Service') {
-                        $('.single-item-only').show();
-                    }
+                    $('.single-item-only').show();
                     $('input[name="sku"]').prop('required', true);
                     $('#variantsSection').hide();
                 }
             }
+
+            $('#toggleVariantExampleBtn').on('click', function() {
+                $('#variantExampleBox').slideToggle(150);
+            });
 
             // ── Attribute Name select: show/hide custom input ──────────────────
             $(document).on('change', '.attribute-name-select', function() {
@@ -868,8 +831,9 @@
                             <div class="col-md-3">
                                 <label class="fs-12 fw-bold text-dark mb-1">Attribute Name</label>
                                 <select name="attributes[${attributeIndex}][name]" class="form-select form-select-sm attribute-name-select" style="border-radius: 0;">
-                                    <option value="Size">Size</option>
+                                    <option value="Weight">Weight</option>
                                     <option value="Color">Color</option>
+                                    <option value="Size">Size</option>
                                     <option value="Material">Material</option>
                                     <option value="Style">Style</option>
                                     <option value="Custom">Custom...</option>

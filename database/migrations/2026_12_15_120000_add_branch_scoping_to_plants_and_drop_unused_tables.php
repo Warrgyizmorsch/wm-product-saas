@@ -379,7 +379,9 @@ return new class extends Migration
             'production_event_timelines',
             'production_dashboard_preferences',
 
-            // Purchase RFQs & Requisitions
+            // Legacy Inventory & Purchase RFQs & Requisitions
+            'stock_reservations',
+            'product_families',
             'purchase_rfq_vendor_rates',
             'purchase_rfq_item_vendors',
             'purchase_rfq_vendors',

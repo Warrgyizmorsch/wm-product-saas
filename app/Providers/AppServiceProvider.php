@@ -661,11 +661,6 @@ class AppServiceProvider extends ServiceProvider
         );
 
         \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\Inventory\Models\StockReservation::class,
-            \App\Domains\Inventory\Policies\StockReservationPolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
             \App\Domains\Inventory\Models\StockTransaction::class,
             \App\Domains\Inventory\Policies\StockTransactionPolicy::class
         );

@@ -211,7 +211,7 @@ class ProductController extends Controller
 
         $validated = $request->validate([
             'name' => 'required|string|max:255',
-            'item_type' => 'required|in:Goods,Service',
+            'item_type' => 'nullable|in:Goods,Service',
             'supplier_method' => 'nullable|in:buy,trade,manufacture,both',
             'type' => 'required|in:finished_good,semi_finished,raw_material,component,service',
             'variation_type' => 'required|in:Single,Variant',
@@ -275,6 +275,8 @@ class ProductController extends Controller
             'variants.*.attributes' => 'nullable|string|max:255',
             'variants.*.selling_price' => 'nullable|numeric|min:0',
             'variants.*.cost_price' => 'nullable|numeric|min:0',
+            'variants.*.weight' => 'nullable|numeric|min:0|max:99999',
+            'variants.*.weight_unit' => 'nullable|string|in:kg,g,lb,oz',
             'variants.*.opening_stock' => 'nullable|numeric|min:0',
             'variants.*.reorder_point' => 'nullable|numeric|min:0',
             'variants.*.status' => 'nullable|in:active,inactive',
@@ -408,6 +410,8 @@ class ProductController extends Controller
             'variants.*.attributes' => 'nullable|string|max:255',
             'variants.*.selling_price' => 'nullable|numeric|min:0',
             'variants.*.cost_price' => 'nullable|numeric|min:0',
+            'variants.*.weight' => 'nullable|numeric|min:0|max:99999',
+            'variants.*.weight_unit' => 'nullable|string|in:kg,g,lb,oz',
             'variants.*.opening_stock' => 'nullable|numeric|min:0',
             'variants.*.reorder_point' => 'nullable|numeric|min:0',
             'variants.*.status' => 'nullable|in:active,inactive',
@@ -800,33 +804,7 @@ class ProductController extends Controller
         }
 
         if ($mrItem) {
-            $res = \App\Domains\Inventory\Models\StockReservation::where('tenant_id', $tenantId)
-                ->where('product_id', $productId)
-                ->where('warehouse_id', $warehouseId)
-                ->where(function($q) use ($mrItem, $salesOrderId) {
-                    $q->where(function($q2) use ($mrItem) {
-                        $q2->whereIn('reference_type', ['DeliveryOrder', 'MaterialRequirement', 'SalesOrder', 'DispatchOrder'])
-                           ->where('reference_id', $mrItem->material_requirement_id);
-                    })->orWhere('reference_item_id', $mrItem->id);
-
-                    if ($salesOrderId) {
-                        $q->orWhere(function($sq) use ($salesOrderId) {
-                            $sq->where('reference_type', 'SalesOrder')->where('reference_id', $salesOrderId);
-                        })->orWhere(function($sq) use ($salesOrderId) {
-                            $sq->where('reference_type', 'DispatchOrder')->whereIn('reference_id', function($sub) use ($salesOrderId) {
-                                $sub->select('id')->from('dispatch_orders')->where('sales_order_id', $salesOrderId);
-                            });
-                        });
-                    }
-                })
-                ->where('status', 'Active')
-                ->sum('reserved_qty');
-
-            $itemReservedQty = (float)$res;
-
-            if ($itemReservedQty <= 0 && (int)($mrItem->warehouse_id ?: 1) === (int)$warehouseId) {
-                $itemReservedQty = (float)$mrItem->quantity_reserved;
-            }
+            $itemReservedQty = (float) $mrItem->quantity_reserved;
         }
 
         $product = Product::where('tenant_id', $tenantId)->find($productId);
