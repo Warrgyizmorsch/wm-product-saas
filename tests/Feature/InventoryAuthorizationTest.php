@@ -147,19 +147,12 @@ class InventoryAuthorizationTest extends TestCase
     }
 
     /** @test */
-    public function inventory_manager_can_access_material_requirements(): void
+    public function inventory_manager_can_access_dispatches(): void
     {
-        $aliasResponse = $this->actingAs($this->inventoryManager)
-            ->withHeader('X-Tenant', 'test-tenant')
-            ->get(route('sales.material-requirements.index'));
-
-        $aliasResponse->assertRedirect(route('inventory.material-requirements.index'));
-
         $response = $this->actingAs($this->inventoryManager)
             ->withHeader('X-Tenant', 'test-tenant')
-            ->get(route('inventory.material-requirements.index'));
+            ->get(route('inventory.dispatches.index'));
 
         $response->assertStatus(200);
-        $response->assertViewIs('modules.sales.material-requirements.index');
     }
 }

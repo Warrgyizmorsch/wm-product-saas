@@ -525,17 +525,14 @@
                             Linked Purchase Order Details
                         </h6>
                     </div>
-                    <a href="{{ route('purchase.orders.show', $po->id) }}" class="btn btn-xs btn-outline-primary fs-11 py-0.5 px-2">
-                        View PO <i class="feather-arrow-up-right ms-0.5"></i>
-                    </a>
                 </div>
                 <div class="card-body py-3 px-3">
                     <div class="row g-3 fs-12 text-dark">
                         <div class="col-md-3">
                             <span class="text-muted d-block fs-11 text-uppercase fw-bold mb-1">PO Number</span>
-                            <a href="{{ route('purchase.orders.show', $po->id) }}" class="fw-bold text-primary font-monospace fs-13">
+                            <span class="fw-bold text-dark font-monospace fs-13">
                                 {{ $po->purchase_order_number ?? $po->order_number }}
-                            </a>
+                            </span>
                         </div>
                         <div class="col-md-3">
                             <span class="text-muted d-block fs-11 text-uppercase fw-bold mb-1">Order Date</span>

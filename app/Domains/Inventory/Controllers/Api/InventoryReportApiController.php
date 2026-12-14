@@ -7,8 +7,6 @@ use App\Domains\Inventory\Models\Product;
 use App\Domains\Inventory\Models\ProductWarehouseStock;
 use App\Domains\Inventory\Models\StockTransaction;
 use App\Domains\Inventory\Models\Warehouse;
-use App\Domains\Purchase\Models\PurchaseRequisition;
-use App\Domains\Purchase\Models\PurchaseRequisitionItem;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
@@ -55,24 +53,11 @@ class InventoryReportApiController extends Controller
         $total   = $filteredProducts->count();
         $items   = $filteredProducts->slice(($page - 1) * $perPage, $perPage)->values();
 
-        $pageIds = $items->pluck('id')->toArray();
-
-        $existingPrItems = PurchaseRequisitionItem::with('requisition')
-            ->where('tenant_id', $tenantId)
-            ->whereIn('product_id', $pageIds)
-            ->whereHas('requisition', function ($q) {
-                $q->whereIn('status', ['Draft', 'Approved'])
-                  ->where('notes', 'like', '%Low Stock Alert Report%');
-            })
-            ->get()
-            ->groupBy('product_id');
-
-        $resultItems = $items->map(function ($p) use ($existingPrItems) {
+        $resultItems = $items->map(function ($p) {
             $pData = $p->toArray();
             $pData['reorder_point'] = (float)($p->reorder_point > 0 ? $p->reorder_point : 10);
             $pData['total_stock']   = (float)$p->total_stock;
             $pData['shortage_qty']  = max(1.0, $pData['reorder_point'] - $pData['total_stock']);
-            $pData['has_active_pr'] = isset($existingPrItems[$p->id]);
             return $pData;
         });
 
@@ -86,106 +71,6 @@ class InventoryReportApiController extends Controller
                 'total'        => $total,
             ],
         ]);
-    }
-
-    /**
-     * POST /api/inventory/reports/low-stock/create-pr
-     */
-    public function createPrFromLowStock(Request $request): JsonResponse
-    {
-        [$tenantId, $companyId, $branchId] = $this->resolveTenantContext();
-
-        $itemsData = null;
-        if ($request->has('items') && is_array($request->input('items'))) {
-            $validator = Validator::make($request->all(), [
-                'items'              => ['required', 'array', 'min:1'],
-                'items.*.product_id' => ['required', 'integer'],
-                'items.*.quantity'   => ['required', 'numeric', 'min:0.0001'],
-            ]);
-            if ($validator->fails()) {
-                return response()->json(['success' => false, 'message' => 'Validation error', 'errors' => $validator->errors()], 422);
-            }
-            $itemsData  = collect($validator->validated()['items'])->keyBy('product_id');
-            $productIds = $itemsData->keys()->toArray();
-        } else {
-            $validator = Validator::make($request->all(), [
-                'product_ids'   => ['required', 'array', 'min:1'],
-                'product_ids.*' => ['required', 'integer'],
-            ]);
-            if ($validator->fails()) {
-                return response()->json(['success' => false, 'message' => 'Validation error', 'errors' => $validator->errors()], 422);
-            }
-            $productIds = array_unique($validator->validated()['product_ids']);
-        }
-
-        $products = Product::where('tenant_id', $tenantId)->whereIn('id', $productIds)->get();
-
-        if ($products->isEmpty()) {
-            return response()->json([
-                'success' => false,
-                'message' => 'No valid products found for selected IDs.',
-            ], 422);
-        }
-
-        $pr = DB::transaction(function () use ($tenantId, $companyId, $branchId, $products, $itemsData) {
-            $year    = now()->format('Y');
-            $prefix  = "PR-{$year}-";
-            $lastPr  = PurchaseRequisition::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->where('requisition_number', 'like', "{$prefix}%")
-                ->orderBy('id', 'desc')
-                ->first();
-
-            $nextNum = 1;
-            if ($lastPr) {
-                $lastNumStr = str_replace($prefix, '', $lastPr->requisition_number);
-                $nextNum    = ((int)$lastNumStr) + 1;
-            }
-            $requisitionNumber = $prefix . str_pad((string)$nextNum, 6, '0', STR_PAD_LEFT);
-            while (PurchaseRequisition::withoutGlobalScopes()->where('requisition_number', $requisitionNumber)->exists()) {
-                $nextNum++;
-                $requisitionNumber = $prefix . str_pad((string)$nextNum, 6, '0', STR_PAD_LEFT);
-            }
-
-            $pr = PurchaseRequisition::create([
-                'tenant_id'          => $tenantId,
-                'company_id'         => $companyId,
-                'branch_id'          => $branchId,
-                'requisition_number' => $requisitionNumber,
-                'requisition_date'   => now()->toDateString(),
-                'status'             => 'Draft',
-                'source_type'        => 'direct',
-                'notes'              => 'Auto-generated Draft PR from Low Stock Alert Report (' . $products->count() . ' items)',
-                'requested_by'       => auth()->id() ?: 1,
-            ]);
-
-            foreach ($products as $product) {
-                if ($itemsData && isset($itemsData[$product->id])) {
-                    $qty = (float)$itemsData[$product->id]['quantity'];
-                } else {
-                    $reorderPoint = (float)($product->reorder_point > 0 ? $product->reorder_point : 10);
-                    $qty          = max(1.0, $reorderPoint - (float)$product->total_stock);
-                }
-
-                PurchaseRequisitionItem::create([
-                    'purchase_requisition_id' => $pr->id,
-                    'tenant_id'               => $tenantId,
-                    'company_id'              => $companyId,
-                    'branch_id'               => $branchId,
-                    'product_id'              => $product->id,
-                    'quantity'                => $qty,
-                    'estimated_cost'          => (float)($product->cost_price ?? $product->purchase_price ?? 0),
-                ]);
-            }
-
-            return $pr->load('items.product');
-        });
-
-        return response()->json([
-            'success' => true,
-            'message' => "Draft Purchase Requisition {$pr->requisition_number} created successfully for {$products->count()} item(s).",
-            'data'    => $pr,
-        ], 201);
     }
 
     /**

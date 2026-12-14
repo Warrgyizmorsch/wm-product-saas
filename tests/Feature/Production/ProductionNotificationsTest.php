@@ -449,7 +449,7 @@ class ProductionNotificationsTest extends TestCase
             'module' => 'production',
             'type' => ProductionNotificationService::TYPE_SCHEDULE_RELEASED,
             'icon_class' => 'feather-layers',
-            'action_url' => route('production.schedules.show', ['schedule' => $this->scheduleA->id]),
+            'action_url' => route('production.orders.show', ['order' => $this->scheduleA->production_order_id]),
         ]);
 
         $count = Notification::where('type', ProductionNotificationService::TYPE_SCHEDULE_RELEASED)->count();

@@ -2,10 +2,6 @@
 
 use Illuminate\Support\Facades\Route;
 use App\Domains\Purchase\Controllers\Api\VendorApiController;
-use App\Domains\Purchase\Controllers\Api\PurchaseRequisitionApiController;
-use App\Domains\Purchase\Controllers\Api\PurchaseRfqApiController;
-use App\Domains\Purchase\Controllers\Api\PurchaseOrderApiController;
-use App\Domains\Purchase\Controllers\Api\GoodsReceiptNoteApiController;
 use App\Domains\Purchase\Controllers\Api\LandedCostApiController;
 use App\Domains\Purchase\Controllers\Api\VendorBillApiController;
 use App\Domains\Purchase\Controllers\Api\VendorPaymentApiController;
@@ -34,72 +30,6 @@ Route::prefix('api/purchase')->name('api.purchase.')->group(function () {
         Route::match(['put', 'patch'], '/{id}', [VendorApiController::class, 'update'])->name('update');
         Route::delete('/{id}', [VendorApiController::class, 'destroy'])->name('destroy');
         Route::post('/{id}/toggle-status', [VendorApiController::class, 'toggleStatus'])->name('toggle-status');
-    });
-
-    // Purchase Requisition (PR) APIs
-    Route::prefix('requisitions')->name('requisitions.')->group(function () {
-        Route::get('/meta', [PurchaseRequisitionApiController::class, 'meta'])->name('meta');
-        Route::get('/export', [PurchaseRequisitionApiController::class, 'export'])->name('export');
-        Route::get('/pending-items', [PurchaseRequisitionApiController::class, 'pendingItems'])->name('pending-items');
-        Route::post('/pending-items/create-po', [PurchaseRequisitionApiController::class, 'createPosFromPendingItems'])->name('pending-items.create-po');
-        Route::get('/', [PurchaseRequisitionApiController::class, 'index'])->name('index');
-        Route::post('/', [PurchaseRequisitionApiController::class, 'store'])->name('store');
-        Route::get('/{id}', [PurchaseRequisitionApiController::class, 'show'])->name('show');
-        Route::match(['put', 'patch'], '/{id}', [PurchaseRequisitionApiController::class, 'update'])->name('update');
-        Route::delete('/{id}', [PurchaseRequisitionApiController::class, 'destroy'])->name('destroy');
-        Route::post('/{id}/approve', [PurchaseRequisitionApiController::class, 'approve'])->name('approve');
-        Route::post('/{id}/reject', [PurchaseRequisitionApiController::class, 'reject'])->name('reject');
-        Route::post('/{id}/remind', [PurchaseRequisitionApiController::class, 'remind'])->name('remind');
-    });
-
-    // Request for Quotation (RFQ) APIs
-    Route::prefix('rfqs')->name('rfqs.')->group(function () {
-        Route::get('/meta', [PurchaseRfqApiController::class, 'meta'])->name('meta');
-        Route::get('/export', [PurchaseRfqApiController::class, 'export'])->name('export');
-        Route::get('/savings-dashboard', [PurchaseRfqApiController::class, 'savingsDashboard'])->name('savings-dashboard');
-        Route::get('/savings-details/{orderId}', [PurchaseRfqApiController::class, 'poSavingsDetails'])->name('savings-details');
-        Route::get('/get-requisition-items', [PurchaseRfqApiController::class, 'getRequisitionItems'])->name('get-requisition-items');
-        Route::get('/', [PurchaseRfqApiController::class, 'index'])->name('index');
-        Route::post('/', [PurchaseRfqApiController::class, 'store'])->name('store');
-        Route::get('/{id}', [PurchaseRfqApiController::class, 'show'])->name('show');
-        Route::match(['put', 'patch'], '/{id}', [PurchaseRfqApiController::class, 'update'])->name('update');
-        Route::delete('/{id}', [PurchaseRfqApiController::class, 'destroy'])->name('destroy');
-        Route::post('/{id}/store-quotes', [PurchaseRfqApiController::class, 'storeQuotes'])->name('store-quotes');
-        Route::post('/{id}/confirm', [PurchaseRfqApiController::class, 'confirmRfq'])->name('confirm');
-        Route::post('/{id}/create-po', [PurchaseRfqApiController::class, 'createPo'])->name('create-po');
-    });
-
-    // Purchase Order (PO) APIs
-    Route::prefix('orders')->name('orders.')->group(function () {
-        Route::get('/meta', [PurchaseOrderApiController::class, 'meta'])->name('meta');
-        Route::get('/export', [PurchaseOrderApiController::class, 'export'])->name('export');
-        Route::get('/approvals', [PurchaseOrderApiController::class, 'poApprovals'])->name('approvals');
-        Route::get('/get-requisition-items', [PurchaseOrderApiController::class, 'getRequisitionItems'])->name('get-requisition-items');
-        Route::get('/', [PurchaseOrderApiController::class, 'index'])->name('index');
-        Route::post('/', [PurchaseOrderApiController::class, 'store'])->name('store');
-        Route::get('/{id}', [PurchaseOrderApiController::class, 'show'])->name('show');
-        Route::patch('/{id}/status', [PurchaseOrderApiController::class, 'updateStatus'])->name('status');
-        Route::post('/{id}/approve', [PurchaseOrderApiController::class, 'approve'])->name('approve');
-        Route::post('/{id}/reject', [PurchaseOrderApiController::class, 'reject'])->name('reject');
-        Route::post('/{id}/remind', [PurchaseOrderApiController::class, 'remind'])->name('remind');
-        Route::post('/{id}/convert-to-grn', [PurchaseOrderApiController::class, 'convertToGrn'])->name('convert-to-grn');
-        Route::post('/{id}/convert-to-bill', [PurchaseOrderApiController::class, 'convertToBill'])->name('convert-to-bill');
-        Route::get('/{id}/download-pdf', [PurchaseOrderApiController::class, 'downloadPdf'])->name('download-pdf');
-        Route::delete('/{id}', [PurchaseOrderApiController::class, 'destroy'])->name('destroy');
-        Route::post('/{id}/restore', [PurchaseOrderApiController::class, 'restore'])->name('restore');
-    });
-
-    // Goods Receipt Note (GRN) APIs
-    Route::prefix('grns')->name('grns.')->group(function () {
-        Route::get('/export', [GoodsReceiptNoteApiController::class, 'export'])->name('export');
-        Route::get('/pending', [GoodsReceiptNoteApiController::class, 'indexPending'])->name('pending');
-        Route::get('/get-po-items/{poId}', [GoodsReceiptNoteApiController::class, 'getPurchaseOrderItems'])->name('get-po-items');
-        Route::get('/', [GoodsReceiptNoteApiController::class, 'index'])->name('index');
-        Route::post('/', [GoodsReceiptNoteApiController::class, 'store'])->name('store');
-        Route::get('/{id}', [GoodsReceiptNoteApiController::class, 'show'])->name('show');
-        Route::get('/{id}/download-pdf', [GoodsReceiptNoteApiController::class, 'downloadPdf'])->name('download-pdf');
-        Route::patch('/{id}/status', [GoodsReceiptNoteApiController::class, 'updateStatus'])->name('status');
-        Route::post('/{id}/approve', [GoodsReceiptNoteApiController::class, 'approve'])->name('approve');
     });
 
     // Landed Cost Voucher APIs

@@ -13,8 +13,6 @@ use App\Domains\Inventory\Controllers\Api\StockReservationApiController;
 use App\Domains\Inventory\Controllers\Api\BarcodeApiController;
 use App\Domains\Inventory\Controllers\Api\UomApiController;
 use App\Domains\Inventory\Controllers\Api\SupplyChainDashboardApiController;
-use App\Domains\Inventory\Controllers\Api\MaterialRequirementApiController;
-use App\Domains\Inventory\Controllers\Api\MrpShortageApiController;
 use App\Domains\Inventory\Controllers\Api\TransporterApiController;
 
 /*
@@ -117,7 +115,6 @@ Route::prefix('api/inventory')->middleware(['throttle:60,1'])->name('api.invento
     // Inventory Reports APIs
     Route::prefix('reports')->name('reports.')->group(function () {
         Route::get('/low-stock', [InventoryReportApiController::class, 'lowStockReport'])->name('low-stock');
-        Route::post('/low-stock/create-pr', [InventoryReportApiController::class, 'createPrFromLowStock'])->name('low-stock.create-pr');
         Route::get('/valuation', [InventoryReportApiController::class, 'valuationReport'])->name('valuation');
         Route::get('/valuation/export', [InventoryReportApiController::class, 'exportValuationReport'])->name('valuation.export');
         Route::get('/expiry', [InventoryReportApiController::class, 'expiryReport'])->name('expiry');
@@ -152,32 +149,6 @@ Route::prefix('api/inventory')->middleware(['throttle:60,1'])->name('api.invento
         Route::get('/{id}', [TransporterApiController::class, 'show'])->name('show');
         Route::match(['put', 'patch'], '/{id}', [TransporterApiController::class, 'update'])->name('update');
         Route::delete('/{id}', [TransporterApiController::class, 'destroy'])->name('destroy');
-    });
-
-    // MRP & Shortage Analysis APIs
-    Route::prefix('mrp-shortage')->name('mrp-shortage.')->group(function () {
-        Route::get('/calculate', [MrpShortageApiController::class, 'calculate'])->name('calculate');
-        Route::post('/generate-pr', [MrpShortageApiController::class, 'generatePr'])->name('generate-pr');
-    });
-
-    // Material Requirements (Warehouse Dispatch Slips & Pick/Pack/Dispatch)
-    Route::prefix('material-requirements')->name('material-requirements.')->group(function () {
-        Route::get('/', [MaterialRequirementApiController::class, 'index'])->name('index');
-        Route::post('/', [MaterialRequirementApiController::class, 'store'])->name('store');
-        Route::get('/{id}', [MaterialRequirementApiController::class, 'show'])->name('show');
-        Route::post('/{id}/pick', [MaterialRequirementApiController::class, 'startPicking'])->name('pick');
-        Route::post('/{id}/pack', [MaterialRequirementApiController::class, 'pack'])->name('pack');
-        Route::post('/{id}/dispatch', [MaterialRequirementApiController::class, 'dispatch'])->name('dispatch');
-        Route::post('/{id}/deliver', [MaterialRequirementApiController::class, 'deliver'])->name('deliver');
-        Route::post('/{id}/cancel', [MaterialRequirementApiController::class, 'cancel'])->name('cancel');
-        Route::post('/{id}/release', [MaterialRequirementApiController::class, 'release'])->name('release');
-        Route::post('/{id}/ship', [MaterialRequirementApiController::class, 'ship'])->name('ship');
-
-        // Item-level material requirement actions
-        Route::patch('/items/{itemId}/warehouse', [MaterialRequirementApiController::class, 'updateWarehouse'])->name('items.warehouse');
-        Route::post('/items/{itemId}/reserve', [MaterialRequirementApiController::class, 'reserveQty'])->name('items.reserve');
-        Route::post('/items/{itemId}/indent', [MaterialRequirementApiController::class, 'mockIndent'])->name('items.indent');
-        Route::post('/items/{itemId}/mo', [MaterialRequirementApiController::class, 'mockMo'])->name('items.mo');
     });
 
 });

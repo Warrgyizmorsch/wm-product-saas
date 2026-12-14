@@ -3,7 +3,6 @@
 namespace App\Domains\Sales\Controllers;
 
 use App\Domains\Sales\Services\SalesOrderService;
-use App\Domains\Sales\Services\MaterialRequirementService;
 use App\Domains\Sales\Repositories\SalesOrderRepository;
 use App\Domains\Sales\Models\SalesOrder;
 use App\Domains\CRM\Models\Customer;
@@ -25,7 +24,6 @@ class SalesOrderController extends Controller
     public function __construct(
         private readonly SalesOrderRepository $orderRepo,
         private readonly SalesOrderService $salesOrders,
-        private readonly MaterialRequirementService $materialRequirementService,
     ) {
     }
 
@@ -278,15 +276,14 @@ class SalesOrderController extends Controller
         }
 
         $isServiceOnly = $order->hasOnlyServices();
-        $nextRequirementNumber = $isServiceOnly ? '' : $this->materialRequirementService->getNextRequirementNumber();
-        $delivery = $this->orderRepo->confirmOrder($order, $nextRequirementNumber);
+        $this->orderRepo->confirmOrder($order);
 
         // Trigger Notification Master Rules & Pusher Alerts
         \App\Domains\Sales\Services\SalesNotificationService::notifyOrderConfirmed($order);
 
         $successMsg = $isServiceOnly
-            ? 'Sales Order confirmed successfully! (Service order: Material requirement and dispatch are bypassed; direct billing is enabled).'
-            : 'Sales Order confirmed and Material Requirement generated successfully!';
+            ? 'Sales Order confirmed successfully! (Service order: dispatch is bypassed; direct billing is enabled).'
+            : 'Sales Order confirmed successfully!';
 
         return redirect()->route('sales.orders.show', $order->id)->with('success', $successMsg);
     }

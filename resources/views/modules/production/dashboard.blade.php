@@ -790,7 +790,6 @@
                     </div>
                 </div>
                 <div class="d-flex align-items-center gap-2">
-                    <x-ui.button variant="primary" icon="feather-alert-octagon" href="{{ route('production.planning-exceptions.index') }}">{{ __('production.exception_engine') }}</x-ui.button>
                 </div>
             </div>
 
@@ -890,7 +889,7 @@
                                         </td>
                                         <td class="text-center pe-4">
                                             <x-ui.button variant="primary" icon="feather-arrow-right" iconPosition="right"
-                                                href="{{ route('sales.material-requests.index') }}">{{ __('production.view') }}</x-ui.button>
+                                                href="{{ route('production.orders.index') }}">{{ __('production.view') }}</x-ui.button>
                                         </td>
                                     </tr>
                                 @endif
@@ -1017,24 +1016,10 @@
 
                     <div class="production-flow-arrow"><i class="feather-chevron-right"></i></div>
 
-                    {{-- Stage 2: Planning --}}
-                    <a href="{{ route('production.plans.index') }}" class="production-flow-step">
-                        <div>
-                            <span class="step-number">{{ __('production.stage_2') }}</span>
-                            <div class="step-title">{{ __('production.planning') }}</div>
-                        </div>
-                        <div>
-                            <div class="step-count">{{ number_format(array_sum($planStatusCounts)) }}</div>
-                            <div class="step-desc">{{ __('production.production_plans') }}</div>
-                        </div>
-                    </a>
-
-                    <div class="production-flow-arrow"><i class="feather-chevron-right"></i></div>
-
-                    {{-- Stage 3: Production Orders --}}
+                    {{-- Stage 2: Production Orders --}}
                     <a href="{{ route('production.orders.index') }}" class="production-flow-step">
                         <div>
-                            <span class="step-number">{{ __('production.stage_3') }}</span>
+                            <span class="step-number">{{ __('production.stage_2') }}</span>
                             <div class="step-title">{{ __('production.step_production_orders') }}</div>
                         </div>
                         <div>
@@ -1045,10 +1030,10 @@
 
                     <div class="production-flow-arrow"><i class="feather-chevron-right"></i></div>
 
-                    {{-- Stage 4: Shop Floor --}}
+                    {{-- Stage 3: Shop Floor --}}
                     <a href="{{ route('production.mes.dashboard') }}" class="production-flow-step">
                         <div>
-                            <span class="step-number">{{ __('production.stage_4') }}</span>
+                            <span class="step-number">{{ __('production.stage_3') }}</span>
                             <div class="step-title">{{ __('production.shop_floor') }}</div>
                         </div>
                         <div>
@@ -1059,10 +1044,10 @@
 
                     <div class="production-flow-arrow"><i class="feather-chevron-right"></i></div>
 
-                    {{-- Stage 5: Quality & Completion --}}
+                    {{-- Stage 4: Quality & Completion --}}
                     <a href="{{ route('production.quality.dashboard') }}" class="production-flow-step">
                         <div>
-                            <span class="step-number">{{ __('production.stage_5') }}</span>
+                            <span class="step-number">{{ __('production.stage_4') }}</span>
                             <div class="step-title">{{ __('production.quality_and_completion') }}</div>
                         </div>
                         <div>
@@ -1271,7 +1256,7 @@
                     </div>
                     <div class="production-area-actions border-start ps-3 flex-shrink-0" onclick="event.stopPropagation();">
                         <x-ui.button variant="light" icon="feather-arrow-right"
-                            href="{{ route('sales.material-requests.index') }}" title="{{ __('production.materials_and_inventory') }}"></x-ui.button>
+                            href="{{ route('production.orders.index') }}" title="{{ __('production.materials_and_inventory') }}"></x-ui.button>
                     </div>
                 </div>
                 <div class="collapse" id="area-materials">
@@ -2003,10 +1988,6 @@
                             <div class="d-flex align-items-center gap-2">
                                 <x-ui.button variant="light" icon="feather-activity"
                                     href="{{ route('production.variances.index') }}">{{ __('production.routing_variances') }}</x-ui.button>
-                                <x-ui.button variant="light" icon="feather-calendar"
-                                    href="{{ route('production.plans.index') }}">
-                                    {{ __('production.master_plans') }}
-                                </x-ui.button>
                                 <x-ui.button variant="primary" icon="feather-git-pull-request"
                                     href="{{ route('production.ecos.index') }}">{{ __('production.eco_hub') }}</x-ui.button>
                             </div>
@@ -2307,12 +2288,6 @@
                                             </div>
                                         @endif
                                     </div>
-                                    <div class="pt-2 mt-2 border-top text-end">
-                                        <a href="{{ route('production.planning-exceptions.index') }}"
-                                            class="fs-11 text-primary text-decoration-none fw-semibold">
-                                            {{ __('production.full_exception_engine') }} <i class="feather-arrow-right ms-1"></i>
-                                        </a>
-                                    </div>
                                 </div>
                             </div>
 
@@ -2322,38 +2297,7 @@
                                     class="p-3 rounded-3 border dash-panel-subtle h-100 d-flex flex-column justify-content-between">
                                     <div>
                                         <span class="fs-11 fw-bold text-uppercase text-muted d-block mb-2">
-                                            <i class="feather-layers me-1 text-primary"></i>{{ __('production.planning_and_eco_pulse') }}</span>
-
-                                        {{-- Master Plans Strip --}}
-                                        <div class="p-2 rounded-3 dash-card-inner border mb-2">
-                                            <div class="d-flex align-items-center justify-content-between mb-1.5">
-                                                <span class="fs-11 fw-bold text-dark"><i class="feather-calendar me-1 text-primary"></i>{{ __('production.master_plans') }}</span>
-                                                <a href="{{ route('production.plans.index') }}"
-                                                    class="fs-10 text-primary text-decoration-none font-monospace">{{ __('production.view_all') }}</a>
-                                            </div>
-                                            <div class="d-flex flex-wrap gap-1 text-center">
-                                                <div class="flex-fill p-1 rounded dash-mini-tile border">
-                                                    <small class="text-muted fs-10 d-block">{{ __('production.draft') }}</small>
-                                                    <strong
-                                                        class="font-monospace text-dark fs-12">{{ $planStatusCounts['draft'] ?? 0 }}</strong>
-                                                </div>
-                                                <div class="flex-fill p-1 rounded dash-mini-tile border">
-                                                    <small class="text-muted fs-10 d-block">{{ __('production.pending') }}</small>
-                                                    <strong
-                                                        class="font-monospace text-dark fs-12">{{ $planStatusCounts['pending_approval'] ?? 0 }}</strong>
-                                                </div>
-                                                <div class="flex-fill p-1 rounded dash-mini-tile border">
-                                                    <small class="text-muted fs-10 d-block">{{ __('production.approved') }}</small>
-                                                    <strong
-                                                        class="font-monospace text-dark fs-12">{{ $planStatusCounts['approved'] ?? 0 }}</strong>
-                                                </div>
-                                                <div class="flex-fill p-1 rounded dash-mini-tile border">
-                                                    <small class="text-muted fs-10 d-block">{{ __('production.released') }}</small>
-                                                    <strong
-                                                        class="font-monospace text-primary fs-12">{{ $planStatusCounts['released'] ?? 0 }}</strong>
-                                                </div>
-                                            </div>
-                                        </div>
+                                            <i class="feather-layers me-1 text-primary"></i>{{ __('production.eco_pipeline') }}</span>
 
                                         {{-- ECO Pipeline Strip --}}
                                         <div class="p-2 rounded-3 dash-card-inner border">

@@ -984,15 +984,6 @@
                                 </div>
                             @endif
 
-                            @if ($invoice->materialRequirement)
-                                <div class="d-flex justify-content-between mb-2 pb-1 border-bottom">
-                                    <span class="text-muted">{{ rtrim(__('crm.dispatch_order_reference'), ':') }}:</span>
-                                    <a href="{{ route('inventory.material-requirements.show', $invoice->material_requirement_id) }}" class="fw-bold text-info font-monospace">
-                                        {{ $invoice->materialRequirement->requirement_number }}
-                                    </a>
-                                </div>
-                            @endif
-
                             @if($invoice->salesOrder?->order_date)
                                 <div class="d-flex justify-content-between mb-2 pb-1 border-bottom">
                                     <span class="text-muted">Order Date:</span>

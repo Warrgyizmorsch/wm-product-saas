@@ -155,6 +155,65 @@ class DispatchOrderService
     }
 
     /**
+     * Get pending Confirmed Sales Orders with remaining dispatchable items directly for Dispatch create UI/API.
+     */
+    public function getPendingSalesOrdersFormatted(): array
+    {
+        $tenantId = require_tenant_id();
+        $pendingOrders = $this->dispatchRepo->getPendingSalesOrders($tenantId, [], 200)->getCollection();
+
+        return $pendingOrders->map(function ($order) {
+            $order->loadMissing(['items.product', 'items.warehouse', 'customer']);
+            $itemsData = $order->items->filter(fn ($item) => ! $item->isService())->map(function ($item) use ($order) {
+                $alreadyDispatched = (float) \App\Domains\Sales\Models\DispatchOrderItem::whereHas('dispatchOrder', function ($q) use ($order) {
+                    $q->where('sales_order_id', $order->id)->where('status', '!=', 'Cancelled');
+                })->where(function ($q) use ($item) {
+                    $q->where('sales_order_item_id', $item->id)
+                        ->orWhere(function ($q2) use ($item) {
+                            $q2->whereNull('sales_order_item_id')->where('product_id', $item->product_id);
+                        });
+                })->sum(DB::raw('COALESCE(NULLIF(quantity_dispatched, 0), quantity_ordered)'));
+
+                $orderedQty = max(0.0, (float) $item->quantity - (float) ($item->cancelled_qty ?? 0));
+                $remainingQty = max(0.0, $orderedQty - $alreadyDispatched);
+                $warehouseId = $item->warehouse_id ?: 1;
+                $unreservedAvail = StockService::getAvailableStock((int) $item->product_id, (int) $warehouseId);
+
+                return [
+                    'id' => $item->id,
+                    'sales_order_item_id' => $item->id,
+                    'product_id' => $item->product_id,
+                    'product_name' => $item->product?->name ?? $item->item_name ?? 'Unknown',
+                    'product_sku' => $item->product?->sku ?? '',
+                    'warehouse_id' => $warehouseId,
+                    'warehouse_name' => $item->warehouse?->name ?? 'Main Warehouse',
+                    'available_qty' => $unreservedAvail,
+                    'quantity_reserved' => 0,
+                    'quantity_ordered' => $orderedQty,
+                    'already_dispatched' => $alreadyDispatched,
+                    'remaining_qty' => $remainingQty,
+                    'dispatch_qty' => $remainingQty,
+                    'fully_dispatched' => $remainingQty <= 0,
+                    'track_serial_number' => (bool) ($item->product?->track_serial_number),
+                    'track_batch' => (bool) ($item->product?->track_batch),
+                    'reserved_serials' => [],
+                ];
+            })->values();
+
+            return [
+                'id' => $order->id,
+                'sales_order_id' => $order->id,
+                'sales_order_number' => $order->sales_order_number,
+                'sales_order' => $order->sales_order_number,
+                'customer' => $order->customer?->name,
+                'freight_terms' => $order->freight_terms ?? 'To Pay',
+                'freight_amount' => convert_from_base((float) ($order->freight_amount ?? 0)),
+                'items' => $itemsData,
+            ];
+        })->values()->toArray();
+    }
+
+    /**
      * Validate and create a new Dispatch Order, reserving stock immediately in Pending state.
      *
      * @throws Exception
@@ -166,24 +225,17 @@ class DispatchOrderService
 
         $req = $mrId ? MaterialRequirement::find($mrId) : ($soId ? MaterialRequirement::where('sales_order_id', $soId)->first() : null);
         $finalSalesOrderId = $soId ?? $req?->sales_order_id;
-
-        if (!$req && $finalSalesOrderId) {
-            $soForMr = \App\Domains\Sales\Models\SalesOrder::find($finalSalesOrderId);
-            if ($soForMr && $soForMr->requiresMaterialRequirement()) {
-                $req = app(\App\Domains\Sales\Repositories\SalesOrderRepository::class)->confirmOrder($soForMr);
-            }
-        }
+        $salesOrderObj = $finalSalesOrderId ? \App\Domains\Sales\Models\SalesOrder::with('items')->find($finalSalesOrderId) : null;
 
         $finalMrId = $req?->id ?? $mrId;
         $tenantId = require_tenant_id();
 
-        if ($finalSalesOrderId) {
-            $so = \App\Domains\Sales\Models\SalesOrder::find($finalSalesOrderId);
-            if ($so && !in_array($so->status, ['Confirmed', 'Partially Shipped', 'In Fulfillment', 'Partially Delivered'])) {
-                throw new Exception("Sales Order {$so->sales_order_number} must be Confirmed before creating a Dispatch Order.");
+        if ($salesOrderObj) {
+            if (!in_array($salesOrderObj->status, ['Confirmed', 'Partially Shipped', 'In Fulfillment', 'Partially Delivered'])) {
+                throw new Exception("Sales Order {$salesOrderObj->sales_order_number} must be Confirmed before creating a Dispatch Order.");
             }
-            if ($so && $so->hasOnlyServices()) {
-                throw new Exception("Sales Order {$so->sales_order_number} contains only service items. Services cannot be dispatched as they do not require physical shipping.");
+            if ($salesOrderObj->hasOnlyServices()) {
+                throw new Exception("Sales Order {$salesOrderObj->sales_order_number} contains only service items. Services cannot be dispatched as they do not require physical shipping.");
             }
         }
 
@@ -196,11 +248,6 @@ class DispatchOrderService
 
             $mrItemId = $item['material_requirement_item_id'] ?? null;
             $mrItem = $mrItemId ? MaterialRequirementItem::find($mrItemId) : null;
-            if (!$mrItem && !empty($finalSalesOrderId)) {
-                $mrItem = MaterialRequirementItem::whereHas('materialRequirement', function($q) use ($finalSalesOrderId) {
-                    $q->where('sales_order_id', $finalSalesOrderId);
-                })->where('product_id', $item['product_id'])->first();
-            }
 
             if ($mrItem) {
                 $alreadyDispatched = $this->dispatchRepo->getDispatchedQtyForMRItem($mrItem->id);
@@ -209,6 +256,26 @@ class DispatchOrderService
 
                 if ((float) $item['quantity'] > $remainingReleased) {
                     throw new Exception("Cannot dispatch {$item['quantity']} units for '{$mrItem->product?->name}'. Maximum remaining released quantity for dispatch is {$remainingReleased}.");
+                }
+            } elseif ($salesOrderObj) {
+                $soItemId = $item['sales_order_item_id'] ?? null;
+                $soItem = $soItemId
+                    ? $salesOrderObj->items->firstWhere('id', (int) $soItemId)
+                    : $salesOrderObj->items->firstWhere('product_id', (int) $item['product_id']);
+                if ($soItem) {
+                    $alreadyDispatchedSo = (float) \App\Domains\Sales\Models\DispatchOrderItem::whereHas('dispatchOrder', function ($q) use ($salesOrderObj) {
+                        $q->where('sales_order_id', $salesOrderObj->id)->where('status', '!=', 'Cancelled');
+                    })->where(function ($q) use ($soItem) {
+                        $q->where('sales_order_item_id', $soItem->id)
+                          ->orWhere(function ($q2) use ($soItem) {
+                              $q2->whereNull('sales_order_item_id')->where('product_id', $soItem->product_id);
+                          });
+                    })->sum(DB::raw('COALESCE(NULLIF(quantity_dispatched, 0), quantity_ordered)'));
+
+                    $maxRemaining = max(0.0, (float) $soItem->quantity - (float) ($soItem->cancelled_qty ?? 0) - $alreadyDispatchedSo);
+                    if ((float) $item['quantity'] > $maxRemaining + 0.0001) {
+                        throw new Exception("Cannot dispatch {$item['quantity']} units for '{$product?->name}'. Maximum remaining ordered quantity for dispatch is {$maxRemaining}.");
+                    }
                 }
             }
 

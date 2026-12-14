@@ -410,38 +410,6 @@ class MultiModelPhase3CoverageTest extends TestCase
     }
 
     /**
-     * Rule 5: Purchase approval permissions remain active.
-     */
-    public function test_purchase_approval_permissions_enforced_on_subcontract_pos(): void
-    {
-        $nonPurchaser = User::factory()->create([
-            'tenant_id' => $this->tenantId,
-            'role' => 'operator',
-        ]);
-
-        $vendor = $this->createVendor($this->tenantId);
-
-        $po = PurchaseOrder::create([
-            'tenant_id' => $this->tenantId,
-            'purchase_order_number' => 'PO-PERM-001',
-            'vendor_id' => $vendor->id,
-            'is_subcontract' => true,
-            'date' => now()->toDateString(),
-            'status' => 'Draft',
-            'subtotal' => 500,
-            'grand_total' => 500,
-        ]);
-
-        $this->actingAs($nonPurchaser);
-
-        // Attempting to approve PO without permission must redirect or reject
-        $response = $this->withHeader('X-Tenant', 'tenant-a')
-            ->post(route('purchase.orders.approve', $po->id));
-
-        $this->assertTrue(in_array($response->status(), [302, 403]));
-    }
-
-    /**
      * Rule 6: Inventory dispatch permissions remain active.
      */
     public function test_inventory_dispatch_permissions_enforced_on_vendor_transfers(): void

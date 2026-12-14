@@ -18,6 +18,14 @@ return new class extends Migration
             DB::statement("ALTER TABLE `dispatch_orders` MODIFY `material_requirement_id` BIGINT UNSIGNED NULL;");
             DB::statement("ALTER TABLE `dispatch_orders` MODIFY `sales_order_id` BIGINT UNSIGNED NULL;");
             DB::statement("ALTER TABLE `dispatch_order_items` MODIFY `material_requirement_item_id` BIGINT UNSIGNED NULL;");
+        } else {
+            Schema::table('dispatch_orders', function (Blueprint $table) {
+                $table->unsignedBigInteger('material_requirement_id')->nullable()->change();
+                $table->unsignedBigInteger('sales_order_id')->nullable()->change();
+            });
+            Schema::table('dispatch_order_items', function (Blueprint $table) {
+                $table->unsignedBigInteger('material_requirement_item_id')->nullable()->change();
+            });
         }
 
         Schema::table('dispatch_order_items', function (Blueprint $table) {

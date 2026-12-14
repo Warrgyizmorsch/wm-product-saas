@@ -127,7 +127,14 @@ class SalesAndDispatchOrderApiSyncTest extends TestCase
 
         $order->refresh();
         $this->assertEquals('Confirmed', $order->status);
-        $this->assertCount(1, $order->materialRequirements);
+        $this->assertCount(0, $order->materialRequirements);
+
+        // Pending sales orders for dispatch should immediately expose this confirmed SO
+        $this->actingAs($this->user)
+            ->withHeader('X-Tenant', 'api-sync-tenant')
+            ->getJson(route('api.sales.dispatches.pending-sales-orders'))
+            ->assertOk()
+            ->assertSee('SO-API-01');
 
         // 3. Create Dispatch Order for 4 units
         $dispatchService = app(DispatchOrderService::class);

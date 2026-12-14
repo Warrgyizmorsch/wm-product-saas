@@ -122,17 +122,6 @@ Route::prefix('api/sales')->name('api.sales.')->group(function () {
         Route::post('/{id}/approve', [SalesReturnApiController::class, 'approve'])->name('approve');
     });
 
-    // Material Requests (Production Requisition Slips) APIs
-    Route::prefix('material-requests')->name('material-requests.')->group(function () {
-        Route::get('/export', [\App\Domains\Sales\Controllers\Api\MaterialRequestApiController::class, 'export'])->name('export');
-        Route::get('/', [\App\Domains\Sales\Controllers\Api\MaterialRequestApiController::class, 'index'])->name('index');
-        Route::get('/{id}', [\App\Domains\Sales\Controllers\Api\MaterialRequestApiController::class, 'show'])->name('show');
-        Route::post('/items/{itemId}/reserve', [\App\Domains\Sales\Controllers\Api\MaterialRequestApiController::class, 'reserve'])->name('reserve');
-        Route::post('/items/{itemId}/issue', [\App\Domains\Sales\Controllers\Api\MaterialRequestApiController::class, 'issue'])->name('issue');
-        Route::post('/items/{itemId}/create-pr', [\App\Domains\Sales\Controllers\Api\MaterialRequestApiController::class, 'createPurchaseRequisition'])->name('create-pr');
-        Route::post('/{id}/bulk-action', [\App\Domains\Sales\Controllers\Api\MaterialRequestApiController::class, 'bulkAction'])->name('bulk-action');
-    });
-
 });
 
 Route::prefix('api/sales/self-companies')

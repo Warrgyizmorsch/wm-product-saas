@@ -7,7 +7,6 @@ use App\Domains\Inventory\Models\Product;
 use App\Domains\Inventory\Models\Uom;
 use App\Domains\Production\Models\ProductionBom;
 use App\Domains\Production\Models\ProductionEco;
-use App\Domains\Production\Models\ProductionPlan;
 use App\Domains\Production\Models\ProductionScrapDisposal;
 use App\Domains\Production\Models\Routing;
 use App\Models\Access\Permission;
@@ -228,18 +227,7 @@ class GlobalApprovalTest extends TestCase
             'status' => Routing::STATUS_PENDING_APPROVAL,
         ]);
 
-        // 3. Pending Production Plan
-        $plan = ProductionPlan::create([
-            'tenant_id' => $this->tenantA->id,
-            'plan_number' => 'PP-2024-001',
-            'name' => 'Monthly Production Plan Q4',
-            'product_id' => $this->productA->id,
-            'status' => ProductionPlan::STATUS_PENDING_APPROVAL,
-            'start_date' => now()->toDateString(),
-            'end_date' => now()->addDays(30)->toDateString(),
-        ]);
-
-        // 4. Pending Scrap Disposal
+        // 3. Pending Scrap Disposal
         $scrap = ProductionScrapDisposal::create([
             'tenant_id' => $this->tenantA->id,
             'category' => 'Defective Casting',
@@ -248,7 +236,7 @@ class GlobalApprovalTest extends TestCase
             'status' => 'pending_approval',
         ]);
 
-        // 5. Pending ECO (under_review)
+        // 4. Pending ECO (under_review)
         $eco = ProductionEco::create([
             'tenant_id' => $this->tenantA->id,
             'eco_number' => 'ECO-2024-001',
@@ -262,15 +250,15 @@ class GlobalApprovalTest extends TestCase
         $response = $this->getJson('/global-approvals');
 
         $response->assertOk()
-            ->assertJsonPath('count', 5);
+            ->assertJsonPath('count', 4);
 
         $items = $response->json('items');
-        $this->assertCount(5, $items);
+        $this->assertCount(4, $items);
 
         $types = array_column($items, 'type');
         $this->assertContains('BOM', $types);
         $this->assertContains('Routing', $types);
-        $this->assertContains('Production Plan', $types);
+        $this->assertNotContains('Production Plan', $types);
         $this->assertContains('Scrap Disposal', $types);
         $this->assertContains('ECO', $types);
     }

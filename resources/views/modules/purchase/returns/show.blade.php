@@ -380,9 +380,9 @@
                     @if($return->purchaseOrder)
                         <div class="d-flex justify-content-end gap-2">
                             <span class="text-muted">Linked PO:</span>
-                            <a href="{{ route('purchase.orders.show', $return->purchaseOrder->id) }}" class="fw-bold text-primary font-monospace">
+                            <span class="fw-bold text-dark font-monospace">
                                 {{ $return->purchaseOrder->purchase_order_number ?? $return->purchaseOrder->order_number }}
-                            </a>
+                            </span>
                         </div>
                     @endif
                     @if($return->goodsReceiptNote)
@@ -515,9 +515,9 @@
                         @if($return->purchaseOrder)
                             <div class="col-md-4">
                                 <span class="text-muted d-block fs-11 text-uppercase fw-bold mb-0.5">Purchase Order</span>
-                                <a href="{{ route('purchase.orders.show', $return->purchaseOrder->id) }}" class="fw-bold text-primary font-monospace">
+                                <span class="fw-bold text-dark font-monospace">
                                     <i class="feather-shopping-cart me-1 fs-11"></i>{{ $return->purchaseOrder->purchase_order_number ?? $return->purchaseOrder->order_number }}
-                                </a>
+                                </span>
                             </div>
                         @endif
                         @if($return->goodsReceiptNote)

@@ -6,11 +6,8 @@ use App\Domains\Inventory\Models\StockAdjustment;
 use App\Domains\Inventory\Models\StockTransfer;
 use App\Domains\Production\Models\ProductionBom;
 use App\Domains\Production\Models\ProductionEco;
-use App\Domains\Production\Models\ProductionPlan;
 use App\Domains\Production\Models\ProductionScrapDisposal;
 use App\Domains\Production\Models\Routing;
-use App\Domains\Purchase\Models\PurchaseOrder;
-use App\Domains\Purchase\Models\PurchaseRequisition;
 use App\Domains\Sales\Models\SalesOrder;
 use App\Domains\Sales\Models\SalesReturn;
 use App\Models\User;
@@ -135,7 +132,7 @@ class ApprovalCenterService
                 }
             }
 
-            // QR-07: Quality Plan Approvals (draft → pending_approval → approved)
+            // Quality Plans & Scrap Disposals & ECOs
             if ($canApproveScrap) {
                 $qpCount = \App\Domains\Production\Models\ProductionQualityPlan::query()
                     ->where('status', \App\Domains\Production\Models\ProductionQualityPlan::STATUS_PENDING_APPROVAL)
@@ -159,34 +156,6 @@ class ApprovalCenterService
                             'icon' => 'feather-check-square',
                             'time' => ($qp->submitted_at ?? $qp->created_at)?->diffForHumans(),
                             'created_at' => ($qp->submitted_at ?? $qp->created_at)?->toIso8601String(),
-                        ];
-                    }
-                }
-            }
-
-            // Production Plan Approvals
-            if ($canApprovePlan) {
-                $planCount = ProductionPlan::query()->where('status', ProductionPlan::STATUS_PENDING_APPROVAL)->count();
-                $totalActionableCount += $planCount;
-
-                if ($planCount > 0) {
-                    $plans = ProductionPlan::query()
-                        ->where('status', ProductionPlan::STATUS_PENDING_APPROVAL)
-                        ->orderBy('created_at', 'asc')
-                        ->take(self::MAX_HEADER_ITEMS)
-                        ->get();
-
-                    foreach ($plans as $plan) {
-                        $subtitle = $plan->name ? (string) $plan->name : 'Approval required';
-                        $candidateItems[] = [
-                            'module' => 'Production',
-                            'type' => 'Production Plan',
-                            'title' => (string) $plan->plan_number,
-                            'subtitle' => $subtitle,
-                            'url' => Route::has('production.plans.show') ? route('production.plans.show', $plan->id) : url("/production/plans/{$plan->id}"),
-                            'icon' => 'feather-calendar',
-                            'time' => $plan->created_at?->diffForHumans(),
-                            'created_at' => $plan->created_at?->toIso8601String(),
                         ];
                     }
                 }
@@ -243,84 +212,6 @@ class ApprovalCenterService
                             'icon' => 'feather-git-pull-request',
                             'time' => $eco->created_at?->diffForHumans(),
                             'created_at' => $eco->created_at?->toIso8601String(),
-                        ];
-                    }
-                }
-            }
-        }
-
-        // ==========================================
-        // 2. Purchase Module Approvals (PRs & POs)
-        // ==========================================
-        if ($isPurchaseEnabled) {
-            $canApprovePr = $user->role === 'admin'
-                || (bool) ($user->is_super_admin ?? false)
-                || $this->hasPermission($user, 'purchase.requisitions.approve')
-                || $this->hasPermission($user, 'purchase.requisitions.manage');
-            $canApprovePo = $user->role === 'admin'
-                || (bool) ($user->is_super_admin ?? false)
-                || $this->hasPermission($user, 'purchase.orders.approve')
-                || $this->hasPermission($user, 'purchase.orders.manage');
-
-            // Purchase Requisitions
-            if ($canApprovePr && class_exists(PurchaseRequisition::class)) {
-                $prQuery = PurchaseRequisition::query()
-                    ->whereIn('status', ['pending_approval', 'submitted', 'Draft', 'Pending']);
-                $prCount = (clone $prQuery)->count();
-                $totalActionableCount += $prCount;
-
-                if ($prCount > 0) {
-                    $prs = $prQuery->orderBy('created_at', 'asc')
-                        ->take(self::MAX_HEADER_ITEMS)
-                        ->get();
-
-                    foreach ($prs as $pr) {
-                        $candidateItems[] = [
-                            'module' => 'Purchase',
-                            'type' => 'Purchase Requisition',
-                            'title' => (string) ($pr->requisition_number ?: "PR #{$pr->id}"),
-                            'subtitle' => 'Purchase Requisition approval required',
-                            'url' => Route::has('purchase.pr-approvals.index')
-                                ? route('purchase.pr-approvals.index')
-                                : (Route::has('purchase.requisitions.show') ? route('purchase.requisitions.show', $pr->id) : url("/purchase/requisitions/{$pr->id}")),
-                            'icon' => 'feather-file-plus',
-                            'time' => $pr->created_at?->diffForHumans(),
-                            'created_at' => $pr->created_at?->toIso8601String(),
-                        ];
-                    }
-                }
-            }
-
-            // Purchase Orders
-            if ($canApprovePo && class_exists(PurchaseOrder::class)) {
-                $poQuery = PurchaseOrder::query()
-                    ->whereIn('status', ['Draft', 'Pending', 'pending_approval']);
-                $poCount = (clone $poQuery)->count();
-                $totalActionableCount += $poCount;
-
-                if ($poCount > 0) {
-                    $pos = $poQuery->with(['vendor'])
-                        ->orderBy('created_at', 'asc')
-                        ->take(self::MAX_HEADER_ITEMS)
-                        ->get();
-
-                    foreach ($pos as $po) {
-                        $vName = $po->vendor?->name ?: 'Vendor';
-                        $amountFormatted = function_exists('format_currency')
-                            ? format_currency($po->grand_total ?? 0)
-                            : '$' . number_format($po->grand_total ?? 0, 2);
-
-                        $candidateItems[] = [
-                            'module' => 'Purchase',
-                            'type' => 'Purchase Order',
-                            'title' => (string) ($po->purchase_order_number ?: "PO #{$po->id}"),
-                            'subtitle' => "{$vName} • {$amountFormatted}",
-                            'url' => Route::has('purchase.po-approvals.index')
-                                ? route('purchase.po-approvals.index')
-                                : (Route::has('purchase.orders.show') ? route('purchase.orders.show', $po->id) : url("/purchase/orders/{$po->id}")),
-                            'icon' => 'feather-shopping-cart',
-                            'time' => $po->created_at?->diffForHumans(),
-                            'created_at' => $po->created_at?->toIso8601String(),
                         ];
                     }
                 }

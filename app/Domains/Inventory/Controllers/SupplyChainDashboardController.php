@@ -8,15 +8,10 @@ use App\Domains\Inventory\Models\ProductWarehouseStock;
 use App\Domains\Inventory\Models\Warehouse;
 use App\Domains\Sales\Models\SalesOrder;
 use App\Domains\Sales\Models\Invoice;
-use App\Domains\Sales\Models\MaterialRequirement;
 use App\Domains\Sales\Models\DispatchOrder;
 use App\Domains\Sales\Models\CustomerPayment;
-use App\Domains\Purchase\Models\PurchaseOrder;
-use App\Domains\Purchase\Models\PurchaseRequisition;
-use App\Domains\Purchase\Models\PurchaseBill;
-use App\Domains\Purchase\Models\GoodsReceiptNote;
+use App\Domains\Purchase\Models\VendorBill;
 use App\Domains\Inventory\Models\Vendor;
-use App\Domains\Production\Models\ProductionRequisitionSlip;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -60,19 +55,15 @@ class SupplyChainDashboardController extends Controller
                 ->selectRaw('SUM(quantity * unit_cost) as total_val')
                 ->value('total_val') ?: 0.0;
 
-            $materialRequestsCount = MaterialRequirement::where('tenant_id', $tenantId)->count();
             $dispatchOrdersCount = DispatchOrder::where('tenant_id', $tenantId)->count();
 
-            // 3. Purchase & Goods Receipt Metrics
-            $poQuery = PurchaseOrder::where('tenant_id', $tenantId)->whereBetween('created_at', [$startDate, $endDate]);
-            $totalPurchaseValue = (float) (clone $poQuery)->sum('grand_total');
-            $purchaseOrdersCount = (clone $poQuery)->count();
-            $pendingPurchaseOrdersCount = PurchaseOrder::where('tenant_id', $tenantId)
-                ->whereIn(DB::raw('LOWER(status)'), ['pending', 'draft', 'issued', 'sent'])
+            // 3. Purchase & Vendor Bill Metrics
+            $billQuery = VendorBill::where('tenant_id', $tenantId)->whereBetween('created_at', [$startDate, $endDate]);
+            $totalPurchaseValue = (float) (clone $billQuery)->sum('grand_total');
+            $vendorBillsCount = (clone $billQuery)->count();
+            $pendingVendorBillsCount = VendorBill::where('tenant_id', $tenantId)
+                ->whereIn(DB::raw('LOWER(status)'), ['draft', 'unpaid', 'partially paid', 'partial', 'on hold'])
                 ->count();
-
-            $grnQuery = GoodsReceiptNote::where('tenant_id', $tenantId)->whereBetween('created_at', [$startDate, $endDate]);
-            $goodsReceiptsCount = (clone $grnQuery)->count();
             $vendorsCount = Vendor::where('tenant_id', $tenantId)->count();
 
             // 4. Monthly Trend Data (Last 6 Months)
@@ -82,9 +73,9 @@ class SupplyChainDashboardController extends Controller
                 'totalSalesValue', 'salesOrdersCount', 'pendingSalesOrdersCount',
                 'invoicesTotalValue', 'invoicesCount', 'paymentsTotalValue', 'paymentsCount',
                 'totalProductsCount', 'totalInventoryValuation',
-                'materialRequestsCount', 'dispatchOrdersCount',
-                'totalPurchaseValue', 'purchaseOrdersCount', 'pendingPurchaseOrdersCount',
-                'goodsReceiptsCount', 'vendorsCount', 'monthlyTrend'
+                'dispatchOrdersCount',
+                'totalPurchaseValue', 'vendorBillsCount', 'pendingVendorBillsCount',
+                'vendorsCount', 'monthlyTrend'
             );
         });
 
@@ -99,60 +90,12 @@ class SupplyChainDashboardController extends Controller
 
         $lowStockCount = $lowStockProductsList->count();
 
-        // 5. Recent Records & Material Requirements
-        $pendingMrStatuses = ['Pending', 'Draft', 'Processing', 'Partially Ready', 'Partially Dispatched', 'Partially Delivered'];
-        $pendingMaterialRequirementsQuery = MaterialRequirement::where('tenant_id', $tenantId)
-            ->whereIn('status', $pendingMrStatuses);
-
-        $pendingMaterialRequirementsCount = (clone $pendingMaterialRequirementsQuery)->count();
-        $totalMaterialRequirementsCount = MaterialRequirement::where('tenant_id', $tenantId)->count();
-
-        $pendingMaterialRequirements = (clone $pendingMaterialRequirementsQuery)
-            ->with(['salesOrder.customer', 'items.product'])
-            ->orderBy('requirement_date', 'desc')
-            ->orderBy('id', 'desc')
-            ->limit(10)
-            ->get();
-
-        // 5b. Pending Production Material Requisition Slips (Shop Floor Requests)
-        $pendingProdStatuses = ['pending', 'draft', 'partial', 'partially issued', 'reserved', 'Pending', 'Draft', 'Partial', 'Partially Issued', 'Reserved'];
-        $pendingProdQuery = ProductionRequisitionSlip::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where(function ($q) use ($pendingProdStatuses) {
-                $q->whereIn(DB::raw('LOWER(status)'), array_map('strtolower', $pendingProdStatuses))
-                  ->orWhereNull('status');
-            });
-
-        $pendingProductionRequisitionsCount = (clone $pendingProdQuery)->count();
-        $totalProductionRequisitionsCount = ProductionRequisitionSlip::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->count();
-
-        $pendingProductionRequisitions = (clone $pendingProdQuery)
-            ->with(['order.product', 'maintenanceWorkOrder.machine', 'items.product'])
-            ->orderBy('requisition_date', 'desc')
-            ->orderBy('id', 'desc')
-            ->limit(10)
-            ->get();
-
-        $recentMaterialRequirements = MaterialRequirement::where('tenant_id', $tenantId)
-            ->with(['salesOrder.customer', 'items'])
-            ->orderBy('requirement_date', 'desc')
-            ->orderBy('id', 'desc')
-            ->limit(5)
-            ->get();
-
         $recentSalesOrders = SalesOrder::where('tenant_id', $tenantId)
             ->orderBy('created_at', 'desc')
             ->limit(5)
             ->get();
 
-        $recentPurchaseOrders = PurchaseOrder::where('tenant_id', $tenantId)
-            ->orderBy('created_at', 'desc')
-            ->limit(5)
-            ->get();
-
-        $recentGoodsReceipts = GoodsReceiptNote::where('tenant_id', $tenantId)
+        $recentVendorBills = VendorBill::where('tenant_id', $tenantId)
             ->orderBy('created_at', 'desc')
             ->limit(5)
             ->get();
@@ -172,24 +115,14 @@ class SupplyChainDashboardController extends Controller
             'totalInventoryValuation'            => $totalInventoryValuation,
             'lowStockCount'                      => $lowStockCount,
             'lowStockProductsList'               => $lowStockProductsList,
-            'materialRequestsCount'              => $materialRequestsCount,
             'dispatchOrdersCount'                => $dispatchOrdersCount,
             'totalPurchaseValue'                 => $totalPurchaseValue,
-            'purchaseOrdersCount'                => $purchaseOrdersCount,
-            'pendingPurchaseOrdersCount'         => $pendingPurchaseOrdersCount,
-            'goodsReceiptsCount'                 => $goodsReceiptsCount,
+            'vendorBillsCount'                   => $vendorBillsCount,
+            'pendingVendorBillsCount'            => $pendingVendorBillsCount,
             'vendorsCount'                       => $vendorsCount,
             'monthlyTrend'                       => $monthlyTrend,
             'recentSalesOrders'                  => $recentSalesOrders,
-            'recentPurchaseOrders'               => $recentPurchaseOrders,
-            'recentGoodsReceipts'                => $recentGoodsReceipts,
-            'pendingMaterialRequirements'        => $pendingMaterialRequirements,
-            'pendingMaterialRequirementsCount'   => $pendingMaterialRequirementsCount,
-            'totalMaterialRequirementsCount'     => $totalMaterialRequirementsCount,
-            'pendingProductionRequisitions'      => $pendingProductionRequisitions,
-            'pendingProductionRequisitionsCount' => $pendingProductionRequisitionsCount,
-            'totalProductionRequisitionsCount'   => $totalProductionRequisitionsCount,
-            'recentMaterialRequirements'         => $recentMaterialRequirements,
+            'recentVendorBills'                  => $recentVendorBills,
         ]);
     }
 
@@ -241,7 +174,7 @@ class SupplyChainDashboardController extends Controller
                 ->whereBetween('created_at', [$start, $end])
                 ->sum('amount');
 
-            $purchaseSum = (float) PurchaseOrder::where('tenant_id', $tenantId)
+            $purchaseSum = (float) VendorBill::where('tenant_id', $tenantId)
                 ->whereBetween('created_at', [$start, $end])
                 ->sum('grand_total');
 

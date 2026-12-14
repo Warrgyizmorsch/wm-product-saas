@@ -36,11 +36,6 @@
 @endsection
 
 @section('content')
-    @include('modules.purchase.bill-matching._match-panel', [
-        'bill' => $bill,
-        'canRelease' => auth()->user()->can('releaseHold', $bill),
-    ])
-
     <div class="erp-single-panel bg-white p-4 shadow-sm rounded border-0 text-dark">
         <!-- Status Bar -->
         <div class="d-flex align-items-center justify-content-between flex-wrap gap-3 pb-3 mb-4 border-bottom">
@@ -50,7 +45,7 @@
                 <span class="fs-13 text-muted">
                     {{ __('purchase.supplier_vendor') }}:&nbsp;<strong class="text-dark">{{ $bill->vendor?->name }}</strong>
                     @if($bill->goodsReceiptNote)
-                        &nbsp;·&nbsp;GRN:&nbsp;<a href="{{ route('grns.show', $bill->goodsReceiptNote->id) }}" class="fw-semibold text-primary">{{ $bill->goodsReceiptNote->grn_number }}</a>
+                        &nbsp;·&nbsp;GRN:&nbsp;<span class="fw-semibold text-dark font-monospace">{{ $bill->goodsReceiptNote->grn_number }}</span>
                     @endif
                 </span>
             </div>
@@ -146,9 +141,9 @@
                 <div class="col-md-2">
                     <span class="text-muted d-block fs-11 text-uppercase fw-bold">Source Reference</span>
                     @if($bill->goodsReceiptNote)
-                        <a href="{{ route('grns.show', $bill->goods_receipt_note_id) }}" class="fw-bold text-primary font-monospace">
+                        <span class="fw-bold text-dark font-monospace">
                             <i class="feather-file-text me-1"></i>{{ $bill->goodsReceiptNote->grn_number }}
-                        </a>
+                        </span>
                     @else
                         <span class="text-muted fs-12">Direct Service Bill</span>
                     @endif

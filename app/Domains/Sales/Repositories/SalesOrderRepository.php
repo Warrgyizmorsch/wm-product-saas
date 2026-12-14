@@ -120,58 +120,11 @@ class SalesOrderRepository
      */
     public function confirmOrder(SalesOrder $order, string $nextRequirementNumber = ''): ?MaterialRequirement
     {
-        return DB::transaction(function () use ($order, $nextRequirementNumber) {
-            $order->update([
-                'status' => 'Confirmed',
-            ]);
+        $order->update([
+            'status' => 'Confirmed',
+        ]);
 
-            // Filter out service items - in ERPs, service items do NOT generate material requirement / inventory reservation
-            $physicalItems = $order->items->filter(fn($item) => !$item->isService());
-
-            // If order has ONLY service items, NO material requirement is generated!
-            if ($physicalItems->isEmpty()) {
-                return null;
-            }
-
-            if (empty($nextRequirementNumber)) {
-                $nextRequirementNumber = app(\App\Domains\Sales\Services\MaterialRequirementService::class)->getNextRequirementNumber();
-            }
-
-            $delivery = MaterialRequirement::where('sales_order_id', $order->id)->first();
-            if (!$delivery) {
-                $delivery = MaterialRequirement::create([
-                    'tenant_id' => $order->tenant_id,
-                    'company_id' => $order->company_id,
-                    'branch_id' => $order->branch_id,
-                    'sales_order_id' => $order->id,
-                    'requirement_number' => $nextRequirementNumber,
-                    'requirement_date' => now(),
-                    'status' => 'Pending',
-                ]);
-
-                $defaultWarehouseId = Warehouse::where('tenant_id', $order->tenant_id)
-                    ->orderBy('is_default', 'desc')
-                    ->first()?->id ?? 1;
-
-                foreach ($physicalItems as $soItem) {
-                    MaterialRequirementItem::create([
-                        'tenant_id' => $order->tenant_id,
-                        'company_id' => $order->company_id,
-                        'branch_id' => $order->branch_id,
-                        'material_requirement_id' => $delivery->id,
-                        'sales_order_item_id' => $soItem->id,
-                        'product_id' => $soItem->product_id,
-                        'warehouse_id' => $soItem->warehouse_id ?? $defaultWarehouseId,
-                        'quantity' => $soItem->quantity,
-                        'quantity_ordered' => $soItem->quantity,
-                        'quantity_reserved' => 0.0000,
-                        'status' => 'Pending',
-                    ]);
-                }
-            }
-
-            return $delivery;
-        });
+        return null;
     }
 
     /**

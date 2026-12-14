@@ -163,14 +163,15 @@ class NavigationMenuTest extends TestCase
         }
     }
 
-    public function test_purchase_manager_sees_purchase_and_grn_screens_gated_by_permission(): void
+    public function test_purchase_manager_sees_purchase_screens_gated_by_permission(): void
     {
         $manager = $this->makeUser('purchasing@acme.test', 'purchase_manager');
 
         $labels = $this->labels($this->menu($manager));
 
         $this->assertContains('Vendors / Suppliers', $labels);
-        $this->assertContains('Goods Receipts (GRN)', $labels);
+        $this->assertContains('Vendor Bills', $labels);
+        $this->assertNotContains('Goods Receipts (GRN)', $labels);
     }
 
     public function test_sales_entries_are_gated_by_permission(): void

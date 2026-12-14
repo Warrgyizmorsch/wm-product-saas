@@ -13,6 +13,7 @@ use App\Domains\Purchase\Models\VendorBill;
 use App\Domains\Purchase\Models\VendorPayment;
 use App\Services\Notification\NotificationService;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Route;
 
 class PurchaseNotificationService
 {
@@ -25,7 +26,7 @@ class PurchaseNotificationService
             $prNo = $requisition->requisition_number ?: "PR-{$requisition->id}";
             $createdBy = auth()->user()?->name ?: 'Requester';
             $sourceType = ucfirst(str_replace('_', ' ', $requisition->source_type ?? 'direct'));
-            $actionUrl = route('purchase.requisitions.show', $requisition->id);
+            $actionUrl = Route::has('purchase.requisitions.show') ? route('purchase.requisitions.show', $requisition->id) : '#';
             $requesterId = $requisition->requested_by ?: $requisition->created_by;
 
             NotificationRuleService::trigger(
@@ -59,7 +60,7 @@ class PurchaseNotificationService
                     'reminded_by'    => auth()->user()?->name ?: 'Requester',
                     'reminder_count' => (int) $requisition->reminder_count,
                 ],
-                actionUrl: route('purchase.requisitions.show', $requisition->id),
+                actionUrl: Route::has('purchase.requisitions.show') ? route('purchase.requisitions.show', $requisition->id) : '#',
                 subjectModel: $requisition
             );
         } catch (\Throwable $e) {
@@ -84,7 +85,7 @@ class PurchaseNotificationService
                     'reminded_by'    => auth()->user()?->name ?: 'Purchase Officer',
                     'reminder_count' => (int) $order->reminder_count,
                 ],
-                actionUrl: route('purchase.orders.show', $order->id),
+                actionUrl: Route::has('purchase.orders.show') ? route('purchase.orders.show', $order->id) : '#',
                 subjectModel: $order
             );
         } catch (\Throwable $e) {
@@ -101,7 +102,7 @@ class PurchaseNotificationService
             $prNo = $requisition->requisition_number ?: "PR-{$requisition->id}";
             $approvedBy = auth()->user()?->name ?: 'Approver';
             $sourceType = ucfirst(str_replace('_', ' ', $requisition->source_type ?? 'direct'));
-            $actionUrl = route('purchase.requisitions.show', $requisition->id);
+            $actionUrl = Route::has('purchase.requisitions.show') ? route('purchase.requisitions.show', $requisition->id) : '#';
             $requesterId = $requisition->requested_by ?: $requisition->created_by;
 
             // Direct in-app alert to PR requester
@@ -144,7 +145,7 @@ class PurchaseNotificationService
             $prNo = $requisition->requisition_number ?: "PR-{$requisition->id}";
             $rejectedBy = auth()->user()?->name ?: 'Manager';
             $rejectionReason = $reason ?? ($requisition->rejection_reason ?? 'Not approved');
-            $actionUrl = route('purchase.requisitions.show', $requisition->id);
+            $actionUrl = Route::has('purchase.requisitions.show') ? route('purchase.requisitions.show', $requisition->id) : '#';
             $requesterId = $requisition->requested_by ?: $requisition->created_by;
 
             // Direct in-app alert to PR requester
@@ -186,7 +187,7 @@ class PurchaseNotificationService
         try {
             $rfqNo = $rfq->rfq_number ?: "RFQ-{$rfq->id}";
             $createdBy = auth()->user()?->name ?: 'Purchase Officer';
-            $actionUrl = route('purchase.rfqs.show', $rfq->id);
+            $actionUrl = Route::has('purchase.rfqs.show') ? route('purchase.rfqs.show', $rfq->id) : '#';
 
             NotificationRuleService::trigger(
                 eventKey: 'purchase.rfq.created',
@@ -213,7 +214,7 @@ class PurchaseNotificationService
         try {
             $rfqNo = $rfq->rfq_number ?: "RFQ-{$rfq->id}";
             $confirmedBy = auth()->user()?->name ?: 'Purchase Manager';
-            $actionUrl = route('purchase.rfqs.show', $rfq->id);
+            $actionUrl = Route::has('purchase.rfqs.show') ? route('purchase.rfqs.show', $rfq->id) : '#';
 
             NotificationRuleService::trigger(
                 eventKey: 'purchase.rfq.confirmed',
@@ -242,7 +243,7 @@ class PurchaseNotificationService
             $vendorName = $order->vendor?->name ?: 'Vendor';
             $amountFormatted = number_format((float) ($order->grand_total ?? $order->total_amount ?? 0), 2);
             $createdBy = auth()->user()?->name ?: 'Purchase Officer';
-            $actionUrl = route('purchase.orders.show', $order->id);
+            $actionUrl = Route::has('purchase.orders.show') ? route('purchase.orders.show', $order->id) : '#';
 
             NotificationRuleService::trigger(
                 eventKey: 'purchase.order.created',
@@ -273,7 +274,7 @@ class PurchaseNotificationService
             $vendorName = $order->vendor?->name ?: 'Vendor';
             $amountFormatted = number_format((float) ($order->grand_total ?? $order->total_amount ?? 0), 2);
             $approvedBy = auth()->user()?->name ?: 'Approver';
-            $actionUrl = route('purchase.orders.show', $order->id);
+            $actionUrl = Route::has('purchase.orders.show') ? route('purchase.orders.show', $order->id) : '#';
 
             // Direct in-app alert to PO creator if approved by another user
             if (!empty($order->created_by) && $order->created_by !== auth()->id()) {
@@ -318,7 +319,7 @@ class PurchaseNotificationService
             $vendorName = $order->vendor?->name ?: 'Vendor';
             $rejectedBy = auth()->user()?->name ?: 'Manager';
             $rejectionReason = $reason ?? ($order->rejection_reason ?? 'Cancelled');
-            $actionUrl = route('purchase.orders.show', $order->id);
+            $actionUrl = Route::has('purchase.orders.show') ? route('purchase.orders.show', $order->id) : '#';
 
             // Direct in-app alert to PO creator
             if (!empty($order->created_by) && $order->created_by !== auth()->id()) {
@@ -363,7 +364,7 @@ class PurchaseNotificationService
             $vendorName = $grn->vendor?->name ?: 'Vendor';
             $whName = $grn->warehouse?->name ?: 'Main Warehouse';
             $poNo = $grn->purchaseOrder?->purchase_order_number ?: ($grn->purchaseOrder?->po_number ?: 'Direct Inward');
-            $actionUrl = route('purchase.grns.show', $grn->id);
+            $actionUrl = Route::has('purchase.grns.show') ? route('purchase.grns.show', $grn->id) : '#';
 
             // Alert the creator of the original PO that material has arrived at store
             $poCreatorId = $grn->purchaseOrder?->created_by;
@@ -409,7 +410,7 @@ class PurchaseNotificationService
             $vendorName = $grn->vendor?->name ?: 'Vendor';
             $poNo = $grn->purchaseOrder?->purchase_order_number ?: ($grn->purchaseOrder?->po_number ?: 'PO');
             $approvedBy = auth()->user()?->name ?: 'Quality Inspector';
-            $actionUrl = route('purchase.grns.show', $grn->id);
+            $actionUrl = Route::has('purchase.grns.show') ? route('purchase.grns.show', $grn->id) : '#';
 
             // Alert GRN creator that their GRN passed inspection & approved
             if (!empty($grn->created_by)) {

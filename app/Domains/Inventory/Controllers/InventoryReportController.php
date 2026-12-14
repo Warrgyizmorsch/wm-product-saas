@@ -8,8 +8,6 @@ use App\Domains\Inventory\Models\ProductWarehouseStock;
 use App\Domains\Inventory\Models\StockTransaction;
 use App\Domains\Inventory\Models\Batch;
 use App\Domains\Inventory\Models\Warehouse;
-use App\Domains\Purchase\Models\PurchaseRequisition;
-use App\Domains\Purchase\Models\PurchaseRequisitionItem;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Http\Request;
 use Carbon\Carbon;
@@ -63,19 +61,7 @@ class InventoryReportController extends Controller
             ->paginate(15)
             ->withQueryString();
 
-        $pageIds = $products->pluck('id')->toArray();
-
-        $existingPrItems = PurchaseRequisitionItem::with('requisition')
-            ->where('tenant_id', $tenantId)
-            ->whereIn('product_id', $pageIds)
-            ->whereHas('requisition', function ($q) {
-                $q->whereIn('status', ['Draft', 'Approved'])
-                  ->where('notes', 'like', '%Low Stock Alert Report%');
-            })
-            ->get()
-            ->groupBy('product_id');
-
-        return view('modules.inventory.reports.low-stock', compact('products', 'existingPrItems'));
+        return view('modules.inventory.reports.low-stock', compact('products'));
     }
 
     public function valuationReport(Request $request)
@@ -378,91 +364,4 @@ class InventoryReportController extends Controller
         ]);
     }
 
-    public function createPrFromLowStock(Request $request)
-    {
-        $this->authorizeReport();
-
-        $tenantId = current_tenant_id() ?? tenant_id() ?? auth()->user()?->tenant_id;
-        if (!$tenantId) abort(403, 'Tenant context missing.');
-        $userId = auth()->id();
-        if (!$userId) abort(403, 'User context missing.');
-
-        $itemsData = null;
-        if ($request->has('items') && is_array($request->input('items'))) {
-            $validated = $request->validate([
-                'items' => 'required|array|min:1',
-                'items.*.product_id' => 'required|integer|exists:products,id',
-                'items.*.quantity' => 'required|numeric|min:0.0001',
-            ]);
-            $itemsData = collect($validated['items'])->keyBy('product_id');
-            $productIds = $itemsData->keys()->toArray();
-        } else {
-            $validated = $request->validate([
-                'product_ids' => 'required|array|min:1',
-                'product_ids.*' => 'required|integer|exists:products,id',
-            ]);
-            $productIds = array_unique($validated['product_ids']);
-        }
-
-        $products = Product::where('tenant_id', $tenantId)
-            ->whereIn('id', $productIds)
-            ->get();
-
-        if ($products->isEmpty()) {
-            return redirect()->back()->with('error', 'No valid low stock products selected.');
-        }
-
-        $pr = DB::transaction(function () use ($tenantId, $userId, $products, $itemsData) {
-            $year = now()->format('Y');
-            $prefix = "PR-{$year}-";
-            $lastPr = PurchaseRequisition::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->where('requisition_number', 'like', "{$prefix}%")
-                ->orderBy('id', 'desc')
-                ->first();
-
-            $nextNum = 1;
-            if ($lastPr) {
-                $lastNumStr = str_replace($prefix, '', $lastPr->requisition_number);
-                $nextNum = ((int) $lastNumStr) + 1;
-            }
-            $requisitionNumber = $prefix . str_pad($nextNum, 6, '0', STR_PAD_LEFT);
-            while (PurchaseRequisition::withoutGlobalScopes()->where('requisition_number', $requisitionNumber)->exists()) {
-                $nextNum++;
-                $requisitionNumber = $prefix . str_pad($nextNum, 6, '0', STR_PAD_LEFT);
-            }
-
-            $pr = PurchaseRequisition::create([
-                'tenant_id'          => $tenantId,
-                'requisition_number' => $requisitionNumber,
-                'requisition_date'   => now()->toDateString(),
-                'status'             => 'Draft',
-                'source_type'        => 'direct',
-                'notes'              => 'Auto-generated Draft PR from Low Stock Alert Report (' . $products->count() . ' items)',
-                'requested_by'       => $userId,
-            ]);
-
-            foreach ($products as $product) {
-                if ($itemsData && isset($itemsData[$product->id])) {
-                    $qty = (float) $itemsData[$product->id]['quantity'];
-                } else {
-                    $reorderPoint = (float)($product->reorder_point > 0 ? $product->reorder_point : 10);
-                    $qty = max(1.0, $reorderPoint - (float)$product->total_stock);
-                }
-
-                PurchaseRequisitionItem::create([
-                    'purchase_requisition_id' => $pr->id,
-                    'tenant_id'               => $tenantId,
-                    'product_id'              => $product->id,
-                    'quantity'                => $qty,
-                    'estimated_cost'          => (float)($product->cost_price ?? $product->purchase_price ?? 0),
-                ]);
-            }
-
-            return $pr;
-        });
-
-        return redirect()->back()
-            ->with('success', "Draft Purchase Requisition {$pr->requisition_number} created successfully for " . $products->count() . " item(s).");
-    }
 }

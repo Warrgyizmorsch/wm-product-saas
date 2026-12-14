@@ -12,11 +12,6 @@
         <a href="{{ route('purchase.vendors.edit', $vendor->id) }}" class="btn btn-light border" title="{{ __('purchase.edit_vendor_details') }}">
             <i class="feather-edit-2 me-1"></i>{{ __('purchase.edit') }}
         </a>
-        @if(Route::has('purchase.orders.create'))
-            <x-ui.button href="{{ route('purchase.orders.create', ['vendor_id' => $vendor->id]) }}" variant="primary" icon="feather-plus">
-                {{ __('purchase.create_po') }}
-            </x-ui.button>
-        @endif
         @if(Route::has('purchase.bills.create'))
             <x-ui.button href="{{ route('purchase.bills.create', ['vendor_id' => $vendor->id]) }}" variant="success" icon="feather-file-plus">
                 {{ __('purchase.create_vendor_bill') }}
@@ -410,9 +405,9 @@
                                         <td>{{ \Carbon\Carbon::parse($adv->payment_date)->format('d-M-Y') }}</td>
                                         <td>
                                             @if($adv->purchaseOrder)
-                                                <a href="{{ route('purchase.orders.show', $adv->purchase_order_id) }}" class="fw-bold text-primary font-monospace">
+                                                <span class="fw-bold text-dark font-monospace">
                                                     {{ $adv->purchaseOrder->purchase_order_number }}
-                                                </a>
+                                                </span>
                                             @else
                                                 <span class="badge bg-light text-muted border">General / On Account</span>
                                             @endif
@@ -463,10 +458,8 @@
                             <tbody>
                                 @forelse($purchaseOrders as $po)
                                     <tr>
-                                        <td class="font-monospace fw-bold text-primary">
-                                            <a href="{{ route('purchase.orders.show', $po->id) }}">
-                                                {{ $po->purchase_order_number }}
-                                            </a>
+                                        <td class="font-monospace fw-bold text-dark">
+                                            {{ $po->purchase_order_number }}
                                         </td>
                                         <td>{{ \Carbon\Carbon::parse($po->order_date)->format('d-M-Y') }}</td>
                                         <td>{{ $po->expected_date ? \Carbon\Carbon::parse($po->expected_date)->format('d-M-Y') : '—' }}</td>
@@ -475,9 +468,7 @@
                                         <td class="text-center">
                                             <x-ui.status-badge :status="$po->status" size="sm" />
                                         </td>
-                                        <td class="text-end pe-3">
-                                            <x-ui.action-dropdown :viewUrl="route('purchase.orders.show', $po->id)" />
-                                        </td>
+                                        <td class="text-end pe-3 text-muted fs-12">—</td>
                                     </tr>
                                 @empty
                                     <tr>

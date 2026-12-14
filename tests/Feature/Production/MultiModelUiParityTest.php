@@ -211,24 +211,6 @@ class MultiModelUiParityTest extends TestCase
         $response->assertDontSee('id="production_model_select"', false);
     }
 
-    public function test_get_engineering_options_returns_default_production_model(): void
-    {
-        $product = Product::create([
-            'tenant_id' => $this->tenantId,
-            'name' => 'Hybrid Product',
-            'sku' => 'HYB-001',
-            'type' => 'finished_good',
-            'uom_id' => $this->uom->id,
-            'default_production_model' => 'hybrid',
-        ]);
-
-        $response = $this->withHeader('X-Tenant', 'test-tenant')
-            ->getJson(route('production.plans.engineering-options', ['product_id' => $product->id]));
-
-        $response->assertStatus(200);
-        $response->assertJsonPath('default_production_model', 'hybrid');
-    }
-
     public function test_production_order_detail_renders_subcontracting_tab_with_cost_and_balance_details(): void
     {
         $product = Product::create([

@@ -144,16 +144,12 @@
                             $requiresFreight = $grn->purchaseOrder && in_array(strtolower($grn->purchaseOrder->freight_terms ?? ''), ['to_pay', 'to pay']);
                         @endphp
                         <tr>
-                            <td class="ps-4 fw-bold font-monospace">
-                                <a href="{{ route('grns.show', $grn->id) }}" class="text-primary">
-                                    {{ $grn->grn_number }}
-                                </a>
+                            <td class="ps-4 fw-bold font-monospace text-dark">
+                                {{ $grn->grn_number }}
                             </td>
                             <td class="font-monospace fw-semibold">
                                 @if($grn->purchaseOrder)
-                                    <a href="{{ route('purchase.orders.show', $grn->purchase_order_id) }}" class="text-dark">
-                                        {{ $grn->purchaseOrder->purchase_order_number }}
-                                    </a>
+                                    <span class="text-dark">{{ $grn->purchaseOrder->purchase_order_number }}</span>
                                 @else
                                     <span class="text-muted">{{ __('purchase.direct_receipt') }}</span>
                                 @endif
@@ -198,10 +194,6 @@
                                             </a>
                                         @endif
                                     @endif
-
-                                    <a href="{{ route('grns.show', $grn->id) }}" class="action-icon-btn view-btn" title="{{ __('ui.view') }}" data-bs-toggle="tooltip">
-                                        <i class="feather-eye"></i>
-                                    </a>
                                 </div>
                             </td>
                         </tr>

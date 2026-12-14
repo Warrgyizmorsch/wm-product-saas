@@ -62,7 +62,10 @@ class StockCorrectionController extends Controller
             $source = $o ? ['label' => $o->order_number, 'url' => route('production.orders.show', $o->id)] : null;
         } elseif ($c->source_type === StockCorrection::SOURCE_PURCHASE_ORDER) {
             $o = PurchaseOrder::find($c->source_id);
-            $source = $o ? ['label' => $o->purchase_order_number, 'url' => route('purchase.orders.show', $o->id)] : null;
+            $source = $o ? [
+                'label' => $o->purchase_order_number,
+                'url' => \Illuminate\Support\Facades\Route::has('purchase.orders.show') ? route('purchase.orders.show', $o->id) : null,
+            ] : null;
         }
 
         return view('modules.stock_correction.show', ['c' => $c, 'source' => $source, 'canApprove' => $this->canApprove()]);

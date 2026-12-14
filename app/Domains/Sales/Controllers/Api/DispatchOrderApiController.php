@@ -45,7 +45,7 @@ class DispatchOrderApiController extends Controller
 
         $warehouses = Warehouse::where('tenant_id', $tenantId)->orderBy('name')->get(['id', 'name']);
         $transporters = Transporter::where('tenant_id', $tenantId)->where('status', 'active')->orderBy('name')->get(['id', 'name', 'code']);
-        $pendingDOs = $this->dispatchService->getPendingMaterialRequirementsFormatted();
+        $pendingOrders = $this->dispatchService->getPendingSalesOrdersFormatted();
 
         $soId = $request->input('sales_order_id');
         $invoices = [];
@@ -58,7 +58,7 @@ class DispatchOrderApiController extends Controller
             'data' => [
                 'warehouses' => $warehouses,
                 'transporters' => $transporters,
-                'pending_material_requirements' => $pendingDOs,
+                'pending_sales_orders' => $pendingOrders,
                 'invoices' => $invoices,
             ],
         ]);
@@ -136,6 +136,7 @@ class DispatchOrderApiController extends Controller
             'dispatch_date'           => ['required', 'date'],
             'notes'                   => ['nullable', 'string'],
             'items'                   => ['required', 'array', 'min:1'],
+            'items.*.sales_order_item_id' => ['nullable', 'exists:sales_order_items,id'],
             'items.*.material_requirement_item_id' => ['nullable', 'exists:material_requirement_items,id'],
             'items.*.invoice_item_id' => ['nullable', 'exists:invoice_items,id'],
             'items.*.product_id'      => ['required', 'exists:products,id'],
@@ -154,19 +155,6 @@ class DispatchOrderApiController extends Controller
         }
 
         $data = $validator->validated();
-
-        if (!empty($data['sales_order_id'])) {
-            $so = \App\Domains\Sales\Models\SalesOrder::find($data['sales_order_id']);
-            if ($so && $so->materialRequirements->isNotEmpty()) {
-                $isReleased = $so->materialRequirements->contains(fn($mr) => in_array($mr->status, ['Released', 'Ready', 'Partially Ready', 'Picked', 'Packed', 'Dispatched']));
-                if (!$isReleased) {
-                    return response()->json([
-                        'success' => false,
-                        'message' => "Cannot create dispatch order: Material Requirement {$so->materialRequirements->first()->requirement_number} has not been released by Store Incharge yet.",
-                    ], 422);
-                }
-            }
-        }
 
         try {
             $dispatch = $this->dispatchService->createDispatchOrder($data, Auth::id() ?? 1);

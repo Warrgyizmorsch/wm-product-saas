@@ -5,7 +5,6 @@ use App\Domains\Production\Controllers\AnalyticsController;
 use App\Domains\Production\Controllers\AndonController;
 use App\Domains\Production\Controllers\BatchProductionController;
 use App\Domains\Production\Controllers\CalendarController;
-use App\Domains\Production\Controllers\CapacityController;
 use App\Domains\Production\Controllers\CapaController;
 use App\Domains\Production\Controllers\DeviationController;
 use App\Domains\Production\Controllers\DowntimeController;
@@ -22,8 +21,6 @@ use App\Domains\Production\Controllers\OperatorAssignmentController;
 use App\Domains\Production\Controllers\OperatorSkillController;
 use App\Domains\Production\Controllers\ProductionBomController;
 use App\Domains\Production\Controllers\ProductionOrderController;
-use App\Domains\Production\Controllers\ProductionPlanController;
-use App\Domains\Production\Controllers\ProductionScheduleController;
 use App\Domains\Production\Controllers\ProductionTimelineController;
 use App\Domains\Production\Controllers\QualityDashboardController;
 use App\Domains\Production\Controllers\QualityInspectionController;
@@ -194,21 +191,7 @@ Route::prefix('production')
         Route::post('routing/bulk-action', [RoutingController::class, 'bulkAction'])->name('routing.bulk-action');
         Route::resource('routing', RoutingController::class);
 
-        // ── Production Planning ───────────────────────────────────────────────
-        Route::post('plans/{plan}/submit', [ProductionPlanController::class, 'submitApproval'])->name('plans.submit');
-        Route::post('plans/{plan}/approve', [ProductionPlanController::class, 'approve'])->name('plans.approve');
-        Route::post('plans/{plan}/reject', [ProductionPlanController::class, 'reject'])->name('plans.reject');
-        Route::post('plans/{plan}/release', [ProductionPlanController::class, 'release'])->name('plans.release');
-        Route::post('plans/{plan}/complete', [ProductionPlanController::class, 'complete'])->name('plans.complete');
-        Route::post('plans/{plan}/close', [ProductionPlanController::class, 'close'])->name('plans.close');
-        Route::post('plans/{plan}/cancel', [ProductionPlanController::class, 'cancel'])->name('plans.cancel');
-        Route::post('plans/{plan}/run-mrp', [ProductionPlanController::class, 'runMrp'])->name('plans.run-mrp');
-        Route::get('plans/ajax-engineering-options', [ProductionPlanController::class, 'getEngineeringOptions'])->name('plans.engineering-options');
-        Route::get('plans/ajax-bom-explosion', [ProductionPlanController::class, 'getBomExplosion'])->name('plans.bom-explosion');
-        Route::resource('plans', ProductionPlanController::class);
-
         // ── Production Orders ─────────────────────────────────────────────────
-        Route::post('plans/{plan}/create-order', [ProductionOrderController::class, 'createFromPlan'])->name('plans.create-order');
         Route::get('orders/ajax-engineering-status', [ProductionOrderController::class, 'getEngineeringStatus'])->name('orders.engineering-status'); // PO-IMPL-05
         Route::post('orders/bulk-action', [ProductionOrderController::class, 'bulkAction'])->name('orders.bulk-action');
         // ── Packing Orders (production orders of type packing) ────────────────
@@ -255,35 +238,6 @@ Route::prefix('production')
         Route::post('wip/orders/{order}/final-qc', [WipController::class, 'finalQc'])->name('wip.final-qc'); // QR-18
         Route::get('wip', [WipController::class, 'index'])->name('wip.index');
         Route::get('wip/{wip}', [WipController::class, 'show'])->name('wip.show');
-
-        // ── Production Scheduling ─────────────────────────────────────────────
-        // Static named routes must be registered before the resource to avoid conflicts
-        Route::get('schedules/calendar', [ProductionScheduleController::class, 'calendarView'])->name('schedules.calendar');
-        Route::get('schedules/work-center-view', [ProductionScheduleController::class, 'workCenterView'])->name('schedules.work-center-view');
-        Route::get('schedules/dispatch-board', [ProductionScheduleController::class, 'dispatchBoardView'])->name('schedules.dispatch-board');
-        Route::get('schedules/dispatch-board/data', [ProductionScheduleController::class, 'dispatchBoardData'])->name('schedules.dispatch-board.data');
-        Route::get('schedules/{schedule}/change-history', [ProductionScheduleController::class, 'changeHistory'])->name('schedules.change-history');
-        Route::get('schedules/{schedule}/pre-release-check', [ProductionScheduleController::class, 'preReleaseCheck'])->name('schedules.pre-release-check');
-        Route::post('schedules/operations/{operation}/adjust', [ProductionScheduleController::class, 'adjustOperation'])->name('schedules.operations.adjust');
-        Route::post('schedules/operations/{operation}/toggle-lock', [ProductionScheduleController::class, 'toggleLock'])->name('schedules.operations.toggle-lock');
-        Route::post('schedules/capacity-leveling/preview', [ProductionScheduleController::class, 'previewCapacityLeveling'])->name('schedules.capacity-leveling.preview');
-        Route::post('schedules/capacity-leveling/apply', [ProductionScheduleController::class, 'applyCapacityLeveling'])->name('schedules.capacity-leveling.apply');
-        Route::get('schedules/scenarios', [ProductionScheduleController::class, 'scenariosIndex'])->name('schedules.scenarios.index');
-        Route::post('schedules/scenarios', [ProductionScheduleController::class, 'storeScenario'])->name('schedules.scenarios.store');
-        Route::post('schedules/scenarios/{scenario}/recalculate', [ProductionScheduleController::class, 'recalculateScenario'])->name('schedules.scenarios.recalculate');
-        Route::post('schedules/scenarios/{scenario}/level-capacity', [ProductionScheduleController::class, 'levelScenarioCapacity'])->name('schedules.scenarios.level-capacity');
-        Route::get('schedules/scenarios/{scenario}/compare', [ProductionScheduleController::class, 'compareScenario'])->name('schedules.scenarios.compare');
-        Route::post('schedules/scenarios/{scenario}/promote', [ProductionScheduleController::class, 'promoteScenario'])->name('schedules.scenarios.promote');
-        Route::post('schedules/scenarios/{scenario}/discard', [ProductionScheduleController::class, 'discardScenario'])->name('schedules.scenarios.discard');
-        Route::post('schedules/{schedule}/release', [ProductionScheduleController::class, 'release'])->name('schedules.release');
-        Route::post('schedules/{schedule}/cancel', [ProductionScheduleController::class, 'cancel'])->name('schedules.cancel');
-        Route::post('schedules/{schedule}/reschedule-start', [ProductionScheduleController::class, 'rescheduleStart'])->name('schedules.reschedule-start');
-        Route::resource('schedules', ProductionScheduleController::class)->except(['edit', 'update']);
-
-        // ── Capacity Planning ──────────────────────────────────────────────────
-        Route::get('capacity', [CapacityController::class, 'index'])->name('capacity.index');
-        Route::post('capacity/{id}/reschedule', [CapacityController::class, 'reschedule'])->name('capacity.reschedule');
-        Route::get('capacity/{id}/suggest', [CapacityController::class, 'suggest'])->name('capacity.suggest');
 
         // ── Shifts & Calendars ────────────────────────────────────────────────
         Route::resource('shifts', ShiftController::class)->except(['show']);
@@ -437,11 +391,6 @@ Route::prefix('production')
         Route::post('ecos/{eco}/cancel', [\App\Domains\Production\Controllers\ProductionEcoController::class, 'cancel'])->name('ecos.cancel');
         Route::post('ecos/{eco}/notify', [\App\Domains\Production\Controllers\ProductionEcoController::class, 'notify'])->name('ecos.notify');
         Route::resource('ecos', \App\Domains\Production\Controllers\ProductionEcoController::class);
-
-        // ── Planning Exceptions & At-Risk Orders ────────────────────────────────
-        Route::get('planning-exceptions', [\App\Domains\Production\Controllers\PlanningExceptionController::class, 'index'])->name('planning-exceptions.index');
-        Route::get('planning-exceptions/{order}', [\App\Domains\Production\Controllers\PlanningExceptionController::class, 'show'])->name('planning-exceptions.show');
-        Route::get('orders/{order}/risk-analysis', [\App\Domains\Production\Controllers\PlanningExceptionController::class, 'show'])->name('orders.risk-analysis');
     });
 
 // Fallback / legacy alias routes without 'production/' prefix to protect against any cached clients

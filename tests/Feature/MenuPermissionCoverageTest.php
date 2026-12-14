@@ -31,14 +31,7 @@ class MenuPermissionCoverageTest extends TestCase
         'dashboard',
         'supply-chain.dashboard',
 
-        // Purchase — no controller-level check.
-        'purchase.rfqs.savings',
-        'purchase.requisitions.pending-items',
-        'grns.pending',
-
         // Inventory — policy classes exist for some of these but are never invoked.
-        'inventory.mrp-shortage.index',
-        'inventory.material-requests.index',
         'inventory.serial-numbers.index',
         'inventory.batches.index',
         'inventory.transfers.index',
@@ -51,8 +44,7 @@ class MenuPermissionCoverageTest extends TestCase
 
         // Production — several Policy::viewAny() methods unconditionally return
         // true (ProductionOrderPolicy, ProductionBomPolicy, RoutingPolicy,
-        // WorkCenterPolicy, MachinePolicy, ProductionPlanPolicy,
-        // ProductionSchedulePolicy), the rest have no check at all.
+        // WorkCenterPolicy, MachinePolicy), the rest have no check at all.
         'production.orders.index',
         'production.subcontract.analytics',
         'production.boms.index',
@@ -64,12 +56,6 @@ class MenuPermissionCoverageTest extends TestCase
         'production.maintenance.dashboard',
         'production.maintenance.work-orders.index',
         'production.maintenance.schedules.index',
-        'production.plans.index',
-        'production.schedules.index',
-        'production.schedules.calendar',
-        'production.capacity.index',
-        'production.schedules.scenarios.index',
-        'production.planning-exceptions.index',
 
         // Platform — no controller-level check.
         'platform.payment-terms.index',

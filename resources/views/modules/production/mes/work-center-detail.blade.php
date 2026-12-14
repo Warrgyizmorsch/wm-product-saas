@@ -83,7 +83,7 @@
                             <tr class="{{ $op->status === 'running' ? 'table-warning' : '' }}">
                                 <td class="fw-bold text-center align-middle">{{ $position + 1 }}</td>
                                 <td class="align-middle">
-                                    <a href="{{ route('production.schedules.show', $op->production_schedule_id) }}" class="fw-semibold text-primary fs-12">
+                                    <a href="{{ route('production.orders.show', $op->production_order_id) }}" class="fw-semibold text-primary fs-12">
                                         {{ $op->order->order_number ?? '—' }}
                                     </a>
                                 </td>

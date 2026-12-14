@@ -427,14 +427,6 @@
                     </a>
                 </li>
 
-                @if ($order->materialRequirements && $order->materialRequirements->isNotEmpty())
-                    <li>
-                        <a class="dropdown-item py-1.5 fs-13" href="{{ route('inventory.material-requirements.show', $order->materialRequirements->first()->id) }}">
-                            <i class="feather-layers me-2 text-muted"></i>{{ __('crm.view_material_requirement') }}
-                        </a>
-                    </li>
-                @endif
-
                 @if (in_array($order->status, ['Confirmed', 'Partially Shipped', 'In Fulfillment']))
                     <li><hr class="dropdown-divider my-1"></li>
                     <li>
@@ -1457,10 +1449,9 @@
                                                         class="feather-truck me-1"></i>{{ $inv->dispatchOrders->first()->dispatch_number }}
                                                 </a>
                                             @elseif ($inv->materialRequirement)
-                                                <a href="{{ route('inventory.material-requirements.show', $inv->material_requirement_id) }}"
-                                                    class="text-muted fw-semibold font-monospace">
+                                                <span class="text-muted fw-semibold font-monospace">
                                                     {{ $inv->materialRequirement->requirement_number }}
-                                                </a>
+                                                </span>
                                             @else
                                                 <span
                                                     class="text-muted fs-12">{{ __('crm.advance_so_billing') ?? 'Direct SO Invoicing' }}</span>

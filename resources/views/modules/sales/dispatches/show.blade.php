@@ -170,16 +170,6 @@
                                     </a>
                                 </span>
                             @endif
-                            @if($dispatch->material_requirement_id && $dispatch->materialRequirement)
-                                <span class="text-black-50">&bull;</span>
-                                <span>
-                                    <i class="feather-layers me-1 text-secondary"></i>
-                                    <strong class="text-dark">{{ __('crm.material_requirement') }}:</strong> 
-                                    <a href="{{ route('inventory.material-requirements.show', $dispatch->material_requirement_id) }}" class="font-monospace fw-bold text-primary">
-                                        {{ $dispatch->materialRequirement->requirement_number }}
-                                    </a>
-                                </span>
-                            @endif
                         </div>
                     </div>
                 </div>

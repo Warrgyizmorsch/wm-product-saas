@@ -342,7 +342,7 @@
             ]) !!}
         @else
             {!! __('production.mes_workflow_guide_empty', [
-                'schedules_link' => '<a href="' . route('production.schedules.index') . '" class="fw-bold text-primary text-decoration-underline">' . __('production.production_schedules') . '</a>',
+                'schedules_link' => '<a href="' . route('production.orders.index') . '" class="fw-bold text-primary text-decoration-underline">' . __('production.production_orders') . '</a>',
                 'operations_link' => '<a href="' . route('production.orders.index') . '" class="fw-bold text-primary text-decoration-underline">' . __('production.production_order_operations_tab') . '</a>'
             ]) !!}
         @endif

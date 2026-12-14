@@ -218,41 +218,12 @@ class TempFlowTest extends TestCase
         $this->assertEquals(40.0, $again[0]['quantity']);
     }
 
-    public function test_schedule_without_work_center_releases_and_shop_floor_completion_consumes_materials(): void
-    {
-        $order = $this->newOrder();
-        app(ProductionOrderService::class)->release($order->id, $this->user->id);
-
-        $schedule = app(\App\Domains\Production\Services\SchedulingService::class)->generateSchedule($order->fresh(), now());
-        $this->assertSame('scheduled', $schedule->status);
-
-        $this->withHeaders(['X-Tenant' => 'tf'])->post(route('production.schedules.release', $schedule->id), ['confirm_warnings' => 1])
-            ->assertSessionHas('success');
-        $this->assertSame('released', $schedule->fresh()->status);
-
-        $schedOp = \App\Domains\Production\Models\ProductionScheduleOperation::where('production_schedule_id', $schedule->id)->firstOrFail();
-        $this->withHeaders(['X-Tenant' => 'tf'])->post(route('production.mes.start', $schedOp->id))->assertSessionHas('success');
-
-        // the shop floor dashboard's "Add production of" dialog carries the materials block
-        $this->withHeaders(['X-Tenant' => 'tf'])->get(route('production.mes.dashboard'))
-            ->assertOk()->assertSee('completeModal' . $schedOp->id)->assertSee('cmMesDash' . $schedOp->id);
-
-        $this->withHeaders(['X-Tenant' => 'tf'])->post(route('production.mes.complete', $schedOp->id), [
-            'quantity_produced' => 100,
-            'consumed_materials' => [['product_id' => $this->rm->id, 'quantity' => 300, 'warehouse_id' => $this->warehouse->id]],
-        ])->assertSessionHas('success');
-
-        $this->assertEquals(700.0, $this->stock($this->rm));
-        $this->assertSame(1, ProductionOrderIssue::where('production_order_id', $order->id)->count());
-        $this->assertSame(1, count(app(ProductionMaterialService::class)->consumptionByLog($this->tenant->id, $order->id)));
-    }
-
     public function test_draft_order_release_and_plan_is_not_blocked_by_material_issue(): void
     {
         $order = $this->newOrder();
 
         $this->withHeaders(['X-Tenant' => 'tf'])->get(route('production.orders.show', $order->id))
-            ->assertOk()->assertDontSee('Store must issue raw materials')->assertSee('scheduleModal');
+            ->assertOk()->assertDontSee('Store must issue raw materials')->assertDontSee('scheduleModal');
 
         config(['production.temp_flow' => false]);
         $this->withHeaders(['X-Tenant' => 'tf'])->get(route('production.orders.show', $order->id))

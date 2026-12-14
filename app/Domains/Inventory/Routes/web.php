@@ -13,10 +13,7 @@ use App\Domains\Inventory\Controllers\StockTransactionController;
 use App\Domains\Inventory\Controllers\InventoryReportController;
 use App\Domains\Inventory\Controllers\BarcodeController;
 use App\Domains\Inventory\Controllers\StockReservationController;
-use App\Domains\Sales\Controllers\MaterialRequirementController;
-use App\Domains\Sales\Controllers\MaterialRequestController;
 use App\Domains\Sales\Controllers\DispatchOrderController;
-use App\Domains\Production\Controllers\MrpShortageController;
 use App\Domains\Inventory\Controllers\SupplyChainDashboardController;
 use App\Domains\Inventory\Controllers\RemnantController;
 
@@ -99,7 +96,6 @@ Route::prefix('inventory')
 
         // Reports
         Route::get('reports/low-stock', [InventoryReportController::class, 'lowStockReport'])->name('reports.low-stock');
-        Route::post('reports/low-stock/create-pr', [InventoryReportController::class, 'createPrFromLowStock'])->name('reports.low-stock.create-pr');
         Route::get('reports/expiry', fn() => redirect()->route('inventory.batches.index'))->name('reports.expiry');
         Route::get('reports/valuation', [InventoryReportController::class, 'valuationReport'])->name('reports.valuation');
         Route::get('reports/valuation/export', [InventoryReportController::class, 'exportValuationReport'])->middleware('throttle:30,1')->name('reports.valuation.export');
@@ -113,39 +109,6 @@ Route::prefix('inventory')
         Route::get('reservations', [StockReservationController::class, 'index'])->name('reservations.index');
         Route::post('reservations/{reservation}/release', [StockReservationController::class, 'release'])->name('reservations.release');
 
-        // Material Requirements Routes (/inventory/material-requirements)
-        Route::get('material-requirements', [MaterialRequirementController::class, 'index'])->name('material-requirements.index');
-        Route::get('material-requirements/create', [MaterialRequirementController::class, 'create'])->name('material-requirements.create');
-        Route::post('material-requirements', [MaterialRequirementController::class, 'store'])->name('material-requirements.store');
-        Route::get('material-requirements/{delivery}', [MaterialRequirementController::class, 'show'])->name('material-requirements.show');
-        Route::post('material-requirements/{delivery}/ship', [MaterialRequirementController::class, 'ship'])->name('material-requirements.ship');
-        Route::post('material-requirements/{delivery}/cancel', [MaterialRequirementController::class, 'cancel'])->name('material-requirements.cancel');
-        Route::post('material-requirements/{delivery}/release', [MaterialRequirementController::class, 'releaseForDispatch'])->name('material-requirements.release');
-
-        Route::post('material-requirements/items/{itemId}/warehouse', [MaterialRequirementController::class, 'updateWarehouse'])->name('material-requirements.update-warehouse');
-        Route::post('material-requirements/items/{itemId}/reserve', [MaterialRequirementController::class, 'reserveQty'])->name('material-requirements.reserve-qty');
-        Route::post('material-requirements/items/{itemId}/indent', [MaterialRequirementController::class, 'mockIndent'])->name('material-requirements.mock-indent');
-        Route::post('material-requirements/items/{itemId}/mo', [MaterialRequirementController::class, 'mockMo'])->name('material-requirements.mock-mo');
-        Route::post('material-requirements/{delivery}/picking', [MaterialRequirementController::class, 'startPicking'])->name('material-requirements.picking');
-        Route::post('material-requirements/{delivery}/pack', [MaterialRequirementController::class, 'pack'])->name('material-requirements.pack');
-        Route::post('material-requirements/{delivery}/dispatch', [MaterialRequirementController::class, 'dispatch'])->name('material-requirements.dispatch');
-        Route::post('material-requirements/{delivery}/dispatch-order', [MaterialRequirementController::class, 'storeDispatchOrder'])->name('material-requirements.dispatch-order.store');
-        Route::post('material-requirements/{delivery}/deliver', [MaterialRequirementController::class, 'deliver'])->name('material-requirements.deliver');
-
-        // MRP & Shortage Analysis Routes (/inventory/mrp-shortage)
-        Route::get('mrp-shortage', [MrpShortageController::class, 'index'])->name('mrp-shortage.index');
-        Route::get('mrp-shortage/calculate', [MrpShortageController::class, 'calculate'])->name('mrp-shortage.calculate');
-        Route::post('mrp-shortage/generate-pr', [MrpShortageController::class, 'generatePr'])->name('mrp-shortage.generate-pr');
-
-        // Material Requests (Prod) Routes (/inventory/material-requests)
-        Route::get('material-requests/export', [MaterialRequestController::class, 'export'])->middleware('throttle:30,1')->name('material-requests.export');
-        Route::get('material-requests', [MaterialRequestController::class, 'index'])->name('material-requests.index');
-        Route::get('material-requests/{id}', [MaterialRequestController::class, 'show'])->name('material-requests.show');
-        Route::post('material-requests/items/{id}/reserve', [MaterialRequestController::class, 'reserve'])->name('material-requests.reserve');
-        Route::post('material-requests/items/{id}/issue', [MaterialRequestController::class, 'issue'])->name('material-requests.issue');
-        Route::post('material-requests/items/{id}/create-pr', [MaterialRequestController::class, 'createPurchaseRequisition'])->name('material-requests.create-pr');
-        Route::post('material-requests/{id}/bulk-action', [MaterialRequestController::class, 'bulkAction'])->name('material-requests.bulk-action');
-
         // Transporter Master Routes (/inventory/transporters)
         Route::get('transporters', [\App\Domains\Platform\Controllers\TransporterController::class, 'index'])->name('transporters.index');
         Route::post('transporters', [\App\Domains\Platform\Controllers\TransporterController::class, 'store'])->name('transporters.store');
@@ -158,7 +121,7 @@ Route::prefix('inventory')
         Route::get('dispatches/export', [DispatchOrderController::class, 'export'])->middleware('throttle:30,1')->name('dispatches.export');
         Route::get('dispatches/create', [DispatchOrderController::class, 'create'])->name('dispatches.create');
         Route::post('dispatches', [DispatchOrderController::class, 'store'])->name('dispatches.store');
-        Route::get('dispatches/material-requirements', [DispatchOrderController::class, 'pendingMaterialRequirements'])->name('dispatches.pending-mr');
+        Route::get('dispatches/pending-orders', [DispatchOrderController::class, 'pendingSalesOrders'])->name('dispatches.pending-orders');
         Route::get('dispatches/sales-order-invoices', [DispatchOrderController::class, 'getSalesOrderInvoices'])->name('dispatches.sales-order-invoices');
         Route::get('dispatches/available-serials', [DispatchOrderController::class, 'getAvailableSerials'])->name('dispatches.available-serials');
         Route::get('dispatches/available-batches', [DispatchOrderController::class, 'getAvailableBatches'])->name('dispatches.available-batches');

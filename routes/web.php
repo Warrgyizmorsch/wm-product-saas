@@ -35,13 +35,6 @@ Route::middleware(['tenant'])->group(function (): void {
     Route::get('/password/reset/{token}', [LoginController::class, 'showResetForm'])->name('password.reset');
     Route::post('/password/reset', [LoginController::class, 'resetPassword'])->name('password.update.reset');
 
-    // Public RFQ Vendor Portal
-    Route::middleware(['throttle:30,1'])->group(function (): void {
-        Route::get('/purchase/rfq-portal/{token}', [\App\Domains\Purchase\Controllers\PurchaseRfqController::class, 'showPortal'])->name('purchase.rfqs.portal');
-        Route::get('/purchase/rfq-portal/{token}/attachment', [\App\Domains\Purchase\Controllers\PurchaseRfqController::class, 'portalAttachment'])->name('purchase.rfqs.portal-attachment');
-        Route::post('/purchase/rfq-portal/{token}/submit',[\App\Domains\Purchase\Controllers\PurchaseRfqController::class, 'submitPortal'])->name('purchase.rfqs.portal-submit');
-    });
-
     // Public WhatsApp Webhook Route for Node.js Bridge
     Route::middleware(['throttle:60,1'])->group(function (): void {
         Route::post('/platform/whatsapp/webhook', [\App\Http\Controllers\WhatsAppController::class, 'handleWebhook'])->name('platform.whatsapp.webhook');

@@ -196,9 +196,9 @@
                                             <td>{{ $spare->warehouse?->name ?? '—' }}</td>
                                             <td>
                                                 @if($spare->requisitionSlip)
-                                                    <a href="{{ route('sales.material-requests.show', $spare->production_requisition_slip_id) }}" class="text-primary font-monospace fw-semibold fs-12 text-decoration-none" title="View Store Material Request">
+                                                    <span class="text-primary font-monospace fw-semibold fs-12">
                                                         <i class="feather-file-text me-1"></i>{{ $spare->requisitionSlip->requisition_number }}
-                                                    </a>
+                                                    </span>
                                                     <div class="fs-11 text-muted text-capitalize">{{ $spare->requisitionSlip->status }}</div>
                                                 @else
                                                     <span class="text-muted fs-12">—</span>
@@ -211,9 +211,9 @@
                                             <td class="text-end">
                                                 @if($spare->requested_qty > $spare->issued_qty && !in_array($workOrder->status, ['completed', 'cancelled']))
                                                     @if($spare->production_requisition_slip_id)
-                                                        <a href="{{ route('sales.material-requests.show', $spare->production_requisition_slip_id) }}" class="badge bg-soft-warning text-warning text-decoration-none px-2 py-1" title="Fulfill via Store Material Request">
+                                                        <span class="badge bg-soft-warning text-warning px-2 py-1">
                                                             <i class="feather-clock me-1"></i>{{ __('crm.pending_issue') }}
-                                                        </a>
+                                                        </span>
                                                     @else
                                                         <form action="{{ route('production.maintenance.work-orders.issue-spare', $spare->id) }}" method="POST" class="d-inline">
                                                             @csrf

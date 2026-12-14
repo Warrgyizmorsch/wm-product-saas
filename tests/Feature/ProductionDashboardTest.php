@@ -887,7 +887,6 @@ class ProductionDashboardTest extends TestCase
         $response->assertSee('Near-Term Completion Risk (&lt;72h)', false);
         $response->assertSee('ORD-AT-RISK-001');
         $response->assertSee('1 Quality Hold');
-        $response->assertSee(route('production.planning-exceptions.index'));
 
         $viewAtRisk = $response->viewData('atRiskOrders');
         $this->assertTrue($viewAtRisk->contains('order_number', 'ORD-AT-RISK-001'));
@@ -959,10 +958,7 @@ class ProductionDashboardTest extends TestCase
             ->get(route('production.dashboard'));
 
         $response->assertStatus(200);
-        $response->assertSee('Planning &amp; ECO Pulse', false);
-        $response->assertSee('Master Plans');
         $response->assertSee('ECO Pipeline');
-        $response->assertSee(route('production.plans.index'));
         $response->assertSee(route('production.ecos.index'));
     }
 

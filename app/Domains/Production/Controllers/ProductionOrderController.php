@@ -579,7 +579,7 @@ class ProductionOrderController extends Controller
 
             return redirect()
                 ->route('production.orders.show', $order->id)
-                ->with('success', "Order {$order->order_number} released. Next: generate a schedule.");
+                ->with('success', "Order {$order->order_number} released.");
         } catch (\Exception $e) {
             return redirect()->back()->with('error', $e->getMessage());
         }

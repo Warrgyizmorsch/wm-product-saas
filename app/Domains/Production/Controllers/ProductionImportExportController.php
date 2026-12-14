@@ -19,9 +19,7 @@ use App\Exports\MachineExport;
 use App\Exports\BomExport;
 use App\Exports\RoutingExport;
 use App\Exports\ProductionOrderExport;
-use App\Exports\ProductionPlanExport;
 use App\Exports\ProductionWipExport;
-use App\Exports\ProductionScheduleExport;
 use App\Exports\WorkCenterTemplate;
 use App\Exports\MachineTemplate;
 use App\Exports\BomTemplate;
@@ -68,9 +66,7 @@ class ProductionImportExportController extends Controller
             'boms' => Excel::download(new BomExport($tenantId, $request->all()), 'boms_export.xlsx'),
             'routings' => Excel::download(new RoutingExport($tenantId, $request->all()), 'routings_export.xlsx'),
             'orders' => Excel::download(new ProductionOrderExport($tenantId, $request->all()), 'production_orders_export.xlsx'),
-            'plans' => Excel::download(new ProductionPlanExport($tenantId, $request->all()), 'production_plans_export.xlsx'),
             'wip' => Excel::download(new ProductionWipExport($tenantId, $request->all()), 'production_wip_export.xlsx'),
-            'schedules' => Excel::download(new ProductionScheduleExport($tenantId, $request->all()), 'production_schedules_export.xlsx'),
             default => abort(404, 'Invalid export type'),
         };
     }

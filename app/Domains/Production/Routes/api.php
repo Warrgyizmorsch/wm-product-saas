@@ -7,8 +7,6 @@ use App\Domains\Production\Controllers\Api\NcrApiController;
 use App\Domains\Production\Controllers\Api\ProductionBomApiController;
 use App\Domains\Production\Controllers\Api\ProductionDashboardApiController;
 use App\Domains\Production\Controllers\Api\ProductionOrderApiController;
-use App\Domains\Production\Controllers\Api\ProductionPlanApiController;
-use App\Domains\Production\Controllers\Api\ProductionScheduleApiController;
 use App\Domains\Production\Controllers\Api\ProductionWipApiController;
 use App\Domains\Production\Controllers\Api\QualityInspectionApiController;
 use App\Domains\Production\Controllers\Api\QualityPlanApiController;
@@ -181,49 +179,6 @@ Route::middleware([
             ->name('api.v1.production.routings.duplicate');
     });
 
-    // --- Production Plans ---
-    Route::prefix('plans')->group(function () {
-        Route::get('/export', [ProductionPlanApiController::class, 'export'])->name('api.v1.production.plans.export');
-        Route::get('/', [ProductionPlanApiController::class, 'index'])->name('api.v1.production.plans.index');
-        Route::post('/', [ProductionPlanApiController::class, 'store'])
-            ->middleware('throttle:production-api-write')
-            ->name('api.v1.production.plans.store');
-        Route::get('/{plan}', [ProductionPlanApiController::class, 'show'])->name('api.v1.production.plans.show');
-        Route::put('/{plan}', [ProductionPlanApiController::class, 'update'])
-            ->middleware('throttle:production-api-write')
-            ->name('api.v1.production.plans.update');
-        Route::delete('/{plan}', [ProductionPlanApiController::class, 'destroy'])
-            ->middleware('throttle:production-api-write')
-            ->name('api.v1.production.plans.destroy');
-        Route::post('/{plan}/submit', [ProductionPlanApiController::class, 'submitApproval'])
-            ->middleware('throttle:production-api-write')
-            ->name('api.v1.production.plans.submit');
-        Route::post('/{plan}/approve', [ProductionPlanApiController::class, 'approve'])
-            ->middleware('throttle:production-api-write')
-            ->name('api.v1.production.plans.approve');
-        Route::post('/{plan}/reject', [ProductionPlanApiController::class, 'reject'])
-            ->middleware('throttle:production-api-write')
-            ->name('api.v1.production.plans.reject');
-        Route::post('/{plan}/cancel', [ProductionPlanApiController::class, 'cancel'])
-            ->middleware('throttle:production-api-write')
-            ->name('api.v1.production.plans.cancel');
-        Route::post('/{plan}/release', [ProductionPlanApiController::class, 'release'])
-            ->middleware('throttle:production-api-write')
-            ->name('api.v1.production.plans.release');
-        Route::post('/{plan}/complete', [ProductionPlanApiController::class, 'complete'])
-            ->middleware('throttle:production-api-write')
-            ->name('api.v1.production.plans.complete');
-        Route::post('/{plan}/close', [ProductionPlanApiController::class, 'close'])
-            ->middleware('throttle:production-api-write')
-            ->name('api.v1.production.plans.close');
-        Route::post('/{plan}/run-mrp', [ProductionPlanApiController::class, 'runMrp'])
-            ->middleware('throttle:production-api-write')
-            ->name('api.v1.production.plans.run_mrp');
-        Route::post('/{plan}/create-order', [ProductionPlanApiController::class, 'createOrder'])
-            ->middleware('throttle:production-api-write')
-            ->name('api.v1.production.plans.create_order');
-    });
-
     // --- Work Centers ---
     Route::prefix('work-centers')->group(function () {
         Route::get('/export', [WorkCenterApiController::class, 'export'])->name('api.v1.production.work_centers.export');
@@ -377,22 +332,6 @@ Route::middleware([
         Route::post('/{wip}/convert', [ProductionWipApiController::class, 'convert'])
             ->middleware(['production.api.idempotency', 'throttle:production-api-write'])
             ->name('api.v1.production.wip.convert');
-    });
-
-    // --- Production Schedules ---
-    Route::prefix('schedules')->group(function () {
-        Route::get('/export', [ProductionScheduleApiController::class, 'export'])->name('api.v1.production.schedules.export');
-        Route::get('/', [ProductionScheduleApiController::class, 'index'])->name('api.v1.production.schedules.index');
-        Route::post('/', [ProductionScheduleApiController::class, 'store'])
-            ->middleware('throttle:production-api-write')
-            ->name('api.v1.production.schedules.store');
-        Route::get('/{schedule}', [ProductionScheduleApiController::class, 'show'])->name('api.v1.production.schedules.show');
-        Route::post('/{schedule}/release', [ProductionScheduleApiController::class, 'release'])
-            ->middleware('throttle:production-api-write')
-            ->name('api.v1.production.schedules.release');
-        Route::post('/{schedule}/cancel', [ProductionScheduleApiController::class, 'cancel'])
-            ->middleware('throttle:production-api-write')
-            ->name('api.v1.production.schedules.cancel');
     });
 
     // --- Plant Maintenance ---

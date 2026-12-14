@@ -1,8 +1,6 @@
 <?php
 
 use App\Domains\Sales\Controllers\SalesOrderController;
-use App\Domains\Sales\Controllers\MaterialRequestController;
-use App\Domains\Sales\Controllers\MaterialRequirementController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('sales')
@@ -21,33 +19,6 @@ Route::prefix('sales')
         Route::post('orders/{order}/short-close', [SalesOrderController::class, 'shortClose'])->name('orders.short-close');
         Route::get('orders/{order}/download', [SalesOrderController::class, 'downloadPdf'])->name('orders.download');
 
-        // Material Requirements Routes (Alias Redirects to /inventory/material-requirements)
-        Route::get('material-requirements', [MaterialRequirementController::class, 'index'])->name('material-requirements.index');
-        Route::get('material-requirements/create', fn(\Illuminate\Http\Request $request) => redirect()->route('inventory.material-requirements.create', $request->query()))->name('material-requirements.create');
-        Route::post('material-requirements', [MaterialRequirementController::class, 'store'])->name('material-requirements.store');
-        Route::get('material-requirements/{delivery}', fn($delivery) => redirect()->route('inventory.material-requirements.show', $delivery))->name('material-requirements.show');
-        Route::post('material-requirements/{delivery}/ship', [\App\Domains\Sales\Controllers\MaterialRequirementController::class, 'ship'])->name('material-requirements.ship');
-        Route::post('material-requirements/{delivery}/cancel', [\App\Domains\Sales\Controllers\MaterialRequirementController::class, 'cancel'])->name('material-requirements.cancel');
-        Route::post('material-requirements/{delivery}/release', [\App\Domains\Sales\Controllers\MaterialRequirementController::class, 'releaseForDispatch'])->name('material-requirements.release');
-
-        Route::post('material-requirements/items/{itemId}/warehouse', [\App\Domains\Sales\Controllers\MaterialRequirementController::class, 'updateWarehouse'])->name('material-requirements.update-warehouse');
-        Route::post('material-requirements/items/{itemId}/reserve', [\App\Domains\Sales\Controllers\MaterialRequirementController::class, 'reserveQty'])->name('material-requirements.reserve-qty');
-        Route::post('material-requirements/items/{itemId}/indent', [\App\Domains\Sales\Controllers\MaterialRequirementController::class, 'mockIndent'])->name('material-requirements.mock-indent');
-        Route::post('material-requirements/items/{itemId}/mo', [\App\Domains\Sales\Controllers\MaterialRequirementController::class, 'mockMo'])->name('material-requirements.mock-mo');
-        Route::post('material-requirements/{delivery}/picking', [\App\Domains\Sales\Controllers\MaterialRequirementController::class, 'startPicking'])->name('material-requirements.picking');
-        Route::post('material-requirements/{delivery}/pack', [\App\Domains\Sales\Controllers\MaterialRequirementController::class, 'pack'])->name('material-requirements.pack');
-        Route::post('material-requirements/{delivery}/dispatch', [\App\Domains\Sales\Controllers\MaterialRequirementController::class, 'dispatch'])->name('material-requirements.dispatch');
-        Route::post('material-requirements/{delivery}/dispatch-order', [\App\Domains\Sales\Controllers\MaterialRequirementController::class, 'storeDispatchOrder'])->name('material-requirements.dispatch-order.store');
-        Route::post('material-requirements/{delivery}/deliver', [\App\Domains\Sales\Controllers\MaterialRequirementController::class, 'deliver'])->name('material-requirements.deliver');
-
-        // Material Requests (Prod) Routes (Alias Redirects to /inventory/material-requests)
-        Route::get('material-requests/export', [\App\Domains\Sales\Controllers\MaterialRequestController::class, 'export'])->name('sales.material-requests.export');
-        Route::get('material-requests', fn() => redirect()->route('inventory.material-requests.index'))->name('material-requests.index');
-        Route::get('material-requests/{id}', fn($id) => redirect()->route('inventory.material-requests.show', $id))->name('material-requests.show');
-        Route::post('material-requests/items/{id}/reserve', [MaterialRequestController::class, 'reserve'])->name('material-requests.reserve');
-        Route::post('material-requests/items/{id}/issue', [MaterialRequestController::class, 'issue'])->name('material-requests.issue');
-        Route::post('material-requests/items/{id}/create-pr', [MaterialRequestController::class, 'createPurchaseRequisition'])->name('material-requests.create-pr');
-        Route::post('material-requests/{id}/bulk-action', [MaterialRequestController::class, 'bulkAction'])->name('material-requests.bulk-action');
         // Transporter Master Routes (Alias Redirect to Platform Transporters)
         Route::get('transporters', fn() => redirect()->route('platform.transporters.index'))->name('transporters.index');
 
@@ -56,7 +27,7 @@ Route::prefix('sales')
         Route::get('dispatches/export', [\App\Domains\Sales\Controllers\DispatchOrderController::class, 'export'])->name('dispatches.export');
         Route::get('dispatches/create', fn() => redirect()->route('inventory.dispatches.create', request()->query()))->name('dispatches.create');
         Route::post('dispatches', [\App\Domains\Sales\Controllers\DispatchOrderController::class, 'store'])->name('dispatches.store');
-        Route::get('dispatches/material-requirements', [\App\Domains\Sales\Controllers\DispatchOrderController::class, 'pendingMaterialRequirements'])->name('dispatches.pending-mr');
+        Route::get('dispatches/pending-orders', [\App\Domains\Sales\Controllers\DispatchOrderController::class, 'pendingSalesOrders'])->name('dispatches.pending-orders');
         Route::get('dispatches/sales-order-invoices', [\App\Domains\Sales\Controllers\DispatchOrderController::class, 'getSalesOrderInvoices'])->name('dispatches.sales-order-invoices');
         Route::get('dispatches/available-serials', [\App\Domains\Sales\Controllers\DispatchOrderController::class, 'getAvailableSerials'])->name('dispatches.available-serials');
         Route::get('dispatches/available-batches', [\App\Domains\Sales\Controllers\DispatchOrderController::class, 'getAvailableBatches'])->name('dispatches.available-batches');

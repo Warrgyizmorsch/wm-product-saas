@@ -13,9 +13,6 @@ return [
         'section' => 'supply_chain', 'order' => 10, 'module' => 'inventory',
         'label' => 'inventory.store', 'default' => 'Store', 'icon' => 'feather-archive',
         'children' => [
-            ['label' => 'inventory.material_requirements', 'default' => 'Material Requirements', 'route' => 'inventory.material-requirements.index', 'permission' => ['sales.material_requirements.view', 'inventory.material_requirements.view', 'inventory.warehouses.manage']],
-            ['label' => 'inventory.mrp_shortage_analysis', 'default' => 'MRP & Shortage Analysis', 'route' => 'inventory.mrp-shortage.index', 'permission' => ['inventory.warehouses.manage', 'inventory.material_requirements.view', 'production.plans.view']],
-            ['label' => 'inventory.material_requests_prod', 'default' => 'Material Requests (Prod)', 'route' => 'inventory.material-requests.index', 'permission' => ['inventory.warehouses.manage', 'inventory.material_requirements.view']],
             ['label' => 'inventory.dispatch_orders', 'default' => 'Dispatch Orders', 'route' => 'inventory.dispatches.index', 'permission' => ['sales.dispatches.view', 'inventory.dispatches.view', 'inventory.warehouses.manage']],
             ['label' => 'inventory.transporters_master', 'default' => 'Transporters Master', 'route' => 'platform.transporters.index', 'permission' => ['sales.dispatches.view', 'sales.orders.view', 'inventory.dispatches.view', 'inventory.warehouses.manage']],
         ],

@@ -198,24 +198,26 @@ class SalesOrderTest extends TestCase
         $order->refresh();
         $this->assertEquals('Confirmed', $order->status);
 
-        // 2. Ship via Material Requirement
-        $do = \App\Domains\Sales\Models\MaterialRequirement::create([
-            'tenant_id' => $this->tenant->id,
-            'sales_order_id' => $order->id,
-            'requirement_number' => 'MR-001',
-            'requirement_date' => now(),
-            'status' => 'Draft',
-        ]);
-        $doItem = $do->items()->create([
-            'sales_order_item_id' => $item->id,
-            'product_id' => $this->product->id,
-            'warehouse_id' => $warehouse->id,
-            'quantity' => 1,
-        ]);
-
-        $response = $this->actingAs($this->user)
+        // 2. Ship directly via Dispatch Order
+        $dispatchResp = $this->actingAs($this->user)
             ->withHeader('X-Tenant', 'test-tenant')
-            ->post(route('sales.material-requirements.ship', $do->id));
+            ->post(route('sales.dispatches.store'), [
+                'sales_order_id' => $order->id,
+                'dispatch_date' => now()->toDateString(),
+                'items' => [[
+                    'sales_order_item_id' => $item->id,
+                    'product_id' => $this->product->id,
+                    'warehouse_id' => $warehouse->id,
+                    'quantity' => 1,
+                ]],
+            ]);
+        $dispatchResp->assertRedirect();
+
+        $dispatch = \App\Domains\Sales\Models\DispatchOrder::where('sales_order_id', $order->id)->firstOrFail();
+
+        $this->actingAs($this->user)
+            ->withHeader('X-Tenant', 'test-tenant')
+            ->post(route('sales.dispatches.ship', $dispatch->id));
 
         $order->refresh();
         $this->assertEquals('Shipped', $order->status);
@@ -344,14 +346,14 @@ class SalesOrderTest extends TestCase
         // Confirm Order
         $order->update(['status' => 'Confirmed']);
 
-        // 1. Create Material Requirement — verify only Buy item is present
+        // 1. Dispatch Pending Sales Orders — verify confirmed SO is selectable directly for Dispatch
         $response = $this->actingAs($this->user)
             ->withHeader('X-Tenant', 'test-tenant')
-            ->get(route('sales.material-requirements.create', ['sales_order_id' => $order->id]));
+            ->getJson(route('sales.dispatches.pending-orders'));
 
-        $response->assertStatus(200);
-        $response->assertSee('Buy Widget');
-        $response->assertDontSee('Mfg Widget');
+        $response->assertStatus(200)
+            ->assertSee('SO-SUPPLIER-TEST')
+            ->assertSee('Buy Widget');
 
         // 2. Create Production Order — verify only Manufacture item is present
         $response = $this->actingAs($this->user)
@@ -360,6 +362,8 @@ class SalesOrderTest extends TestCase
 
         $response->assertStatus(200);
         $response->assertSee('Mfg Widget');
-        $response->assertDontSee('Buy Widget');
+        $prodSelect = $response->viewData('products')->pluck('name')->all();
+        $this->assertContains('Mfg Widget', $prodSelect);
+        $this->assertNotContains('Buy Widget', $prodSelect);
     }
 }

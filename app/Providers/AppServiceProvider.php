@@ -19,7 +19,6 @@ use App\Domains\Production\Models\ProductionOrder;
 use App\Domains\Production\Models\ProductionRequisitionSlip;
 use App\Domains\Production\Models\ProductionSerialNumber;
 use App\Domains\Inventory\Models\Batch as InventoryBatch;
-use App\Domains\Sales\Models\MaterialRequirement;
 use App\Domains\Sales\Models\SalesOrder;
 
 class AppServiceProvider extends ServiceProvider
@@ -91,18 +90,6 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(
             \App\Domains\Production\Repositories\ProductionWipRepositoryInterface::class,
             \App\Domains\Production\Repositories\ProductionWipRepository::class
-        );
-
-        // ── Production: Production Schedule ────────────────────────────────────
-        $this->app->bind(
-            \App\Domains\Production\Repositories\ProductionScheduleRepositoryInterface::class,
-            \App\Domains\Production\Repositories\ProductionScheduleRepository::class
-        );
-
-        // ── Production: Production Plan & MRP ─────────────────────────────────
-        $this->app->bind(
-            \App\Domains\Production\Repositories\ProductionPlanRepositoryInterface::class,
-            \App\Domains\Production\Repositories\ProductionPlanRepository::class
         );
 
         // ── Production: Quality Management ────────────────────────────────────
@@ -419,7 +406,6 @@ class AppServiceProvider extends ServiceProvider
             'delivery_order' => DeliveryOrder::class,
             'mo' => ProductionOrder::class,
             'material_request' => ProductionRequisitionSlip::class,
-            'material_requirement' => MaterialRequirement::class,
             'so' => SalesOrder::class,
             'order' => ProductionOrder::class,
             'batch' => ProductionBatch::class,
@@ -563,11 +549,6 @@ class AppServiceProvider extends ServiceProvider
         );
 
         \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\Production\Models\ProductionPlan::class,
-            \App\Domains\Production\Policies\ProductionPlanPolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
             \App\Domains\Production\Models\ProductionOrder::class,
             \App\Domains\Production\Policies\ProductionOrderPolicy::class
         );
@@ -696,26 +677,6 @@ class AppServiceProvider extends ServiceProvider
 
         // ── Purchase Policies ─────────────────────────────────────────────────
         \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\Purchase\Models\PurchaseOrder::class,
-            \App\Domains\Purchase\Policies\PurchaseOrderPolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\Purchase\Models\PurchaseRequisition::class,
-            \App\Domains\Purchase\Policies\PurchaseRequisitionPolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\Purchase\Models\PurchaseRfq::class,
-            \App\Domains\Purchase\Policies\PurchaseRfqPolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\Purchase\Models\GoodsReceiptNote::class,
-            \App\Domains\Purchase\Policies\GoodsReceiptNotePolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
             \App\Domains\Purchase\Models\VendorBill::class,
             \App\Domains\Purchase\Policies\VendorBillPolicy::class
         );
@@ -775,11 +736,6 @@ class AppServiceProvider extends ServiceProvider
         \Illuminate\Support\Facades\Gate::policy(
             \App\Domains\Sales\Models\SalesOrder::class,
             \App\Domains\Sales\Policies\SalesOrderPolicy::class
-        );
-
-        \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\Sales\Models\MaterialRequirement::class,
-            \App\Domains\Sales\Policies\MaterialRequirementPolicy::class
         );
 
         \Illuminate\Support\Facades\Gate::policy(

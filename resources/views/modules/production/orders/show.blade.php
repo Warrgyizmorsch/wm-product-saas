@@ -186,12 +186,17 @@
         </x-ui.button>
 
         @if($order->isPreRelease())
-            {{-- UR-12 (M-24): Release & Plan is always possible. Material not issued yet is a SOFT warning that is confirmed in the dialog
-                 ("The materials are not released. Do you still want to schedule it?"), not a block. --}}
-            <x-ui.button type="button" variant="{{ !empty($materialsNotReleased) ? 'warning' : 'success' }}" icon="feather-play-circle" data-bs-toggle="modal"
-                data-bs-target="#scheduleModal" title="{{ !empty($materialsNotReleased) ? __('production.materials_not_released_confirm') : '' }}">
-                {{ __('production.release_and_plan') }}
-            </x-ui.button>
+            <form method="POST" action="{{ route('production.orders.release', $order->id) }}" class="d-inline"
+                @if(!empty($materialsNotReleased)) onsubmit="return confirm({{ json_encode(__('production.materials_not_released_confirm')) }});" @endif>
+                @csrf
+                @if(!empty($materialsNotReleased))
+                    <input type="hidden" name="confirm_materials" value="1">
+                @endif
+                <x-ui.button type="submit" variant="{{ !empty($materialsNotReleased) ? 'warning' : 'success' }}" icon="feather-play-circle"
+                    title="{{ !empty($materialsNotReleased) ? __('production.materials_not_released_confirm') : '' }}">
+                    {{ __('production.release_order') }}
+                </x-ui.button>
+            </form>
 
             {{-- Grouped Header Actions Dropdown --}}
             <x-ui.action-dropdown id="headerActionsDropdownDraft">
@@ -241,14 +246,6 @@
         @endif
 
         @if($order->isReleased() || $order->isInProgress())
-            @if($order->schedules->isEmpty())
-                {{-- Generate Schedule Button --}}
-                <x-ui.button type="button" variant="primary" icon="feather-calendar" data-bs-toggle="modal"
-                    data-bs-target="#scheduleModal">
-                    {{ __('production.generate_schedule') }}
-                </x-ui.button>
-            @endif
-
             {{-- Grouped Actions Dropdown --}}
             <x-ui.action-dropdown id="headerActionsDropdown">
                 <li>
@@ -353,13 +350,9 @@
                 {{ __('production.operators_assigned_operations_notice') }} <a
                     href="{{ route('production.mes.operator.dashboard') }}"
                     class="fw-bold text-primary text-decoration-underline">{{ __('production.mes_operator_console') }}</a>.
-            @elseif($existingSchedule)
-                {{ __('production.the_schedule') }} <a href="{{ route('production.schedules.show', $existingSchedule->id) }}"
-                    class="fw-bold text-primary text-decoration-underline">[{{ $existingSchedule->schedule_number }}]</a> {{ __('production.schedule_generated_notice') }} <a href="?tab=vtab-operations"
-                    class="fw-bold text-primary text-decoration-underline">{{ __('production.operations_routing_tab') }}</a> {{ __('production.to_begin_execution') }}
             @else
-                {{ __('production.order_released_notice') }} <a href="javascript:void(0)" class="fw-bold text-primary text-decoration-underline"
-                    data-bs-toggle="modal" data-bs-target="#scheduleModal">{{ __('production.generate_schedule') }}</a> {{ __('production.to_plan_work_centers') }}
+                <a href="?tab=vtab-operations" class="fw-bold text-primary text-decoration-underline">{{ __('production.operations_routing_tab') }}</a>
+                &bull; <a href="{{ route('production.mes.dashboard') }}" class="fw-bold text-primary text-decoration-underline">{{ __('production.shop_floor_mes') }}</a>.
             @endif
         @elseif($order->isInProgress())
             {{ __('production.production_active_shopfloor_notice') }} <a href="?tab=vtab-wip"
@@ -481,10 +474,7 @@
                             class="fw-semibold text-muted fs-13">{{ __('production.source_plan') }}:</span></div>
                     <div class="col-md-8">
                         @if($order->plan)
-                            <a href="{{ route('production.plans.show', $order->production_plan_id) }}"
-                                class="fw-bold text-primary fs-13">
-                                {{ $order->plan->plan_number }}
-                            </a>
+                            <span class="fw-bold text-dark fs-13">{{ $order->plan->plan_number }}</span>
                         @else
                             <span class="text-dark fw-bold fs-13">{{ __('production.direct_order_no_plan') }}</span>
                         @endif
@@ -659,9 +649,7 @@
                                                     </td>
                                                     <td>{{ $schedule->scheduled_at ? $schedule->scheduled_at->format('Y-m-d H:i') : '—' }}
                                                     </td>
-                                                    <td>
-                                                        <x-ui.action-dropdown :viewUrl="route('production.schedules.show', $schedule->id)" />
-                                                    </td>
+                                                    <td>—</td>
                                                 </tr>
                                             @endforeach
                                         </tbody>
@@ -701,10 +689,7 @@
                                         <div class="text-muted fs-11 text-uppercase mb-1">{{ __('production.source_plan') }}
                                         </div>
                                         @if($order->plan)
-                                            <a href="{{ route('production.plans.show', $order->production_plan_id) }}"
-                                                class="fw-bold text-primary">
-                                                {{ $order->plan->plan_number }}
-                                            </a>
+                                            <span class="fw-bold text-dark">{{ $order->plan->plan_number }}</span>
                                         @else
                                             <span class="text-dark fw-bold">{{ __('production.direct_order_no_plan') }}</span>
                                         @endif
@@ -3417,10 +3402,9 @@
                                         @forelse($slips as $slip)
                                             <tr>
                                                 <td>
-                                                    <a href="{{ route('sales.material-requests.show', $slip->id) }}"
-                                                        class="fw-bold text-primary font-monospace">
+                                                    <span class="fw-bold text-primary font-monospace">
                                                         {{ $slip->requisition_number }}
-                                                    </a>
+                                                    </span>
                                                 </td>
                                                 <td class="text-muted">{{ $slip->requisition_date }}</td>
                                                 <td>
@@ -3478,8 +3462,7 @@
                                                     @endif
                                                 </td>
                                                 <td class="text-end">
-                                                    <x-ui.action-dropdown :viewUrl="route('sales.material-requests.show', $slip->id)">
-                                                    </x-ui.action-dropdown>
+                                                    <span class="text-muted fs-12">—</span>
                                                 </td>
                                             </tr>
                                         @empty
@@ -4237,78 +4220,6 @@
                         onclick="document.getElementById('orderAssignForm').submit();">Assign Operator</button>
                 </x-slot>
             </x-ui.modal>
-
-            @if($order->isPreRelease() || $order->schedules->isEmpty())
-                {{-- Generate Schedule / Release & Plan Modal --}}
-                <x-ui.modal id="scheduleModal"
-                    title="{{ $order->isPreRelease() ? 'Release & Plan Production Schedule' : __('production.generate_schedule') }}"
-                    class="text-start">
-                    <form method="POST" action="{{ route('production.schedules.store') }}" id="scheduleForm">
-                        @csrf
-
-                        <input type="hidden" name="production_order_id" value="{{ $order->id }}">
-
-                        <div class="mb-3">
-                            <label class="form-label fw-semibold text-muted fs-12">{{ __('production.production_order') }}</label>
-                            <div class="p-2.5 bg-light rounded text-dark fs-13 border">
-                                <strong>Order Number:</strong> {{ $order->order_number }} <br>
-                                <strong>Target Product:</strong> {{ $order->product->name }} ({{ $order->product->sku }}) <br>
-                                <strong>Ordered Quantity:</strong> {{ number_format($order->quantity_ordered ?? $order->quantity_planned ?? 0, 2) }}
-                                {{ $order->product->uom?->code ?? 'units' }}
-                            </div>
-                        </div>
-
-                        <x-ui.odoo-form-ui type="input" :label="__('production.schedule_start_date')" name="start_date"
-                            inputType="datetime-local" :value="old('start_date', now()->format('Y-m-d\TH:i'))" :required="true" />
-
-                        <x-ui.odoo-form-ui type="select" :label="__('production.scheduling_type')" name="scheduling_type"
-                            :required="true">
-                            <option value="forward" {{ old('scheduling_type', 'forward') === 'forward' ? 'selected' : '' }}>
-                                {{ __('production.forward_scheduling') }} (Earliest Start Date)
-                            </option>
-                            <option value="backward" {{ old('scheduling_type') === 'backward' ? 'selected' : '' }}>
-                                {{ __('production.backward_scheduling') }} (Just-in-Time / Delivery Due Date)
-                            </option>
-                        </x-ui.odoo-form-ui>
-
-                        <x-ui.odoo-form-ui type="textarea" :label="__('production.description') ?? 'Notes'" name="notes"
-                            placeholder="Optional scheduling notes or remarks..." :value="old('notes')" />
-
-                        @if($order->isPreRelease() && !empty($readiness['actionable_blockers']))
-                            {{-- PX-09: releasing with blocked operations needs an explicit confirmation --}}
-                            <div class="alert alert-warning fs-12 mb-0">
-                                <strong>These operations are blocked right now:</strong>
-                                <ul class="mb-2 ps-3">
-                                    @foreach(collect($readiness['actionable_blockers'])->take(6) as $b)
-                                        <li>Op #{{ $b['sequence'] ?? '—' }}: {{ $b['message'] ?? 'Blocker' }}</li>
-                                    @endforeach
-                                </ul>
-                                <label class="d-flex align-items-center gap-2 mb-0">
-                                    <input type="checkbox" name="confirm_blocked" value="1" class="form-check-input mt-0">
-                                    Release anyway
-                                </label>
-                            </div>
-                        @endif
-                        @if($order->isPreRelease() && !empty($materialsNotReleased))
-                            {{-- UR-12 (M-24): a SOFT warning — the order can still be scheduled, even with 0 material issued, after the user says OK --}}
-                            <div class="alert alert-warning fs-12 mt-3 mb-0">
-                                <strong><i class="feather-alert-triangle me-1"></i>{{ __('production.materials_not_released_confirm') }}</strong>
-                                <div class="text-muted mt-1">{{ __('production.materials_not_released_hint') }}</div>
-                                <input type="hidden" name="confirm_materials" value="0" id="confirmMaterialsInput">
-                            </div>
-                        @endif
-                    </form>
-                    <x-slot name="footer">
-                        <button type="button" class="btn btn-light-brand"
-                            data-bs-dismiss="modal">{{ __('production.cancel') }}</button>
-                        <button type="submit" class="btn btn-success text-white"
-                            onclick="var c = document.getElementById('confirmMaterialsInput'); if (c) { if (!confirm({{ json_encode(__('production.materials_not_released_confirm')) }})) { return false; } c.value = 1; } document.getElementById('scheduleForm').submit();">
-                            <i class="feather-check-circle me-1"></i>
-                            {{ $order->isPreRelease() ? 'Release & Generate Schedule' : __('production.generate_schedule') }}
-                        </button>
-                    </x-slot>
-                </x-ui.modal>
-            @endif
 
         </div>{{-- end .erp-single-panel --}}
 

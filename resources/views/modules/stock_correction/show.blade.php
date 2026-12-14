@@ -62,7 +62,7 @@
                 <tr><th>{{ __('stock_correction.to_product') }}</th><td>{{ $c->toProduct?->name }}</td></tr>
                 <tr><th>{{ __('stock_correction.quantity') }}</th><td>{{ $q4($c->from_quantity) }} {{ $unitOf($c->fromProduct) }} → {{ $q4($c->to_quantity) }} {{ $unitOf($c->toProduct) }} ({{ $q4($c->quantity_kg) }} kg)</td></tr>
                 <tr><th>{{ __('stock_correction.warehouse') }}</th><td>{{ $c->warehouse?->name }}</td></tr>
-                <tr><th>{{ __('stock_correction.linked_to') }}</th><td>@if($source)<a href="{{ $source['url'] }}">{{ $source['label'] }}</a> ({{ __('stock_correction.source_' . $c->source_type) }})@else — @endif</td></tr>
+                <tr><th>{{ __('stock_correction.linked_to') }}</th><td>@if($source)@if(!empty($source['url']))<a href="{{ $source['url'] }}">{{ $source['label'] }}</a>@else{{ $source['label'] }}@endif ({{ __('stock_correction.source_' . $c->source_type) }})@else — @endif</td></tr>
                 <tr><th>{{ __('stock_correction.extra_cost') }}</th><td>{{ $c->extra_cost !== null ? $q4($c->extra_cost) : '—' }}</td></tr>
                 <tr><th>{{ __('stock_correction.reason') }}</th><td>{{ $c->reason ?: '—' }}</td></tr>
                 <tr><th>{{ __('stock_correction.requested_by') }}</th><td>{{ $c->requester?->name }} · {{ $c->created_at?->format('d M Y H:i') }}</td></tr>

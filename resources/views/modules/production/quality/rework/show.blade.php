@@ -160,10 +160,7 @@
             @if($rework->requisitionSlips->isNotEmpty())
                 <div class="mb-3 bg-light rounded p-2 border">
                     <div class="d-flex align-items-center justify-content-between mb-2">
-                        <span class="fs-11 fw-bold text-uppercase text-muted"><i class="feather-file-text me-1"></i>Store Requisition Slips (Material Requests)</span>
-                        <a href="{{ route('inventory.material-requests.index') }}" class="fs-11 text-primary text-decoration-none" target="_blank">
-                            View Store Queue <i class="feather-external-link ms-1"></i>
-                        </a>
+                        <span class="fs-11 fw-bold text-uppercase text-muted"><i class="feather-file-text me-1"></i>Store Requisition Slips</span>
                     </div>
                     <div class="d-flex flex-wrap gap-2">
                         @foreach($rework->requisitionSlips as $slip)
@@ -174,11 +171,11 @@
                                     default => 'bg-soft-warning text-warning',
                                 };
                             @endphp
-                            <a href="{{ route('inventory.material-requests.show', $slip->id) }}" class="badge bg-white text-dark border p-2 text-decoration-none d-flex align-items-center gap-2" title="Click to view Store Material Request details">
+                            <span class="badge bg-white text-dark border p-2 d-flex align-items-center gap-2">
                                 <span class="font-monospace fw-bold text-primary">{{ $slip->requisition_number }}</span>
                                 <span class="badge {{ $badgeClass }} fs-10 text-uppercase">{{ $slip->status }}</span>
                                 <span class="text-muted fs-11">({{ $slip->items->count() }} {{ Str::plural('item', $slip->items->count()) }})</span>
-                            </a>
+                            </span>
                         @endforeach
                     </div>
                 </div>

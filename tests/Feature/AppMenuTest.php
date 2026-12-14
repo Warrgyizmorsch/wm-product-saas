@@ -91,7 +91,7 @@ class AppMenuTest extends TestCase
 
     public function test_a_group_named_like_its_app_is_replaced_by_its_screens(): void
     {
-        foreach (['purchase.orders.index' => 'Purchase', 'inventory.products.index' => 'Inventory', 'sales.orders.index' => 'Sales'] as $route => $app) {
+        foreach (['purchase.bills.index' => 'Purchase', 'inventory.products.index' => 'Inventory', 'sales.orders.index' => 'Sales'] as $route => $app) {
             $nav = $this->nav($this->owner, $route);
 
             foreach ($nav['items'] as $item) {
@@ -100,7 +100,7 @@ class AppMenuTest extends TestCase
         }
 
         // Other groups stay grouped: an active page inside one keeps that group highlighted.
-        $active = collect($this->nav($this->owner, 'purchase.pr-approvals.index')['items'])->filter(fn (array $item) => $item['active']);
+        $active = collect($this->nav($this->owner, 'inventory.dispatches.index')['items'])->filter(fn (array $item) => $item['active']);
         $this->assertCount(1, $active);
         $this->assertNotEmpty($active->first()['children']);
     }
@@ -112,8 +112,8 @@ class AppMenuTest extends TestCase
             'sales.orders.index' => 'sales',
             'supply-chain.dashboard' => 'inventory',
             'inventory.products.index' => 'inventory',
-            'purchase.orders.index' => 'purchase',
-            'grns.index' => 'purchase',
+            'purchase.bills.index' => 'purchase',
+            'purchase.payments.index' => 'purchase',
             'production.orders.index' => 'production',
             'hrms.org.index' => 'hrms',
             'accounting.dashboard' => 'accounting',

@@ -399,7 +399,9 @@ class ProductionNotificationService
             $schedNum = $schedule->schedule_number ?? "SCHED-{$schedule->id}";
             $title = 'Production Schedule Released';
             $message = "Production schedule [{$schedNum}] has been released for execution.";
-            $actionUrl = route('production.schedules.show', ['schedule' => $schedule->id]);
+            $actionUrl = \Illuminate\Support\Facades\Route::has('production.schedules.show')
+                ? route('production.schedules.show', ['schedule' => $schedule->id])
+                : route('production.orders.show', ['order' => $schedule->production_order_id]);
             $icon = 'feather-layers';
             $data = [
                 'schedule_id' => $schedule->id,

@@ -90,16 +90,4 @@ return [
             ['label' => 'production.pm_schedules', 'default' => 'PM Schedules', 'route' => 'production.maintenance.schedules.index', 'active_routes' => ['production.maintenance.schedules.*']],
         ],
     ],
-    [
-        'section' => 'production', 'order' => 80,
-        'label' => 'production.advanced_planning', 'default' => 'Advanced Planning', 'icon' => 'feather-cpu',
-        'children' => [
-            ['label' => 'production.production_plans', 'default' => 'Production Plans', 'route' => 'production.plans.index', 'active_routes' => ['production.plans.*']],
-            ['label' => 'production.production_schedules', 'default' => 'Production Schedules', 'route' => 'production.schedules.index', 'active_routes' => ['production.schedules.index', 'production.schedules.show', 'production.schedules.create', 'production.schedules.work-center-view', 'production.schedules.dispatch-board*']],
-            ['label' => 'production.calendar_schedule_view', 'default' => 'Calendar Schedule View', 'route' => 'production.schedules.calendar', 'active_routes' => ['production.schedules.calendar']],
-            ['label' => 'production.capacity_planning', 'default' => 'Capacity Planning', 'route' => 'production.capacity.index', 'active_routes' => ['production.capacity.*']],
-            ['label' => 'production.planning_scenarios', 'default' => 'Planning Scenarios / What-if', 'route' => 'production.schedules.scenarios.index', 'active_routes' => ['production.schedules.scenarios.*']],
-            ['label' => 'production.planning_exceptions', 'default' => 'Planning Exceptions / At-Risk', 'route' => 'production.planning-exceptions.index', 'active_routes' => ['production.planning-exceptions.*', 'production.orders.risk-analysis']],
-        ],
-    ],
 ];

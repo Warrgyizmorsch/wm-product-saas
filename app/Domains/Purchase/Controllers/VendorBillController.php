@@ -182,8 +182,8 @@ class VendorBillController extends Controller
         }
 
         if (!$selectedGrn) {
-            return redirect()->route('purchase.grns.index')
-                ->with('error', 'No Approved Goods Receipt Note found to create a bill.');
+            return redirect()->route('purchase.bills.create-service')
+                ->with('info', 'No Approved Goods Receipt Note found. Creating a direct Vendor Bill.');
         }
 
         $vendors = Vendor::where('tenant_id', $tenantId)->where('status', 'active')->get();

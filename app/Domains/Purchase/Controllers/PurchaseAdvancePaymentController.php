@@ -115,12 +115,7 @@ class PurchaseAdvancePaymentController extends Controller
 
         \App\Domains\Purchase\Services\PurchaseNotificationService::notifyAdvanceRecorded($advance);
 
-        if ($advance->purchase_order_id) {
-            return redirect()->route('purchase.orders.show', $advance->purchase_order_id)
-                ->with('success', "Advance Payment {$advance->advance_number} recorded successfully.");
-        }
-
-        return redirect()->route('purchase.advances.index')
+        return redirect()->route('purchase.advances.show', $advance->id)
             ->with('success', "Advance Payment {$advance->advance_number} recorded successfully.");
     }
 

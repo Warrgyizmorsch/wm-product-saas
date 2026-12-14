@@ -517,44 +517,6 @@ class GlobalSearchService
     {
         $results = [];
 
-        // Purchase Orders
-        if ($this->hasAnyPermission($user, ['purchase.orders.view', 'purchase.orders.create'])) {
-            $pos = \App\Domains\Purchase\Models\PurchaseOrder::query()
-                ->select(['id', 'purchase_order_number', 'status', 'grand_total'])
-                ->where('purchase_order_number', 'like', "{$query}%")
-                ->limit($limit)
-                ->get();
-
-            foreach ($pos as $po) {
-                $results[] = [
-                    'category' => 'Purchase Orders',
-                    'title' => (string) $po->purchase_order_number,
-                    'subtitle' => 'Status: ' . ucfirst((string) $po->status) . ($po->grand_total ? ' • ' . number_format((float) $po->grand_total, 2) : ''),
-                    'url' => route('purchase.orders.show', $po->id),
-                    'icon' => 'feather-truck',
-                ];
-            }
-        }
-
-        // Purchase RFQs
-        if ($this->hasAnyPermission($user, ['purchase.rfqs.view', 'purchase.rfqs.create'])) {
-            $rfqs = \App\Domains\Purchase\Models\PurchaseRfq::query()
-                ->select(['id', 'rfq_number', 'status'])
-                ->where('rfq_number', 'like', "{$query}%")
-                ->limit($limit)
-                ->get();
-
-            foreach ($rfqs as $rfq) {
-                $results[] = [
-                    'category' => 'Purchase RFQs',
-                    'title' => (string) $rfq->rfq_number,
-                    'subtitle' => 'Status: ' . ucfirst((string) $rfq->status),
-                    'url' => route('purchase.rfqs.show', $rfq->id),
-                    'icon' => 'feather-clipboard',
-                ];
-            }
-        }
-
         // Vendor Bills
         if ($this->hasAnyPermission($user, ['purchase.bills.view', 'purchase.bills.create'])) {
             $bills = \App\Domains\Purchase\Models\VendorBill::query()

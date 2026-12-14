@@ -112,7 +112,6 @@ class DispatchOrderRepository
             ->whereIn('status', ['Confirmed', 'Partially Shipped', 'In Fulfillment', 'Partially Delivered'])
             ->with([
                 'customer',
-                'materialRequirements',
                 'items.product.uom',
                 'items.warehouse',
                 'dispatches' => function ($q) {
@@ -153,20 +152,6 @@ class DispatchOrderRepository
                 continue;
             }
 
-            // Must be released by Store Incharge via Material Requirement if MR exists
-            $mrs = $order->materialRequirements;
-            $hasMr = $mrs && $mrs->isNotEmpty();
-            if ($hasMr) {
-                $isReleased = $mrs->contains(function ($mr) {
-                    return in_array($mr->status, ['Released', 'Ready', 'Partially Ready', 'Picked', 'Packed', 'Dispatched', 'Partially Dispatched', 'Partially Delivered'])
-                        || $mr->items->contains(fn($i) => (float)($i->quantity_released ?? 0) > 0);
-                });
-                if (!$isReleased) {
-                    continue; // Skip until Store Incharge releases this requirement
-                }
-            }
-
-            $mrItems = $hasMr ? $mrs->flatMap->items : collect();
             $orderDispatches = $dispatchedAggregates->get($order->id, collect());
             $totalOrdered = 0;
             $totalDispatched = 0;
@@ -177,22 +162,9 @@ class DispatchOrderRepository
                     continue;
                 }
 
-                $matchingMrItem = null;
-                if ($hasMr) {
-                    $matchingMrItem = $mrItems->firstWhere('sales_order_item_id', $item->id)
-                        ?? $mrItems->firstWhere('product_id', $item->product_id);
-
-                    // If an MR exists, only show items that have been released by Store Incharge!
-                    $releasedQty = (float)($matchingMrItem?->quantity_released ?? 0);
-                    $isItemReleased = in_array($matchingMrItem?->status, ['Released', 'Picked', 'Packed', 'Dispatched', 'Partially Dispatched', 'Partially Delivered']) || $releasedQty > 0;
-
-                    if (!$isItemReleased) {
-                        continue; // Skip unreleased shortage items!
-                    }
-
-                    $effectiveOrdered = $releasedQty > 0 ? $releasedQty : (float)$item->quantity;
-                } else {
-                    $effectiveOrdered = (float)$item->quantity;
+                $effectiveOrdered = max(0.0, (float) $item->quantity - (float) ($item->cancelled_qty ?? 0));
+                if ($effectiveOrdered <= 0) {
+                    continue;
                 }
 
                 $dispRow = $orderDispatches->firstWhere('product_id', $item->product_id);
@@ -202,9 +174,8 @@ class DispatchOrderRepository
                 $totalOrdered += $effectiveOrdered;
                 $totalDispatched += min($effectiveOrdered, $dispatched);
 
-                // Use the warehouse selected during MR release!
-                $itemWarehouseId = $matchingMrItem?->warehouse_id ?: $item->warehouse_id;
-                $itemWarehouseName = $matchingMrItem?->warehouse?->name ?: ($item->warehouse?->name ?? 'Main');
+                $itemWarehouseId = $item->warehouse_id;
+                $itemWarehouseName = $item->warehouse?->name ?? 'Main';
                 $availStock = \App\Domains\Inventory\Services\StockService::getAvailableStock((int) $item->product_id, (int) $itemWarehouseId);
 
                 $itemsDetail[] = [
@@ -254,7 +225,7 @@ class DispatchOrderRepository
     {
         $allOrders = \App\Domains\Sales\Models\SalesOrder::where('tenant_id', $tenantId)
             ->whereIn('status', ['Confirmed', 'Partially Shipped', 'In Fulfillment', 'Partially Delivered'])
-            ->with(['items.product', 'materialRequirements'])
+            ->with(['items.product'])
             ->get();
 
         $dispatchedAggregates = DispatchOrderItem::whereHas('dispatchOrder', function ($q) use ($tenantId) {
@@ -272,20 +243,6 @@ class DispatchOrderRepository
                 continue;
             }
 
-            // Must be released by Store Incharge via Material Requirement if MR exists
-            $mrs = $order->materialRequirements;
-            $hasMr = $mrs && $mrs->isNotEmpty();
-            if ($hasMr) {
-                $isReleased = $mrs->contains(function ($mr) {
-                    return in_array($mr->status, ['Released', 'Ready', 'Partially Ready', 'Picked', 'Packed', 'Dispatched', 'Partially Dispatched', 'Partially Delivered'])
-                        || $mr->items->contains(fn($i) => (float)($i->quantity_released ?? 0) > 0);
-                });
-                if (!$isReleased) {
-                    continue; // Skip until Store Incharge releases this requirement
-                }
-            }
-
-            $mrItems = $hasMr ? $mrs->flatMap->items : collect();
             $orderDispatches = $dispatchedAggregates->get($order->id, collect());
             $totalOrdered = 0;
             $totalDispatched = 0;
@@ -296,17 +253,9 @@ class DispatchOrderRepository
                     continue;
                 }
 
-                if ($hasMr) {
-                    $matchingMrItem = $mrItems->firstWhere('sales_order_item_id', $item->id)
-                        ?? $mrItems->firstWhere('product_id', $item->product_id);
-                    $relQty = (float)($matchingMrItem?->quantity_released ?? 0);
-                    $isRel = in_array($matchingMrItem?->status, ['Released', 'Picked', 'Packed', 'Dispatched']) || $relQty > 0;
-                    if (!$isRel) {
-                        continue;
-                    }
-                    $ordered = $relQty > 0 ? $relQty : (float)$item->quantity;
-                } else {
-                    $ordered = (float)$item->quantity;
+                $ordered = max(0.0, (float) $item->quantity - (float) ($item->cancelled_qty ?? 0));
+                if ($ordered <= 0) {
+                    continue;
                 }
 
                 $hasPhysical = true;

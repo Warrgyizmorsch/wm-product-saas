@@ -148,9 +148,9 @@
                             </td>
                             <td>
                                 @if($adv->purchaseOrder)
-                                    <a href="{{ route('purchase.orders.show', $adv->purchaseOrder->id) }}" class="badge bg-soft-primary text-primary fs-11 fw-semibold text-decoration-none">
+                                    <span class="badge bg-soft-primary text-primary fs-11 fw-semibold">
                                         {{ $adv->purchaseOrder->order_number }}
-                                    </a>
+                                    </span>
                                 @else
                                     <span class="text-muted fs-12">—</span>
                                 @endif

@@ -5,7 +5,6 @@ namespace App\Domains\Sales\Controllers;
 use App\Domains\Inventory\Models\Product;
 use App\Domains\Inventory\Models\Warehouse;
 use App\Domains\Sales\Models\DispatchOrder;
-use App\Domains\Sales\Models\MaterialRequirement;
 use App\Domains\Platform\Models\Transporter;
 use App\Domains\Sales\Repositories\DispatchOrderRepository;
 use App\Domains\Sales\Services\DispatchOrderService;
@@ -84,37 +83,14 @@ class DispatchOrderController extends Controller
                     ->with('info', "Sales Order {$prefillSalesOrder->sales_order_number} contains only service items. Services do not require physical dispatch or shipping and can be directly invoiced.");
             }
             if ($prefillSalesOrder) {
-                $mr = MaterialRequirement::where('sales_order_id', $prefillSalesOrder->id)->first();
-                $mrId = $mr?->id;
+                $soId = $prefillSalesOrder->id;
             }
-        } elseif ($mrId) {
-            $mr = MaterialRequirement::with('salesOrder.customer')->find($mrId);
-            if ($mr && $mr->salesOrder && !in_array($mr->salesOrder->status, ['Confirmed', 'Partially Shipped', 'In Fulfillment', 'Partially Delivered'])) {
-                return redirect()->route('sales.dispatches.index')
-                    ->with('error', 'Sales Order must be Confirmed before creating a Dispatch Order.');
-            }
-            $prefillSalesOrder = $mr?->salesOrder;
-            $soId = $prefillSalesOrder?->id;
         }
 
-        $pendingDOsFormatted = $this->dispatchService->getPendingMaterialRequirementsFormatted();
-        $pendingDOIds = array_column($pendingDOsFormatted, 'id');
-        if ($mrId && !in_array((int)$mrId, $pendingDOIds)) {
-            $pendingDOIds[] = (int)$mrId;
+        $pendingDOs = $this->dispatchRepo->getPendingSalesOrders($tenantId, [], 200)->getCollection();
+        if ($prefillSalesOrder && !$pendingDOs->contains('id', $prefillSalesOrder->id) && in_array($prefillSalesOrder->status, ['Confirmed', 'Partially Shipped', 'In Fulfillment', 'Partially Delivered'])) {
+            $pendingDOs->prepend($prefillSalesOrder);
         }
-
-        $pendingDOs = MaterialRequirement::with([
-            'salesOrder.customer',
-            'items.product',
-            'items.warehouse',
-            'items.serialNumbers',
-        ])
-        ->whereHas('salesOrder', function ($q) {
-            $q->whereIn('status', ['Confirmed', 'Partially Shipped', 'In Fulfillment', 'Partially Delivered']);
-        })
-        ->whereIn('id', $pendingDOIds)
-        ->latest()
-        ->get();
 
         $customers    = \App\Domains\CRM\Models\Customer::where('tenant_id', $tenantId)->orderBy('name')->get();
         $products     = Product::where('tenant_id', $tenantId)->with(['uom'])->orderBy('name')->get();
@@ -133,11 +109,11 @@ class DispatchOrderController extends Controller
         return view('modules.sales.dispatches.create', compact('warehouses', 'transporters', 'autoCode', 'pendingDOs', 'customers', 'products', 'formattedWarehouses', 'formattedProducts', 'mrId', 'prefillSalesOrder', 'soId'));
     }
 
-    public function pendingMaterialRequirements(Request $request): JsonResponse
+    public function pendingSalesOrders(Request $request): JsonResponse
     {
         $this->authorize('create', DispatchOrder::class);
 
-        $result = $this->dispatchService->getPendingMaterialRequirementsFormatted();
+        $result = $this->dispatchService->getPendingSalesOrdersFormatted();
 
         return response()->json(['data' => $result]);
     }
@@ -275,6 +251,7 @@ class DispatchOrderController extends Controller
             'dispatch_date'           => ['required', 'date'],
             'notes'                   => ['nullable', 'string'],
             'items'                   => ['required', 'array', 'min:1'],
+            'items.*.sales_order_item_id' => ['nullable', 'exists:sales_order_items,id'],
             'items.*.material_requirement_item_id' => ['nullable', 'exists:material_requirement_items,id'],
             'items.*.invoice_item_id' => ['nullable', 'exists:invoice_items,id'],
             'items.*.product_id'      => ['required', 'exists:products,id'],

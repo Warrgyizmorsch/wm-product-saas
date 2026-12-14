@@ -93,7 +93,7 @@
 
         <form action="{{ route('sales.dispatches.store') }}" method="POST" id="dispatchForm">
             @csrf
-            <input type="hidden" name="material_requirement_id" id="deliveryOrderId" value="{{ old('material_requirement_id', $mrId ?? request('material_requirement_id') ?? request('mr_id')) }}">
+            <input type="hidden" name="material_requirement_id" id="deliveryOrderId" value="">
             <input type="hidden" name="sales_order_id" id="salesOrderId" value="{{ old('sales_order_id', $soId ?? $prefillSalesOrder?->id ?? request('sales_order_id') ?? request('so_id')) }}">
 
             <x-ui.odoo-form-ui type="sheet">
@@ -111,12 +111,12 @@
                         <h6 class="fw-bold text-primary mb-3"><i class="feather-layers me-2"></i>{{ __('crm.fulfillment_source_ref') }}</h6>
                         
                         <div class="mb-3">
-                            <label class="form-label fw-bold fs-12 text-dark">{{ __('crm.so_mr_reference') }}</label>
+                            <label class="form-label fw-bold fs-12 text-dark">{{ __('crm.sales_order') }}</label>
                             <select id="orderSelectPicker" class="form-select odoo-select2 font-monospace fs-12 border-primary">
-                                <option value="">{{ __('crm.choose_so_mr') }}</option>
-                                @foreach($pendingDOs as $pDo)
-                                    <option value="{{ $pDo->id }}" data-so-id="{{ $pDo->sales_order_id }}" @selected($mrId == $pDo->id || $soId == $pDo->sales_order_id)>
-                                        {{ $pDo->salesOrder?->sales_order_number ?? 'N/A' }} ({{ $pDo->requirement_number }}) &mdash; {{ $pDo->salesOrder?->customer?->name ?? 'Customer' }}
+                                <option value="">-- {{ __('crm.select_sales_order') ?: 'Select Sales Order' }} --</option>
+                                @foreach($pendingDOs as $pSo)
+                                    <option value="{{ $pSo->id }}" data-so-id="{{ $pSo->id }}" @selected($soId == $pSo->id)>
+                                        {{ $pSo->sales_order_number ?? 'N/A' }} &mdash; {{ $pSo->customer?->name ?? 'Customer' }}
                                     </option>
                                 @endforeach
                             </select>
@@ -129,7 +129,7 @@
                                 <i class="feather-file-text me-1"></i>Dispatch Against Customer Invoice (Optional):
                             </label>
                             <select name="invoice_id" id="invoiceSelect" class="form-select form-select-sm font-monospace fs-12 border-primary bg-white shadow-sm fw-bold text-dark">
-                                <option value="">-- Dispatch Full Order / Requirement --</option>
+                                <option value="">-- Dispatch Full Sales Order --</option>
                             </select>
                             <span class="fs-11 text-muted d-block mt-1">Select an advance invoice to dispatch specifically against its items & remaining unfulfilled quantities.</span>
                         </div>
@@ -231,14 +231,14 @@
         </form>
     </div>
 
-    <!-- MR Picker Modal Component -->
-    <x-ui.modal id="deliveryOrderPicker" title="Select Material Requirement" size="lg" :centered="true" :scrollable="true">
+    <!-- Sales Order Picker Modal Component -->
+    <x-ui.modal id="deliveryOrderPicker" title="Select Sales Order" size="lg" :centered="true" :scrollable="true">
         <div class="mb-3">
-            <x-ui.odoo-form-ui type="input" id="deliveryOrderSearch" placeholder="Search by material requirement, sales order, or customer..." />
+            <x-ui.odoo-form-ui type="input" id="deliveryOrderSearch" placeholder="Search by sales order or customer..." />
         </div>
         <div id="deliveryOrderList" class="d-grid gap-2">
             <div class="text-center py-4 text-muted">
-                <div class="spinner-border spinner-border-sm me-2 text-primary" role="status"></div>Loading material requirements...
+                <div class="spinner-border spinner-border-sm me-2 text-primary" role="status"></div>Loading sales orders...
             </div>
         </div>
         <x-slot:footer>
@@ -596,9 +596,9 @@
             });
         }
 
-        // Auto-select if material_requirement_id is passed in URL
+        // Auto-select if sales_order_id is passed in URL
         const urlParams = new URLSearchParams(window.location.search);
-        const preselectedId = parseInt('{{ $mrId ?? request('material_requirement_id') ?? request('mr_id') }}') || parseInt(urlParams.get('material_requirement_id')) || parseInt(urlParams.get('mr_id')) || null;
+        const preselectedId = parseInt('{{ $soId ?? $prefillSalesOrder?->id ?? request('sales_order_id') ?? request('so_id') }}') || parseInt(urlParams.get('sales_order_id')) || parseInt(urlParams.get('so_id')) || null;
 
         pickerElement.addEventListener('show.bs.modal', () => {
             if (deliveryOrders.length) {
@@ -606,7 +606,7 @@
                 return;
             }
 
-            fetch('{{ route('sales.dispatches.pending-mr') }}', { headers: { Accept: 'application/json' } })
+            fetch('{{ route('sales.dispatches.pending-orders') }}', { headers: { Accept: 'application/json' } })
                 .then(response => response.ok ? response.json() : Promise.reject())
                 .then(res => {
                     deliveryOrders = res.data || res || [];
@@ -614,7 +614,7 @@
                 })
                 .catch((err) => {
                     console.error('Fetch error:', err);
-                    deliveryOrderList.innerHTML = '<div class="alert alert-danger mb-0">Material requirements could not be loaded. Please try again.</div>';
+                    deliveryOrderList.innerHTML = '<div class="alert alert-danger mb-0">Sales orders could not be loaded. Please try again.</div>';
                 });
         });
 
@@ -623,18 +623,18 @@
         function renderDeliveryOrders() {
             const search = searchInput.value.trim().toLowerCase();
             const filtered = deliveryOrders.filter(order =>
-                [order.requirement_number, order.sales_order, order.customer].filter(Boolean).some(value => value.toLowerCase().includes(search))
+                [order.sales_order_number, order.sales_order, order.customer].filter(Boolean).some(value => value.toLowerCase().includes(search))
             );
 
             if (!filtered.length) {
-                deliveryOrderList.innerHTML = '<div class="text-center py-4 text-muted">No pending material requirements found.</div>';
+                deliveryOrderList.innerHTML = '<div class="text-center py-4 text-muted">No pending sales orders found.</div>';
                 return;
             }
 
             deliveryOrderList.innerHTML = filtered.map(order => `
                 <button type="button" class="btn btn-light border text-start p-3 delivery-order-option" data-id="${order.id}" data-bs-dismiss="modal">
-                    <strong class="d-block text-primary">${escapeHtml(order.requirement_number)}</strong>
-                    <span class="fs-12 text-muted">${escapeHtml(order.sales_order || '')} &mdash; ${escapeHtml(order.customer || 'No customer')}</span>
+                    <strong class="d-block text-primary">${escapeHtml(order.sales_order_number || order.sales_order || '')}</strong>
+                    <span class="fs-12 text-muted">${escapeHtml(order.customer || 'No customer')}</span>
                     <span class="badge bg-soft-secondary text-secondary float-end">${order.items.length} item(s)</span>
                 </button>
             `).join('');
@@ -659,7 +659,7 @@
             const $select = $('#invoiceSelect');
             if (!salesOrderId) {
                 $wrapper.addClass('d-none');
-                $select.empty().append('<option value="">-- Dispatch Full Sales Order / Material Requirement --</option>');
+                $select.empty().append('<option value="">-- Dispatch Full Sales Order --</option>');
                 activeSalesOrderInvoices = [];
                 return;
             }
@@ -671,7 +671,7 @@
                 success: function(res) {
                     if (res && res.invoices && res.invoices.length > 0) {
                         activeSalesOrderInvoices = res.invoices;
-                        $select.empty().append('<option value="">-- Dispatch Full Sales Order / Material Requirement --</option>');
+                        $select.empty().append('<option value="">-- Dispatch Full Sales Order --</option>');
                         const currencySymbol = "{{ active_currency_symbol() }}";
                         res.invoices.forEach(function(inv) {
                             $select.append(`<option value="${inv.id}">Invoice #${inv.invoice_number} (${inv.invoice_date}) - {{ __('crm.total') }} ${currencySymbol}${inv.total_amount} [${inv.items.length} unfulfilled item(s)]</option>`);
@@ -679,7 +679,7 @@
                         $wrapper.removeClass('d-none');
                     } else {
                         $wrapper.addClass('d-none');
-                        $select.empty().append('<option value="">-- Dispatch Full Sales Order / Material Requirement --</option>');
+                        $select.empty().append('<option value="">-- Dispatch Full Sales Order --</option>');
                         activeSalesOrderInvoices = [];
                     }
                 },
@@ -705,13 +705,13 @@
         });
 
         function selectDeliveryOrder(order) {
-            deliveryOrderId.value = order.id;
-            const soId = order.sales_order_id || '';
+            deliveryOrderId.value = '';
+            const soId = order.sales_order_id || order.id || '';
             if (document.getElementById('salesOrderId')) {
                 document.getElementById('salesOrderId').value = soId;
             }
 
-            $('#orderSelectPicker').val(order.id).trigger('change.select2');
+            $('#orderSelectPicker').val(soId).trigger('change.select2');
             $('#displayCustomerNameInput').val(order.customer || '—');
 
             if (order.freight_terms) {
@@ -732,22 +732,22 @@
         }
 
         $('#orderSelectPicker').on('change', function() {
-            const selectedMrId = $(this).val();
-            if (!selectedMrId) return;
+            const selectedSoVal = $(this).val();
+            if (!selectedSoVal) return;
 
             if (deliveryOrders && deliveryOrders.length > 0) {
-                const targetOrder = deliveryOrders.find(o => o.id == selectedMrId);
+                const targetOrder = deliveryOrders.find(o => o.sales_order_id == selectedSoVal || o.id == selectedSoVal);
                 if (targetOrder) {
                     selectDeliveryOrder(targetOrder);
                     return;
                 }
             }
 
-            fetch('{{ route('sales.dispatches.pending-mr') }}', { headers: { Accept: 'application/json' } })
+            fetch('{{ route('sales.dispatches.pending-orders') }}', { headers: { Accept: 'application/json' } })
                 .then(res => res.ok ? res.json() : Promise.reject())
                 .then(res => {
                     deliveryOrders = res.data || res || [];
-                    const targetOrder = deliveryOrders.find(o => o.id == selectedMrId);
+                    const targetOrder = deliveryOrders.find(o => o.sales_order_id == selectedSoVal || o.id == selectedSoVal);
                     if (targetOrder) {
                         selectDeliveryOrder(targetOrder);
                     }
@@ -763,9 +763,9 @@
                     `<option value="${w.id}" ${Number(item.warehouse_id) === Number(w.id) ? 'selected' : ''}>${escapeHtml(w.name)}</option>`
                 ).join('');
 
-                const itemRefInput = isInvoice 
-                    ? `<input type="hidden" name="items[${index}][invoice_item_id]" value="${item.invoice_item_id || item.id}">${item.material_requirement_item_id ? `<input type="hidden" name="items[${index}][material_requirement_item_id]" value="${item.material_requirement_item_id}">` : ''}`
-                    : `<input type="hidden" name="items[${index}][material_requirement_item_id]" value="${item.id}">`;
+                const itemRefInput = isInvoice
+                    ? `<input type="hidden" name="items[${index}][invoice_item_id]" value="${item.invoice_item_id || item.id}">${item.sales_order_item_id ? `<input type="hidden" name="items[${index}][sales_order_item_id]" value="${item.sales_order_item_id}">` : ''}`
+                    : `<input type="hidden" name="items[${index}][sales_order_item_id]" value="${item.sales_order_item_id || item.id}">`;
 
                 const pMeta = productsList.find(p => p.id == item.product_id);
                 const isSerial = Boolean(item.track_serial_number || (pMeta && pMeta.track_serial_number));
@@ -1203,9 +1203,10 @@
         document.getElementById('dispatchForm').addEventListener('submit', event => {
             const modeRadio = document.querySelector('input[name="dispatch_mode"]:checked');
             const mode = modeRadio ? modeRadio.value : 'mr';
-            if (mode === 'mr' && (!deliveryOrderId.value || !itemsBody.querySelector('input[name$="[quantity]"]'))) {
+            const soInput = document.getElementById('salesOrderId');
+            if (mode === 'mr' && (!(soInput && soInput.value) || !itemsBody.querySelector('input[name$="[quantity]"]'))) {
                 event.preventDefault();
-                alert('Please select a material requirement with dispatchable items.');
+                alert('Please select a sales order with dispatchable items.');
                 return false;
             }
             if (!checkAllDispatchRowsValidation()) {
@@ -1219,17 +1220,12 @@
         const targetSelectId = preselectedId || parseInt($('#orderSelectPicker').val()) || null;
 
         if (targetSelectId || preselectedSoId) {
-            fetch('{{ route('sales.dispatches.pending-mr') }}', { headers: { Accept: 'application/json' } })
+            fetch('{{ route('sales.dispatches.pending-orders') }}', { headers: { Accept: 'application/json' } })
                 .then(response => response.ok ? response.json() : Promise.reject())
                 .then(res => {
                     deliveryOrders = res.data || res || [];
-                    let order = null;
-                    if (targetSelectId) {
-                        order = deliveryOrders.find(o => Number(o.id) === Number(targetSelectId));
-                    }
-                    if (!order && preselectedSoId) {
-                        order = deliveryOrders.find(o => Number(o.sales_order_id) === Number(preselectedSoId));
-                    }
+                    const lookupSoId = preselectedSoId || targetSelectId;
+                    const order = deliveryOrders.find(o => Number(o.sales_order_id) === Number(lookupSoId) || Number(o.id) === Number(lookupSoId));
                     if (order) {
                         selectDeliveryOrder(order);
                     }
