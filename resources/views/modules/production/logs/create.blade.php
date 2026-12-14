@@ -17,8 +17,13 @@
                     'name' => $p->name,
                     'bag_size_kg' => $p->effectiveBagSizeKg(),
                     'bag_product_id' => $p->bag_product_id ?? $p->resolveEmptyBagProduct()?->id,
+                    'variant_bag_sizes' => $p->variants?->map(fn ($v) => [
+                        'bag_size_kg' => $v->effectiveBagSizeKg(),
+                        'bag_product_id' => $v->bag_product_id ?? $v->resolveEmptyBagProduct()?->id,
+                    ])->values()->all() ?? [],
                 ],
             ]);
+            $emptyBagsList = $emptyBags ?? collect();
         @endphp
 
         <form method="POST" action="{{ route('production.logs.store') }}" id="plantLogForm">
@@ -55,8 +60,8 @@
                         </x-ui.odoo-form-ui>
                     </div>
                     <div class="col-md-2" id="shiftWrapper" style="{{ old('log_mode') === 'shift' ? '' : 'display:none;' }}">
-                        <x-ui.odoo-form-ui type="select" label="Shift" name="shift_id">
-                            <option value="">Select Shift / Custom</option>
+                        <x-ui.odoo-form-ui type="select" label="Shift" name="shift_id" id="shiftSelect">
+                            <option value="">Select Shift...</option>
                             @foreach($shifts as $shift)
                                 <option value="{{ $shift->id }}" @selected(old('shift_id') == $shift->id)>{{ $shift->name }} ({{ $shift->code }})</option>
                             @endforeach
@@ -103,11 +108,11 @@
                                 </div>
                                 <div class="col-md-3">
                                     <label class="form-label fw-semibold fs-12">Produced / Packed Product <span class="text-danger">*</span></label>
-                                    <select name="entries[0][product_id]" class="form-select form-select-sm entry-product-select" required>
+                                    <select name="entries[0][product_id]" class="form-select form-select-sm entry-product-select" data-no-ajax="true" required>
                                         <option value="">Select Product...</option>
                                         @foreach($finishedProducts as $fp)
                                             <option value="{{ $fp->id }}" data-bag-kg="{{ $fp->effectiveBagSizeKg() }}" data-bag-rm="{{ $fp->bag_product_id ?? $fp->resolveEmptyBagProduct()?->id }}" @selected(old('entries.0.product_id') == $fp->id)>
-                                                {{ $fp->name }} @if($fp->parent) ({{ $fp->parent->name }}) @endif
+                                                {{ $fp->name }}
                                             </option>
                                         @endforeach
                                     </select>
@@ -157,10 +162,12 @@
                             <div class="row g-3 mb-3">
                                 <div class="col-md-4">
                                     <label class="form-label fw-semibold fs-12">Empty Bag Raw Material (Auto-Consumed)</label>
-                                    <select name="entries[0][bag_product_id]" class="form-select form-select-sm entry-bag-product-select">
-                                        <option value="">Auto-resolve from product / none</option>
-                                        @foreach($rawMaterials as $rm)
-                                            <option value="{{ $rm->id }}">{{ $rm->name }} ({{ $rm->sku }})</option>
+                                    <select name="entries[0][bag_product_id]" class="form-select form-select-sm entry-bag-product-select" data-no-ajax="true">
+                                        <option value="">Auto-resolve from bag size / none</option>
+                                        @foreach($emptyBagsList as $bag)
+                                            <option value="{{ $bag->id }}" data-bag-kg="{{ $bag->effectiveBagSizeKg() }}" @selected(old('entries.0.bag_product_id') == $bag->id)>
+                                                {{ $bag->name }} ({{ $bag->sku }})
+                                            </option>
                                         @endforeach
                                     </select>
                                 </div>
@@ -172,22 +179,33 @@
 
                             {{-- Raw Materials / Items Used --}}
                             <div class="border-top pt-3">
-                                <div class="d-flex justify-content-between align-items-center mb-2">
-                                    <span class="fw-bold fs-12 text-dark">Items Used (Raw Materials in MT — Empty Bags Auto-Deducted Separately)</span>
+                                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                                    <div class="d-flex flex-wrap align-items-center gap-2">
+                                        <span class="fw-bold fs-12 text-dark">Items Used (Raw Materials)</span>
+                                        <select name="entries[0][rm_input_mode]" class="form-select form-select-sm w-auto entry-rm-mode" data-no-search="true">
+                                            <option value="percentage" @selected(old('entries.0.rm_input_mode', 'percentage') === 'percentage')>Percentage (%)</option>
+                                            <option value="fixed_kg" @selected(old('entries.0.rm_input_mode') === 'fixed_kg')>Fixed Quantity (kg)</option>
+                                        </select>
+                                        <span class="badge bg-light text-dark border fs-11 entry-rm-total-badge">Total: 0%</span>
+                                    </div>
                                     <button type="button" class="btn btn-xs btn-light border add-rm-btn">+ Add Item Used</button>
                                 </div>
+                                <div class="alert alert-danger py-1.5 px-2.5 fs-12 mb-2 d-none entry-rm-error"></div>
                                 <div class="rm-rows d-flex flex-column gap-2">
                                     <div class="row g-2 align-items-center rm-row">
-                                        <div class="col-md-6">
-                                            <select name="entries[0][raw_materials][0][product_id]" class="form-select form-select-sm">
+                                        <div class="col-md-5">
+                                            <select name="entries[0][raw_materials][0][product_id]" class="form-select form-select-sm entry-rm-product" data-no-ajax="true">
                                                 <option value="">Select Raw Material (optional)...</option>
                                                 @foreach($rawMaterials as $rm)
                                                     <option value="{{ $rm->id }}">{{ $rm->name }} ({{ $rm->sku }})</option>
                                                 @endforeach
                                             </select>
                                         </div>
-                                        <div class="col-md-4">
-                                            <input type="number" step="0.0001" min="0.0001" name="entries[0][raw_materials][0][quantity_mt]" class="form-control form-control-sm" placeholder="Qty used (MT)">
+                                        <div class="col-md-3">
+                                            <input type="number" step="0.01" min="0.01" name="entries[0][raw_materials][0][input_value]" class="form-control form-control-sm entry-rm-value" placeholder="Percentage (%)">
+                                        </div>
+                                        <div class="col-md-2">
+                                            <span class="fs-11 text-muted entry-rm-calc-preview"></span>
                                         </div>
                                         <div class="col-md-2">
                                             <button type="button" class="btn btn-xs btn-light border text-danger remove-rm-btn d-none">Remove</button>
@@ -216,15 +234,46 @@
 <script>
 document.addEventListener('DOMContentLoaded', function () {
     const productMeta = @json($productCatalogJson);
+    const plantLogForm = document.getElementById('plantLogForm');
     const logModeSelect = document.getElementById('logModeSelect');
     const shiftWrapper = document.getElementById('shiftWrapper');
+    const shiftSelect = document.getElementById('shiftSelect');
     const entriesContainer = document.getElementById('entriesContainer');
     let nextEntryIndex = 1;
 
     function syncShiftVisibility() {
-        shiftWrapper.style.display = logModeSelect.value === 'shift' ? '' : 'none';
+        const isShift = logModeSelect.value === 'shift';
+        shiftWrapper.style.display = isShift ? '' : 'none';
+        if (shiftSelect) {
+            shiftSelect.required = isShift && shiftSelect.options.length > 1;
+        }
     }
     logModeSelect.addEventListener('change', syncShiftVisibility);
+    if (window.jQuery) {
+        window.jQuery(logModeSelect).on('change', syncShiftVisibility);
+    }
+    syncShiftVisibility();
+
+    function autoSelectBagForSize(card) {
+        const bagKg = parseFloat(card.querySelector('.entry-bag-size').value || '0');
+        const bagRmSelect = card.querySelector('.entry-bag-product-select');
+        if (!bagRmSelect || !(bagKg > 0)) return;
+
+        let matchedValue = '';
+        Array.from(bagRmSelect.options).forEach(opt => {
+            const optKg = parseFloat(opt.dataset.bagKg || '0');
+            if (optKg > 0 && Math.abs(optKg - bagKg) < 0.01) {
+                matchedValue = opt.value;
+            }
+        });
+
+        if (matchedValue) {
+            bagRmSelect.value = matchedValue;
+            if (window.jQuery && window.jQuery(bagRmSelect).hasClass('select2-hidden-accessible')) {
+                window.jQuery(bagRmSelect).trigger('change.select2');
+            }
+        }
+    }
 
     function updateBagPreview(card) {
         const mt = parseFloat(card.querySelector('.entry-produced-mt').value || '0');
@@ -242,6 +291,85 @@ document.addEventListener('DOMContentLoaded', function () {
         } else {
             preview.textContent = '';
         }
+        updateRawMaterialSummary(card);
+    }
+
+    function updateRawMaterialSummary(card) {
+        const modeSelect = card.querySelector('.entry-rm-mode');
+        const mode = modeSelect ? modeSelect.value : 'percentage';
+        const producedMt = parseFloat(card.querySelector('.entry-produced-mt').value || '0');
+        const badge = card.querySelector('.entry-rm-total-badge');
+        const errBox = card.querySelector('.entry-rm-error');
+        let total = 0;
+        let hasAnyRow = false;
+
+        card.querySelectorAll('.rm-row').forEach(row => {
+            const prodSel = row.querySelector('.entry-rm-product');
+            const valInput = row.querySelector('.entry-rm-value');
+            const calcEl = row.querySelector('.entry-rm-calc-preview');
+            if (!valInput) return;
+
+            valInput.placeholder = mode === 'percentage' ? 'Percentage (%)' : 'Fixed Qty (kg)';
+            const val = parseFloat(valInput.value || '0');
+            if ((prodSel && prodSel.value) || val > 0) {
+                hasAnyRow = true;
+            }
+            if (val > 0) {
+                total += val;
+                if (calcEl) {
+                    if (mode === 'percentage') {
+                        const calcMt = producedMt > 0 ? (producedMt * (val / 100)) : 0;
+                        const calcKg = calcMt * 1000;
+                        calcEl.textContent = producedMt > 0 ? `= ${calcKg.toFixed(1).replace(/\.0$/, '')} kg (${calcMt.toFixed(3)} MT)` : '';
+                    } else {
+                        const calcMt = val / 1000;
+                        calcEl.textContent = `= ${calcMt.toFixed(4).replace(/0+$/, '').replace(/\.$/, '')} MT`;
+                    }
+                }
+            } else if (calcEl) {
+                calcEl.textContent = '';
+            }
+        });
+
+        if (badge) {
+            if (mode === 'percentage') {
+                const formatted = total.toFixed(2).replace(/\.?0+$/, '');
+                const isValid = !hasAnyRow || Math.abs(total - 100) <= 0.01;
+                badge.textContent = `Total: ${formatted || 0}%${hasAnyRow ? ' (must equal 100%)' : ''}`;
+                badge.className = `badge border fs-11 entry-rm-total-badge ${!hasAnyRow ? 'bg-light text-dark' : (isValid ? 'bg-soft-success text-success border-success' : 'bg-soft-danger text-danger border-danger')}`;
+            } else {
+                const totalMt = (total / 1000).toFixed(4).replace(/0+$/, '').replace(/\.$/, '');
+                badge.textContent = `Total: ${total.toFixed(2).replace(/\.?0+$/, '') || 0} kg (${totalMt || 0} MT)`;
+                badge.className = 'badge bg-light text-dark border fs-11 entry-rm-total-badge';
+            }
+        }
+        if (errBox && (!hasAnyRow || mode !== 'percentage' || Math.abs(total - 100) <= 0.01)) {
+            errBox.classList.add('d-none');
+            errBox.textContent = '';
+        }
+    }
+
+    function bindRmRowEvents(card, row) {
+        const prodSel = row.querySelector('.entry-rm-product');
+        const valInput = row.querySelector('.entry-rm-value');
+        if (prodSel) {
+            prodSel.addEventListener('change', () => updateRawMaterialSummary(card));
+            if (window.jQuery) window.jQuery(prodSel).on('change', () => updateRawMaterialSummary(card));
+        }
+        if (valInput) {
+            valInput.addEventListener('input', () => updateRawMaterialSummary(card));
+        }
+    }
+
+    function stripSelect2Clones(root) {
+        root.querySelectorAll('.select2-container').forEach(el => el.remove());
+        root.querySelectorAll('select.select2-hidden-accessible').forEach(sel => {
+            sel.classList.remove('select2-hidden-accessible');
+            sel.removeAttribute('data-select2-id');
+            sel.removeAttribute('tabindex');
+            sel.removeAttribute('aria-hidden');
+            sel.style.display = '';
+        });
     }
 
     function bindCardEvents(card) {
@@ -253,17 +381,39 @@ document.addEventListener('DOMContentLoaded', function () {
         const soSelect = card.querySelector('.entry-so-select');
         const soItemInput = card.querySelector('.entry-so-item-id');
         const soHint = card.querySelector('.entry-so-item-hint');
+        const rmModeSelect = card.querySelector('.entry-rm-mode');
 
-        prodSelect.addEventListener('change', function () {
-            const meta = productMeta[this.value];
+        function handleProductChange() {
+            const meta = productMeta[prodSelect.value];
             if (meta) {
-                if (meta.bag_size_kg && !bagInput.value) bagInput.value = meta.bag_size_kg;
-                if (meta.bag_product_id && !bagRmSelect.value) bagRmSelect.value = meta.bag_product_id;
+                if (meta.bag_size_kg && !bagInput.value) {
+                    bagInput.value = meta.bag_size_kg;
+                    autoSelectBagForSize(card);
+                }
+                if (meta.bag_product_id && !bagRmSelect.value) {
+                    bagRmSelect.value = meta.bag_product_id;
+                    if (window.jQuery && window.jQuery(bagRmSelect).hasClass('select2-hidden-accessible')) {
+                        window.jQuery(bagRmSelect).trigger('change.select2');
+                    }
+                }
             }
             updateBagPreview(card);
-        });
+        }
 
-        [mtInput, packInput, bagInput].forEach(el => el.addEventListener('input', () => updateBagPreview(card)));
+        prodSelect.addEventListener('change', handleProductChange);
+        if (window.jQuery) window.jQuery(prodSelect).on('change', handleProductChange);
+
+        bagInput.addEventListener('input', () => {
+            autoSelectBagForSize(card);
+            updateBagPreview(card);
+        });
+        [mtInput, packInput].forEach(el => el.addEventListener('input', () => updateBagPreview(card)));
+
+        if (rmModeSelect) {
+            rmModeSelect.addEventListener('change', () => updateRawMaterialSummary(card));
+        }
+
+        card.querySelectorAll('.rm-row').forEach(row => bindRmRowEvents(card, row));
 
         soSelect.addEventListener('change', function () {
             const soId = this.value;
@@ -279,29 +429,41 @@ document.addEventListener('DOMContentLoaded', function () {
                     const first = items[0];
                     soItemInput.value = first.sales_order_item_id;
                     soHint.textContent = `Target: ${first.name} — Remaining ${first.remaining_qty_mt} MT`;
-                    if (!first.is_head_product && first.product_id) {
-                        prodSelect.value = String(first.product_id);
-                        prodSelect.dispatchEvent(new Event('change'));
-                    } else if (first.child_packs && first.child_packs.length) {
-                        prodSelect.value = String(first.child_packs[0].id);
-                        prodSelect.dispatchEvent(new Event('change'));
+                    const targetProdId = first.head_product_id || first.product_id;
+                    if (targetProdId) {
+                        prodSelect.value = String(targetProdId);
+                        if (window.jQuery && window.jQuery(prodSelect).hasClass('select2-hidden-accessible')) {
+                            window.jQuery(prodSelect).trigger('change.select2');
+                        }
                     }
+                    if (first.bag_size_kg) {
+                        bagInput.value = first.bag_size_kg;
+                        autoSelectBagForSize(card);
+                    }
+                    updateBagPreview(card);
                 });
         });
 
         card.querySelector('.add-rm-btn').addEventListener('click', function () {
-            const entryIdx = card.dataset.entryIndex;
             const rowsWrap = card.querySelector('.rm-rows');
             const rowCount = rowsWrap.querySelectorAll('.rm-row').length;
             const clone = rowsWrap.querySelector('.rm-row').cloneNode(true);
+            stripSelect2Clones(clone);
             clone.querySelectorAll('select, input').forEach(el => {
                 el.name = el.name.replace(/raw_materials\]\[\d+\]/, `raw_materials][${rowCount}]`);
                 el.value = '';
             });
+            const calcEl = clone.querySelector('.entry-rm-calc-preview');
+            if (calcEl) calcEl.textContent = '';
             const rmBtn = clone.querySelector('.remove-rm-btn');
             rmBtn.classList.remove('d-none');
-            rmBtn.addEventListener('click', () => clone.remove());
+            rmBtn.addEventListener('click', () => {
+                clone.remove();
+                updateRawMaterialSummary(card);
+            });
+            bindRmRowEvents(card, clone);
             rowsWrap.appendChild(clone);
+            updateRawMaterialSummary(card);
         });
     }
 
@@ -314,6 +476,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
     document.getElementById('addEntryBtn').addEventListener('click', function () {
         const clone = firstCard.cloneNode(true);
+        stripSelect2Clones(clone);
         const idx = nextEntryIndex++;
         clone.dataset.entryIndex = idx;
         clone.querySelector('.entry-title').textContent = `Product Entry #${idx + 1}`;
@@ -327,15 +490,70 @@ document.addEventListener('DOMContentLoaded', function () {
         });
         clone.querySelector('.entry-bag-conversion-preview').textContent = '';
         clone.querySelector('.entry-so-item-hint').textContent = '';
+        const errBox = clone.querySelector('.entry-rm-error');
+        if (errBox) {
+            errBox.classList.add('d-none');
+            errBox.textContent = '';
+        }
         const rmRows = clone.querySelector('.rm-rows');
         while (rmRows.children.length > 1) rmRows.lastElementChild.remove();
+        const firstCalc = rmRows.querySelector('.entry-rm-calc-preview');
+        if (firstCalc) firstCalc.textContent = '';
 
         const removeBtn = clone.querySelector('.remove-entry-btn');
         removeBtn.classList.remove('d-none');
         removeBtn.addEventListener('click', () => clone.remove());
 
         bindCardEvents(clone);
+        updateRawMaterialSummary(clone);
         entriesContainer.appendChild(clone);
+    });
+
+    plantLogForm.addEventListener('submit', function (e) {
+        let firstInvalidCard = null;
+        entriesContainer.querySelectorAll('.entry-card').forEach((card, cardIdx) => {
+            const mode = card.querySelector('.entry-rm-mode')?.value || 'percentage';
+            const errBox = card.querySelector('.entry-rm-error');
+            if (mode !== 'percentage') {
+                if (errBox) errBox.classList.add('d-none');
+                return;
+            }
+
+            let pctSum = 0;
+            let hasAnyRow = false;
+            let hasIncompleteRow = false;
+
+            card.querySelectorAll('.rm-row').forEach(row => {
+                const prodId = row.querySelector('.entry-rm-product')?.value || '';
+                const val = parseFloat(row.querySelector('.entry-rm-value')?.value || '0');
+                if (prodId !== '' || val > 0) {
+                    hasAnyRow = true;
+                    if (prodId === '' || !(val > 0)) {
+                        hasIncompleteRow = true;
+                    } else {
+                        pctSum += val;
+                    }
+                }
+            });
+
+            if (hasAnyRow && (hasIncompleteRow || Math.abs(pctSum - 100) > 0.01)) {
+                e.preventDefault();
+                if (errBox) {
+                    const formatted = pctSum.toFixed(2).replace(/\.?0+$/, '');
+                    errBox.textContent = hasIncompleteRow
+                        ? `Product Entry #${cardIdx + 1}: Select a raw material and enter a percentage greater than 0 for every row.`
+                        : `Product Entry #${cardIdx + 1}: Raw material percentages must total 100% (currently ${formatted}%).`;
+                    errBox.classList.remove('d-none');
+                }
+                if (!firstInvalidCard) firstInvalidCard = card;
+            } else if (errBox) {
+                errBox.classList.add('d-none');
+            }
+        });
+
+        if (firstInvalidCard) {
+            firstInvalidCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
     });
 });
 </script>

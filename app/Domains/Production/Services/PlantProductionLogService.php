@@ -88,12 +88,36 @@ class PlantProductionLogService
 
     private function persistEntry(PlantProductionLog $log, array $entryData, int $tenantId, int $defaultWarehouseId, int $index): PlantProductionEntry
     {
-        $product = Product::where('tenant_id', $tenantId)->with(['uom', 'bagProduct'])->findOrFail((int) $entryData['product_id']);
+        $product = Product::where('tenant_id', $tenantId)->with(['uom', 'bagProduct', 'variants.uom', 'variants.bagProduct'])->findOrFail((int) $entryData['product_id']);
+        $explicitBagSize = isset($entryData['bag_size_kg']) && $entryData['bag_size_kg'] !== '' ? (float) $entryData['bag_size_kg'] : null;
 
         if ($product->isHeadProduct()) {
-            throw ValidationException::withMessages([
-                "entries.{$index}.product_id" => "'{$product->name}' is a Head Product and cannot hold direct stock. Select a packed child product instead.",
-            ]);
+            $variants = $product->variants ?? collect();
+            $matchedVariant = null;
+            if ($explicitBagSize !== null && $explicitBagSize > 0) {
+                $matchedVariant = $variants->first(function (Product $v) use ($explicitBagSize): bool {
+                    $vSize = $v->effectiveBagSizeKg();
+
+                    return $vSize !== null && abs($vSize - $explicitBagSize) < 0.01;
+                });
+            }
+
+            if (! $matchedVariant) {
+                $availableSizes = $variants
+                    ->map(fn (Product $v) => $v->effectiveBagSizeKg())
+                    ->filter(fn ($s) => $s !== null && $s > 0)
+                    ->unique()
+                    ->sort()
+                    ->map(fn ($s) => (fmod((float) $s, 1.0) === 0.0 ? (int) $s : $s) . ' kg')
+                    ->implode(', ');
+
+                $hint = $availableSizes !== '' ? " Available pack sizes: {$availableSizes}." : '';
+                throw ValidationException::withMessages([
+                    "entries.{$index}.bag_size_kg" => "Please enter a valid Bag Size (kg) matching a pack variant of '{$product->name}'.{$hint}",
+                ]);
+            }
+
+            $product = $matchedVariant;
         }
 
         $salesOrderId = ! empty($entryData['sales_order_id']) ? (int) $entryData['sales_order_id'] : null;
@@ -113,7 +137,6 @@ class PlantProductionLogService
         $producedQtyMt = round((float) $entryData['produced_qty_mt'], 4);
         $packingType = trim((string) ($entryData['packing_type'] ?? 'Manual')) ?: 'Manual';
 
-        $explicitBagSize = isset($entryData['bag_size_kg']) && $entryData['bag_size_kg'] !== '' ? (float) $entryData['bag_size_kg'] : null;
         $bagSizeKg = $explicitBagSize ?? $product->effectiveBagSizeKg();
         $isLoose = strcasecmp($packingType, 'Loose') === 0;
         $bagsCount = (! $isLoose && $bagSizeKg && $bagSizeKg > 0)
@@ -147,14 +170,52 @@ class PlantProductionLogService
             'remarks' => $entryData['remarks'] ?? null,
         ]);
 
-        // 1. Deduct manual raw materials used (entered in MT; converted to kg if that RM is stocked in kg)
-        foreach ($entryData['raw_materials'] ?? [] as $rmRow) {
-            if (empty($rmRow['product_id']) || (float) ($rmRow['quantity_mt'] ?? 0) <= 0) {
+        // 1. Resolve & deduct manual raw materials used (supports percentage = 100%, fixed_kg, or legacy quantity_mt)
+        $rmInputMode = $entryData['rm_input_mode'] ?? null;
+        $rawRows = collect($entryData['raw_materials'] ?? [])
+            ->filter(fn ($row) => ! empty($row['product_id']) || (float) ($row['input_value'] ?? 0) > 0 || (float) ($row['quantity_mt'] ?? 0) > 0)
+            ->values();
+
+        if ($rmInputMode === 'percentage' && $rawRows->isNotEmpty()) {
+            $pctSum = 0.0;
+            foreach ($rawRows as $rmRow) {
+                $pct = (float) ($rmRow['input_value'] ?? 0);
+                if (empty($rmRow['product_id']) || $pct <= 0) {
+                    throw ValidationException::withMessages([
+                        "entries.{$index}.raw_materials" => 'Select a raw material and enter a percentage greater than 0 for every row.',
+                    ]);
+                }
+                $pctSum += $pct;
+            }
+            if (abs($pctSum - 100.0) > 0.01) {
+                $formattedSum = rtrim(rtrim(number_format($pctSum, 2, '.', ''), '0'), '.');
+                throw ValidationException::withMessages([
+                    "entries.{$index}.raw_materials" => "Raw material percentages for Product Entry #" . ($index + 1) . " must total 100% (currently {$formattedSum}%).",
+                ]);
+            }
+        }
+
+        foreach ($rawRows as $rmRow) {
+            if (empty($rmRow['product_id'])) {
                 continue;
             }
+
+            if ($rmInputMode === 'percentage') {
+                $pct = (float) ($rmRow['input_value'] ?? 0);
+                $qtyMt = round($producedQtyMt * ($pct / 100.0), 4);
+            } elseif ($rmInputMode === 'fixed_kg') {
+                $kg = (float) ($rmRow['input_value'] ?? 0);
+                $qtyMt = round($kg / 1000.0, 4);
+            } else {
+                $qtyMt = round((float) ($rmRow['quantity_mt'] ?? 0), 4);
+            }
+
+            if ($qtyMt <= 0) {
+                continue;
+            }
+
             $rmProduct = Product::where('tenant_id', $tenantId)->with('uom')->findOrFail((int) $rmRow['product_id']);
             $rmWarehouseId = ! empty($rmRow['warehouse_id']) ? (int) $rmRow['warehouse_id'] : $warehouseId;
-            $qtyMt = round((float) $rmRow['quantity_mt'], 4);
             $stockOutQty = $rmProduct->isKgUom() ? round($qtyMt * 1000.0, 4) : $qtyMt;
 
             StockService::recordOutflow(

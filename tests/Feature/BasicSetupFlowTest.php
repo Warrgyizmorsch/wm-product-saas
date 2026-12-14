@@ -371,7 +371,7 @@ class BasicSetupFlowTest extends TestCase
                     ],
                 ],
             ])
-            ->assertSessionHasErrors(['entries.0.product_id']);
+            ->assertSessionHasErrors(['entries.0.bag_size_kg']);
 
         // Valid Shift Production Log: 0.125 MT => 5 bags auto deducted; 0.130 MT ore consumed
         $response = $this->actingAs($this->admin)
@@ -1244,5 +1244,205 @@ class BasicSetupFlowTest extends TestCase
         $this->assertEquals(1, Invoice::withoutGlobalScopes()->count());
         $this->assertEquals(0, VendorBill::withoutGlobalScopes()->count());
         $this->assertEquals(1, Journal::withoutGlobalScopes()->where('company_id', $rcm->id)->where('reference_type', 'Invoice')->count());
+    }
+
+    public function test_production_log_uses_header_products_bag_only_dropdown_and_percentage_vs_fixed_kg_validation(): void
+    {
+        $rmA = Product::create([
+            'tenant_id' => $this->tenant->id,
+            'name' => 'Dolomite Lumps A',
+            'sku' => 'RM-DOL-A',
+            'type' => 'raw_material',
+            'item_type' => 'Goods',
+            'uom_id' => $this->mtUom->id,
+            'cost_price' => 1200,
+            'status' => 'active',
+        ]);
+        $rmB = Product::create([
+            'tenant_id' => $this->tenant->id,
+            'name' => 'Calcite Lumps B',
+            'sku' => 'RM-CAL-B',
+            'type' => 'raw_material',
+            'item_type' => 'Goods',
+            'uom_id' => $this->mtUom->id,
+            'cost_price' => 1400,
+            'status' => 'active',
+        ]);
+        $emptyBag50 = Product::create([
+            'tenant_id' => $this->tenant->id,
+            'name' => 'Empty 50 kg Bag',
+            'sku' => 'PB-50-TEST',
+            'family' => 'PB',
+            'type' => 'raw_material',
+            'item_type' => 'Goods',
+            'bag_size_kg' => 50,
+            'uom_id' => $this->bagUom->id,
+            'cost_price' => 18,
+            'status' => 'active',
+        ]);
+        $head = Product::create([
+            'tenant_id' => $this->tenant->id,
+            'name' => 'Mineral Blend Header',
+            'sku' => 'FG-BLEND-HEAD',
+            'type' => 'finished_good',
+            'item_type' => 'Goods',
+            'variation_type' => 'Variant',
+            'is_family_head' => true,
+            'uom_id' => $this->mtUom->id,
+            'status' => 'active',
+        ]);
+        $child50 = Product::create([
+            'tenant_id' => $this->tenant->id,
+            'parent_id' => $head->id,
+            'name' => 'Mineral Blend (Weight: 50 kg)',
+            'sku' => 'FG-BLEND-50',
+            'type' => 'finished_good',
+            'item_type' => 'Goods',
+            'weight' => 50,
+            'bag_size_kg' => 50,
+            'bag_product_id' => $emptyBag50->id,
+            'uom_id' => $this->mtUom->id,
+            'cost_price' => 3000,
+            'selling_price' => 5000,
+            'status' => 'active',
+        ]);
+
+        StockService::recordInflow($this->tenant->id, $rmA->id, $this->warehouse->id, 20.0, 1200, 'Opening');
+        StockService::recordInflow($this->tenant->id, $rmB->id, $this->warehouse->id, 20.0, 1400, 'Opening');
+        StockService::recordInflow($this->tenant->id, $emptyBag50->id, $this->warehouse->id, 200.0, 18, 'Opening');
+
+        $plant = Machine::create([
+            'tenant_id' => $this->tenant->id,
+            'default_warehouse_id' => $this->warehouse->id,
+            'name' => 'Mill Alpha',
+            'code' => 'PLT-ALPHA',
+            'status' => 'active',
+        ]);
+        $shift = ProductionShift::create([
+            'tenant_id' => $this->tenant->id,
+            'name' => 'Day Shift',
+            'code' => 'DAY-1',
+            'start_time' => '08:00:00',
+            'end_time' => '20:00:00',
+            'active' => true,
+        ]);
+
+        // 1. Verify dropdown separation on create view
+        $createResp = $this->actingAs($this->admin)
+            ->withHeader('X-Tenant', $this->tenant->slug)
+            ->get(route('production.logs.create'))
+            ->assertOk();
+
+        $finishedList = $createResp->viewData('finishedProducts');
+        $emptyBagsList = $createResp->viewData('emptyBags');
+        $rawMaterialsList = $createResp->viewData('rawMaterials');
+
+        $this->assertTrue($finishedList->contains('id', $head->id));
+        $this->assertFalse($finishedList->contains('id', $child50->id));
+        $this->assertFalse($finishedList->contains('id', $emptyBag50->id));
+
+        $this->assertTrue($emptyBagsList->contains('id', $emptyBag50->id));
+        $this->assertFalse($emptyBagsList->contains('id', $rmA->id));
+
+        $this->assertTrue($rawMaterialsList->contains('id', $rmA->id));
+        $this->assertFalse($rawMaterialsList->contains('id', $emptyBag50->id));
+
+        // 2. Percentage mode != 100% MUST be rejected
+        $this->actingAs($this->admin)
+            ->withHeader('X-Tenant', $this->tenant->slug)
+            ->post(route('production.logs.store'), [
+                'plant_id' => $plant->id,
+                'log_date' => now()->toDateString(),
+                'log_mode' => 'shift',
+                'shift_id' => $shift->id,
+                'warehouse_id' => $this->warehouse->id,
+                'entries' => [
+                    [
+                        'product_id' => $head->id,
+                        'supervisor_name' => 'Ramesh',
+                        'running_hours' => 8,
+                        'units_consumed' => 120,
+                        'labor_type' => 'count',
+                        'labor_value' => 4,
+                        'produced_qty_mt' => 1.0,
+                        'packing_type' => 'Machine',
+                        'bag_size_kg' => 50,
+                        'bag_product_id' => $emptyBag50->id,
+                        'rm_input_mode' => 'percentage',
+                        'raw_materials' => [
+                            ['product_id' => $rmA->id, 'input_value' => 20],
+                            ['product_id' => $rmB->id, 'input_value' => 70],
+                        ],
+                    ],
+                ],
+            ])
+            ->assertSessionHasErrors('entries.0.raw_materials');
+
+        // 3. Percentage mode == 100% with Header Product + bag_size_kg = 50 succeeds and resolves to child50
+        $this->actingAs($this->admin)
+            ->withHeader('X-Tenant', $this->tenant->slug)
+            ->post(route('production.logs.store'), [
+                'plant_id' => $plant->id,
+                'log_date' => now()->toDateString(),
+                'log_mode' => 'shift',
+                'shift_id' => $shift->id,
+                'warehouse_id' => $this->warehouse->id,
+                'entries' => [
+                    [
+                        'product_id' => $head->id,
+                        'supervisor_name' => 'Ramesh',
+                        'running_hours' => 8,
+                        'units_consumed' => 120,
+                        'labor_type' => 'count',
+                        'labor_value' => 4,
+                        'produced_qty_mt' => 1.0,
+                        'packing_type' => 'Machine',
+                        'bag_size_kg' => 50,
+                        'bag_product_id' => $emptyBag50->id,
+                        'rm_input_mode' => 'percentage',
+                        'raw_materials' => [
+                            ['product_id' => $rmA->id, 'input_value' => 20],
+                            ['product_id' => $rmB->id, 'input_value' => 80],
+                        ],
+                    ],
+                ],
+            ])
+            ->assertRedirect();
+
+        $this->assertEquals(1.0, (float) StockService::getAvailableStock($child50->id, $this->warehouse->id));
+        $this->assertEquals(180.0, (float) StockService::getAvailableStock($emptyBag50->id, $this->warehouse->id));
+        $this->assertEquals(19.8, (float) StockService::getAvailableStock($rmA->id, $this->warehouse->id));
+        $this->assertEquals(19.2, (float) StockService::getAvailableStock($rmB->id, $this->warehouse->id));
+
+        // 4. Fixed KG mode allows any amount (e.g. 950 kg for 1.0 MT produced, without matching 1,000 kg)
+        $this->actingAs($this->admin)
+            ->withHeader('X-Tenant', $this->tenant->slug)
+            ->post(route('production.logs.store'), [
+                'plant_id' => $plant->id,
+                'log_date' => now()->toDateString(),
+                'log_mode' => 'daily',
+                'warehouse_id' => $this->warehouse->id,
+                'entries' => [
+                    [
+                        'product_id' => $head->id,
+                        'supervisor_name' => 'Suresh',
+                        'running_hours' => 6,
+                        'units_consumed' => 90,
+                        'labor_type' => 'count',
+                        'labor_value' => 3,
+                        'produced_qty_mt' => 1.0,
+                        'packing_type' => 'Manual',
+                        'bag_size_kg' => 50,
+                        'bag_product_id' => $emptyBag50->id,
+                        'rm_input_mode' => 'fixed_kg',
+                        'raw_materials' => [
+                            ['product_id' => $rmA->id, 'input_value' => 950],
+                        ],
+                    ],
+                ],
+            ])
+            ->assertRedirect();
+
+        $this->assertEquals(18.85, round((float) StockService::getAvailableStock($rmA->id, $this->warehouse->id), 4));
     }
 }

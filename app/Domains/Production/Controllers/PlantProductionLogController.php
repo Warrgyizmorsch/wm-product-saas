@@ -70,20 +70,33 @@ class PlantProductionLogController extends Controller
         $finishedProducts = Product::where('tenant_id', $tenantId)
             ->where('status', 'active')
             ->where('item_type', 'Goods')
-            ->where('is_family_head', false)
-            ->where(fn ($q) => $q->where('variation_type', '!=', 'Variant')->orWhereNotNull('parent_id'))
+            ->whereNull('parent_id')
             ->whereIn('type', ['finished_good', 'semi_finished'])
-            ->with(['uom', 'parent', 'bagProduct'])
+            ->with(['uom', 'variants.uom', 'variants.bagProduct'])
             ->orderBy('name')
-            ->get(['id', 'name', 'sku', 'parent_id', 'uom_id', 'bag_size_kg', 'weight', 'weight_unit', 'bag_product_id']);
+            ->get(['id', 'name', 'sku', 'parent_id', 'is_family_head', 'variation_type', 'uom_id', 'bag_size_kg', 'weight', 'weight_unit', 'bag_product_id']);
 
-        $rawMaterials = Product::where('tenant_id', $tenantId)
+        $allRaw = Product::where('tenant_id', $tenantId)
             ->where('status', 'active')
             ->where('item_type', 'Goods')
             ->whereIn('type', ['raw_material', 'component', 'semi_finished'])
             ->with('uom')
             ->orderBy('name')
             ->get(['id', 'name', 'sku', 'uom_id', 'bag_size_kg', 'weight', 'family']);
+
+        $isEmptyBag = static function (Product $p): bool {
+            $uomCode = strtoupper((string) ($p->uom?->code ?? ''));
+            $sku = strtoupper((string) ($p->sku ?? ''));
+            $name = strtolower((string) ($p->name ?? ''));
+
+            return strtoupper((string) ($p->family ?? '')) === 'PB'
+                || $uomCode === 'NOS'
+                || str_starts_with($sku, 'PB-')
+                || (str_contains($name, 'empty') && str_contains($name, 'bag'));
+        };
+
+        $emptyBags = $allRaw->filter($isEmptyBag)->values();
+        $rawMaterials = $allRaw->reject($isEmptyBag)->values();
 
         $preselectedPlantId = $request->query('plant_id');
         $preselectedSoId = $request->query('sales_order_id');
@@ -95,6 +108,7 @@ class PlantProductionLogController extends Controller
             'warehouses',
             'salesOrders',
             'finishedProducts',
+            'emptyBags',
             'rawMaterials',
             'preselectedPlantId',
             'preselectedSoId',
@@ -131,9 +145,11 @@ class PlantProductionLogController extends Controller
             'entries.*.bag_size_kg' => 'nullable|numeric|min:0',
             'entries.*.bag_product_id' => ['nullable', Rule::exists('products', 'id')->where('tenant_id', $tenantId)],
             'entries.*.remarks' => 'nullable|string|max:500',
+            'entries.*.rm_input_mode' => 'nullable|in:percentage,fixed_kg',
             'entries.*.raw_materials' => 'nullable|array',
             'entries.*.raw_materials.*.product_id' => ['nullable', Rule::exists('products', 'id')->where('tenant_id', $tenantId)],
             'entries.*.raw_materials.*.quantity_mt' => 'nullable|numeric|min:0.0001',
+            'entries.*.raw_materials.*.input_value' => 'nullable|numeric|min:0.0001',
         ]);
 
         try {
@@ -231,6 +247,7 @@ class PlantProductionLogController extends Controller
             return [
                 'sales_order_item_id' => $item->id,
                 'product_id' => $item->product_id,
+                'head_product_id' => $product ? ($product->parent_id ?: ($product->isHeadProduct() ? $product->id : null)) : null,
                 'name' => $product?->name ?? $item->item_name,
                 'ordered_qty_mt' => $orderedMt,
                 'produced_qty_mt' => $producedMt,
