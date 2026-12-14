@@ -219,11 +219,6 @@ class SalesOrderService
             $salesOrder = $this->salesOrders->create($data);
             $salesOrder->items()->createMany($itemsData);
 
-            if (! $skipInterCompany) {
-                app(InterCompanyService::class)->handleSalesOrderCreated($salesOrder);
-                $salesOrder->refresh();
-            }
-
             return $salesOrder;
         });
     }
@@ -373,8 +368,6 @@ class SalesOrderService
             $salesOrder->update($data);
             $salesOrder->items()->delete();
             $salesOrder->items()->createMany($itemsData);
-
-            app(InterCompanyService::class)->handleSalesOrderUpdated($salesOrder);
 
             return $salesOrder->fresh();
         });

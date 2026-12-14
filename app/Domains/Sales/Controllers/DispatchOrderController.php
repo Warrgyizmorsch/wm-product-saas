@@ -70,6 +70,18 @@ class DispatchOrderController extends Controller
 
         $mrId = $request->input('material_requirement_id') ?: $request->input('mr_id');
         $soId = $request->input('sales_order_id') ?: $request->input('so_id');
+        $invoiceId = $request->input('invoice_id');
+
+        $prefillInvoice = null;
+        if ($invoiceId) {
+            $prefillInvoice = \App\Domains\Sales\Models\Invoice::with(['items.product', 'customer'])->find($invoiceId);
+            if ($prefillInvoice) {
+                $invoiceId = $prefillInvoice->id;
+                if (! $soId && $prefillInvoice->sales_order_id) {
+                    $soId = $prefillInvoice->sales_order_id;
+                }
+            }
+        }
 
         $prefillSalesOrder = null;
         if ($soId) {
@@ -105,8 +117,11 @@ class DispatchOrderController extends Controller
         ])->values()->all();
 
         $autoCode = Transporter::nextAutoCode((int) $tenantId);
+        $interCompany = app(\App\Services\InterCompany\InterCompanyService::class);
+        $selfCompanyBranches = $interCompany->selfCompanyBranchesForCustomers((int) $tenantId);
+        $pendingInterCompanyInvoices = $interCompany->pendingDispatchInvoices((int) $tenantId, current_company_id());
 
-        return view('modules.sales.dispatches.create', compact('warehouses', 'transporters', 'autoCode', 'pendingDOs', 'customers', 'products', 'formattedWarehouses', 'formattedProducts', 'mrId', 'prefillSalesOrder', 'soId'));
+        return view('modules.sales.dispatches.create', compact('warehouses', 'transporters', 'autoCode', 'pendingDOs', 'customers', 'products', 'formattedWarehouses', 'formattedProducts', 'mrId', 'prefillSalesOrder', 'soId', 'prefillInvoice', 'invoiceId', 'selfCompanyBranches', 'pendingInterCompanyInvoices'));
     }
 
     public function pendingSalesOrders(Request $request): JsonResponse
@@ -230,6 +245,7 @@ class DispatchOrderController extends Controller
             'sales_order_id'          => ['nullable', 'exists:sales_orders,id'],
             'material_requirement_id' => ['nullable', 'exists:material_requirements,id'],
             'invoice_id'              => ['nullable', 'exists:invoices,id'],
+            'inter_company_target_branch_id' => ['nullable', 'integer'],
             'customer_id'             => ['nullable', 'exists:customers,id'],
             'transporter_id'          => ['nullable', 'exists:transporters,id'],
             'carrier'                 => ['nullable', 'string', 'max:255'],
@@ -275,6 +291,15 @@ class DispatchOrderController extends Controller
                 if (count($serials) < $qty) {
                     return redirect()->back()->withInput()->with('error', "Product '{$product->name}' is serial-tracked. Please enter all " . (int)$qty . " serial number(s) (currently entered: " . count($serials) . ").");
                 }
+            }
+        }
+
+        if (empty($validated['invoice_id'])) {
+            $custId = $validated['customer_id'] ?? (!empty($validated['sales_order_id']) ? \App\Domains\Sales\Models\SalesOrder::where('id', $validated['sales_order_id'])->value('customer_id') : null);
+            $custObj = $custId ? \App\Domains\CRM\Models\Customer::find($custId) : null;
+            $targetBranchId = !empty($validated['inter_company_target_branch_id']) ? (int) $validated['inter_company_target_branch_id'] : null;
+            if ($branchErr = app(\App\Services\InterCompany\InterCompanyService::class)->validateTargetBranchRequired($custObj, $targetBranchId)) {
+                return redirect()->back()->withInput()->withErrors(['inter_company_target_branch_id' => $branchErr])->with('error', $branchErr);
             }
         }
 

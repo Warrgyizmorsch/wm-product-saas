@@ -57,6 +57,7 @@
 @endsection
 
 @section('content')
+    @include('partials.inter-company-pending-dispatch-banner')
     <div class="erp-single-panel">
 
         @php
@@ -241,18 +242,31 @@
                             <td class="text-end text-muted text-nowrap" style="white-space: nowrap;">
                                 {{ format_currency($product->cost_price) }}
                             </td>
-                            <td class="text-end align-top" style="min-width: 200px; max-width: 310px; white-space: normal;">
-                                <span class="fw-bold d-block {{ $product->total_stock <= $product->reorder_point ? 'text-danger' : 'text-success' }}">
+                            <td class="text-end text-nowrap" style="white-space: nowrap;">
+                                @php
+                                    $variantHover = ($product->isHeadProduct() && $product->variants->isNotEmpty())
+                                        ? $product->variants->map(function ($v) {
+                                            $label = $v->variant_values['label'] ?? $v->name;
+                                            if ($v->effectiveBagSizeKg()) {
+                                                $bags = $v->bagsCount();
+                                                $fmtBags = rtrim(rtrim(number_format($bags, 1), '0'), '.') ?: '0';
+                                                return "{$label}: {$fmtBags} " . \Illuminate\Support\Str::plural('bag', (float) $bags == 1.0 ? 1 : 2);
+                                            }
+                                            $fmtMt = rtrim(rtrim(number_format($v->total_stock, 3), '0'), '.') ?: '0';
+                                            return "{$label}: {$fmtMt} MT";
+                                        })->join(' | ')
+                                        : null;
+                                @endphp
+                                <span class="fw-bold {{ $product->total_stock <= $product->reorder_point ? 'text-danger' : 'text-success' }}"
+                                      @if($variantHover) title="{{ $variantHover }}" data-bs-toggle="tooltip" data-bs-placement="left" style="cursor: help;" @endif>
                                     {{ $product->formatStockBreakdown() }}
+                                    @if($variantHover)
+                                        <i class="feather-info text-muted ms-1 fs-11"></i>
+                                    @endif
                                     @if($product->total_stock <= $product->reorder_point)
                                         <i class="feather-alert-triangle text-danger ms-1" title="Below Reorder Point ({{ number_format($product->reorder_point, 2) }})"></i>
                                     @endif
                                 </span>
-                                @if($product->isHeadProduct() && $product->variants->isNotEmpty())
-                                    <div class="fs-11 text-muted mt-1 lh-sm text-wrap">
-                                        {{ $product->variants->map(fn ($v) => ($v->variant_values['label'] ?? $v->name) . ': ' . ($v->effectiveBagSizeKg() ? rtrim(rtrim(number_format($v->bagsCount(), 1), '0'), '.') . ' bags' : rtrim(rtrim(number_format($v->total_stock, 3), '0'), '.') . ' MT'))->join(' · ') }}
-                                    </div>
-                                @endif
                             </td>
                             <td class="text-nowrap" style="white-space: nowrap;">
                                 @if ($product->status === 'active')

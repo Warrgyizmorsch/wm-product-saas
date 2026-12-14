@@ -78,9 +78,22 @@ class Invoice extends BaseModel
         'transport_doc_date',
         'distance_km',
         'eway_bill_error',
+        // Inter-company
+        'is_inter_company',
+        'inter_company_direction',
+        'inter_company_source_type',
+        'inter_company_source_id',
+        'inter_company_target_company_id',
+        'inter_company_target_company_name',
+        'inter_company_target_branch_id',
+        'inter_company_linked_order_id',
+        'inter_company_linked_order_number',
+        'inter_company_status',
+        'inter_company_warning',
     ];
 
     protected $casts = [
+        'is_inter_company'     => 'boolean',
         'invoice_date'         => 'date',
         'due_date'             => 'date',
         'ack_date'             => 'datetime',

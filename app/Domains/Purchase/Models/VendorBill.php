@@ -71,9 +71,22 @@ class VendorBill extends BaseModel
         'tds_overridden',
         'notes',
         'created_by',
+        // Inter-company
+        'is_inter_company',
+        'inter_company_direction',
+        'inter_company_source_type',
+        'inter_company_source_id',
+        'inter_company_target_company_id',
+        'inter_company_target_company_name',
+        'inter_company_target_branch_id',
+        'inter_company_linked_order_id',
+        'inter_company_linked_order_number',
+        'inter_company_status',
+        'inter_company_warning',
     ];
 
     protected $casts = [
+        'is_inter_company' => 'boolean',
         'match_details' => 'array',
         'match_checked_at' => 'datetime',
         'hold_released_at' => 'datetime',

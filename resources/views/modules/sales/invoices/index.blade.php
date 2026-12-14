@@ -18,6 +18,7 @@
 @endsection
 
 @section('content')
+    @include('partials.inter-company-pending-dispatch-banner')
 
     @php
         $sortBy = request('sort_by', 'created_at');

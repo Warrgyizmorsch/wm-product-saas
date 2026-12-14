@@ -189,8 +189,9 @@ class VendorBillController extends Controller
         $vendors = Vendor::where('tenant_id', $tenantId)->where('status', 'active')->get();
         $warehouses = Warehouse::where('tenant_id', $tenantId)->get();
         $availableAdvance = $selectedGrn ? $this->billService->getAvailableVendorAdvance($selectedGrn->vendor_id, $tenantId) : 0.0;
+        $selfCompanyBranches = app(\App\Services\InterCompany\InterCompanyService::class)->selfCompanyBranchesForVendors((int) $tenantId);
 
-        return view('modules.purchase.bills.create', compact('selectedGrn', 'vendors', 'warehouses', 'availableAdvance'));
+        return view('modules.purchase.bills.create', compact('selectedGrn', 'vendors', 'warehouses', 'availableAdvance', 'selfCompanyBranches'));
     }
 
     public function store(Request $request)
@@ -211,6 +212,8 @@ class VendorBillController extends Controller
             'purchase_order_id' => 'nullable|integer',
             'goods_receipt_note_id' => 'nullable|integer',
             'vendor_id' => 'required|integer|exists:vendors,id',
+            'warehouse_id' => 'nullable|integer',
+            'inter_company_target_branch_id' => 'nullable|integer',
             'vendor_bill_number'    => ['nullable', 'string', 'max:255', $invoiceUniqueRule],
             'vendor_invoice_number' => ['nullable', 'string', 'max:255', $invoiceUniqueRule],
             'discount_type'         => 'nullable|string',
@@ -230,6 +233,7 @@ class VendorBillController extends Controller
             'notes'                 => 'nullable|string',
             'items' => 'required|array|min:1',
             'items.*.product_id' => 'nullable|integer',
+            'items.*.warehouse_id' => 'nullable|integer',
             'items.*.purchase_order_item_id' => 'nullable|integer',
             'items.*.goods_receipt_note_item_id' => 'nullable|integer',
             'items.*.quantity' => 'required|numeric|min:0.0001',
@@ -243,6 +247,12 @@ class VendorBillController extends Controller
 
         if (empty($validated['vendor_bill_number']) && !empty($validated['vendor_invoice_number'])) {
             $validated['vendor_bill_number'] = $validated['vendor_invoice_number'];
+        }
+
+        $vendorObj = Vendor::find($validated['vendor_id']);
+        $targetBranchId = !empty($validated['inter_company_target_branch_id']) ? (int) $validated['inter_company_target_branch_id'] : null;
+        if ($branchErr = app(\App\Services\InterCompany\InterCompanyService::class)->validateTargetBranchRequired($vendorObj, $targetBranchId)) {
+            return redirect()->back()->withInput()->withErrors(['inter_company_target_branch_id' => $branchErr])->with('error', $branchErr);
         }
 
         try {

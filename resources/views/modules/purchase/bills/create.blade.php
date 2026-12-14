@@ -147,6 +147,29 @@
                                 <small class="text-muted fs-11 mt-1 d-block"><i class="feather-lock me-1 text-primary"></i>Vendor is locked from Source Goods Receipt Note ({{ $selectedGrn->grn_number }})</small>
                             </div>
 
+                            @php
+                                $vendorBranchInfo = ($selfCompanyBranches ?? [])[(int) $selectedGrn->vendor_id] ?? null;
+                            @endphp
+                            @if ($vendorBranchInfo && !empty($vendorBranchInfo['branches']))
+                                <div class="mb-3" id="interCompanyBranchWrapper">
+                                    <label for="interCompanyTargetBranchSelect" class="form-label fw-semibold fs-12 text-dark">
+                                        Seller Company Branch ({{ $vendorBranchInfo['company_name'] }}) <span class="text-danger">*</span>
+                                    </label>
+                                    <select name="inter_company_target_branch_id" id="interCompanyTargetBranchSelect" class="form-select form-select-sm @error('inter_company_target_branch_id') is-invalid @enderror" required>
+                                        <option value="">-- Select Seller Branch --</option>
+                                        @foreach ($vendorBranchInfo['branches'] as $br)
+                                            <option value="{{ $br['id'] }}" @selected(old('inter_company_target_branch_id') == $br['id'])>
+                                                {{ $br['name'] }}{{ !empty($br['code']) ? ' (' . $br['code'] . ')' : '' }}
+                                            </option>
+                                        @endforeach
+                                    </select>
+                                    @error('inter_company_target_branch_id')
+                                        <div class="invalid-feedback d-block">{{ $message }}</div>
+                                    @enderror
+                                    <small class="text-muted fs-11 d-block mt-1">An auto-posted Sales Invoice will be created in this branch (stock deducted when its Dispatch Order ships).</small>
+                                </div>
+                            @endif
+
                             <x-ui.odoo-form-ui type="input" label="{{ __('purchase.vendor_invoice_bill_no') }}" name="vendor_invoice_number" :value="old('vendor_invoice_number', $selectedGrn->challan_number)" placeholder="e.g. INV-98765" :errorText="$errors->first('vendor_invoice_number')" />
                             
                             <x-ui.odoo-form-ui type="input" inputType="date" label="{{ __('purchase.bill_date') }}" name="bill_date" :value="old('bill_date', date('Y-m-d'))" required="true" :errorText="$errors->first('bill_date')" />

@@ -319,6 +319,8 @@ class InvoiceController extends Controller
         }
 
         $paymentTerms = PaymentTerm::query()->where('is_active', true)->orderBy('due_days')->get();
+        $tenantId = tenant_id() ?? auth()->user()?->tenant_id ?? 1;
+        $selfCompanyBranches = app(\App\Services\InterCompany\InterCompanyService::class)->selfCompanyBranchesForCustomers((int) $tenantId);
 
         return view('modules.sales.invoices.create', compact(
             'mode',
@@ -335,7 +337,8 @@ class InvoiceController extends Controller
             'invoiceItems',
             'customerId',
             'invoicingPolicy',
-            'taxMode'
+            'taxMode',
+            'selfCompanyBranches'
         ));
     }
 
@@ -392,6 +395,7 @@ class InvoiceController extends Controller
             'billing_address' => ['nullable', 'string'],
             'shipping_address' => ['nullable', 'string'],
             'notes' => ['nullable', 'string'],
+            'inter_company_target_branch_id' => ['nullable', 'integer'],
             'items' => ['required', 'array', 'min:1'],
             'items.*.sales_order_item_id' => ['nullable', 'exists:sales_order_items,id'],
             'items.*.material_requirement_item_id' => ['nullable', 'integer'],
@@ -439,7 +443,12 @@ class InvoiceController extends Controller
             return redirect()->back()->withInput()->with('error', 'Customer selection is required.');
         }
 
-        $customerObj = \App\Domains\CRM\Models\Customer::find($customerId);
+        $customerObj = \App\Domains\CRM\Models\Customer::withoutGlobalScopes()->find($customerId);
+
+        $targetBranchId = !empty($validated['inter_company_target_branch_id']) ? (int) $validated['inter_company_target_branch_id'] : null;
+        if ($branchErr = app(\App\Services\InterCompany\InterCompanyService::class)->validateTargetBranchRequired($customerObj, $targetBranchId)) {
+            return redirect()->back()->withInput()->withErrors(['inter_company_target_branch_id' => $branchErr])->with('error', $branchErr);
+        }
 
         $tenantId = $salesOrder?->tenant_id ?? (tenant_id() ?? auth()->user()?->tenant_id ?? 1);
         $branchId = branch_id() ?? $salesOrder?->branch_id ?? auth()->user()?->branch_id;
@@ -574,6 +583,7 @@ class InvoiceController extends Controller
                 'total_amount' => $totalAmount,
                 'amount_paid' => 0,
                 'balance_due' => $totalAmount,
+                'inter_company_target_branch_id' => $validated['inter_company_target_branch_id'] ?? null,
                 'notes' => $validated['notes'] ?? null,
             ]);
 
@@ -692,6 +702,11 @@ class InvoiceController extends Controller
         }
 
         event(new InvoicePosted($invoice));
+
+        app(\App\Services\InterCompany\InterCompanyService::class)->handleSalesInvoicePosted(
+            $invoice->fresh(['customer', 'items.product']),
+            !empty($validated['inter_company_target_branch_id']) ? (int) $validated['inter_company_target_branch_id'] : null
+        );
 
         \App\Domains\Sales\Services\SalesNotificationService::notifyInvoiceCreated($invoice);
 
@@ -1037,6 +1052,8 @@ class InvoiceController extends Controller
         $inv->save();
 
         event(new InvoicePosted($inv));
+
+        app(\App\Services\InterCompany\InterCompanyService::class)->handleSalesInvoicePosted($inv->fresh(['customer', 'items.product']));
 
         return redirect()->route('sales.invoices.show', $inv->id)->with('success', "Invoice {$inv->invoice_number} posted successfully.");
     }

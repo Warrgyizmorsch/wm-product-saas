@@ -345,6 +345,7 @@ class DispatchOrderService
             'material_requirement_id' => $finalMrId,
             'sales_order_id' => $finalSalesOrderId,
             'invoice_id' => $validated['invoice_id'] ?? null,
+            'inter_company_target_branch_id' => $validated['inter_company_target_branch_id'] ?? null,
             'dispatch_number' => $dispatchNumber,
             'dispatch_date' => $validated['dispatch_date'],
             'status' => 'Pending',
@@ -622,7 +623,12 @@ class DispatchOrderService
             $this->syncFulfillmentStatuses((int)$dispatch->sales_order_id, $dispatch->material_requirement_id ? (int)$dispatch->material_requirement_id : null);
 
             // Auto-generate and post Sales Invoice against the dispatched quantities
-            $this->createAutoInvoiceForDispatch($dispatch);
+            // (skipped cleanly if this DO was created against an existing Invoice)
+            if (! empty($dispatch->invoice_id)) {
+                app(\App\Services\InterCompany\InterCompanyService::class)->markDispatchCompletedForInvoice($dispatch);
+            } else {
+                $this->createAutoInvoiceForDispatch($dispatch);
+            }
 
             if ($dispatch->salesOrder) {
                 $dispatch->salesOrder->refreshFulfillmentStatus();
@@ -780,6 +786,13 @@ class DispatchOrderService
             event(new \App\Domains\Sales\Events\InvoicePosted($invoice));
         } catch (\Throwable $e) {
             // Keep dispatch workflow resilient if ledger listeners encounter partial setup
+        }
+
+        try {
+            app(\App\Services\InterCompany\InterCompanyService::class)
+                ->handleSalesInvoicePosted($invoice->fresh(['customer', 'items.product']), $dispatch->inter_company_target_branch_id ? (int) $dispatch->inter_company_target_branch_id : null);
+        } catch (\Throwable $e) {
+            // Do not roll back physical dispatch if inter-company mirroring reports a warning
         }
 
         return $invoice->fresh(['items', 'customer']);

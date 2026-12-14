@@ -305,21 +305,13 @@ class SalesOrderApiController extends Controller
             return $so->load(['items.product', 'customer', 'salesPerson']);
         });
 
-        $interCompanyResult = app(InterCompanyService::class)->handleSalesOrderCreated($order);
         $order = $order->fresh(['items.product', 'customer', 'salesPerson']);
 
         return response()->json([
             'success' => true,
             'message' => 'Sales Order created successfully',
             'warning' => $order->inter_company_warning,
-            'inter_company' => $interCompanyResult ? [
-                'status' => $interCompanyResult['status'],
-                'warning' => $interCompanyResult['warning'],
-                'linked_order_id' => $order->inter_company_linked_order_id,
-                'linked_order_number' => $order->inter_company_linked_order_number,
-                'target_company_id' => $order->inter_company_target_company_id,
-                'target_company_name' => $order->inter_company_target_company_name,
-            ] : null,
+            'inter_company' => null,
             'data'    => $order,
         ], 201);
     }

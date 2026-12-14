@@ -89,6 +89,7 @@
 @endpush
 
 @section('content')
+    @include('partials.inter-company-pending-dispatch-banner')
     <div class="erp-single-panel bg-white p-4">
 
         <form action="{{ route('sales.dispatches.store') }}" method="POST" id="dispatchForm">
@@ -122,16 +123,39 @@
                             </select>
                         </div>
 
-                        <x-ui.odoo-form-ui type="input" :label="__('crm.customer_name')" id="displayCustomerNameInput" :value="$prefillSalesOrder?->customer?->name ?: '—'" readonly="true" style="font-weight: bold; background-color: #f8fafc;" />
+                        <x-ui.odoo-form-ui type="input" :label="__('crm.customer_name')" id="displayCustomerNameInput" :value="$prefillSalesOrder?->customer?->name ?: ($prefillInvoice?->customer?->name ?: '—')" readonly="true" style="font-weight: bold; background-color: #f8fafc;" />
 
-                        <div id="invoicePickerWrapper" class="mb-3 p-3 rounded border border-primary d-none" style="background-color: #eff6ff !important;">
+                        <div id="invoicePickerWrapper" class="mb-3 p-3 rounded border border-primary {{ !empty($prefillInvoice) ? '' : 'd-none' }}" style="background-color: #eff6ff !important;">
                             <label for="invoiceSelect" class="form-label fw-bold fs-12 text-primary mb-1">
                                 <i class="feather-file-text me-1"></i>Dispatch Against Customer Invoice (Optional):
                             </label>
                             <select name="invoice_id" id="invoiceSelect" class="form-select form-select-sm font-monospace fs-12 border-primary bg-white shadow-sm fw-bold text-dark">
-                                <option value="">-- Dispatch Full Sales Order --</option>
+                                @if (!empty($prefillInvoice))
+                                    <option value="{{ $prefillInvoice->id }}" selected>{{ $prefillInvoice->invoice_number }} (Auto-Created Inter-Company)</option>
+                                @else
+                                    <option value="">-- Dispatch Full Sales Order --</option>
+                                @endif
                             </select>
-                            <span class="fs-11 text-muted d-block mt-1">Select an advance invoice to dispatch specifically against its items & remaining unfulfilled quantities.</span>
+                            <span class="fs-11 text-muted d-block mt-1">
+                                @if (!empty($prefillInvoice))
+                                    Dispatching against existing invoice <strong>{{ $prefillInvoice->invoice_number }}</strong>. Shipping will deduct warehouse stock without creating a duplicate invoice.
+                                @else
+                                    Select an advance invoice to dispatch specifically against its items &amp; remaining unfulfilled quantities.
+                                @endif
+                            </span>
+                        </div>
+
+                        <div id="interCompanyBranchWrapper" class="mb-3 d-none">
+                            <label for="interCompanyTargetBranchSelect" class="form-label fw-semibold fs-12 text-dark">
+                                Target Company Branch <span class="text-danger">*</span>
+                            </label>
+                            <select name="inter_company_target_branch_id" id="interCompanyTargetBranchSelect" class="form-select form-select-sm @error('inter_company_target_branch_id') is-invalid @enderror">
+                                <option value="">-- Select Target Branch --</option>
+                            </select>
+                            @error('inter_company_target_branch_id')
+                                <div class="invalid-feedback d-block">{{ $message }}</div>
+                            @enderror
+                            <small class="text-muted fs-11 d-block mt-1">Required for self-company dispatches so the auto-generated Purchase Invoice posts to the selected branch.</small>
                         </div>
 
                         <h6 class="fw-bold text-primary mb-3 mt-4"><i class="feather-calendar me-2"></i>2. Dispatch & Logistics Details</h6>
@@ -1479,10 +1503,73 @@
             }
         });
 
+        @php
+            $prefillInvoiceItemsData = [];
+            if (!empty($prefillInvoice)) {
+                $defaultWhId = $warehouses->first()?->id;
+                foreach ($prefillInvoice->items as $pItem) {
+                    $qtyVal = (float) ($pItem->quantity ?? 0);
+                    $prefillInvoiceItemsData[] = [
+                        'invoice_item_id' => $pItem->id,
+                        'sales_order_item_id' => $pItem->sales_order_item_id,
+                        'product_id' => $pItem->product_id,
+                        'product_name' => $pItem->product?->name ?? $pItem->description ?? 'Item',
+                        'product_sku' => $pItem->product?->sku ?? '',
+                        'warehouse_id' => $defaultWhId,
+                        'quantity_ordered' => $qtyVal,
+                        'already_dispatched' => 0,
+                        'dispatch_qty' => $qtyVal,
+                        'available_qty' => 0,
+                        'quantity_reserved' => 0,
+                        'fully_dispatched' => false,
+                    ];
+                }
+            }
+            $soCustomerMapData = ($pendingDOs ?? collect())->mapWithKeys(fn ($o) => [$o->id => (int) $o->customer_id])->all();
+        @endphp
+
+        const selfCompanyBranchesMap = @json($selfCompanyBranches ?? []);
+        const soCustomerMap = @json($soCustomerMapData);
+        const prefillInvoiceItemsData = @json($prefillInvoiceItemsData);
+        const hasPrefillInvoice = @json(!empty($prefillInvoice));
+
+        function syncDispatchInterCompanyBranch(customerId) {
+            const wrapper = $('#interCompanyBranchWrapper');
+            const select = $('#interCompanyTargetBranchSelect');
+            if (!wrapper.length || !select.length) return;
+            if (hasPrefillInvoice) {
+                select.prop('required', false);
+                wrapper.addClass('d-none');
+                return;
+            }
+            const entry = customerId ? selfCompanyBranchesMap[String(customerId)] : null;
+            if (entry && Array.isArray(entry.branches) && entry.branches.length > 0) {
+                let opts = '<option value="">-- Select Target Branch (' + (entry.company_name || 'Company') + ') --</option>';
+                entry.branches.forEach(function(b) {
+                    opts += '<option value="' + b.id + '">' + b.name + (b.code ? ' (' + b.code + ')' : '') + '</option>';
+                });
+                select.html(opts).prop('required', true);
+                wrapper.removeClass('d-none');
+            } else {
+                select.html('<option value="">-- Select Target Branch --</option>').prop('required', false);
+                wrapper.addClass('d-none');
+            }
+        }
+
+        $('#orderSelectPicker').on('change', function() {
+            const soIdVal = $(this).val();
+            syncDispatchInterCompanyBranch(soIdVal ? soCustomerMap[soIdVal] : null);
+        });
+
         $(document).ready(function() {
             const initialSoId = $('#salesOrderId').val();
             if (initialSoId) {
                 loadInvoicesForSalesOrder(initialSoId);
+                syncDispatchInterCompanyBranch(soCustomerMap[initialSoId] || null);
+            }
+            if (hasPrefillInvoice && Array.isArray(prefillInvoiceItemsData) && prefillInvoiceItemsData.length > 0) {
+                renderDispatchItems(prefillInvoiceItemsData, true);
+                $('.warehouse-select-row').trigger('change');
             }
         });
     </script>

@@ -6,7 +6,16 @@ use App\Core\Branch\BranchContext;
 use App\Core\Company\CompanyContext;
 use App\Core\Navigation\MenuBuilder;
 use App\Core\Tenant\TenantContext;
+use App\Domains\Accounting\Models\AccountingPeriod;
+use App\Domains\Accounting\Models\ChartOfAccount;
+use App\Domains\Accounting\Models\FiscalYear;
+use App\Domains\Accounting\Models\Journal;
 use App\Domains\CRM\Models\Customer;
+use App\Domains\Purchase\Models\Vendor;
+use App\Domains\Purchase\Models\VendorBill;
+use App\Domains\Purchase\Services\VendorBillService;
+use App\Domains\Sales\Models\Invoice;
+use App\Domains\Sales\Services\DispatchOrderService;
 use App\Domains\HRMS\Models\Branch;
 use App\Domains\HRMS\Models\Company;
 use App\Domains\Inventory\Models\Product;
@@ -783,5 +792,457 @@ class BasicSetupFlowTest extends TestCase
             ->assertOk()
             ->assertDontSee('value="Red"')
             ->assertDontSee('value="Blue"');
+    }
+
+    private function seedBasicCoaForCompany(int $tenantId, int $companyId, int $branchId): void
+    {
+        $accounts = [
+            ['code' => '1100', 'name' => 'Accounts Receivable', 'type' => 'Asset', 'normal_balance' => 'debit'],
+            ['code' => '1200', 'name' => 'Inventory', 'type' => 'Asset', 'normal_balance' => 'debit'],
+            ['code' => '1310', 'name' => 'GST Input Credit', 'type' => 'Asset', 'normal_balance' => 'debit'],
+            ['code' => '2010', 'name' => 'Accounts Payable', 'type' => 'Liability', 'normal_balance' => 'credit'],
+            ['code' => '2100', 'name' => 'Duties and Taxes', 'type' => 'Liability', 'normal_balance' => 'credit'],
+            ['code' => '2200', 'name' => 'GST Output Payable', 'type' => 'Liability', 'normal_balance' => 'credit'],
+            ['code' => '4000', 'name' => 'Sales Revenue', 'type' => 'Revenue', 'normal_balance' => 'credit'],
+            ['code' => '5000', 'name' => 'Cost of Goods Sold', 'type' => 'Expense', 'normal_balance' => 'debit'],
+        ];
+
+        foreach ($accounts as $acc) {
+            ChartOfAccount::withoutGlobalScopes()->firstOrCreate(
+                [
+                    'tenant_id' => $tenantId,
+                    'code' => $acc['code'],
+                ],
+                [
+                    'company_id' => $companyId,
+                    'branch_id' => $branchId,
+                    'name' => $acc['name'],
+                    'type' => $acc['type'],
+                    'normal_balance' => $acc['normal_balance'],
+                    'is_active' => true,
+                ]
+            );
+        }
+
+        $fy = FiscalYear::withoutGlobalScopes()->firstOrCreate(
+            [
+                'tenant_id' => $tenantId,
+                'name' => 'FY ' . now()->year . ' C' . $companyId,
+            ],
+            [
+                'company_id' => $companyId,
+                'start_date' => now()->startOfYear(),
+                'end_date' => now()->endOfYear(),
+                'status' => 'open',
+            ]
+        );
+
+        AccountingPeriod::withoutGlobalScopes()->firstOrCreate(
+            [
+                'tenant_id' => $tenantId,
+                'fiscal_year_id' => $fy->id,
+                'name' => now()->format('F Y') . ' C' . $companyId,
+            ],
+            [
+                'company_id' => $companyId,
+                'period_number' => now()->month,
+                'start_date' => now()->startOfMonth(),
+                'end_date' => now()->endOfMonth(),
+                'status' => 'open',
+            ]
+        );
+    }
+
+    public function test_inter_company_sales_invoice_requires_target_branch_and_auto_creates_posted_vendor_bill_with_single_deduction(): void
+    {
+        app(TenantContext::class)->set($this->tenant);
+
+        $rcm = Company::create(['tenant_id' => $this->tenant->id, 'company_name' => 'RCM', 'company_code' => 'RCM', 'is_active' => true]);
+        $rcmBranch = Branch::create(['tenant_id' => $this->tenant->id, 'company_id' => $rcm->id, 'name' => 'Default Branch', 'code' => 'RCM-DEF', 'is_default' => true]);
+        $rcmWh = Warehouse::create(['tenant_id' => $this->tenant->id, 'company_id' => $rcm->id, 'branch_id' => $rcmBranch->id, 'name' => 'RCM Godown', 'code' => 'WH-RCM', 'is_active' => true]);
+
+        $colorX = Company::create(['tenant_id' => $this->tenant->id, 'company_name' => 'ColorX', 'company_code' => 'CLX', 'is_active' => true]);
+        $clxB1 = Branch::create(['tenant_id' => $this->tenant->id, 'company_id' => $colorX->id, 'name' => 'Branch 1', 'code' => 'CLX-B1', 'is_default' => true]);
+        $clxB2 = Branch::create(['tenant_id' => $this->tenant->id, 'company_id' => $colorX->id, 'name' => 'Branch 2', 'code' => 'CLX-B2', 'is_default' => false]);
+        Warehouse::create(['tenant_id' => $this->tenant->id, 'company_id' => $colorX->id, 'branch_id' => $clxB1->id, 'name' => 'ColorX B1 Godown', 'code' => 'WH-CLX1', 'is_active' => true]);
+        $clxWh2 = Warehouse::create(['tenant_id' => $this->tenant->id, 'company_id' => $colorX->id, 'branch_id' => $clxB2->id, 'name' => 'ColorX B2 Godown', 'code' => 'WH-CLX2', 'is_active' => true]);
+
+        $this->seedBasicCoaForCompany($this->tenant->id, $rcm->id, $rcmBranch->id);
+        $this->seedBasicCoaForCompany($this->tenant->id, $colorX->id, $clxB1->id);
+
+        $rcmProduct = Product::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenant->id,
+            'company_id' => $rcm->id,
+            'branch_id' => $rcmBranch->id,
+            'name' => 'Dolomite 25kg',
+            'sku' => 'DOL-25',
+            'type' => 'finished_good',
+            'uom_id' => $this->mtUom->id,
+            'selling_price' => 5000,
+            'cost_price' => 3500,
+            'is_active' => true,
+        ]);
+
+        $clxProduct = Product::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenant->id,
+            'company_id' => $colorX->id,
+            'branch_id' => $clxB2->id,
+            'name' => 'Dolomite 25kg',
+            'sku' => 'DOL-25-CLX',
+            'type' => 'finished_good',
+            'uom_id' => $this->mtUom->id,
+            'selling_price' => 5200,
+            'cost_price' => 3600,
+            'is_active' => true,
+        ]);
+
+        app(StockService::class)->recordInflow($this->tenant->id, $rcmProduct->id, $rcmWh->id, 20.0, 3500, 'OpeningStock', 1);
+
+        $selfCustomer = Customer::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenant->id,
+            'company_id' => $rcm->id,
+            'branch_id' => $rcmBranch->id,
+            'name' => 'ColorX',
+            'company_name' => 'ColorX',
+            'is_self_company' => true,
+            'self_company_id' => $colorX->id,
+            'status' => 'active',
+        ]);
+
+        app(TenantContext::class)->set($this->tenant);
+        app(CompanyContext::class)->set($rcm);
+        app(BranchContext::class)->set($rcmBranch);
+
+        // 1. Target branch is required when Customer is a self-company with branches
+        $this->actingAs($this->admin)
+            ->withHeader('X-Tenant', $this->tenant->slug)
+            ->withSession([
+                'active_company_id' => $rcm->id,
+                'active_company_name' => $rcm->company_name,
+                'active_branch_id' => $rcmBranch->id,
+                'active_branch_name' => $rcmBranch->name,
+            ])
+            ->post(route('sales.invoices.store'), [
+                'customer_id' => $selfCustomer->id,
+                'invoice_number' => 'INV-IC-001',
+                'invoice_date' => now()->toDateString(),
+                'due_date' => now()->addDays(15)->toDateString(),
+                'items' => [
+                    [
+                        'product_id' => $rcmProduct->id,
+                        'item_name' => 'Dolomite 25kg',
+                        'description' => 'Dolomite 25kg',
+                        'quantity' => 5,
+                        'unit_price' => 5000,
+                    ],
+                ],
+            ])
+            ->assertSessionHasErrors('inter_company_target_branch_id');
+
+        // 2. Posting via Dispatch Order -> Auto-Invoice -> Auto-Posted Purchase Invoice in ColorX Branch 2
+        $so = SalesOrder::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenant->id,
+            'company_id' => $rcm->id,
+            'branch_id' => $rcmBranch->id,
+            'sales_order_number' => 'SO-IC-001',
+            'customer_id' => $selfCustomer->id,
+            'order_date' => now()->toDateString(),
+            'status' => 'Confirmed',
+            'total_amount' => 25000,
+        ]);
+        $soItem = $so->items()->create([
+            'tenant_id' => $this->tenant->id,
+            'product_id' => $rcmProduct->id,
+            'item_name' => 'Dolomite 25kg',
+            'quantity' => 5,
+            'unit_price' => 5000,
+            'amount' => 25000,
+            'total_price' => 25000,
+        ]);
+
+        $dispatch = DispatchOrder::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenant->id,
+            'company_id' => $rcm->id,
+            'branch_id' => $rcmBranch->id,
+            'dispatch_number' => 'DO-IC-001',
+            'sales_order_id' => $so->id,
+            'inter_company_target_branch_id' => $clxB2->id,
+            'dispatch_date' => now()->toDateString(),
+            'status' => 'Confirmed',
+        ]);
+        $dispatch->items()->create([
+            'tenant_id' => $this->tenant->id,
+            'sales_order_item_id' => $soItem->id,
+            'product_id' => $rcmProduct->id,
+            'warehouse_id' => $rcmWh->id,
+            'quantity_dispatched' => 5,
+        ]);
+
+        app(DispatchOrderService::class)->shipDispatchOrder($dispatch);
+
+        // RCM stock deducted ONCE: 20 - 5 = 15
+        $this->assertEquals(15.0, (float) app(StockService::class)->getAvailableStock($rcmProduct->id, $rcmWh->id));
+        // ColorX Branch 2 stock added ONCE: 0 + 5 = 5
+        $this->assertEquals(5.0, (float) app(StockService::class)->getAvailableStock($clxProduct->id, $clxWh2->id));
+
+        $invoice = Invoice::withoutGlobalScopes()->where('company_id', $rcm->id)->firstOrFail();
+        $bill = VendorBill::withoutGlobalScopes()->where('company_id', $colorX->id)->firstOrFail();
+
+        $this->assertEquals('Posted', $invoice->status);
+        $this->assertTrue((bool) $invoice->is_inter_company);
+        $this->assertEquals('synced', $invoice->inter_company_status);
+        $this->assertEquals($bill->bill_number, $invoice->inter_company_linked_order_number);
+
+        $this->assertEquals('Unpaid', $bill->status);
+        $this->assertEquals($clxB2->id, (int) $bill->branch_id);
+        $this->assertTrue((bool) $bill->is_inter_company);
+        $this->assertEquals('synced', $bill->inter_company_status);
+        $this->assertEquals($invoice->invoice_number, $bill->inter_company_linked_order_number);
+
+        // Exactly 1 sales invoice, 1 purchase bill, and zero duplicate journals
+        $this->assertEquals(1, Invoice::withoutGlobalScopes()->count());
+        $this->assertEquals(1, VendorBill::withoutGlobalScopes()->count());
+        $this->assertEquals(1, Journal::withoutGlobalScopes()->where('company_id', $rcm->id)->where('reference_type', 'Invoice')->count());
+        $this->assertEquals(1, Journal::withoutGlobalScopes()->where('company_id', $colorX->id)->whereIn('reference_type', ['vendor_bill', 'VendorBill'])->count());
+    }
+
+    public function test_inter_company_purchase_invoice_auto_creates_pending_dispatch_sales_invoice_without_deducting_stock_until_do_ships(): void
+    {
+        app(TenantContext::class)->set($this->tenant);
+
+        $rcm = Company::create(['tenant_id' => $this->tenant->id, 'company_name' => 'RCM', 'company_code' => 'RCM', 'is_active' => true]);
+        $rcmBranch = Branch::create(['tenant_id' => $this->tenant->id, 'company_id' => $rcm->id, 'name' => 'Default Branch', 'code' => 'RCM-DEF', 'is_default' => true]);
+        $rcmWh = Warehouse::create(['tenant_id' => $this->tenant->id, 'company_id' => $rcm->id, 'branch_id' => $rcmBranch->id, 'name' => 'RCM Godown', 'code' => 'WH-RCM', 'is_active' => true]);
+
+        $colorX = Company::create(['tenant_id' => $this->tenant->id, 'company_name' => 'ColorX', 'company_code' => 'CLX', 'is_active' => true]);
+        $clxB1 = Branch::create(['tenant_id' => $this->tenant->id, 'company_id' => $colorX->id, 'name' => 'Branch 1', 'code' => 'CLX-B1', 'is_default' => true]);
+        $clxB2 = Branch::create(['tenant_id' => $this->tenant->id, 'company_id' => $colorX->id, 'name' => 'Branch 2', 'code' => 'CLX-B2', 'is_default' => false]);
+        $clxWh2 = Warehouse::create(['tenant_id' => $this->tenant->id, 'company_id' => $colorX->id, 'branch_id' => $clxB2->id, 'name' => 'ColorX B2 Godown', 'code' => 'WH-CLX2', 'is_active' => true]);
+
+        $this->seedBasicCoaForCompany($this->tenant->id, $rcm->id, $rcmBranch->id);
+        $this->seedBasicCoaForCompany($this->tenant->id, $colorX->id, $clxB2->id);
+
+        $rcmProduct = Product::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenant->id,
+            'company_id' => $rcm->id,
+            'branch_id' => $rcmBranch->id,
+            'name' => 'Calcite 50kg',
+            'sku' => 'CAL-50',
+            'type' => 'finished_good',
+            'uom_id' => $this->mtUom->id,
+            'selling_price' => 4500,
+            'cost_price' => 3000,
+            'is_active' => true,
+        ]);
+
+        $clxProduct = Product::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenant->id,
+            'company_id' => $colorX->id,
+            'branch_id' => $clxB2->id,
+            'name' => 'Calcite 50kg',
+            'sku' => 'CAL-50-CLX',
+            'type' => 'finished_good',
+            'uom_id' => $this->mtUom->id,
+            'selling_price' => 4700,
+            'cost_price' => 3100,
+            'is_active' => true,
+        ]);
+
+        app(StockService::class)->recordInflow($this->tenant->id, $rcmProduct->id, $rcmWh->id, 20.0, 3000, 'OpeningStock', 1);
+
+        $selfVendor = Vendor::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenant->id,
+            'company_id' => $colorX->id,
+            'branch_id' => $clxB2->id,
+            'name' => 'RCM',
+            'company_name' => 'RCM',
+            'is_self_company' => true,
+            'status' => 'active',
+        ]);
+
+        app(TenantContext::class)->set($this->tenant);
+        app(CompanyContext::class)->set($colorX);
+        app(BranchContext::class)->set($clxB2);
+
+        $bill = app(VendorBillService::class)->storeBill([
+            'vendor_id' => $selfVendor->id,
+            'warehouse_id' => $clxWh2->id,
+            'inter_company_target_branch_id' => $rcmBranch->id,
+            'bill_date' => now()->toDateString(),
+            'due_date' => now()->addDays(15)->toDateString(),
+            'discount_type' => 'without_discount',
+            'tax_type' => 'without_tax',
+            'items' => [
+                [
+                    'product_id' => $clxProduct->id,
+                    'description' => 'Calcite 50kg',
+                    'quantity' => 4,
+                    'unit_price' => 4500,
+                    'warehouse_id' => $clxWh2->id,
+                ],
+            ],
+        ], $this->tenant->id);
+
+        // Buyer stock increases immediately, Seller stock MUST NOT be deducted yet
+        $this->assertEquals(4.0, (float) app(StockService::class)->getAvailableStock($clxProduct->id, $clxWh2->id));
+        $this->assertEquals(20.0, (float) app(StockService::class)->getAvailableStock($rcmProduct->id, $rcmWh->id));
+
+        $bill->refresh();
+        $salesInvoice = Invoice::withoutGlobalScopes()->where('company_id', $rcm->id)->firstOrFail();
+
+        $this->assertEquals('Posted', $salesInvoice->status);
+        $this->assertTrue((bool) $salesInvoice->is_inter_company);
+        $this->assertEquals('pending_dispatch', $salesInvoice->inter_company_status);
+        $this->assertEquals('pending_dispatch', $bill->inter_company_status);
+
+        // Pending-dispatch warning shows on RCM Dashboard, Products, Invoices & prefill DO page
+        app(CompanyContext::class)->set($rcm);
+        app(BranchContext::class)->set($rcmBranch);
+
+        $rcmSession = [
+            'active_company_id' => $rcm->id,
+            'active_company_name' => $rcm->company_name,
+            'active_branch_id' => $rcmBranch->id,
+            'active_branch_name' => $rcmBranch->name,
+        ];
+
+        $this->actingAs($this->admin)->withHeader('X-Tenant', $this->tenant->slug)->withSession($rcmSession)
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee($salesInvoice->invoice_number)
+            ->assertSee('Create Dispatch Order');
+
+        $this->actingAs($this->admin)->withHeader('X-Tenant', $this->tenant->slug)->withSession($rcmSession)
+            ->get(route('inventory.products.index'))
+            ->assertOk()
+            ->assertSee($salesInvoice->invoice_number);
+
+        $this->actingAs($this->admin)->withHeader('X-Tenant', $this->tenant->slug)->withSession($rcmSession)
+            ->get(route('sales.invoices.show', $salesInvoice->id))
+            ->assertOk()
+            ->assertSee('Dispatch Order Needed');
+
+        $this->actingAs($this->admin)->withHeader('X-Tenant', $this->tenant->slug)->withSession($rcmSession)
+            ->get(route('sales.dispatches.create', ['invoice_id' => $salesInvoice->id]))
+            ->assertOk()
+            ->assertSee($salesInvoice->invoice_number);
+
+        // Create & ship DO linked to the auto-created Sales Invoice
+        $dispatch = DispatchOrder::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenant->id,
+            'company_id' => $rcm->id,
+            'branch_id' => $rcmBranch->id,
+            'dispatch_number' => 'DO-IC-002',
+            'invoice_id' => $salesInvoice->id,
+            'dispatch_date' => now()->toDateString(),
+            'status' => 'Confirmed',
+        ]);
+        $dispatch->items()->create([
+            'tenant_id' => $this->tenant->id,
+            'invoice_item_id' => $salesInvoice->items->first()->id,
+            'product_id' => $rcmProduct->id,
+            'warehouse_id' => $rcmWh->id,
+            'quantity_dispatched' => 4,
+        ]);
+
+        app(DispatchOrderService::class)->shipDispatchOrder($dispatch);
+
+        // Seller stock deducted ONCE: 20 - 4 = 16
+        $this->assertEquals(16.0, (float) app(StockService::class)->getAvailableStock($rcmProduct->id, $rcmWh->id));
+        // Zero duplicate invoices or bills
+        $this->assertEquals(1, Invoice::withoutGlobalScopes()->count());
+        $this->assertEquals(1, VendorBill::withoutGlobalScopes()->count());
+
+        $salesInvoice->refresh();
+        $bill->refresh();
+        $this->assertEquals('synced', $salesInvoice->inter_company_status);
+        $this->assertNull($salesInvoice->inter_company_warning);
+        $this->assertEquals('synced', $bill->inter_company_status);
+        $this->assertNull($bill->inter_company_warning);
+
+        $this->actingAs($this->admin)->withHeader('X-Tenant', $this->tenant->slug)->withSession($rcmSession)
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertDontSee('Stock Not Yet Deducted');
+    }
+
+    public function test_normal_external_customer_dispatch_order_deducts_stock_once_without_inter_company_duplication(): void
+    {
+        $rcm = Company::create(['tenant_id' => $this->tenant->id, 'company_name' => 'RCM', 'company_code' => 'RCM', 'is_active' => true]);
+        $rcmBranch = Branch::create(['tenant_id' => $this->tenant->id, 'company_id' => $rcm->id, 'name' => 'Default Branch', 'code' => 'RCM-DEF', 'is_default' => true]);
+        $rcmWh = Warehouse::create(['tenant_id' => $this->tenant->id, 'company_id' => $rcm->id, 'branch_id' => $rcmBranch->id, 'name' => 'RCM Godown', 'code' => 'WH-RCM', 'is_active' => true]);
+
+        $this->seedBasicCoaForCompany($this->tenant->id, $rcm->id, $rcmBranch->id);
+
+        $product = Product::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenant->id,
+            'company_id' => $rcm->id,
+            'branch_id' => $rcmBranch->id,
+            'name' => 'Quartz 50kg',
+            'sku' => 'QTZ-50',
+            'type' => 'finished_good',
+            'uom_id' => $this->mtUom->id,
+            'selling_price' => 4000,
+            'cost_price' => 2800,
+            'is_active' => true,
+        ]);
+        app(StockService::class)->recordInflow($this->tenant->id, $product->id, $rcmWh->id, 10.0, 2800, 'OpeningStock', 1);
+
+        $extCustomer = Customer::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenant->id,
+            'company_id' => $rcm->id,
+            'branch_id' => $rcmBranch->id,
+            'name' => 'External Buyer',
+            'is_self_company' => false,
+            'status' => 'active',
+        ]);
+
+        app(TenantContext::class)->set($this->tenant);
+        app(CompanyContext::class)->set($rcm);
+        app(BranchContext::class)->set($rcmBranch);
+
+        $so = SalesOrder::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenant->id,
+            'company_id' => $rcm->id,
+            'branch_id' => $rcmBranch->id,
+            'sales_order_number' => 'SO-EXT-001',
+            'customer_id' => $extCustomer->id,
+            'order_date' => now()->toDateString(),
+            'status' => 'Confirmed',
+            'total_amount' => 12000,
+        ]);
+        $soItem = $so->items()->create([
+            'tenant_id' => $this->tenant->id,
+            'product_id' => $product->id,
+            'item_name' => 'Quartz 50kg',
+            'quantity' => 3,
+            'unit_price' => 4000,
+            'amount' => 12000,
+            'total_price' => 12000,
+        ]);
+
+        $dispatch = DispatchOrder::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenant->id,
+            'company_id' => $rcm->id,
+            'branch_id' => $rcmBranch->id,
+            'dispatch_number' => 'DO-EXT-001',
+            'sales_order_id' => $so->id,
+            'dispatch_date' => now()->toDateString(),
+            'status' => 'Confirmed',
+        ]);
+        $dispatch->items()->create([
+            'tenant_id' => $this->tenant->id,
+            'sales_order_item_id' => $soItem->id,
+            'product_id' => $product->id,
+            'warehouse_id' => $rcmWh->id,
+            'quantity_dispatched' => 3,
+        ]);
+
+        app(DispatchOrderService::class)->shipDispatchOrder($dispatch);
+
+        $this->assertEquals(7.0, (float) app(StockService::class)->getAvailableStock($product->id, $rcmWh->id));
+        $this->assertEquals(1, Invoice::withoutGlobalScopes()->count());
+        $this->assertEquals(0, VendorBill::withoutGlobalScopes()->count());
+        $this->assertEquals(1, Journal::withoutGlobalScopes()->where('company_id', $rcm->id)->where('reference_type', 'Invoice')->count());
     }
 }

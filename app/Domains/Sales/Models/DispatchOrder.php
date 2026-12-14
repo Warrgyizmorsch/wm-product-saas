@@ -25,6 +25,7 @@ class DispatchOrder extends BaseModel
         'material_requirement_id',
         'sales_order_id',
         'invoice_id',
+        'inter_company_target_branch_id',
         'dispatch_number',
         'dispatch_date',
         'carrier',

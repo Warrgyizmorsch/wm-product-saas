@@ -9,6 +9,7 @@
 @endsection
 
 @section('content')
+    @include('partials.inter-company-pending-dispatch-banner')
     <div class="card mb-3" id="dash-filters">
         <div class="card-body py-2 d-flex flex-wrap align-items-center gap-2">
             <span class="text-muted small">Showing</span>

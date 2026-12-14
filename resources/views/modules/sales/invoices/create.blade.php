@@ -112,6 +112,18 @@
                                     </option>
                                 @endforeach
                             </x-ui.odoo-form-ui>
+                            <div id="interCompanyBranchWrapper" class="mb-3 d-none">
+                                <label for="interCompanyTargetBranchSelect" class="form-label fw-semibold fs-12 text-dark">
+                                    Target Company Branch <span class="text-danger">*</span>
+                                </label>
+                                <select name="inter_company_target_branch_id" id="interCompanyTargetBranchSelect" class="form-select form-select-sm @error('inter_company_target_branch_id') is-invalid @enderror">
+                                    <option value="">-- Select Target Branch --</option>
+                                </select>
+                                @error('inter_company_target_branch_id')
+                                    <div class="invalid-feedback d-block">{{ $message }}</div>
+                                @enderror
+                                <small class="text-muted fs-11 d-block mt-1">Required for self-company invoices so the mirrored Purchase Invoice is posted to the selected branch.</small>
+                            </div>
                         @endif
 
                         <x-ui.odoo-form-ui type="input" :label="__('crm.invoice_number')" name="invoice_number" :value="old('invoice_number', $nextInvoiceNumber)" :required="true" style="font-weight: bold; color: #495057;" />
@@ -1165,6 +1177,29 @@
             $(document).on('change', 'select[name="payment_terms"]', updateDueDateFromTerms);
             $(document).on('change', 'input[name="invoice_date"]', updateDueDateFromTerms);
 
+            const selfCompanyBranchesMap = @json($selfCompanyBranches ?? []);
+            const oldTargetBranchId = @json(old('inter_company_target_branch_id'));
+
+            function syncInterCompanyBranchField(customerId) {
+                const wrapper = $('#interCompanyBranchWrapper');
+                const select = $('#interCompanyTargetBranchSelect');
+                if (!wrapper.length || !select.length) return;
+
+                const entry = customerId ? selfCompanyBranchesMap[String(customerId)] : null;
+                if (entry && Array.isArray(entry.branches) && entry.branches.length > 0) {
+                    let opts = '<option value="">-- Select Target Branch (' + (entry.company_name || 'Company') + ') --</option>';
+                    entry.branches.forEach(function(b) {
+                        const sel = String(oldTargetBranchId || '') === String(b.id) ? 'selected' : '';
+                        opts += '<option value="' + b.id + '" ' + sel + '>' + b.name + (b.code ? ' (' + b.code + ')' : '') + '</option>';
+                    });
+                    select.html(opts).prop('required', true);
+                    wrapper.removeClass('d-none');
+                } else {
+                    select.html('<option value="">-- Select Target Branch --</option>').prop('required', false);
+                    wrapper.addClass('d-none');
+                }
+            }
+
             // Auto-populate Billing & Shipping Address on Customer / SO / DO selection
             $('#directCustomerSelect').on('change', function() {
                 var selected = $(this).find(':selected');
@@ -1172,7 +1207,12 @@
                 var shipping = selected.data('shipping') || billing;
                 $('#invoiceBillingAddress').val(billing);
                 $('#invoiceShippingAddress').val(shipping);
+                syncInterCompanyBranchField($(this).val());
             });
+
+            if ($('#directCustomerSelect').length && $('#directCustomerSelect').val()) {
+                syncInterCompanyBranchField($('#directCustomerSelect').val());
+            }
 
             $('#salesOrderSelect').on('change', function() {
                 var selected = $(this).find(':selected');

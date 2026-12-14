@@ -345,6 +345,8 @@ class VendorBillService
 
             $bill = $this->billRepo->create([
                 'tenant_id'                    => $tenantId,
+                'company_id'                   => $validated['company_id'] ?? company_id() ?? auth()->user()?->company_id,
+                'branch_id'                    => $validated['branch_id'] ?? branch_id() ?? auth()->user()?->branch_id,
                 'bill_number'                  => $billNumber,
                 'vendor_invoice_number'        => $validated['vendor_invoice_number'] ?? $validated['vendor_bill_number'] ?? null,
                 'discount_type'                => $discountType,
@@ -407,6 +409,35 @@ class VendorBillService
                     'tax_percentage'             => $itemTaxRate,
                     'total_amount'               => $finalLineTotal,
                 ]);
+
+                // Direct Purchase Invoice (no GRN): record physical inventory inflow in target branch warehouse
+                if (! $grn && $productId && empty($item['asset_category_id']) && ($item['line_type'] ?? 'stock') !== 'asset' && ($item['line_type'] ?? 'stock') !== 'expense') {
+                    $prod = \App\Domains\Inventory\Models\Product::withoutGlobalScopes()->find($productId);
+                    if ($prod && ! $prod->isService()) {
+                        $whId = ! empty($item['warehouse_id'])
+                            ? (int) $item['warehouse_id']
+                            : (! empty($validated['warehouse_id'])
+                                ? (int) $validated['warehouse_id']
+                                : \App\Domains\Inventory\Models\Warehouse::withoutGlobalScopes()
+                                    ->where('tenant_id', $tenantId)
+                                    ->when($bill->branch_id, fn ($q) => $q->where('branch_id', $bill->branch_id))
+                                    ->when(! $bill->branch_id && $bill->company_id, fn ($q) => $q->where('company_id', $bill->company_id))
+                                    ->orderByDesc('is_default')
+                                    ->orderBy('id')
+                                    ->value('id'));
+                        if ($whId) {
+                            \App\Domains\Inventory\Services\StockService::recordInflow(
+                                $tenantId,
+                                (int) $productId,
+                                (int) $whId,
+                                $row['qty'],
+                                $row['price'],
+                                'VendorBill',
+                                (int) $bill->id
+                            );
+                        }
+                    }
+                }
             }
 
             // 3-way match (PO ↔ GRN ↔ bill). In 'hold' mode a bill with
@@ -418,6 +449,11 @@ class VendorBillService
             // Dispatch BillPosted event to automatically trigger Accounting GL Journal Posting
             event(new \App\Domains\Purchase\Events\BillPosted($bill));
             app(\App\Domains\Accounting\Listeners\PostPurchaseBillJournal::class)->handle(new \App\Domains\Purchase\Events\BillPosted($bill));
+
+            app(\App\Services\InterCompany\InterCompanyService::class)->handleVendorBillPosted(
+                $bill->fresh(['vendor', 'items.product']),
+                ! empty($validated['inter_company_target_branch_id']) ? (int) $validated['inter_company_target_branch_id'] : null
+            );
 
             return $bill;
         });

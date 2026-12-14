@@ -11,9 +11,15 @@ use App\Domains\Inventory\Models\Product;
 use App\Domains\Inventory\Models\Vendor;
 use App\Domains\Inventory\Models\Warehouse;
 use App\Domains\Purchase\Models\PurchaseOrder;
+use App\Domains\Purchase\Models\VendorBill;
 use App\Domains\Purchase\Services\PurchaseNotificationService;
 use App\Domains\Purchase\Services\PurchaseOrderService;
+use App\Domains\Purchase\Services\VendorBillService;
+use App\Domains\Sales\Events\InvoicePosted;
+use App\Domains\Sales\Models\DispatchOrder;
+use App\Domains\Sales\Models\Invoice;
 use App\Domains\Sales\Models\SalesOrder;
+use App\Domains\Sales\Services\SalesInvoiceCreationService;
 use App\Domains\Sales\Services\SalesNotificationService;
 use App\Domains\Sales\Services\SalesOrderService;
 use App\Models\User;
@@ -296,7 +302,437 @@ class InterCompanyService
     }
 
     /**
-     * Handle Sales Order creation in Company A:
+     * Invoice-level Inter-Company Mirroring (Direction 1):
+     * Posted Sales Invoice in Company A -> auto-create Posted Purchase Invoice (VendorBill)
+     * in Company B (with stock inflow into Target Branch's warehouse & AP journal).
+     *
+     * @return array{status: string, warning: ?string, linked_bill: ?VendorBill}|null
+     */
+    public function handleSalesInvoicePosted(Invoice $invoice, ?int $requestedTargetBranchId = null): ?array
+    {
+        if (self::$isReplicating || $invoice->is_inter_company || $invoice->inter_company_linked_order_id) {
+            return null;
+        }
+
+        if ($invoice->status !== 'Posted') {
+            return null;
+        }
+
+        $invoice->loadMissing(['customer', 'items.product']);
+        $customer = $invoice->customer;
+        if (! $customer || ! $customer->is_self_company) {
+            return null;
+        }
+
+        $tenantId = (int) $invoice->tenant_id;
+        $sourceCompany = $this->resolveSourceCompany($tenantId, $invoice->company_id);
+
+        $resolution = $this->resolvePartyStatus($customer);
+        $targetCompany = $resolution['company'];
+        $targetLabel = $resolution['target_name'] ?: ($customer->company_name ?: $customer->name);
+
+        if ($targetCompany === null) {
+            $warning = "Company '{$targetLabel}' not found. Sales Invoice {$invoice->invoice_number} saved without creating an inter-company Purchase Invoice.";
+            $invoice->forceFill([
+                'is_inter_company' => true,
+                'inter_company_direction' => 'outbound',
+                'inter_company_target_company_name' => $targetLabel,
+                'inter_company_status' => 'company_not_found',
+                'inter_company_warning' => $warning,
+            ])->save();
+
+            return ['status' => 'company_not_found', 'warning' => $warning, 'linked_bill' => null];
+        }
+
+        if ($sourceCompany !== null && $targetCompany->id === $sourceCompany->id) {
+            $warning = "Target company '{$targetCompany->company_name}' matches the issuing company. Automated Purchase Invoice skipped.";
+            $invoice->forceFill([
+                'is_inter_company' => true,
+                'inter_company_direction' => 'outbound',
+                'inter_company_target_company_id' => $targetCompany->id,
+                'inter_company_target_company_name' => $targetCompany->company_name,
+                'inter_company_status' => 'company_not_found',
+                'inter_company_warning' => $warning,
+            ])->save();
+
+            return ['status' => 'company_not_found', 'warning' => $warning, 'linked_bill' => null];
+        }
+
+        $targetBranch = $this->resolveTargetBranch(
+            $targetCompany->id,
+            $requestedTargetBranchId ?: ($invoice->inter_company_target_branch_id ? (int) $invoice->inter_company_target_branch_id : null)
+        );
+
+        $bill = $this->runInCompanyContext($targetCompany, $targetBranch, function () use (
+            $invoice,
+            $sourceCompany,
+            $targetCompany,
+            $targetBranch,
+            $tenantId
+        ): VendorBill {
+            self::$isReplicating = true;
+
+            try {
+                return DB::transaction(function () use (
+                    $invoice,
+                    $sourceCompany,
+                    $targetCompany,
+                    $targetBranch,
+                    $tenantId
+                ): VendorBill {
+                    $vendor = $this->findOrCreateCounterpartyVendor($tenantId, $sourceCompany, $targetCompany, $targetBranch);
+                    $warehouse = $this->resolveBranchWarehouse($tenantId, $targetCompany->id, $targetBranch?->id);
+
+                    $isInclusive = ($invoice->tax_mode === 'inclusive');
+                    $taxType = $this->normalizeOrderTaxType($invoice->tax_type);
+                    $discountType = $this->normalizeOrderDiscountType($invoice->discount_type);
+
+                    $itemsPayload = [];
+                    $unmatchedNames = [];
+                    foreach ($invoice->items as $item) {
+                        $taxRate = ($taxType === 'item_wise_tax')
+                            ? (float) ($item->cgst_percent + $item->sgst_percent + $item->igst_percent)
+                            : 0.0;
+                        if ($taxRate <= 0 && isset($item->tax_rate)) {
+                            $taxRate = (float) $item->tax_rate;
+                        }
+
+                        $qty = (float) ($item->quantity ?? 0);
+                        $unitBase = (float) ($item->unit_price ?? 0);
+                        $discTotalBase = ($discountType === 'item_wise') ? (float) ($item->discount_amount ?? $item->discount ?? 0) : 0.0;
+
+                        if ($isInclusive && $taxRate > 0) {
+                            $factor = 1 + ($taxRate / 100);
+                            $unitBase = round($unitBase / $factor, 4);
+                            $discTotalBase = round($discTotalBase / $factor, 4);
+                        }
+
+                        $targetProductId = $item->product_id
+                            ? $this->resolveProductForCompany($tenantId, $targetCompany->id, $targetBranch?->id, $this->sourceProduct($item))
+                            : null;
+                        $sourceName = $this->sourceLineName($item);
+                        $unmatched = $item->product_id && $targetProductId === null;
+                        if ($unmatched) {
+                            $unmatchedNames[] = $sourceName;
+                        }
+
+                        $discPct = ($qty > 0 && $unitBase > 0 && $discTotalBase > 0)
+                            ? round(($discTotalBase / ($qty * $unitBase)) * 100, 4)
+                            : 0.0;
+
+                        $itemsPayload[] = [
+                            'line_type' => $targetProductId ? 'stock' : 'expense',
+                            'product_id' => $targetProductId,
+                            'description' => $unmatched ? "{$sourceName}" : ($item->description ?: $sourceName),
+                            'warehouse_id' => $warehouse?->id,
+                            'quantity' => $qty,
+                            'unit_price' => convert_from_base($unitBase),
+                            'discount_percent' => $discPct,
+                            'tax_rate' => $taxRate,
+                        ];
+                    }
+
+                    $productWarning = $this->productWarning($unmatchedNames);
+                    $sourceName = $sourceCompany?->company_name ?: 'Sister Company';
+                    $billDate = $invoice->invoice_date
+                        ? (\Carbon\Carbon::parse($invoice->invoice_date)->toDateString())
+                        : now()->toDateString();
+                    $dueDate = $invoice->due_date
+                        ? (\Carbon\Carbon::parse($invoice->due_date)->toDateString())
+                        : $billDate;
+
+                    $bill = app(VendorBillService::class)->storeBill([
+                        'company_id' => $targetCompany->id,
+                        'branch_id' => $targetBranch?->id,
+                        'warehouse_id' => $warehouse?->id,
+                        'vendor_id' => $vendor->id,
+                        'vendor_invoice_number' => $invoice->invoice_number,
+                        'bill_date' => $billDate,
+                        'due_date' => $dueDate,
+                        'discount_type' => $discountType,
+                        'discount_amount' => $discountType === 'order_wise' ? convert_from_base((float) ($invoice->discount_amount ?? 0)) : 0,
+                        'tax_type' => $taxType,
+                        'gst_type' => $invoice->gst_type ?: 'cgst_sgst',
+                        'order_tax_percent' => (float) ($invoice->order_tax_rate ?? 0),
+                        'freight_terms' => $this->toPurchaseFreightTerms($invoice->freight_terms),
+                        'freight_amount' => convert_from_base((float) ($invoice->freight_amount ?? 0)),
+                        'adjustment' => convert_from_base((float) ($invoice->adjustment ?? 0)),
+                        'notes' => trim("Auto-generated from Inter-Company Sales Invoice {$invoice->invoice_number} ({$sourceName})."),
+                        'items' => $itemsPayload,
+                    ], $tenantId);
+
+                    $bill->forceFill([
+                        'company_id' => $targetCompany->id,
+                        'branch_id' => $targetBranch?->id,
+                        'is_inter_company' => true,
+                        'inter_company_direction' => 'inbound',
+                        'inter_company_source_type' => 'Invoice',
+                        'inter_company_source_id' => $invoice->id,
+                        'inter_company_target_company_id' => $sourceCompany?->id,
+                        'inter_company_target_company_name' => $sourceName,
+                        'inter_company_target_branch_id' => $invoice->branch_id,
+                        'inter_company_linked_order_id' => $invoice->id,
+                        'inter_company_linked_order_number' => $invoice->invoice_number,
+                        'inter_company_status' => $productWarning ? 'product_unmatched' : 'synced',
+                        'inter_company_warning' => $productWarning,
+                    ])->save();
+
+                    $invoice->forceFill([
+                        'is_inter_company' => true,
+                        'inter_company_direction' => 'outbound',
+                        'inter_company_source_type' => 'Invoice',
+                        'inter_company_source_id' => $invoice->id,
+                        'inter_company_target_company_id' => $targetCompany->id,
+                        'inter_company_target_company_name' => $targetCompany->company_name,
+                        'inter_company_target_branch_id' => $targetBranch?->id,
+                        'inter_company_linked_order_id' => $bill->id,
+                        'inter_company_linked_order_number' => $bill->bill_number,
+                        'inter_company_status' => $productWarning ? 'product_unmatched' : 'synced',
+                        'inter_company_warning' => $productWarning,
+                    ])->save();
+
+                    return $bill;
+                });
+            } finally {
+                self::$isReplicating = false;
+            }
+        });
+
+        return [
+            'status' => $invoice->inter_company_status ?: 'synced',
+            'warning' => $invoice->inter_company_warning,
+            'linked_bill' => $bill,
+        ];
+    }
+
+    /**
+     * Invoice-level Inter-Company Mirroring (Direction 2):
+     * Posted Purchase Invoice (VendorBill) in Company B -> auto-create Posted Sales Invoice
+     * in Company A WITHOUT deducting Company A stock until a Dispatch Order is created.
+     *
+     * @return array{status: string, warning: ?string, linked_invoice: ?Invoice}|null
+     */
+    public function handleVendorBillPosted(VendorBill $bill, ?int $requestedTargetBranchId = null): ?array
+    {
+        if (self::$isReplicating || $bill->is_inter_company || $bill->inter_company_linked_order_id) {
+            return null;
+        }
+
+        if (in_array($bill->status, ['Draft', VendorBill::STATUS_ON_HOLD, 'Cancelled'], true)) {
+            return null;
+        }
+
+        $bill->loadMissing(['vendor', 'items.product']);
+        $vendor = $bill->vendor;
+        if (! $vendor || ! $vendor->is_self_company) {
+            return null;
+        }
+
+        $tenantId = (int) $bill->tenant_id;
+        $sourceCompany = $this->resolveSourceCompany($tenantId, $bill->company_id);
+
+        $resolution = $this->resolvePartyStatus($vendor);
+        $targetCompany = $resolution['company'];
+        $targetLabel = $resolution['target_name'] ?: ($vendor->company_name ?: $vendor->name);
+
+        if ($targetCompany === null) {
+            $warning = "Company '{$targetLabel}' not found. Purchase Invoice {$bill->bill_number} saved without creating an inter-company Sales Invoice.";
+            $bill->forceFill([
+                'is_inter_company' => true,
+                'inter_company_direction' => 'outbound',
+                'inter_company_target_company_name' => $targetLabel,
+                'inter_company_status' => 'company_not_found',
+                'inter_company_warning' => $warning,
+            ])->save();
+
+            return ['status' => 'company_not_found', 'warning' => $warning, 'linked_invoice' => null];
+        }
+
+        if ($sourceCompany !== null && $targetCompany->id === $sourceCompany->id) {
+            $warning = "Target company '{$targetCompany->company_name}' matches the issuing company. Automated Sales Invoice skipped.";
+            $bill->forceFill([
+                'is_inter_company' => true,
+                'inter_company_direction' => 'outbound',
+                'inter_company_target_company_id' => $targetCompany->id,
+                'inter_company_target_company_name' => $targetCompany->company_name,
+                'inter_company_status' => 'company_not_found',
+                'inter_company_warning' => $warning,
+            ])->save();
+
+            return ['status' => 'company_not_found', 'warning' => $warning, 'linked_invoice' => null];
+        }
+
+        $targetBranch = $this->resolveTargetBranch(
+            $targetCompany->id,
+            $requestedTargetBranchId ?: ($bill->inter_company_target_branch_id ? (int) $bill->inter_company_target_branch_id : null)
+        );
+
+        $invoice = $this->runInCompanyContext($targetCompany, $targetBranch, function () use (
+            $bill,
+            $sourceCompany,
+            $targetCompany,
+            $targetBranch,
+            $tenantId
+        ): Invoice {
+            self::$isReplicating = true;
+
+            try {
+                return DB::transaction(function () use (
+                    $bill,
+                    $sourceCompany,
+                    $targetCompany,
+                    $targetBranch,
+                    $tenantId
+                ): Invoice {
+                    $customer = $this->findOrCreateCounterpartyCustomer($tenantId, $sourceCompany, $targetCompany, $targetBranch);
+                    $warehouse = $this->resolveBranchWarehouse($tenantId, $targetCompany->id, $targetBranch?->id);
+
+                    $taxType = $this->normalizeOrderTaxType($bill->tax_type);
+                    $discountType = $this->normalizeOrderDiscountType($bill->discount_type);
+
+                    $itemsPayload = [];
+                    $unmatchedNames = [];
+                    foreach ($bill->items as $item) {
+                        $sourceProduct = $this->sourceProduct($item);
+                        $targetProductId = $item->product_id
+                            ? $this->resolveProductForCompany($tenantId, $targetCompany->id, $targetBranch?->id, $sourceProduct)
+                            : null;
+                        $sourceName = $sourceProduct?->name ?: ($item->description ?: 'Item');
+                        if ($item->product_id && $targetProductId === null) {
+                            $unmatchedNames[] = $sourceName;
+                        }
+
+                        $itemsPayload[] = [
+                            'product_id' => $targetProductId,
+                            'warehouse_id' => $warehouse?->id,
+                            'item_name' => $sourceName,
+                            'description' => $item->description ?: $sourceName,
+                            'quantity' => (float) ($item->quantity ?? 0),
+                            'unit_price' => convert_from_base((float) ($item->unit_rate ?? 0)),
+                            'discount' => 0.0,
+                            'tax_rate' => ($taxType === 'item_wise_tax') ? (float) ($item->tax_percentage ?? 0) : 0.0,
+                        ];
+                    }
+
+                    $buyerName = $sourceCompany?->company_name ?: 'Sister Company';
+                    $billDate = $bill->bill_date
+                        ? \Carbon\Carbon::parse($bill->bill_date)->toDateString()
+                        : now()->toDateString();
+                    $dueDate = $bill->due_date
+                        ? \Carbon\Carbon::parse($bill->due_date)->toDateString()
+                        : $billDate;
+
+                    // Create Sales Invoice & Post AR/Revenue journal WITHOUT deducting stock
+                    $invoice = app(SalesInvoiceCreationService::class)->createDraftInvoice([
+                        'tenant_id' => $tenantId,
+                        'company_id' => $targetCompany->id,
+                        'branch_id' => $targetBranch?->id,
+                        'customer_id' => $customer->id,
+                        'invoice_date' => $billDate,
+                        'due_date' => $dueDate,
+                        'payment_terms' => 'Net 30',
+                        'tax_type' => $taxType,
+                        'discount_type' => $discountType,
+                        'tax_mode' => 'exclusive',
+                        'gst_type' => $bill->gst_type ?: 'cgst_sgst',
+                        'freight_terms' => $this->toSalesFreightTerms($bill->freight_terms),
+                        'freight_amount' => convert_from_base((float) ($bill->freight_amount ?? 0)),
+                        'adjustment' => convert_from_base((float) ($bill->adjustment ?? 0)),
+                        'notes' => trim("Auto-generated from Inter-Company Purchase Invoice {$bill->bill_number} ({$buyerName}). Dispatch Order needed to deduct stock."),
+                        'items' => $itemsPayload,
+                    ]);
+
+                    $invoice->update(['status' => 'Posted']);
+
+                    $branchHint = $targetBranch ? " (Branch: {$targetBranch->name})" : '';
+                    $pendingMsg = "Dispatch Order needed: Auto-generated from {$buyerName} Purchase Invoice {$bill->bill_number}{$branchHint}. Stock has NOT been deducted yet — create a Dispatch Order in the selling branch to deduct inventory.";
+                    $productWarning = $this->productWarning($unmatchedNames);
+                    $combinedWarning = $this->combineWarnings($pendingMsg, $productWarning);
+
+                    $invoice->forceFill([
+                        'company_id' => $targetCompany->id,
+                        'branch_id' => $targetBranch?->id,
+                        'is_inter_company' => true,
+                        'inter_company_direction' => 'inbound',
+                        'inter_company_source_type' => 'VendorBill',
+                        'inter_company_source_id' => $bill->id,
+                        'inter_company_target_company_id' => $sourceCompany?->id,
+                        'inter_company_target_company_name' => $buyerName,
+                        'inter_company_target_branch_id' => $bill->branch_id,
+                        'inter_company_linked_order_id' => $bill->id,
+                        'inter_company_linked_order_number' => $bill->bill_number,
+                        'inter_company_status' => 'pending_dispatch',
+                        'inter_company_warning' => $combinedWarning,
+                    ])->save();
+
+                    try {
+                        event(new InvoicePosted($invoice));
+                    } catch (\Throwable) {
+                        // Keep invoice creation resilient if ledger listener encounters partial COA setup
+                    }
+
+                    $billWarning = "Sales Invoice {$invoice->invoice_number} auto-created in {$targetCompany->company_name}{$branchHint}; awaiting Dispatch Order to deduct stock.";
+                    $bill->forceFill([
+                        'is_inter_company' => true,
+                        'inter_company_direction' => 'outbound',
+                        'inter_company_source_type' => 'VendorBill',
+                        'inter_company_source_id' => $bill->id,
+                        'inter_company_target_company_id' => $targetCompany->id,
+                        'inter_company_target_company_name' => $targetCompany->company_name,
+                        'inter_company_target_branch_id' => $targetBranch?->id,
+                        'inter_company_linked_order_id' => $invoice->id,
+                        'inter_company_linked_order_number' => $invoice->invoice_number,
+                        'inter_company_status' => 'pending_dispatch',
+                        'inter_company_warning' => $this->combineWarnings($billWarning, $productWarning),
+                    ])->save();
+
+                    return $invoice;
+                });
+            } finally {
+                self::$isReplicating = false;
+            }
+        });
+
+        return [
+            'status' => 'pending_dispatch',
+            'warning' => $invoice->inter_company_warning,
+            'linked_invoice' => $invoice,
+        ];
+    }
+
+    /**
+     * When a Dispatch Order ships against a pre-existing inter-company Sales Invoice,
+     * mark both sides as synced and clear the pending-dispatch warning.
+     */
+    public function markDispatchCompletedForInvoice(DispatchOrder $dispatch): void
+    {
+        if (! $dispatch->invoice_id) {
+            return;
+        }
+
+        $invoice = Invoice::withoutGlobalScopes()->find($dispatch->invoice_id);
+        if (! $invoice || $invoice->inter_company_status !== 'pending_dispatch') {
+            return;
+        }
+
+        $invoice->forceFill([
+            'inter_company_status' => 'synced',
+            'inter_company_warning' => null,
+        ])->save();
+
+        if ($invoice->inter_company_linked_order_id) {
+            $bill = VendorBill::withoutGlobalScopes()->find($invoice->inter_company_linked_order_id);
+            if ($bill && $bill->inter_company_status === 'pending_dispatch') {
+                $bill->forceFill([
+                    'inter_company_status' => 'synced',
+                    'inter_company_warning' => null,
+                ])->save();
+            }
+        }
+    }
+
+    /**
+     * Handle Sales Order creation in Company A (legacy SO/PO flow — kept for backward compatibility).
      * If customer is a self-company, hold/mark SO and check Company B in DB.
      * - If Company B exists: replicate a Draft Purchase Order in Company B.
      * - If Company B does not exist: keep SO in Company A with a warning flag.
@@ -909,6 +1345,38 @@ class InterCompanyService
             ->first();
     }
 
+    private function resolveTargetBranch(int $companyId, ?int $requestedBranchId = null): ?Branch
+    {
+        if ($requestedBranchId) {
+            $explicit = Branch::withoutGlobalScopes()
+                ->where('company_id', $companyId)
+                ->find($requestedBranchId);
+            if ($explicit) {
+                return $explicit;
+            }
+        }
+
+        return $this->resolveDefaultBranch($companyId);
+    }
+
+    private function resolveBranchWarehouse(int $tenantId, int $companyId, ?int $branchId = null): ?Warehouse
+    {
+        if ($branchId) {
+            $branchWh = Warehouse::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('company_id', $companyId)
+                ->where('branch_id', $branchId)
+                ->orderByDesc('is_default')
+                ->orderBy('id')
+                ->first();
+            if ($branchWh) {
+                return $branchWh;
+            }
+        }
+
+        return $this->resolveCompanyWarehouse($tenantId, $companyId);
+    }
+
     private function resolveDefaultBranch(int $companyId): ?Branch
     {
         return Branch::withoutGlobalScopes()
@@ -1119,6 +1587,111 @@ class InterCompanyService
             $branchContext->set($prevBranch);
             $branching->set($prevBranching);
         }
+    }
+
+    /**
+     * Map of self-company Customer IDs -> target company & branches for Target Branch selector.
+     *
+     * @return array<int, array{company_id: int, company_name: string, branches: list<array{id: int, name: string, code: string}>}>
+     */
+    public function selfCompanyBranchesForCustomers(int $tenantId): array
+    {
+        $customers = Customer::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('is_self_company', true)
+            ->get();
+
+        return $this->buildSelfCompanyBranchesMap($tenantId, $customers);
+    }
+
+    /**
+     * Map of self-company Vendor IDs -> target company & branches for Target Branch selector.
+     *
+     * @return array<int, array{company_id: int, company_name: string, branches: list<array{id: int, name: string, code: string}>}>
+     */
+    public function selfCompanyBranchesForVendors(int $tenantId): array
+    {
+        $vendors = Vendor::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('is_self_company', true)
+            ->get();
+
+        return $this->buildSelfCompanyBranchesMap($tenantId, $vendors);
+    }
+
+    public function validateTargetBranchRequired(?object $party, ?int $targetBranchId): ?string
+    {
+        if (! $party || ! ($party->is_self_company ?? false)) {
+            return null;
+        }
+
+        $resolution = $this->resolvePartyStatus($party);
+        $targetCompany = $resolution['company'];
+        if (! $targetCompany) {
+            return null;
+        }
+
+        $branches = Branch::withoutGlobalScopes()
+            ->where('company_id', $targetCompany->id)
+            ->pluck('id');
+
+        if ($branches->isEmpty()) {
+            return null;
+        }
+
+        if (! $targetBranchId || ! $branches->contains($targetBranchId)) {
+            return "Target Branch is required for self-company '{$targetCompany->company_name}'.";
+        }
+
+        return null;
+    }
+
+    public function pendingDispatchInvoices(int $tenantId, ?int $companyId = null): Collection
+    {
+        return Invoice::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->when($companyId, fn ($q) => $q->where('company_id', $companyId))
+            ->where('is_inter_company', true)
+            ->where('inter_company_status', 'pending_dispatch')
+            ->where('status', '!=', 'Cancelled')
+            ->with(['company:id,company_name', 'branch:id,name', 'customer:id,name'])
+            ->latest('id')
+            ->get();
+    }
+
+    private function buildSelfCompanyBranchesMap(int $tenantId, iterable $parties): array
+    {
+        $companies = $this->tenantCompanies($tenantId);
+        $branchesByCompany = Branch::withoutGlobalScopes()
+            ->whereIn('company_id', $companies->pluck('id'))
+            ->orderByDesc('is_default')
+            ->orderBy('name')
+            ->get(['id', 'company_id', 'name', 'code'])
+            ->groupBy('company_id');
+
+        $map = [];
+        foreach ($parties as $party) {
+            $res = $this->resolvePartyStatus($party, $companies);
+            $company = $res['company'];
+            if (! $company) {
+                continue;
+            }
+            $branches = $branchesByCompany->get($company->id, collect());
+            if ($branches->isEmpty()) {
+                continue;
+            }
+            $map[(int) $party->id] = [
+                'company_id' => (int) $company->id,
+                'company_name' => $company->company_name,
+                'branches' => $branches->map(fn ($b) => [
+                    'id' => (int) $b->id,
+                    'name' => $b->name,
+                    'code' => $b->code ?? '',
+                ])->values()->all(),
+            ];
+        }
+
+        return $map;
     }
 
     private function normalizeOrderDiscountType(?string $type): string

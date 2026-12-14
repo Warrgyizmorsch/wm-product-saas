@@ -71,11 +71,49 @@
                         default => 'secondary',
                     };
                 @endphp
+                @if($bill->is_inter_company)
+                    @php
+                        $icBadge = match($bill->inter_company_status) {
+                            'synced' => 'info',
+                            'pending_dispatch' => 'warning',
+                            'company_not_found' => 'danger',
+                            default => 'secondary',
+                        };
+                        $icLabel = match($bill->inter_company_status) {
+                            'pending_dispatch' => 'PENDING DO IN SELLER',
+                            'company_not_found' => 'COMPANY NOT FOUND',
+                            default => 'INTER-COMPANY SYNCED',
+                        };
+                    @endphp
+                    <span class="badge bg-soft-{{ $icBadge }} text-{{ $icBadge }} px-2.5 py-1.5 fs-11 fw-bold">
+                        <i class="feather-repeat me-1"></i>{{ $icLabel }}
+                    </span>
+                @endif
                 <span class="badge bg-soft-{{ $badgeClass }} text-{{ $badgeClass }} px-3 py-1.5 fs-13 fw-bold">
                     {{ $statusText }}
                 </span>
             </div>
         </div>
+
+        @if($bill->is_inter_company && ($bill->inter_company_warning || $bill->inter_company_linked_order_number))
+            <div class="alert alert-{{ $bill->inter_company_status === 'pending_dispatch' ? 'warning' : ($bill->inter_company_status === 'company_not_found' ? 'danger' : 'info') }} border p-3 mb-4 rounded shadow-sm d-print-none">
+                <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 fs-12">
+                    <div>
+                        <i class="feather-{{ $bill->inter_company_status === 'pending_dispatch' ? 'alert-triangle' : 'repeat' }} me-1.5"></i>
+                        <strong>Inter-Company Invoice:</strong>
+                        @if($bill->inter_company_linked_order_number)
+                            Linked Sales Invoice <span class="font-monospace fw-bold">{{ $bill->inter_company_linked_order_number }}</span>
+                            @if($bill->inter_company_target_company_name)
+                                ({{ $bill->inter_company_target_company_name }})
+                            @endif
+                        @endif
+                        @if($bill->inter_company_warning)
+                            <div class="text-muted mt-1">{{ $bill->inter_company_warning }}</div>
+                        @endif
+                    </div>
+                </div>
+            </div>
+        @endif
 
         @php
             $availAdv = (float)($availableAdvance ?? 0);
