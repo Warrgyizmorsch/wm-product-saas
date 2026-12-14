@@ -33,6 +33,7 @@
                 <div class="card border h-100"><div class="card-body">
                     <small class="text-muted text-uppercase fw-bold">Plant Name</small>
                     <div class="fs-5 fw-bold text-dark mt-1">{{ $machine->name }}</div>
+                    <small class="text-muted">{{ $machine->company?->company_name ?? 'Shared' }} &bull; {{ $machine->branch?->name ?? 'All Branches' }}</small>
                 </div></div>
             </div>
             <div class="col-md-3">

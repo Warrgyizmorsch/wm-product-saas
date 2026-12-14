@@ -2,8 +2,13 @@
 
 namespace Tests\Feature;
 
+use App\Core\Branch\BranchContext;
+use App\Core\Company\CompanyContext;
 use App\Core\Navigation\MenuBuilder;
+use App\Core\Tenant\TenantContext;
 use App\Domains\CRM\Models\Customer;
+use App\Domains\HRMS\Models\Branch;
+use App\Domains\HRMS\Models\Company;
 use App\Domains\Inventory\Models\Product;
 use App\Domains\Inventory\Models\Uom;
 use App\Domains\Inventory\Models\Warehouse;
@@ -16,6 +21,8 @@ use App\Domains\Sales\Models\SalesOrder;
 use App\Models\Tenant;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
 class BasicSetupFlowTest extends TestCase
@@ -499,5 +506,208 @@ class BasicSetupFlowTest extends TestCase
         $this->assertEquals(5.0, (float) $soItem->invoiced_qty);
         $this->assertNotNull($dispatch->items->first()?->invoice_item_id);
         $this->assertEquals('Completed', $so->status);
+    }
+
+    public function test_branch_scoping_isolates_plants_products_warehouses_and_logs_with_nos_bags(): void
+    {
+        app(TenantContext::class)->set($this->tenant);
+
+        $nosUom = Uom::create(['tenant_id' => $this->tenant->id, 'name' => 'Numbers', 'code' => 'NOS']);
+
+        $rcm = Company::create(['tenant_id' => $this->tenant->id, 'company_name' => 'RCM', 'status' => 1]);
+        $colorX = Company::create(['tenant_id' => $this->tenant->id, 'company_name' => 'ColorX', 'status' => 1]);
+
+        $rcmBranch = Branch::create(['tenant_id' => $this->tenant->id, 'company_id' => $rcm->id, 'name' => 'Default Branch', 'code' => 'RCM-DEF', 'status' => 1]);
+        $cxBranch1 = Branch::create(['tenant_id' => $this->tenant->id, 'company_id' => $colorX->id, 'name' => 'Branch 1', 'code' => 'CX-B1', 'status' => 1]);
+
+        $rcmWh = Warehouse::create(['tenant_id' => $this->tenant->id, 'company_id' => $rcm->id, 'branch_id' => $rcmBranch->id, 'name' => 'RCM WH', 'code' => 'WH-RCM', 'status' => 'active']);
+        $cxWh = Warehouse::create(['tenant_id' => $this->tenant->id, 'company_id' => $colorX->id, 'branch_id' => $cxBranch1->id, 'name' => 'ColorX B1 WH', 'code' => 'WH-CX1', 'status' => 'active']);
+
+        $rcmPlant = Machine::create([
+            'tenant_id' => $this->tenant->id,
+            'company_id' => $rcm->id,
+            'branch_id' => $rcmBranch->id,
+            'default_warehouse_id' => $rcmWh->id,
+            'name' => 'RCM Mill 1',
+            'code' => 'RCM-M1',
+            'status' => 'active',
+        ]);
+        $cxPlant = Machine::create([
+            'tenant_id' => $this->tenant->id,
+            'company_id' => $colorX->id,
+            'branch_id' => $cxBranch1->id,
+            'default_warehouse_id' => $cxWh->id,
+            'name' => 'ColorX Mill 1',
+            'code' => 'CX-M1',
+            'status' => 'active',
+        ]);
+
+        $rcmOre = Product::create(['tenant_id' => $this->tenant->id, 'company_id' => $rcm->id, 'branch_id' => $rcmBranch->id, 'name' => 'RCM Raw Material', 'sku' => 'RM-RCM-1', 'type' => 'raw_material', 'uom_id' => $this->mtUom->id, 'status' => 'active']);
+        $rcmBag50 = Product::create(['tenant_id' => $this->tenant->id, 'company_id' => $rcm->id, 'branch_id' => $rcmBranch->id, 'family' => 'PB', 'name' => 'Empty 50 kg Bag', 'sku' => 'PB-50-RCM', 'type' => 'raw_material', 'bag_size_kg' => 50, 'uom_id' => $nosUom->id, 'status' => 'active']);
+        $cxBag50 = Product::create(['tenant_id' => $this->tenant->id, 'company_id' => $colorX->id, 'branch_id' => $cxBranch1->id, 'family' => 'PB', 'name' => 'Empty 50 kg Bag', 'sku' => 'PB-50-CX', 'type' => 'raw_material', 'bag_size_kg' => 50, 'uom_id' => $nosUom->id, 'status' => 'active']);
+
+        $rcmHead = Product::create(['tenant_id' => $this->tenant->id, 'company_id' => $rcm->id, 'branch_id' => $rcmBranch->id, 'name' => 'RCM Dolomite', 'sku' => 'FG-RCM-HEAD', 'type' => 'finished_good', 'is_family_head' => true, 'uom_id' => $this->mtUom->id, 'status' => 'active']);
+        $rcmChild50 = Product::create(['tenant_id' => $this->tenant->id, 'company_id' => $rcm->id, 'branch_id' => $rcmBranch->id, 'parent_id' => $rcmHead->id, 'name' => 'RCM Dolomite 50 kg', 'sku' => 'FG-RCM-50', 'type' => 'finished_good', 'bag_size_kg' => 50, 'bag_product_id' => $rcmBag50->id, 'uom_id' => $this->mtUom->id, 'status' => 'active']);
+
+        StockService::recordInflow($this->tenant->id, $rcmOre->id, $rcmWh->id, 10.0, 1200, 'Seed Opening');
+        StockService::recordInflow($this->tenant->id, $rcmBag50->id, $rcmWh->id, 100.0, 18, 'Seed Opening');
+        StockService::recordInflow($this->tenant->id, $cxBag50->id, $cxWh->id, 100.0, 18, 'Seed Opening');
+
+        // Active Company/Branch context strictly isolates Plants, Products, and Warehouses
+        app(CompanyContext::class)->set($rcm);
+        app(BranchContext::class)->set($rcmBranch);
+
+        $this->assertEquals([$rcmPlant->id], Machine::query()->pluck('id')->all());
+        $this->assertEquals([$rcmWh->id], Warehouse::query()->where('code', 'like', 'WH-%')->where('code', '!=', 'WH-MAIN')->pluck('id')->all());
+        $this->assertEquals([$rcmBag50->id], Product::query()->where('sku', 'like', 'PB-50-%')->pluck('id')->all());
+
+        app(CompanyContext::class)->set($colorX);
+        app(BranchContext::class)->set($cxBranch1);
+        $this->assertEquals([$cxPlant->id], Machine::query()->pluck('id')->all());
+        $this->assertEquals([$cxBag50->id], Product::query()->where('sku', 'like', 'PB-50-%')->pluck('id')->all());
+
+        app(CompanyContext::class)->clear();
+        app(BranchContext::class)->clear();
+
+        // Logging on RCM plant deducts RCM NOS empty bags (1.0 MT = 20 x 50 kg bags) and stamps RCM company/branch
+        $this->actingAs($this->admin)
+            ->withHeader('X-Tenant', $this->tenant->slug)
+            ->post(route('production.logs.store'), [
+                'plant_id' => $rcmPlant->id,
+                'log_date' => now()->toDateString(),
+                'log_mode' => 'daily',
+                'warehouse_id' => $rcmWh->id,
+                'entries' => [
+                    [
+                        'product_id' => $rcmChild50->id,
+                        'supervisor_name' => 'Suresh RCM',
+                        'running_hours' => 4.0,
+                        'units_consumed' => 80,
+                        'labor_type' => 'count',
+                        'labor_value' => 5,
+                        'produced_qty_mt' => 1.0,
+                        'packing_type' => 'Machine',
+                        'bag_size_kg' => 50,
+                        'raw_materials' => [
+                            ['product_id' => $rcmOre->id, 'quantity_mt' => 1.05],
+                        ],
+                    ],
+                ],
+            ])
+            ->assertRedirect();
+
+        $log = PlantProductionLog::latest('id')->firstOrFail();
+        $this->assertEquals($rcm->id, $log->company_id);
+        $this->assertEquals($rcmBranch->id, $log->branch_id);
+        $this->assertEquals(80.0, round(StockService::getAvailableStock($rcmBag50->id, $rcmWh->id), 4));
+        $this->assertEquals(100.0, round(StockService::getAvailableStock($cxBag50->id, $cxWh->id), 4));
+
+        // Branch filter on Production Logs index separates RCM logs from ColorX Branch 1
+        $this->actingAs($this->admin)
+            ->withHeader('X-Tenant', $this->tenant->slug)
+            ->get(route('production.logs.index', ['branch_id' => $rcmBranch->id]))
+            ->assertOk()
+            ->assertSee('RCM — Default Branch')
+            ->assertSee('ColorX — Branch 1')
+            ->assertSee('RCM Dolomite 50 kg');
+
+        $this->actingAs($this->admin)
+            ->withHeader('X-Tenant', $this->tenant->slug)
+            ->get(route('production.logs.index', ['branch_id' => $cxBranch1->id]))
+            ->assertOk()
+            ->assertDontSee('RCM Dolomite 50 kg')
+            ->assertSee("No daily plant production logs recorded yet");
+    }
+
+    public function test_database_seeder_seeds_clean_rcm_and_colorx_master_data_and_drops_obsolete_tables(): void
+    {
+        foreach ([
+            'projects',
+            'leads',
+            'quotations',
+            'production_boms',
+            'routings',
+            'production_work_centers',
+            'production_orders',
+            'production_quality_inspections',
+            'visitors',
+            'visitor_passes',
+            'payroll_runs',
+            'payroll_payslips',
+            'purchase_requisitions',
+            'purchase_requisition_items',
+            'purchase_rfqs',
+        ] as $droppedTable) {
+            $this->assertFalse(Schema::hasTable($droppedTable), "Obsolete table [{$droppedTable}] should have been dropped.");
+        }
+
+        $this->seed(\Database\Seeders\DatabaseSeeder::class);
+
+        $demoTenant = Tenant::query()->where('slug', config('tenancy.local_fallback_slug') ?: 'demo')->firstOrFail();
+        app(TenantContext::class)->set($demoTenant);
+
+        $superAdmins = User::withoutGlobalScopes()->where('tenant_id', $demoTenant->id)->get();
+        $this->assertCount(1, $superAdmins);
+        $this->assertEquals('admin@example.com', $superAdmins->first()->email);
+        $this->assertEquals('super_admin', $superAdmins->first()->role);
+
+        $rcm = Company::withoutGlobalScopes()->where('tenant_id', $demoTenant->id)->where('company_name', 'RCM')->firstOrFail();
+        $colorX = Company::withoutGlobalScopes()->where('tenant_id', $demoTenant->id)->where('company_name', 'ColorX')->firstOrFail();
+        $this->assertEquals(2, Company::withoutGlobalScopes()->where('tenant_id', $demoTenant->id)->count());
+
+        $rcmBranches = Branch::withoutGlobalScopes()->where('tenant_id', $demoTenant->id)->where('company_id', $rcm->id)->get();
+        $cxBranches = Branch::withoutGlobalScopes()->where('tenant_id', $demoTenant->id)->where('company_id', $colorX->id)->orderBy('code')->get();
+        $this->assertCount(1, $rcmBranches);
+        $this->assertCount(2, $cxBranches);
+
+        $this->assertEquals(3, Machine::withoutGlobalScopes()->where('tenant_id', $demoTenant->id)->where('branch_id', $rcmBranches[0]->id)->count());
+        $this->assertEquals(4, Machine::withoutGlobalScopes()->where('tenant_id', $demoTenant->id)->where('branch_id', $cxBranches[0]->id)->count());
+        $this->assertEquals(3, Machine::withoutGlobalScopes()->where('tenant_id', $demoTenant->id)->where('branch_id', $cxBranches[1]->id)->count());
+
+        $nosUom = Uom::withoutGlobalScopes()->where('tenant_id', $demoTenant->id)->whereRaw('LOWER(code) = ?', ['nos'])->firstOrFail();
+        $mtUom = Uom::withoutGlobalScopes()->where('tenant_id', $demoTenant->id)->whereRaw('LOWER(code) = ?', ['mt'])->firstOrFail();
+
+        foreach ([$rcmBranches[0], $cxBranches[0], $cxBranches[1]] as $branch) {
+            $rms = Product::withoutGlobalScopes()
+                ->where('tenant_id', $demoTenant->id)
+                ->where('branch_id', $branch->id)
+                ->where('type', 'raw_material')
+                ->whereNull('family')
+                ->get();
+            $this->assertCount(4, $rms);
+            $this->assertTrue($rms->every(fn ($p) => $p->uom_id === $mtUom->id));
+
+            $bags = Product::withoutGlobalScopes()
+                ->where('tenant_id', $demoTenant->id)
+                ->where('branch_id', $branch->id)
+                ->where('family', 'PB')
+                ->get();
+            $this->assertCount(4, $bags);
+            $this->assertTrue($bags->every(fn ($p) => $p->uom_id === $nosUom->id));
+
+            $heads = Product::withoutGlobalScopes()
+                ->where('tenant_id', $demoTenant->id)
+                ->where('branch_id', $branch->id)
+                ->where('type', 'finished_good')
+                ->where('is_family_head', true)
+                ->get();
+            $this->assertCount(5, $heads);
+            $this->assertEquals(3.5, round((float) $heads->first()->total_stock, 4));
+
+            $children = Product::withoutGlobalScopes()
+                ->where('tenant_id', $demoTenant->id)
+                ->where('branch_id', $branch->id)
+                ->where('type', 'finished_good')
+                ->where('is_family_head', false)
+                ->whereNotNull('parent_id')
+                ->get();
+            $this->assertCount(20, $children);
+            $this->assertTrue($children->every(fn ($p) => $p->uom_id === $mtUom->id && $p->bag_product_id !== null));
+        }
+
+        // No sales/purchase/accounting transactions seeded
+        foreach (['sales_orders', 'invoices', 'dispatch_orders', 'purchase_orders', 'vendor_bills', 'journals'] as $txTable) {
+            $this->assertEquals(0, DB::table($txTable)->where('tenant_id', $demoTenant->id)->count(), "Expected 0 rows in [{$txTable}].");
+        }
     }
 }

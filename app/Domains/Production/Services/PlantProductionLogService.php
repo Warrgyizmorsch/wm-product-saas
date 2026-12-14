@@ -2,6 +2,8 @@
 
 namespace App\Domains\Production\Services;
 
+use App\Core\Branch\BranchContext;
+use App\Core\Company\CompanyContext;
 use App\Domains\Inventory\Models\Product;
 use App\Domains\Inventory\Models\Warehouse;
 use App\Domains\Inventory\Services\StockService;
@@ -40,26 +42,47 @@ class PlantProductionLogService
             $defaultWarehouseId = ! empty($data['warehouse_id'])
                 ? (int) $data['warehouse_id']
                 : ($plant->default_warehouse_id ?: Warehouse::ensureDefaultWarehouse($tenantId)->id);
+            $warehouseModel = Warehouse::withoutGlobalScopes()->find($defaultWarehouseId);
 
-            $log = PlantProductionLog::create([
-                'tenant_id' => $tenantId,
-                'company_id' => $data['company_id'] ?? company_id(),
-                'branch_id' => $data['branch_id'] ?? branch_id(),
-                'plant_id' => $plant->id,
-                'log_date' => $data['log_date'],
-                'log_mode' => $logMode,
-                'shift_id' => $shiftId,
-                'shift_name' => $shiftName,
-                'warehouse_id' => $defaultWarehouseId,
-                'notes' => $data['notes'] ?? null,
-                'created_by' => $userId,
-            ]);
+            $companyId = $data['company_id'] ?? $plant->company_id ?? $warehouseModel?->company_id ?? company_id();
+            $branchId = $data['branch_id'] ?? $plant->branch_id ?? $warehouseModel?->branch_id ?? branch_id();
 
-            foreach ($data['entries'] as $index => $entryData) {
-                $this->persistEntry($log, $entryData, $tenantId, $defaultWarehouseId, (int) $index);
+            $companyCtx = app(CompanyContext::class);
+            $branchCtx = app(BranchContext::class);
+            $prevCompany = $companyCtx->company();
+            $prevBranch = $branchCtx->branch();
+
+            if ($companyId) {
+                $companyCtx->set(\App\Domains\HRMS\Models\Company::withoutGlobalScopes()->find((int) $companyId));
+            }
+            if ($branchId) {
+                $branchCtx->set(\App\Domains\HRMS\Models\Branch::withoutGlobalScopes()->find((int) $branchId));
             }
 
-            return $log->fresh(['plant', 'shift', 'warehouse', 'entries.product', 'entries.bagProduct', 'entries.rawMaterials.product', 'entries.salesOrder']);
+            try {
+                $log = PlantProductionLog::create([
+                    'tenant_id' => $tenantId,
+                    'company_id' => $companyId,
+                    'branch_id' => $branchId,
+                    'plant_id' => $plant->id,
+                    'log_date' => $data['log_date'],
+                    'log_mode' => $logMode,
+                    'shift_id' => $shiftId,
+                    'shift_name' => $shiftName,
+                    'warehouse_id' => $defaultWarehouseId,
+                    'notes' => $data['notes'] ?? null,
+                    'created_by' => $userId,
+                ]);
+
+                foreach ($data['entries'] as $index => $entryData) {
+                    $this->persistEntry($log, $entryData, $tenantId, $defaultWarehouseId, (int) $index);
+                }
+
+                return $log->fresh(['plant', 'company', 'branch', 'shift', 'warehouse', 'entries.product', 'entries.bagProduct', 'entries.rawMaterials.product', 'entries.salesOrder']);
+            } finally {
+                $companyCtx->set($prevCompany);
+                $branchCtx->set($prevBranch);
+            }
         });
     }
 
@@ -200,71 +223,88 @@ class PlantProductionLogService
             $log->loadMissing(['entries.product.uom', 'entries.rawMaterials.product.uom', 'entries.salesOrderItem.product.uom']);
             $tenantId = (int) $log->tenant_id;
 
-            foreach ($log->entries as $entry) {
-                $warehouseId = (int) ($entry->warehouse_id ?: $log->warehouse_id);
+            $companyCtx = app(CompanyContext::class);
+            $branchCtx = app(BranchContext::class);
+            $prevCompany = $companyCtx->company();
+            $prevBranch = $branchCtx->branch();
 
-                // Reverse produced finished product inflow
-                if ($entry->product && $entry->produced_qty_mt > 0) {
-                    $fgQty = $entry->product->isKgUom()
-                        ? round((float) $entry->produced_qty_mt * 1000.0, 4)
-                        : round((float) $entry->produced_qty_mt, 4);
-
-                    StockService::recordOutflow(
-                        $tenantId,
-                        $entry->product_id,
-                        $warehouseId,
-                        $fgQty,
-                        'PlantProductionLogReversal',
-                        $log->id
-                    );
-                }
-
-                // Restore auto-consumed empty bags
-                if ($entry->bag_product_id && (float) ($entry->bag_qty_consumed ?? 0) > 0) {
-                    $bagProd = Product::where('tenant_id', $tenantId)->find($entry->bag_product_id);
-                    StockService::recordInflow(
-                        $tenantId,
-                        (int) $entry->bag_product_id,
-                        $warehouseId,
-                        (float) $entry->bag_qty_consumed,
-                        (float) ($bagProd?->cost_price ?? 0),
-                        'PlantProductionLogReversal',
-                        $log->id
-                    );
-                }
-
-                // Restore manually consumed raw materials
-                foreach ($entry->rawMaterials as $rm) {
-                    $rmProd = $rm->product;
-                    $rmQty = ($rmProd && $rmProd->isKgUom())
-                        ? round((float) $rm->quantity_mt * 1000.0, 4)
-                        : round((float) $rm->quantity_mt, 4);
-                    $rmWh = (int) ($rm->warehouse_id ?: $warehouseId);
-
-                    StockService::recordInflow(
-                        $tenantId,
-                        (int) $rm->product_id,
-                        $rmWh,
-                        $rmQty,
-                        (float) ($rmProd?->cost_price ?? 0),
-                        'PlantProductionLogReversal',
-                        $log->id
-                    );
-                }
-
-                // Revert SO item produced qty
-                if ($entry->salesOrderItem) {
-                    $soDecr = ($entry->salesOrderItem->product && $entry->salesOrderItem->product->isKgUom())
-                        ? round((float) $entry->produced_qty_mt * 1000.0, 4)
-                        : round((float) $entry->produced_qty_mt, 4);
-                    $newProduced = max(0.0, round((float) $entry->salesOrderItem->produced_qty - $soDecr, 4));
-                    $entry->salesOrderItem->update(['produced_qty' => $newProduced]);
-                }
-
-                $entry->delete();
+            if ($log->company_id) {
+                $companyCtx->set(\App\Domains\HRMS\Models\Company::withoutGlobalScopes()->find((int) $log->company_id));
+            }
+            if ($log->branch_id) {
+                $branchCtx->set(\App\Domains\HRMS\Models\Branch::withoutGlobalScopes()->find((int) $log->branch_id));
             }
 
-            $log->delete();
+            try {
+                foreach ($log->entries as $entry) {
+                    $warehouseId = (int) ($entry->warehouse_id ?: $log->warehouse_id);
+
+                    // Reverse produced finished product inflow
+                    if ($entry->product && $entry->produced_qty_mt > 0) {
+                        $fgQty = $entry->product->isKgUom()
+                            ? round((float) $entry->produced_qty_mt * 1000.0, 4)
+                            : round((float) $entry->produced_qty_mt, 4);
+
+                        StockService::recordOutflow(
+                            $tenantId,
+                            $entry->product_id,
+                            $warehouseId,
+                            $fgQty,
+                            'PlantProductionLogReversal',
+                            $log->id
+                        );
+                    }
+
+                    // Restore auto-consumed empty bags
+                    if ($entry->bag_product_id && (float) ($entry->bag_qty_consumed ?? 0) > 0) {
+                        $bagProd = Product::where('tenant_id', $tenantId)->find($entry->bag_product_id);
+                        StockService::recordInflow(
+                            $tenantId,
+                            (int) $entry->bag_product_id,
+                            $warehouseId,
+                            (float) $entry->bag_qty_consumed,
+                            (float) ($bagProd?->cost_price ?? 0),
+                            'PlantProductionLogReversal',
+                            $log->id
+                        );
+                    }
+
+                    // Restore manually consumed raw materials
+                    foreach ($entry->rawMaterials as $rm) {
+                        $rmProd = $rm->product;
+                        $rmQty = ($rmProd && $rmProd->isKgUom())
+                            ? round((float) $rm->quantity_mt * 1000.0, 4)
+                            : round((float) $rm->quantity_mt, 4);
+                        $rmWh = (int) ($rm->warehouse_id ?: $warehouseId);
+
+                        StockService::recordInflow(
+                            $tenantId,
+                            (int) $rm->product_id,
+                            $rmWh,
+                            $rmQty,
+                            (float) ($rmProd?->cost_price ?? 0),
+                            'PlantProductionLogReversal',
+                            $log->id
+                        );
+                    }
+
+                    // Revert SO item produced qty
+                    if ($entry->salesOrderItem) {
+                        $soDecr = ($entry->salesOrderItem->product && $entry->salesOrderItem->product->isKgUom())
+                            ? round((float) $entry->produced_qty_mt * 1000.0, 4)
+                            : round((float) $entry->produced_qty_mt, 4);
+                        $newProduced = max(0.0, round((float) $entry->salesOrderItem->produced_qty - $soDecr, 4));
+                        $entry->salesOrderItem->update(['produced_qty' => $newProduced]);
+                    }
+
+                    $entry->delete();
+                }
+
+                $log->delete();
+            } finally {
+                $companyCtx->set($prevCompany);
+                $branchCtx->set($prevBranch);
+            }
         });
     }
 }

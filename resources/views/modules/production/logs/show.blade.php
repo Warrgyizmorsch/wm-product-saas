@@ -26,6 +26,7 @@
                 <div class="card border h-100"><div class="card-body">
                     <small class="text-muted text-uppercase fw-bold">Plant</small>
                     <div class="fw-bold text-dark fs-6 mt-1">{{ $log->plant?->name ?? '—' }} <span class="text-muted font-monospace fs-12">({{ $log->plant?->code }})</span></div>
+                    <small class="text-muted">{{ $log->company?->company_name ?? $log->plant?->company?->company_name ?? '—' }} &bull; {{ $log->branch?->name ?? $log->plant?->branch?->name ?? 'All Branches' }}</small>
                 </div></div>
             </div>
             <div class="col-md-3">

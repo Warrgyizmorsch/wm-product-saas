@@ -50,6 +50,12 @@
             <h5 class="fw-bold text-dark mb-0">Plants List</h5>
             <form method="GET" action="{{ route('production.plants.index') }}" class="d-flex gap-2 align-items-center">
                 <input type="text" name="search" value="{{ request('search') }}" class="form-control form-control-sm" placeholder="Search plant name / code...">
+                <select name="branch_id" class="form-select form-select-sm" style="width: auto;">
+                    <option value="">All Branches</option>
+                    @foreach($branches ?? [] as $b)
+                        <option value="{{ $b->id }}" @selected(request('branch_id') == $b->id)>{{ $b->company?->company_name ?? 'Company' }} — {{ $b->name }}</option>
+                    @endforeach
+                </select>
                 <select name="status" class="form-select form-select-sm" style="width: auto;">
                     <option value="">All Statuses</option>
                     @foreach($statuses as $value => $label)
@@ -57,7 +63,7 @@
                     @endforeach
                 </select>
                 <button type="submit" class="btn btn-sm btn-primary">Filter</button>
-                @if(request('search') || request('status'))
+                @if(request()->hasAny(['search', 'status', 'branch_id']))
                     <a href="{{ route('production.plants.index') }}" class="btn btn-sm btn-light border">Reset</a>
                 @endif
             </form>
@@ -69,6 +75,7 @@
                     <tr>
                         <th>Code</th>
                         <th>Plant Name</th>
+                        <th>Company / Branch</th>
                         <th>Type</th>
                         <th>Default Warehouse</th>
                         <th class="text-end">Capacity (MT/hr)</th>
@@ -88,6 +95,10 @@
                                 <a href="{{ route('production.plants.show', $plant->id) }}" class="fw-semibold text-dark text-decoration-none">
                                     {{ $plant->name }}
                                 </a>
+                            </td>
+                            <td class="fs-12">
+                                <span class="fw-semibold text-dark">{{ $plant->company?->company_name ?? '—' }}</span>
+                                <div class="fs-11 text-muted">{{ $plant->branch?->name ?? 'All Branches' }}</div>
                             </td>
                             <td class="text-muted">{{ $plant->machine_type ?? '—' }}</td>
                             <td class="text-muted">{{ $plant->defaultWarehouse?->name ?? 'Default Tenant Warehouse' }}</td>
@@ -116,7 +127,7 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="7" class="text-center text-muted py-5">
+                            <td colspan="8" class="text-center text-muted py-5">
                                 No plants found. <a href="{{ route('production.plants.create') }}">Add your first plant</a>.
                             </td>
                         </tr>

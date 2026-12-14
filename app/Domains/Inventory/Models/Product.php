@@ -232,16 +232,34 @@ class Product extends BaseModel
             return null;
         }
 
-        return self::query()
+        $baseQuery = fn () => self::withoutGlobalScopes()
             ->where('tenant_id', $this->tenant_id)
             ->where('type', 'raw_material')
             ->where('status', 'active')
-            ->where('family', ProductFamily::BAG_CODE)
+            ->where(function ($q) {
+                $q->where('family', ProductFamily::BAG_CODE)
+                    ->orWhere('sku', 'like', '%PB-%');
+            })
             ->where(function ($q) use ($bagKg) {
                 $q->where('bag_size_kg', $bagKg)->orWhere('weight', $bagKg);
             })
-            ->orderBy('id')
-            ->first();
+            ->orderBy('id');
+
+        if ($this->branch_id) {
+            $branchMatch = (clone $baseQuery())->where('branch_id', $this->branch_id)->first();
+            if ($branchMatch) {
+                return $branchMatch;
+            }
+        }
+
+        if ($this->company_id) {
+            $companyMatch = (clone $baseQuery())->where('company_id', $this->company_id)->first();
+            if ($companyMatch) {
+                return $companyMatch;
+            }
+        }
+
+        return $baseQuery()->first();
     }
 
     public function formatStockBreakdown(?float $qty = null): string

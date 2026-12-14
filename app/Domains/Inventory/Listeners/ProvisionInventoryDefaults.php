@@ -12,6 +12,7 @@ class ProvisionInventoryDefaults
     private const UOMS = [
         'MT' => ['Metric Tons', 'Goods'],
         'Kg' => ['Kilograms', 'Goods'],
+        'NOS' => ['Numbers', 'Goods'],
         'Bag' => ['Bags', 'Goods'],
         'Pcs' => ['Pieces', 'Goods'],
         'Mtr' => ['Meters', 'Goods'],

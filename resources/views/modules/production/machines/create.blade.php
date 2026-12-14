@@ -30,6 +30,12 @@
                         <x-ui.odoo-form-ui type="input" label="Plant Type" name="machine_type" placeholder="e.g., Ball Mill / Pulverizer / Packing Line" :value="old('machine_type')" />
                     </div>
                     <div class="col-md-6">
+                        <x-ui.odoo-form-ui type="select" label="Company & Branch" name="branch_id" helper-text="Leaves active branch if omitted.">
+                            <option value="">Current / Shared Branch</option>
+                            @foreach($branches ?? [] as $b)
+                                <option value="{{ $b->id }}" @selected(old('branch_id', branch_id()) == $b->id)>{{ $b->company?->company_name ?? 'Company' }} — {{ $b->name }}</option>
+                            @endforeach
+                        </x-ui.odoo-form-ui>
                         <x-ui.odoo-form-ui type="select" label="Status" name="status" :required="true">
                             @foreach($statuses as $k => $v)
                                 <option value="{{ $k }}" @selected(old('status', 'active') == $k)>{{ $v }}</option>

@@ -19,6 +19,12 @@
         <div class="d-flex align-items-center justify-content-between mb-3 flex-wrap gap-2">
             <h5 class="fw-bold text-dark mb-0">Plant Logs</h5>
             <form method="GET" action="{{ route('production.logs.index') }}" class="d-flex gap-2 flex-wrap align-items-center">
+                <select name="branch_id" class="form-select form-select-sm" style="width: auto;">
+                    <option value="">All Branches</option>
+                    @foreach($branches ?? [] as $b)
+                        <option value="{{ $b->id }}" @selected(request('branch_id') == $b->id)>{{ $b->company?->company_name ?? 'Company' }} — {{ $b->name }}</option>
+                    @endforeach
+                </select>
                 <select name="plant_id" class="form-select form-select-sm" style="width: auto;">
                     <option value="">All Plants</option>
                     @foreach($plants as $p)
@@ -33,7 +39,7 @@
                 <input type="date" name="from_date" value="{{ request('from_date') }}" class="form-control form-control-sm" style="width: auto;" title="From Date">
                 <input type="date" name="to_date" value="{{ request('to_date') }}" class="form-control form-control-sm" style="width: auto;" title="To Date">
                 <button type="submit" class="btn btn-sm btn-primary">Filter</button>
-                @if(request()->hasAny(['plant_id', 'log_mode', 'from_date', 'to_date']))
+                @if(request()->hasAny(['branch_id', 'plant_id', 'log_mode', 'from_date', 'to_date']))
                     <a href="{{ route('production.logs.index') }}" class="btn btn-sm btn-light border">Reset</a>
                 @endif
             </form>
@@ -44,6 +50,7 @@
                 <thead class="table-light">
                     <tr>
                         <th>Date</th>
+                        <th>Company / Branch</th>
                         <th>Plant</th>
                         <th>Mode / Shift</th>
                         <th>Products Logged</th>
@@ -63,6 +70,10 @@
                         @endphp
                         <tr>
                             <td class="fw-bold font-monospace">{{ $log->log_date?->format('d M Y') }}</td>
+                            <td class="fs-12">
+                                <span class="fw-semibold text-dark">{{ $log->company?->company_name ?? $log->plant?->company?->company_name ?? '—' }}</span>
+                                <div class="fs-11 text-muted">{{ $log->branch?->name ?? $log->plant?->branch?->name ?? 'All Branches' }}</div>
+                            </td>
                             <td class="fw-semibold">
                                 {{ $log->plant?->name ?? '—' }}
                                 <div class="fs-11 text-muted font-monospace">{{ $log->plant?->code }}</div>
@@ -107,7 +118,7 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="8" class="text-center text-muted py-5">
+                            <td colspan="9" class="text-center text-muted py-5">
                                 No daily plant production logs recorded yet. <a href="{{ route('production.logs.create') }}">Record today's first log</a>.
                             </td>
                         </tr>

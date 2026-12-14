@@ -3,6 +3,8 @@
 namespace App\Domains\Production\Services;
 
 use App\Domains\HRMS\Models\Asset;
+use App\Domains\HRMS\Models\Branch;
+use App\Domains\Inventory\Models\Warehouse;
 use App\Domains\Production\DTO\MachineDTO;
 use App\Domains\Production\Models\Machine;
 use App\Domains\Production\Repositories\MachineRepositoryInterface;
@@ -27,6 +29,21 @@ class MachineService
             $data = array_merge($dto->toArray(), [
                 'tenant_id' => $tenantId,
             ]);
+
+            if (empty($data['branch_id']) && !empty($data['default_warehouse_id'])) {
+                $warehouse = Warehouse::withoutGlobalScopes()->find($data['default_warehouse_id']);
+                if ($warehouse) {
+                    $data['branch_id'] = $warehouse->branch_id;
+                    $data['company_id'] = $data['company_id'] ?? $warehouse->company_id;
+                }
+            }
+
+            if (!empty($data['branch_id']) && empty($data['company_id'])) {
+                $data['company_id'] = Branch::withoutGlobalScopes()->where('id', $data['branch_id'])->value('company_id');
+            }
+
+            $data['company_id'] = $data['company_id'] ?? company_id();
+            $data['branch_id'] = $data['branch_id'] ?? branch_id();
 
             if ($assetId !== null) {
                 $data['asset_id'] = $this->validateAssetForLinking($assetId, $tenantId);
@@ -91,7 +108,12 @@ class MachineService
             );
         }
 
-        return $this->repository->update($id, $dto->toArray());
+        $payload = $dto->toArray();
+        if (!empty($payload['branch_id']) && empty($payload['company_id'])) {
+            $payload['company_id'] = Branch::withoutGlobalScopes()->where('id', $payload['branch_id'])->value('company_id');
+        }
+
+        return $this->repository->update($id, $payload);
     }
 
     public function delete(int $id): bool

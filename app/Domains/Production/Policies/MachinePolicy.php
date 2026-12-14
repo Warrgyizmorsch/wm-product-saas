@@ -33,6 +33,6 @@ class MachinePolicy
             return false;
         }
 
-        return !$machine->operations()->exists();
+        return !$machine->dailyLogs()->exists();
     }
 }

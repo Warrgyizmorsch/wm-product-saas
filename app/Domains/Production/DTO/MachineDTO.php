@@ -5,7 +5,8 @@ namespace App\Domains\Production\DTO;
 class MachineDTO
 {
     public function __construct(
-        public readonly ?int    $section_id = null,
+        public readonly ?int    $company_id = null,
+        public readonly ?int    $branch_id = null,
         public readonly ?int    $default_warehouse_id = null,
         public readonly string  $name = '',
         public readonly string  $code = '',
@@ -20,14 +21,16 @@ class MachineDTO
         public readonly ?float  $operating_cost_per_hour = 0.0,
         public readonly ?string $installation_date = null,
         public readonly ?string $maintenance_status = null,
-        public readonly bool    $has_section_id = false,
     ) {}
 
     public static function fromArray(array $data): self
     {
-        $hasSectionId = array_key_exists('section_id', $data);
-        $sectionId = $hasSectionId && $data['section_id'] !== '' && $data['section_id'] !== null
-            ? (int) $data['section_id']
+        $companyId = isset($data['company_id']) && $data['company_id'] !== ''
+            ? (int) $data['company_id']
+            : null;
+
+        $branchId = isset($data['branch_id']) && $data['branch_id'] !== ''
+            ? (int) $data['branch_id']
             : null;
 
         $warehouseId = isset($data['default_warehouse_id']) && $data['default_warehouse_id'] !== ''
@@ -44,7 +47,8 @@ class MachineDTO
         }
 
         return new self(
-            section_id:              $sectionId,
+            company_id:              $companyId,
+            branch_id:               $branchId,
             default_warehouse_id:    $warehouseId,
             name:                    $data['name'] ?? '',
             code:                    strtoupper(trim($data['code'] ?? '')),
@@ -59,14 +63,14 @@ class MachineDTO
             operating_cost_per_hour: $operatingCost,
             installation_date:       $data['installation_date'] ?? null,
             maintenance_status:      $data['maintenance_status'] ?? null,
-            has_section_id:          $hasSectionId,
         );
     }
 
     public function toArray(): array
     {
         return [
-            'section_id'              => $this->section_id,
+            'company_id'              => $this->company_id,
+            'branch_id'               => $this->branch_id,
             'default_warehouse_id'    => $this->default_warehouse_id,
             'name'                    => $this->name,
             'code'                    => $this->code,

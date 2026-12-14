@@ -18,6 +18,8 @@ class StoreMachineRequest extends FormRequest
         $tenantId = require_tenant_id();
 
         return [
+            'company_id'              => ['nullable', 'integer', Rule::exists('companies', 'id')->where('tenant_id', $tenantId)],
+            'branch_id'               => ['nullable', 'integer', Rule::exists('branches', 'id')->where('tenant_id', $tenantId)],
             'default_warehouse_id'    => ['nullable', 'integer', Rule::exists('warehouses', 'id')->where('tenant_id', $tenantId)],
             'asset_id'                => 'nullable|integer|exists:assets,id',
             'name'                    => 'required|string|max:255',

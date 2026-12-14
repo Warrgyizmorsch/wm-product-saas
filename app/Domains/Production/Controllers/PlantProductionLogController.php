@@ -2,6 +2,7 @@
 
 namespace App\Domains\Production\Controllers;
 
+use App\Domains\HRMS\Models\Branch;
 use App\Domains\Inventory\Models\Product;
 use App\Domains\Inventory\Models\Warehouse;
 use App\Domains\Production\Models\Machine;
@@ -31,7 +32,8 @@ class PlantProductionLogController extends Controller
         $tenantId = require_tenant_id();
 
         $query = PlantProductionLog::where('tenant_id', $tenantId)
-            ->with(['plant', 'shift', 'warehouse', 'creator', 'entries.product.uom', 'entries.salesOrder:id,sales_order_number'])
+            ->with(['company', 'branch', 'plant.company', 'plant.branch', 'shift', 'warehouse', 'creator', 'entries.product.uom', 'entries.salesOrder:id,sales_order_number'])
+            ->when($request->filled('branch_id'), fn ($q) => $q->where('branch_id', (int) $request->branch_id))
             ->when($request->filled('plant_id'), fn ($q) => $q->where('plant_id', (int) $request->plant_id))
             ->when($request->filled('log_mode'), fn ($q) => $q->where('log_mode', $request->log_mode))
             ->when($request->filled('from_date'), fn ($q) => $q->whereDate('log_date', '>=', $request->from_date))
@@ -40,9 +42,10 @@ class PlantProductionLogController extends Controller
             ->orderByDesc('id');
 
         $logs = $query->paginate(15)->withQueryString();
-        $plants = Machine::where('tenant_id', $tenantId)->orderBy('name')->get(['id', 'name', 'code']);
+        $plants = Machine::where('tenant_id', $tenantId)->with(['company', 'branch'])->orderBy('name')->get(['id', 'company_id', 'branch_id', 'name', 'code']);
+        $branches = Branch::where('tenant_id', $tenantId)->with('company:id,company_name')->orderBy('company_id')->orderBy('name')->get();
 
-        return view('modules.production.logs.index', compact('logs', 'plants'));
+        return view('modules.production.logs.index', compact('logs', 'plants', 'branches'));
     }
 
     public function create(Request $request): View
@@ -151,7 +154,10 @@ class PlantProductionLogController extends Controller
         Gate::authorize('view', $log);
 
         $log->load([
-            'plant',
+            'company',
+            'branch',
+            'plant.company',
+            'plant.branch',
             'shift',
             'warehouse',
             'creator',

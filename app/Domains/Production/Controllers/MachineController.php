@@ -3,6 +3,7 @@
 namespace App\Domains\Production\Controllers;
 
 use App\Domains\HRMS\Models\Asset;
+use App\Domains\HRMS\Models\Branch;
 use App\Domains\Inventory\Models\Warehouse;
 use App\Domains\Production\DTO\MachineDTO;
 use App\Domains\Production\Models\Machine;
@@ -29,13 +30,14 @@ class MachineController extends Controller
         Gate::authorize('viewAny', Machine::class);
 
         $tenantId = require_tenant_id();
-        $filters = $request->only(['status', 'search']);
+        $filters = $request->only(['status', 'search', 'branch_id']);
         $machines = $this->repository->paginateAll($filters, 15)->withQueryString();
-        $machines->load(['defaultWarehouse']);
+        $machines->load(['defaultWarehouse', 'company', 'branch']);
         $statuses = config('production.machine_statuses', []);
+        $branches = Branch::where('tenant_id', $tenantId)->with('company:id,company_name')->orderBy('company_id')->orderBy('name')->get();
         $unregisteredMachineryAssets = $this->unregisteredMachineryAssetsQuery($tenantId)->get();
 
-        return view('modules.production.machines.index', compact('machines', 'filters', 'statuses', 'unregisteredMachineryAssets'));
+        return view('modules.production.machines.index', compact('machines', 'filters', 'statuses', 'branches', 'unregisteredMachineryAssets'));
     }
 
     public function create(Request $request): View
@@ -44,7 +46,8 @@ class MachineController extends Controller
 
         $tenantId = require_tenant_id();
         $statuses = config('production.machine_statuses', []);
-        $warehouses = Warehouse::where('tenant_id', $tenantId)->where('status', 'active')->orderBy('name')->get(['id', 'name', 'is_default']);
+        $warehouses = Warehouse::where('tenant_id', $tenantId)->where('status', 'active')->orderBy('name')->get(['id', 'company_id', 'branch_id', 'name', 'is_default']);
+        $branches = Branch::where('tenant_id', $tenantId)->with('company:id,company_name')->orderBy('company_id')->orderBy('name')->get();
 
         $linkedAsset = null;
         $assetId = $request->query('asset_id');
@@ -52,7 +55,7 @@ class MachineController extends Controller
             $linkedAsset = $this->unregisteredMachineryAssetsQuery($tenantId)->find((int) $assetId);
         }
 
-        return view('modules.production.machines.create', compact('statuses', 'warehouses', 'linkedAsset'));
+        return view('modules.production.machines.create', compact('statuses', 'warehouses', 'branches', 'linkedAsset'));
     }
 
     public function store(StoreMachineRequest $request): RedirectResponse
@@ -80,7 +83,7 @@ class MachineController extends Controller
 
         Gate::authorize('view', $machine);
 
-        $machine->loadMissing(['defaultWarehouse', 'asset.category']);
+        $machine->loadMissing(['defaultWarehouse', 'company', 'branch', 'asset.category']);
         $recentLogs = $machine->dailyLogs()
             ->with(['shift', 'entries.product'])
             ->orderByDesc('log_date')
@@ -99,14 +102,15 @@ class MachineController extends Controller
         Gate::authorize('update', $machine);
 
         $tenantId = require_tenant_id();
-        $machine->loadMissing(['asset.category', 'defaultWarehouse']);
+        $machine->loadMissing(['asset.category', 'defaultWarehouse', 'company', 'branch']);
         $statuses = config('production.machine_statuses', []);
-        $warehouses = Warehouse::where('tenant_id', $tenantId)->where('status', 'active')->orderBy('name')->get(['id', 'name', 'is_default']);
+        $warehouses = Warehouse::where('tenant_id', $tenantId)->where('status', 'active')->orderBy('name')->get(['id', 'company_id', 'branch_id', 'name', 'is_default']);
+        $branches = Branch::where('tenant_id', $tenantId)->with('company:id,company_name')->orderBy('company_id')->orderBy('name')->get();
         $linkableAssets = $machine->isLinkedToAsset()
             ? collect()
             : $this->unregisteredMachineryAssetsQuery($tenantId)->get();
 
-        return view('modules.production.machines.edit', compact('machine', 'statuses', 'warehouses', 'linkableAssets'));
+        return view('modules.production.machines.edit', compact('machine', 'statuses', 'warehouses', 'branches', 'linkableAssets'));
     }
 
     public function update(UpdateMachineRequest $request, int $id): RedirectResponse

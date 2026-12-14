@@ -4,6 +4,8 @@ namespace App\Domains\Production\Models;
 
 use App\Core\Database\BaseModel;
 use App\Domains\HRMS\Models\Asset;
+use App\Models\Concerns\BelongsToBranch;
+use App\Models\Concerns\BelongsToCompany;
 use App\Models\Concerns\Loggable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -13,7 +15,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Machine extends BaseModel
 {
-    use HasFactory, SoftDeletes, Loggable;
+    use BelongsToCompany, BelongsToBranch, HasFactory, SoftDeletes, Loggable;
 
     /**
      * PX-10: a machine status change (inactive / under maintenance / active) changes the readiness of the operations planned on it.
@@ -52,7 +54,8 @@ class Machine extends BaseModel
 
     protected $fillable = [
         'tenant_id',
-        'section_id',
+        'company_id',
+        'branch_id',
         'default_warehouse_id',
         'asset_id',
         'name',
@@ -96,32 +99,6 @@ class Machine extends BaseModel
         return $this->hasMany(PlantProductionLog::class, 'plant_id');
     }
 
-    public function section(): BelongsTo
-    {
-        return $this->belongsTo(WorkCenterSection::class, 'section_id');
-    }
-
-    public function routingOperations(): HasMany
-    {
-        return $this->hasMany(RoutingOperation::class, 'machine_id');
-    }
-
-    /**
-     * Operational Work Center derived through the assigned Section.
-     * Returns null when the machine has no Section assignment.
-     */
-    public function workCenter(): \Illuminate\Database\Eloquent\Relations\HasOneThrough
-    {
-        return $this->hasOneThrough(
-            WorkCenter::class,
-            WorkCenterSection::class,
-            'id',             // Foreign key on WorkCenterSection table
-            'id',             // Foreign key on WorkCenter table
-            'section_id',     // Local key on Machine table
-            'work_center_id'  // Local key on WorkCenterSection table
-        );
-    }
-
     /**
      * The Fixed Asset accounting record this machine was capitalized from
      * (nullable — most machines are commissioned before/without a linked
@@ -135,26 +112,6 @@ class Machine extends BaseModel
     public function isLinkedToAsset(): bool
     {
         return $this->asset_id !== null;
-    }
-
-    public function operations(): HasMany
-    {
-        return $this->hasMany(RoutingOperation::class, 'machine_id');
-    }
-
-    public function pmSchedules(): HasMany
-    {
-        return $this->hasMany(ProductionPmSchedule::class, 'machine_id');
-    }
-
-    public function maintenanceWorkOrders(): HasMany
-    {
-        return $this->hasMany(ProductionMaintenanceWorkOrder::class, 'machine_id');
-    }
-
-    public function downtimes(): HasMany
-    {
-        return $this->hasMany(ProductionMachineDowntime::class, 'machine_id');
     }
 
     // ─── Status Helpers ───────────────────────────────────────────────────────
@@ -189,16 +146,6 @@ class Machine extends BaseModel
     public function scopeActive(Builder $query): void
     {
         $query->where('status', self::STATUS_ACTIVE);
-    }
-
-    public function scopeForWorkCenter(Builder $query, int $workCenterId): void
-    {
-        $query->whereHas('section', fn (Builder $q) => $q->where('work_center_id', $workCenterId));
-    }
-
-    public function scopeForSection(Builder $query, int $sectionId): void
-    {
-        $query->where('section_id', $sectionId);
     }
 
     public function scopeAvailableForProduction(Builder $query): void

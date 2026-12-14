@@ -19,11 +19,5 @@ interface MachineRepositoryInterface
 
     public function delete(int $id): bool;
 
-    public function getByWorkCenter(int $workCenterId, bool $activeOnly = false): Collection;
-
     public function findByCode(string $code, int $tenantId, ?int $ignoreId = null): ?Machine;
-
-    public function getDashboardMachines(int $tenantId): Collection;
-
-    public function getMachineDashboardDetails(int $machineId): array;
 }

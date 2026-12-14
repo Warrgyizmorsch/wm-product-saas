@@ -19,6 +19,8 @@ class UpdateMachineRequest extends FormRequest
         $plantId = $this->route('plant') ?? $this->route('machine');
 
         return [
+            'company_id'              => ['nullable', 'integer', Rule::exists('companies', 'id')->where('tenant_id', $tenantId)],
+            'branch_id'               => ['nullable', 'integer', Rule::exists('branches', 'id')->where('tenant_id', $tenantId)],
             'default_warehouse_id'    => ['nullable', 'integer', Rule::exists('warehouses', 'id')->where('tenant_id', $tenantId)],
             'name'                    => 'required|string|max:255',
             'code'                    => [

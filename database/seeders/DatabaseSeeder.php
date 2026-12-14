@@ -9,15 +9,12 @@ use Illuminate\Database\Seeder;
 class DatabaseSeeder extends Seeder
 {
     /**
-     * Seed the application's database.
+     * Seed the application's database with the streamlined mineral basic setup.
      */
     public function run(): void
     {
-        // Laravel's own production prompt is bypassed by --force, which deploy
-        // scripts routinely pass. This seeder creates demo masters and calls
-        // CleanBeforeHrmsSeeder, which truncates tables, so it refuses outright.
         if (app()->isProduction()) {
-            $this->command?->error('DatabaseSeeder seeds demo data and resets tables — refusing to run in production.');
+            $this->command?->error('DatabaseSeeder seeds demo data — refusing to run in production.');
 
             return;
         }
@@ -26,7 +23,7 @@ class DatabaseSeeder extends Seeder
         $tenant = Tenant::query()->updateOrCreate(
             ['slug' => $tenantSlug],
             [
-                'name' => 'Demo Tenant',
+                'name' => 'RCM & ColorX Minerals',
                 'domain' => null,
                 'status' => Tenant::STATUS_ACTIVE,
                 'plan' => Tenant::PLAN_ENTERPRISE,
@@ -44,14 +41,15 @@ class DatabaseSeeder extends Seeder
             ],
         );
 
-        User::query()->updateOrCreate(
+        User::query()->withoutGlobalScopes()->updateOrCreate(
             [
                 'tenant_id' => $tenant->id,
                 'email' => 'admin@example.com',
             ],
             [
-                'name' => 'Demo Admin',
-                'password' => app()->isProduction() ? \Illuminate\Support\Str::random(32) : env('DEMO_ADMIN_PASSWORD', 'password'),
+                'name' => 'Super Admin',
+                'role' => 'super_admin',
+                'password' => env('DEMO_ADMIN_PASSWORD', 'password'),
             ],
         );
 
@@ -62,26 +60,13 @@ class DatabaseSeeder extends Seeder
             CurrencySeeder::class,
             AccountingChartOfAccountsSeeder::class,
             PaymentTermSeeder::class,
-            InventoryMasterDemoSeeder::class,
-            // // Kept for future Poona Radiators demo usage:
-            // // PoonaRadiatorsProductSeeder::class,
-
-            // Test-data reset, in this order: empty the HR / production / inventory tables, let HRMS fill its own data
-            // into empty tables (so its ids never drift), then add our masters on top.
-            // TableManufacturingProductSeeder is no longer called: AddTestMastersSeeder provides its units and warehouses,
-            // ProductionE2EDemoSeeder (last) adds the test production data on top.
-            CleanBeforeHrmsSeeder::class,
-            HrmsDemoSeeder::class,
-            AddTestMastersSeeder::class,
-            ProductionE2EDemoSeeder::class, // the test production data (products, employees, work centres, routings, BOMs, orders)
+            MineralBasicSetupSeeder::class,
         ]);
 
-        // Same default masters a tenant created from Tenant Console gets, for every
-        // tenant. Runs last so it reuses the demo company/branch instead of adding its own.
+        // Reuses RCM + Default Branch as organization baseline while ensuring all default
+        // accounting, tax, fiscal year, and inventory UOM defaults are present.
         foreach (Tenant::query()->when(config('tenancy.seed_only'), fn ($q, $slugs) => $q->whereIn('slug', $slugs))->orderBy('id')->get() as $each) {
             app(\App\Core\Tenant\TenantProvisioner::class)->provision($each);
         }
-
-        // $this->callWith(ProjectsDemoSeeder::class, ['options' => ['wipe' => true]]);
     }
 }
