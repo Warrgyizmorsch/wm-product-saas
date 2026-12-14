@@ -170,6 +170,16 @@
                                     </a>
                                 </span>
                             @endif
+                            @if($dispatch->invoice_id && $dispatch->invoice)
+                                <span class="text-black-50">&bull;</span>
+                                <span>
+                                    <i class="feather-file-text me-1 text-success"></i>
+                                    <strong class="text-dark">Auto Invoice:</strong>
+                                    <a href="{{ route('sales.invoices.show', $dispatch->invoice_id) }}" class="badge bg-soft-success text-success border border-success-subtle fw-bold fs-11 px-2 py-0.5">
+                                        {{ $dispatch->invoice->invoice_number }} ({{ $dispatch->invoice->status }})
+                                    </a>
+                                </span>
+                            @endif
                         </div>
                     </div>
                 </div>

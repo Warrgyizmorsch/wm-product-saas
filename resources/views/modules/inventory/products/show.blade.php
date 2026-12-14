@@ -120,7 +120,7 @@
                         @php
                             $isFifoMethod = ($product->inventory_valuation_method ?? 'FIFO') === 'FIFO';
                             $calculatedAssetValue = 0;
-                            if ($product->variation_type === 'Variant') {
+                            if ($product->isHeadProduct()) {
                                 foreach ($warehouses as $wh) {
                                     $whQty = $product->variants->sum(fn($v) => $v->warehouseStocks->where('warehouse_id', $wh->id)->sum('quantity'));
                                     if ($isFifoMethod) {
@@ -163,9 +163,13 @@
                             <div>
                                 <span class="text-muted fs-11 text-uppercase d-block">{{ __('inventory.stock_on_hand') }}</span>
                                 <h4 class="fw-bold text-dark mb-0">
-                                    {{ number_format($product->total_stock, 0) }}
-                                    <span class="fs-12 fw-normal text-muted">{{ $product->uom?->code ?? 'pcs' }}</span>
+                                    {{ $product->formatStockBreakdown() }}
                                 </h4>
+                                @if($product->isHeadProduct())
+                                    <small class="text-primary fs-11">Rolled up from {{ $product->variants->count() }} child products</small>
+                                @elseif($product->parent)
+                                    <small class="text-muted fs-11">Child of <a href="{{ route('inventory.products.show', $product->parent_id) }}">{{ $product->parent->name }}</a></small>
+                                @endif
                             </div>
                             <div class="border-start ps-4">
                                 <span class="text-muted fs-11 text-uppercase d-block">{{ __('inventory.asset_value') }}</span>
@@ -215,10 +219,10 @@
                             </li>
                         @endif
                     @endif
-                    @if($product->variation_type === 'Variant')
+                    @if($product->isHeadProduct())
                         <li class="nav-item" role="presentation">
                             <button class="nav-link fw-bold" id="variants-tab" data-bs-toggle="tab" data-bs-target="#variants-pane" type="button" role="tab" aria-controls="variants-pane" aria-selected="false">
-                                <i class="feather-git-branch me-1"></i>{{ __('inventory.variants') }} ({{ $product->variants->count() }})
+                                <i class="feather-git-branch me-1"></i>Child Packs / Variants ({{ $product->variants->count() }})
                             </button>
                         </li>
                     @endif
@@ -626,8 +630,8 @@
                         </div>
                     @endif
 
-                    <!-- Tab 3: Variants -->
-                    @if($product->variation_type === 'Variant')
+                    <!-- Tab 3: Child Packs / Variants -->
+                    @if($product->isHeadProduct())
                         <div class="tab-pane fade" id="variants-pane" role="tabpanel" aria-labelledby="variants-tab">
                             <div class="table-responsive">
                                 <table class="table table-hover align-middle">
@@ -686,8 +690,10 @@
                                                 <td class="text-muted">{{ format_currency($variant->cost_price) }}</td>
                                                 <td class="fw-semibold text-primary">{{ format_currency($variantAvgCost) }}</td>
                                                 <td class="fw-bold">
-                                                    {{ number_format($variant->total_stock, 0) }}
-                                                    <span class="text-muted fs-11">/ {{ $product->uom?->code ?? 'pcs' }}</span>
+                                                    {{ $variant->formatStockBreakdown() }}
+                                                    @if($variant->bagProduct)
+                                                        <div class="fs-10 text-muted mt-0.5">Bag RM: {{ $variant->bagProduct->name }}</div>
+                                                    @endif
                                                 </td>
                                                 <td class="text-end pe-4">
                                                     <div class="d-inline-flex gap-1 justify-content-end align-items-center">

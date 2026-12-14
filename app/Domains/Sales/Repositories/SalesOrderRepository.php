@@ -134,8 +134,8 @@ class SalesOrderRepository
      */
     public function cancelOrder(SalesOrder $order, ?string $reason = null): bool
     {
-        if (in_array($order->status, ['Shipped', 'Delivered'])) {
-            throw new \Exception('Cannot cancel a Shipped or Delivered Sales Order.');
+        if (in_array($order->status, ['Shipped', 'Delivered', 'Completed', 'Closed'])) {
+            throw new \Exception('Cannot cancel a Shipped, Delivered, or Completed Sales Order.');
         }
 
         if ($order->status === 'Partially Shipped') {

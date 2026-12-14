@@ -168,19 +168,23 @@ class GlobalSearchTest extends TestCase
             'status' => 'active',
         ]);
 
-        // Create a production order
-        ProductionOrder::create([
+        // Create a Sales Order and Plant searchable under Production
+        $customer = \App\Domains\CRM\Models\Customer::create([
             'tenant_id' => $this->tenantA->id,
-            'product_id' => $product->id,
-            'order_number' => 'PRD-ORD-9999',
-            'batch_number' => 'BATCH-9999',
-            'quantity_ordered' => 10,
-            'start_date' => now()->toDateString(),
-            'end_date' => now()->addDays(7)->toDateString(),
-            'status' => 'confirmed',
+            'name' => 'Search Customer',
+            'status' => 'active',
         ]);
 
-        // Sales executive does NOT have production order permissions
+        \App\Domains\Sales\Models\SalesOrder::create([
+            'tenant_id' => $this->tenantA->id,
+            'customer_id' => $customer->id,
+            'sales_order_number' => 'PRD-ORD-9999',
+            'order_date' => now()->toDateString(),
+            'status' => 'Confirmed',
+            'total_amount' => 1000,
+        ]);
+
+        // Sales executive does NOT have production permissions
         $this->actingAs($this->salesExecA);
 
         $response = $this->getJson('/global-search?q=PRD-ORD&module=production');
@@ -190,13 +194,13 @@ class GlobalSearchTest extends TestCase
                 'results' => [],
             ]);
 
-        // Tenant owner DOES have production order permissions
+        // Tenant owner DOES have production permissions
         $this->actingAs($this->ownerA);
 
         $responseOwner = $this->getJson('/global-search?q=PRD-ORD&module=production');
         $responseOwner->assertOk();
         $this->assertGreaterThanOrEqual(1, $responseOwner->json('total'));
-        $this->assertEquals('PRD-ORD-9999', $responseOwner->json('results.0.title'));
+        $this->assertEquals('SO-PRD-ORD-9999', $responseOwner->json('results.0.title'));
     }
 
     /** @test */

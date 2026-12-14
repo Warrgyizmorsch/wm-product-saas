@@ -23,16 +23,22 @@ class ProductService
     {
         return DB::transaction(function () use ($validated, $tenantId, $requestInput) {
             $isService = ($validated['item_type'] ?? '') === 'Service';
+            $isFamilyHead = ! $isService && empty($validated['parent_id']) && (! empty($validated['is_family_head']) || $validated['variation_type'] === 'Variant');
+            $parentId = (! $isService && ! $isFamilyHead && ! empty($validated['parent_id'])) ? (int) $validated['parent_id'] : null;
 
             // 1. Create Parent Product
             $parentProduct = $this->productRepo->create([
                 'tenant_id' => $tenantId,
+                'parent_id' => $parentId,
+                'is_family_head' => $isFamilyHead,
                 'name' => $validated['name'],
                 'sku' => $validated['variation_type'] === 'Single' ? $validated['sku'] : ($validated['sku'] ?? strtoupper($validated['name'] . '-VAR')),
                 'type' => $isService ? 'service' : $validated['type'],
                 'item_type' => $validated['item_type'],
                 'variation_type' => $validated['variation_type'],
                 'uom_id' => $validated['uom_id'] ?? null,
+                'bag_size_kg' => (! $isService && ! $isFamilyHead && ! empty($validated['bag_size_kg'])) ? (float) $validated['bag_size_kg'] : null,
+                'bag_product_id' => (! $isService && ! $isFamilyHead && ! empty($validated['bag_product_id'])) ? (int) $validated['bag_product_id'] : null,
                 'status' => 'active',
                 'hsn_sac' => $validated['hsn_sac'] ?? null,
                 'gst_rate' => $validated['gst_rate'] ?? 18.00,
@@ -44,7 +50,7 @@ class ProductService
                 'purchase_account' => $validated['purchase_account'] ?? null,
                 'inventory_account' => $isService ? null : ($validated['inventory_account'] ?? null),
                 'reorder_point' => $isService ? 0 : ($validated['reorder_point'] ?? 0),
-                'opening_stock' => ($validated['variation_type'] === 'Single' && !$isService) ? ($validated['opening_stock'] ?? 0) : 0,
+                'opening_stock' => ($validated['variation_type'] === 'Single' && ! $isService && ! $isFamilyHead) ? ($validated['opening_stock'] ?? 0) : 0,
                 'opening_stock_rate' => ($validated['variation_type'] === 'Single' && !$isService) ? convert_to_base((float)($validated['opening_stock_rate'] ?? 0)) : 0,
                 'description' => $validated['description'] ?? null,
                 'brand' => $isService ? null : ($validated['brand'] ?? null),
@@ -74,7 +80,7 @@ class ProductService
                 'supplier_method' => $validated['supplier_method'] ?? 'buy',
             ]);
 
-            if ($validated['variation_type'] === 'Single' && !$isService) {
+            if ($validated['variation_type'] === 'Single' && ! $isService && ! $isFamilyHead) {
                 $openingStock = (float)($validated['opening_stock'] ?? 0);
                 if (!empty($validated['warehouse_stocks'])) {
                     foreach ($validated['warehouse_stocks'] as $whId => $stockData) {
@@ -180,12 +186,20 @@ class ProductService
     {
         return DB::transaction(function () use ($validated, $product, $tenantId, $requestInput) {
             $isService = $product->item_type === 'Service' || ($validated['item_type'] ?? '') === 'Service';
+            $isFamilyHead = ! $isService && empty($validated['parent_id']) && (array_key_exists('is_family_head', $validated) ? ! empty($validated['is_family_head']) : ($product->variation_type === 'Variant' || $product->is_family_head));
+            $parentId = (! $isService && ! $isFamilyHead && array_key_exists('parent_id', $validated))
+                ? (! empty($validated['parent_id']) ? (int) $validated['parent_id'] : null)
+                : $product->parent_id;
 
             $product->update([
                 'name' => $validated['name'],
+                'parent_id' => $parentId,
+                'is_family_head' => $isFamilyHead,
                 'type' => $isService ? 'service' : ($validated['type'] ?? $product->type),
                 'sku' => $validated['sku'],
                 'uom_id' => $validated['uom_id'] ?? null,
+                'bag_size_kg' => (! $isService && ! $isFamilyHead && array_key_exists('bag_size_kg', $validated)) ? (! empty($validated['bag_size_kg']) ? (float) $validated['bag_size_kg'] : null) : $product->bag_size_kg,
+                'bag_product_id' => (! $isService && ! $isFamilyHead && array_key_exists('bag_product_id', $validated)) ? (! empty($validated['bag_product_id']) ? (int) $validated['bag_product_id'] : null) : $product->bag_product_id,
                 'status' => $validated['status'] ?? $product->status ?? 'active',
                 'hsn_sac' => $validated['hsn_sac'] ?? null,
                 'gst_rate' => $validated['gst_rate'] ?? 18.00,

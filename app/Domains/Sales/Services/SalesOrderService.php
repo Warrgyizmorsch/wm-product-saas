@@ -98,7 +98,7 @@ class SalesOrderService
             $rawLines = [];
 
             foreach ($items as $item) {
-                $qty = intval($item['quantity'] ?? 0);
+                $qty = round((float) ($item['quantity'] ?? 0), 4);
                 $price = convert_to_base((float)($item['unit_price'] ?? 0));
                 $taxRate = ($taxType === 'item_wise_tax') ? floatval($item['tax_rate'] ?? 0) : 0;
                 $lineDiscount = ($discountType === 'item_wise') ? convert_to_base((float)($item['discount'] ?? 0)) : 0;
@@ -252,7 +252,7 @@ class SalesOrderService
             $rawLines = [];
 
             foreach ($items as $item) {
-                $qty = intval($item['quantity'] ?? 0);
+                $qty = round((float) ($item['quantity'] ?? 0), 4);
                 $price = convert_to_base((float)($item['unit_price'] ?? 0));
                 $taxRate = ($taxType === 'item_wise_tax') ? floatval($item['tax_rate'] ?? 0) : 0;
                 $lineDiscount = ($discountType === 'item_wise') ? convert_to_base((float)($item['discount'] ?? 0)) : 0;

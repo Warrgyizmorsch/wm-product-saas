@@ -3,27 +3,24 @@
 namespace App\Domains\Production\Controllers;
 
 use App\Domains\HRMS\Models\Asset;
+use App\Domains\Inventory\Models\Warehouse;
 use App\Domains\Production\DTO\MachineDTO;
 use App\Domains\Production\Models\Machine;
 use App\Domains\Production\Repositories\MachineRepositoryInterface;
-use App\Domains\Production\Repositories\WorkCenterRepositoryInterface;
-use App\Domains\Production\Repositories\WorkCenterSectionRepositoryInterface;
 use App\Domains\Production\Requests\StoreMachineRequest;
 use App\Domains\Production\Requests\UpdateMachineRequest;
 use App\Domains\Production\Services\MachineService;
 use App\Http\Controllers\Controller;
-use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Str;
 use Illuminate\View\View;
 
 class MachineController extends Controller
 {
     public function __construct(
         private readonly MachineRepositoryInterface $repository,
-        private readonly WorkCenterRepositoryInterface $workCenterRepository,
-        private readonly WorkCenterSectionRepositoryInterface $sectionRepository,
         private readonly MachineService $service
     ) {}
 
@@ -31,29 +28,31 @@ class MachineController extends Controller
     {
         Gate::authorize('viewAny', Machine::class);
 
-        $filters      = $request->only(['work_center_id', 'status', 'search']);
-        $machines     = $this->repository->paginateAll($filters, 10)->withQueryString();
-        $workCenters  = $this->workCenterRepository->getActiveWorkCenters();
-        $statuses     = config('production.machine_statuses', []);
-        $unregisteredMachineryAssets = $this->unregisteredMachineryAssetsQuery(require_tenant_id())->get();
+        $tenantId = require_tenant_id();
+        $filters = $request->only(['status', 'search']);
+        $machines = $this->repository->paginateAll($filters, 15)->withQueryString();
+        $machines->load(['defaultWarehouse']);
+        $statuses = config('production.machine_statuses', []);
+        $unregisteredMachineryAssets = $this->unregisteredMachineryAssetsQuery($tenantId)->get();
 
-        return view('modules.production.machines.index', compact('machines', 'workCenters', 'filters', 'statuses', 'unregisteredMachineryAssets'));
+        return view('modules.production.machines.index', compact('machines', 'filters', 'statuses', 'unregisteredMachineryAssets'));
     }
 
     public function create(Request $request): View
     {
         Gate::authorize('create', Machine::class);
 
-        $statuses    = config('production.machine_statuses', []);
+        $tenantId = require_tenant_id();
+        $statuses = config('production.machine_statuses', []);
+        $warehouses = Warehouse::where('tenant_id', $tenantId)->where('status', 'active')->orderBy('name')->get(['id', 'name', 'is_default']);
 
         $linkedAsset = null;
         $assetId = $request->query('asset_id');
         if ($assetId) {
-            $linkedAsset = $this->unregisteredMachineryAssetsQuery(require_tenant_id())
-                ->find((int) $assetId);
+            $linkedAsset = $this->unregisteredMachineryAssetsQuery($tenantId)->find((int) $assetId);
         }
 
-        return view('modules.production.machines.create', compact('statuses', 'linkedAsset'));
+        return view('modules.production.machines.create', compact('statuses', 'warehouses', 'linkedAsset'));
     }
 
     public function store(StoreMachineRequest $request): RedirectResponse
@@ -62,23 +61,95 @@ class MachineController extends Controller
 
         try {
             $tenantId = require_tenant_id();
-            $dto      = MachineDTO::fromArray($this->moneyToBase($request->validated()));
-            $assetId  = $request->validated('asset_id') ? (int) $request->validated('asset_id') : null;
-            $machine  = $this->service->create($dto, $tenantId, $assetId);
-            $this->triggerCalculationCountdown($machine);
+            $dto = MachineDTO::fromArray($this->moneyToBase($request->validated()));
+            $assetId = $request->validated('asset_id') ? (int) $request->validated('asset_id') : null;
+            $plant = $this->service->create($dto, $tenantId, $assetId);
 
             return redirect()
-                ->route('production.machines.index')
-                ->with('success', "Machine '{$machine->name}' created successfully.");
+                ->route('production.plants.index')
+                ->with('success', "Plant '{$plant->name}' created successfully.");
         } catch (\Exception $e) {
             return redirect()->back()->withInput()->with('error', $e->getMessage());
+        }
+    }
+
+    public function show(int $id): View
+    {
+        $machine = $this->repository->find($id);
+        abort_if(!$machine, 404, 'Plant not found.');
+
+        Gate::authorize('view', $machine);
+
+        $machine->loadMissing(['defaultWarehouse', 'asset.category']);
+        $recentLogs = $machine->dailyLogs()
+            ->with(['shift', 'entries.product'])
+            ->orderByDesc('log_date')
+            ->orderByDesc('id')
+            ->limit(25)
+            ->get();
+
+        return view('modules.production.machines.show', compact('machine', 'recentLogs'));
+    }
+
+    public function edit(int $id): View
+    {
+        $machine = $this->repository->find($id);
+        abort_if(!$machine, 404, 'Plant not found.');
+
+        Gate::authorize('update', $machine);
+
+        $tenantId = require_tenant_id();
+        $machine->loadMissing(['asset.category', 'defaultWarehouse']);
+        $statuses = config('production.machine_statuses', []);
+        $warehouses = Warehouse::where('tenant_id', $tenantId)->where('status', 'active')->orderBy('name')->get(['id', 'name', 'is_default']);
+        $linkableAssets = $machine->isLinkedToAsset()
+            ? collect()
+            : $this->unregisteredMachineryAssetsQuery($tenantId)->get();
+
+        return view('modules.production.machines.edit', compact('machine', 'statuses', 'warehouses', 'linkableAssets'));
+    }
+
+    public function update(UpdateMachineRequest $request, int $id): RedirectResponse
+    {
+        $machine = $this->repository->find($id);
+        abort_if(!$machine, 404, 'Plant not found.');
+
+        Gate::authorize('update', $machine);
+
+        try {
+            $dto = MachineDTO::fromArray($this->moneyToBase($request->validated()));
+            $updatedPlant = $this->service->update($id, $dto);
+
+            return redirect()
+                ->route('production.plants.index')
+                ->with('success', "Plant '{$updatedPlant->name}' updated successfully.");
+        } catch (\Exception $e) {
+            return redirect()->back()->withInput()->with('error', $e->getMessage());
+        }
+    }
+
+    public function destroy(int $id): RedirectResponse
+    {
+        $machine = $this->repository->find($id);
+        abort_if(!$machine, 404, 'Plant not found.');
+
+        Gate::authorize('delete', $machine);
+
+        try {
+            $this->service->delete($id);
+
+            return redirect()
+                ->route('production.plants.index')
+                ->with('success', 'Plant deleted successfully.');
+        } catch (\Exception $e) {
+            return redirect()->back()->with('error', $e->getMessage());
         }
     }
 
     public function linkAsset(Request $request, int $id): RedirectResponse
     {
         $machine = $this->repository->find($id);
-        abort_if(!$machine, 404, 'Machine not found.');
+        abort_if(!$machine, 404, 'Plant not found.');
 
         Gate::authorize('update', $machine);
 
@@ -89,7 +160,7 @@ class MachineController extends Controller
         try {
             $this->service->linkAsset($id, (int) $validated['asset_id'], require_tenant_id());
 
-            return redirect()->back()->with('success', 'Fixed asset linked to this machine.');
+            return redirect()->back()->with('success', 'Fixed asset linked to this plant.');
         } catch (\Exception $e) {
             return redirect()->back()->with('error', $e->getMessage());
         }
@@ -98,97 +169,14 @@ class MachineController extends Controller
     public function unlinkAsset(int $id): RedirectResponse
     {
         $machine = $this->repository->find($id);
-        abort_if(!$machine, 404, 'Machine not found.');
+        abort_if(!$machine, 404, 'Plant not found.');
 
         Gate::authorize('update', $machine);
 
         try {
             $this->service->unlinkAsset($id, require_tenant_id());
 
-            return redirect()->back()->with('success', 'Fixed asset unlinked from this machine.');
-        } catch (\Exception $e) {
-            return redirect()->back()->with('error', $e->getMessage());
-        }
-    }
-
-    /**
-     * Purchased assets (from a category flagged as production machinery,
-     * typically arriving via a PO/GRN line_type=asset receipt) that have not
-     * yet been registered as — or linked to — a Machine.
-     */
-    private function unregisteredMachineryAssetsQuery(int $tenantId)
-    {
-        return Asset::where('tenant_id', $tenantId)
-            ->whereHas('category', fn ($q) => $q->where('is_production_machinery', true))
-            ->whereDoesntHave('productionMachine')
-            ->with('category')
-            ->orderBy('asset_code');
-    }
-
-    public function edit(int $id): View
-    {
-        $machine = $this->repository->find($id);
-        abort_if(!$machine, 404, 'Machine not found.');
-
-        Gate::authorize('update', $machine);
-
-        $machine->loadMissing(['asset.category', 'section.workCenter']);
-        $statuses = config('production.machine_statuses', []);
-        $linkableAssets = $machine->isLinkedToAsset()
-            ? collect()
-            : $this->unregisteredMachineryAssetsQuery(require_tenant_id())->get();
-
-        return view('modules.production.machines.edit', compact('machine', 'statuses', 'linkableAssets'));
-    }
-
-    /** Short Full Review Point 2: DB write boundary — the form sends the active currency, the DB keeps base (convert once). */
-    private function moneyToBase(array $data): array
-    {
-        foreach (['energy_rate_per_unit', 'operating_cost_per_hour'] as $field) {
-            if (isset($data[$field]) && $data[$field] !== '') {
-                $data[$field] = round(convert_to_base((float) $data[$field]), 4);
-            }
-        }
-
-        return $data;
-    }
-
-    public function update(UpdateMachineRequest $request, int $id): RedirectResponse
-    {
-        $machine = $this->repository->find($id);
-        abort_if(!$machine, 404, 'Machine not found.');
-
-        Gate::authorize('update', $machine);
-
-        try {
-            $oldSectionId = $machine->section_id;
-            $dto     = MachineDTO::fromArray($this->moneyToBase($request->validated()));
-            $updatedMachine = $this->service->update($id, $dto);
-            $this->triggerCalculationCountdown($updatedMachine, $oldSectionId ?: $updatedMachine->section_id);
-
-            return redirect()
-                ->route('production.machines.index')
-                ->with('success', "Machine '{$updatedMachine->name}' updated successfully.");
-        } catch (\Exception $e) {
-            return redirect()->back()->withInput()->with('error', $e->getMessage());
-        }
-    }
-
-    public function destroy(int $id): RedirectResponse
-    {
-        $machine = $this->repository->find($id);
-        abort_if(!$machine, 404, 'Machine not found.');
-
-        Gate::authorize('delete', $machine);
-
-        try {
-            $sectionId = $machine->section_id;
-            $this->service->delete($id);
-            $this->triggerCalculationCountdown(null, $sectionId);
-
-            return redirect()
-                ->route('production.machines.index')
-                ->with('success', 'Machine deleted successfully.');
+            return redirect()->back()->with('success', 'Fixed asset unlinked from this plant.');
         } catch (\Exception $e) {
             return redirect()->back()->with('error', $e->getMessage());
         }
@@ -200,118 +188,77 @@ class MachineController extends Controller
         $ids = $request->input('ids');
 
         if (empty($ids) || !is_array($ids)) {
-            return redirect()
-                ->back()
-                ->with('error', __('production.no_machines_selected'));
+            return redirect()->back()->with('error', 'No plants selected.');
         }
 
         $tenantId = require_tenant_id();
-        $machines = Machine::whereIn('id', $ids)
-            ->where('tenant_id', $tenantId)
-            ->get();
+        $machines = Machine::whereIn('id', $ids)->where('tenant_id', $tenantId)->get();
 
         $successCount = 0;
         $failedCount = 0;
 
-        switch ($action) {
-            case 'delete':
-                foreach ($machines as $machine) {
-                    if (auth()->user()->can('delete', $machine)) {
-                        try {
-                            $this->service->delete($machine->id);
-                            $successCount++;
-                        } catch (\Exception $e) {
-                            $failedCount++;
-                        }
-                    } else {
+        foreach ($machines as $machine) {
+            try {
+                if ($action === 'delete') {
+                    if (!auth()->user()->can('delete', $machine)) {
                         $failedCount++;
+                        continue;
                     }
-                }
-                $messagePrefix = "deleted";
-                break;
-
-            case 'activate':
-                foreach ($machines as $machine) {
-                    if (auth()->user()->can('update', $machine)) {
-                        try {
-                            $machine->update(['status' => 'active']);
-                            $successCount++;
-                        } catch (\Exception $e) {
-                            $failedCount++;
-                        }
-                    } else {
+                    $this->service->delete($machine->id);
+                    $successCount++;
+                } elseif (in_array($action, ['activate', 'deactivate', 'maintenance'], true)) {
+                    if (!auth()->user()->can('update', $machine)) {
                         $failedCount++;
+                        continue;
                     }
+                    $statusMap = [
+                        'activate' => Machine::STATUS_ACTIVE,
+                        'deactivate' => Machine::STATUS_INACTIVE,
+                        'maintenance' => Machine::STATUS_UNDER_MAINTENANCE,
+                    ];
+                    $machine->update(['status' => $statusMap[$action]]);
+                    $successCount++;
+                } else {
+                    return redirect()->back()->with('error', 'Invalid action');
                 }
-                $messagePrefix = "activated";
-                break;
-
-            case 'deactivate':
-                foreach ($machines as $machine) {
-                    if (auth()->user()->can('update', $machine)) {
-                        try {
-                            $machine->update(['status' => 'inactive']);
-                            $successCount++;
-                        } catch (\Exception $e) {
-                            $failedCount++;
-                        }
-                    } else {
-                        $failedCount++;
-                    }
-                }
-                $messagePrefix = "deactivated";
-                break;
-
-            case 'maintenance':
-                foreach ($machines as $machine) {
-                    if (auth()->user()->can('update', $machine)) {
-                        try {
-                            $machine->update(['status' => 'maintenance']);
-                            $successCount++;
-                        } catch (\Exception $e) {
-                            $failedCount++;
-                        }
-                    } else {
-                        $failedCount++;
-                    }
-                }
-                $messagePrefix = "set to maintenance status for";
-                break;
-
-            default:
-                return redirect()->back()->with('error', 'Invalid action');
+            } catch (\Exception $e) {
+                $failedCount++;
+            }
         }
 
-        $message = "Successfully {$messagePrefix} {$successCount} " . \Illuminate\Support\Str::plural('machine', $successCount) . ".";
+        $verb = match ($action) {
+            'delete' => 'deleted',
+            'activate' => 'activated',
+            'deactivate' => 'deactivated',
+            'maintenance' => 'marked under maintenance for',
+            default => 'processed',
+        };
+
+        $message = "Successfully {$verb} {$successCount} " . Str::plural('plant', $successCount) . '.';
         if ($failedCount > 0) {
-            $message .= " Failed to process {$failedCount} " . \Illuminate\Support\Str::plural('machine', $failedCount) . " due to constraints or permissions.";
+            $message .= " Failed on {$failedCount} " . Str::plural('plant', $failedCount) . ' due to constraints or permissions.';
         }
 
         return redirect()->back()->with($failedCount > 0 ? 'warning' : 'success', $message);
     }
 
-    /**
-     * Q5: AJAX endpoint — returns machines filtered by work center.
-     */
-    public function byWorkCenter(int $workCenter): JsonResponse
+    private function unregisteredMachineryAssetsQuery(int $tenantId)
     {
-        Gate::authorize('viewAny', Machine::class);
-
-        $machines = $this->service->getMachinesForWorkCenter($workCenter, activeOnly: true);
-        return response()->json($machines);
+        return Asset::where('tenant_id', $tenantId)
+            ->whereHas('category', fn ($q) => $q->where('is_production_machinery', true))
+            ->whereDoesntHave('productionMachine')
+            ->with('category')
+            ->orderBy('asset_code');
     }
 
-    private function triggerCalculationCountdown(?Machine $machine, ?int $sectionId = null): void
+    private function moneyToBase(array $data): array
     {
-        $targetSectionId = $sectionId ?: $machine?->section_id;
-        if (!$targetSectionId) {
-            return;
+        foreach (['energy_rate_per_unit', 'operating_cost_per_hour'] as $field) {
+            if (isset($data[$field]) && $data[$field] !== '') {
+                $data[$field] = round(convert_to_base((float) $data[$field]), 4);
+            }
         }
 
-        $section = \App\Domains\Production\Models\WorkCenterSection::withoutGlobalScopes()->find($targetSectionId);
-        $workCenter = $section?->workCenter;
-        if ($workCenter) {
-            app(\App\Domains\Production\Services\CountdownCalculationEngine::class)->triggerCountdown($workCenter, $targetSectionId);
-        }
+        return $data;
     }
 }

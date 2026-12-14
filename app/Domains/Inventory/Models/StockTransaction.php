@@ -163,6 +163,9 @@ class StockTransaction extends BaseModel
                 'ProductionOrder', 'WorkOrder', 'Manufacturing', 'Production', 'ProductionMaterial' =>
                     \Route::has('production.orders.show') ? route('production.orders.show', $this->reference_id) : url('/production/orders/' . $this->reference_id),
 
+                'PlantProductionLog' =>
+                    \Route::has('production.logs.show') ? route('production.logs.show', $this->reference_id) : url('/production/logs/' . $this->reference_id),
+
                 'MaintenanceWorkOrder', 'MaintenanceSpare' =>
                     \Route::has('production.maintenance.work-orders.show') ? route('production.maintenance.work-orders.show', $this->reference_id) : url('/production/maintenance/work-orders/' . $this->reference_id),
 

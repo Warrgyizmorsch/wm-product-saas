@@ -231,10 +231,12 @@
                                 </span>
                             </td>
                             <td class="text-nowrap" style="white-space: nowrap;">
-                                @if($product->variation_type === 'Variant')
+                                @if($product->isHeadProduct())
                                     <span class="badge bg-soft-primary text-primary px-2 py-0.5 fs-11 fw-semibold">
-                                        {{ $product->variants->count() }} {{ __('inventory.variants') }}
+                                        Head ({{ $product->variants->count() }} {{ Str::plural('child', $product->variants->count()) }})
                                     </span>
+                                @elseif($product->bag_size_kg)
+                                    <span class="badge bg-soft-info text-info px-2 py-0.5 fs-11 fw-semibold">{{ rtrim(rtrim(number_format($product->bag_size_kg, 2), '0'), '.') }} kg Pack</span>
                                 @else
                                     <span class="badge bg-soft-secondary text-dark border border-secondary-subtle px-2 py-0.5 fs-11 fw-semibold">{{ __('inventory.single') }}</span>
                                 @endif
@@ -250,11 +252,15 @@
                                     <span class="text-muted">N/A</span>
                                 @else
                                     <span class="fw-bold {{ $product->total_stock <= $product->reorder_point ? 'text-danger' : 'text-success' }}">
-                                        {{ number_format($product->total_stock, 0) }}
+                                        {{ $product->formatStockBreakdown() }}
                                     </span>
-                                    <small class="text-muted">/ {{ $product->uom?->code ?? 'pcs' }}</small>
+                                    @if($product->isHeadProduct() && $product->variants->isNotEmpty())
+                                        <div class="fs-10 text-muted mt-0.5">
+                                            {{ $product->variants->map(fn ($v) => $v->name . ': ' . ($v->effectiveBagSizeKg() ? rtrim(rtrim(number_format($v->bagsCount(), 1), '0'), '.') . ' bags' : rtrim(rtrim(number_format($v->total_stock, 3), '0'), '.') . ' MT'))->join(' · ') }}
+                                        </div>
+                                    @endif
                                     @if($product->total_stock <= $product->reorder_point)
-                                        <i class="feather-alert-triangle text-danger ms-1" title="Below Reorder Point ({{ number_format($product->reorder_point, 0) }})"></i>
+                                        <i class="feather-alert-triangle text-danger ms-1" title="Below Reorder Point ({{ number_format($product->reorder_point, 2) }})"></i>
                                     @endif
                                 @endif
                             </td>

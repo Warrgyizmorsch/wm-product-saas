@@ -89,10 +89,10 @@ return [
     */
 
     'apps' => [
-        'sales' => ['label' => 'Sales', 'icon' => 'feather-shopping-cart', 'description' => 'Customers, orders, invoices, receipts', 'color' => '#2563EB', 'group' => 'Revenue Cycle'],
-        'inventory' => ['label' => 'Inventory', 'icon' => 'feather-box', 'description' => 'Products, stock, warehouses, store', 'color' => '#EA580C', 'group' => 'Supply Chain'],
+        'sales' => ['label' => 'Sales', 'icon' => 'feather-shopping-cart', 'description' => 'Customers, orders, dispatches, transporters, invoices, receipts', 'color' => '#2563EB', 'group' => 'Revenue Cycle'],
+        'inventory' => ['label' => 'Inventory', 'icon' => 'feather-box', 'description' => 'Products, stock, warehouses', 'color' => '#EA580C', 'group' => 'Supply Chain'],
         'purchase' => ['label' => 'Purchase', 'icon' => 'feather-truck', 'description' => 'Suppliers, POs, bills, goods receipts', 'color' => '#0D9488', 'group' => 'Supply Chain'],
-        'production' => ['label' => 'Production', 'icon' => 'feather-cpu', 'description' => 'BOM, orders, shop floor, quality', 'color' => '#DB2777', 'group' => 'Manufacturing'],
+        'production' => ['label' => 'Production', 'icon' => 'feather-cpu', 'description' => 'Plants, daily production logs, shifts', 'color' => '#DB2777', 'group' => 'Manufacturing'],
         'hrms' => ['label' => 'Organization', 'icon' => 'feather-briefcase', 'description' => 'Companies, business units, branches, departments', 'color' => '#16A34A', 'group' => 'Organization'],
         'accounting' => ['label' => 'Accounting', 'icon' => 'feather-credit-card', 'description' => 'Ledgers, journals, tax, reports', 'color' => '#CA8A04', 'group' => 'Core Financials'],
         'admin' => ['label' => 'Administration', 'icon' => 'feather-shield', 'description' => 'Tenants, plans, users, roles, audit', 'color' => '#475569', 'group' => 'Administration'],

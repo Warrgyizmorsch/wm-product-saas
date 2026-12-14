@@ -20,12 +20,7 @@ class Machine extends BaseModel
      */
     protected static function booted(): void
     {
-        static::updated(function (self $machine) {
-            if ($machine->wasChanged('status')) {
-                app(\App\Domains\Production\Services\ProductionReadinessRefresher::class)
-                    ->forMachine((int) $machine->tenant_id, (int) $machine->id);
-            }
-        });
+        // Plants no longer push readiness updates into removed routing/schedule caches.
     }
 
     protected $table = 'production_machines';
@@ -58,6 +53,7 @@ class Machine extends BaseModel
     protected $fillable = [
         'tenant_id',
         'section_id',
+        'default_warehouse_id',
         'asset_id',
         'name',
         'code',
@@ -89,6 +85,16 @@ class Machine extends BaseModel
     ];
 
     // ─── Relationships ────────────────────────────────────────────────────────
+
+    public function defaultWarehouse(): BelongsTo
+    {
+        return $this->belongsTo(\App\Domains\Inventory\Models\Warehouse::class, 'default_warehouse_id');
+    }
+
+    public function dailyLogs(): HasMany
+    {
+        return $this->hasMany(PlantProductionLog::class, 'plant_id');
+    }
 
     public function section(): BelongsTo
     {

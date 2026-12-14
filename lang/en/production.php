@@ -789,7 +789,7 @@ return array (
   'overhead_cost' => 'Overhead Cost',
   'overhead_cost_help' => 'Enter the overhead per day. If you know the monthly amount, divide it by 30.',
   'routing_one_unit_notice' => 'Values shown below are calculated for 1 unit only. Excludes facility overhead.',
-  'production_orders' => 'Production Orders',
+  'production_orders' => 'Sales Orders to Produce',
   'production_order_execution' => 'Production Orders (Manufacturing Execution)',
   'create_direct_order' => 'Create Production Order',
   'new_production_order' => 'New Production Order',
@@ -1797,8 +1797,10 @@ return array (
 
   // Production Module Sidebar Navigation Tabs & Submenus
   'production_dashboard' => 'Production Dashboard',
+  'daily_plant_logs' => 'Daily Plant Logs',
+  'plants' => 'Plants',
   'execution' => 'Execution',
-  'production_orders' => 'Production Orders',
+  'production_orders' => 'Sales Orders to Produce',
   'shop_floor_mes' => 'Shop Floor (MES)',
   'work_in_progress_wip' => 'Work-in-Progress (WIP)',
   'job_cards_operations' => 'Job Cards / Operations',

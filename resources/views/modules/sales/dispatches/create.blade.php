@@ -223,9 +223,12 @@
                     <x-ui.button href="{{ route('sales.dispatches.index') }}" variant="light" class="border px-4">
                         Cancel
                     </x-ui.button>
-                    <x-ui.button type="submit" id="saveDispatchBtn" variant="primary" icon="feather-save" class="px-4 fw-bold">
-                        Save Dispatch Order
-                    </x-ui.button>
+                    <button type="submit" name="auto_dispatch" value="0" class="btn btn-outline-secondary px-3 fw-semibold">
+                        <i class="feather-clock me-1"></i> Save as Pending
+                    </button>
+                    <button type="submit" id="saveDispatchBtn" name="auto_dispatch" value="1" class="btn btn-primary px-4 fw-bold">
+                        <i class="feather-truck me-1"></i> Dispatch & Auto-Create Invoice
+                    </button>
                 </div>
             </x-ui.odoo-form-ui>
         </form>

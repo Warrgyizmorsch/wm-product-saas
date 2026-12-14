@@ -19,13 +19,14 @@ Route::prefix('sales')
         Route::post('orders/{order}/short-close', [SalesOrderController::class, 'shortClose'])->name('orders.short-close');
         Route::get('orders/{order}/download', [SalesOrderController::class, 'downloadPdf'])->name('orders.download');
 
-        // Transporter Master Routes (Alias Redirect to Platform Transporters)
-        Route::get('transporters', fn() => redirect()->route('platform.transporters.index'))->name('transporters.index');
+        // Transporter Master Routes (/sales/transporters)
+        Route::post('transporters/quick-create', [\App\Domains\Platform\Controllers\TransporterController::class, 'quickCreate'])->name('transporters.quick-create');
+        Route::resource('transporters', \App\Domains\Platform\Controllers\TransporterController::class);
 
-        // Dispatch Orders Routes (Alias Redirects to /inventory/dispatches)
-        Route::get('dispatches', fn() => redirect()->route('inventory.dispatches.index'))->name('dispatches.index');
+        // Dispatch Orders Routes (/sales/dispatches)
+        Route::get('dispatches', [\App\Domains\Sales\Controllers\DispatchOrderController::class, 'index'])->name('dispatches.index');
         Route::get('dispatches/export', [\App\Domains\Sales\Controllers\DispatchOrderController::class, 'export'])->name('dispatches.export');
-        Route::get('dispatches/create', fn() => redirect()->route('inventory.dispatches.create', request()->query()))->name('dispatches.create');
+        Route::get('dispatches/create', [\App\Domains\Sales\Controllers\DispatchOrderController::class, 'create'])->name('dispatches.create');
         Route::post('dispatches', [\App\Domains\Sales\Controllers\DispatchOrderController::class, 'store'])->name('dispatches.store');
         Route::get('dispatches/pending-orders', [\App\Domains\Sales\Controllers\DispatchOrderController::class, 'pendingSalesOrders'])->name('dispatches.pending-orders');
         Route::get('dispatches/sales-order-invoices', [\App\Domains\Sales\Controllers\DispatchOrderController::class, 'getSalesOrderInvoices'])->name('dispatches.sales-order-invoices');
@@ -35,7 +36,7 @@ Route::prefix('sales')
         Route::get('dispatches/{dispatch}/pdf', [\App\Domains\Sales\Controllers\DispatchOrderController::class, 'downloadChallan'])->name('dispatches.download-challan');
         Route::post('dispatches/{dispatch}/pod', [\App\Domains\Sales\Controllers\DispatchOrderController::class, 'uploadPod'])->name('dispatches.upload-pod');
         Route::post('dispatches/{dispatch}/update-tracking', [\App\Domains\Sales\Controllers\DispatchOrderController::class, 'updateTracking'])->name('dispatches.update-tracking');
-        Route::get('dispatches/{dispatch}', fn($dispatch) => redirect()->route('inventory.dispatches.show', $dispatch))->name('dispatches.show');
+        Route::get('dispatches/{dispatch}', [\App\Domains\Sales\Controllers\DispatchOrderController::class, 'show'])->name('dispatches.show');
         Route::post('dispatches/{dispatch}/confirm', [\App\Domains\Sales\Controllers\DispatchOrderController::class, 'confirm'])->name('dispatches.confirm');
         Route::post('dispatches/{dispatch}/ship', [\App\Domains\Sales\Controllers\DispatchOrderController::class, 'ship'])->name('dispatches.ship');
         Route::post('dispatches/{dispatch}/cancel', [\App\Domains\Sales\Controllers\DispatchOrderController::class, 'cancel'])->name('dispatches.cancel');

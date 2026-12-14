@@ -106,7 +106,7 @@ class CommonDashboardTest extends TestCase
                 // supports neither: period and limit are dropped, the title stays
                 ['key' => 'accounting.cash', 'config' => ['title' => 'Bank', 'period' => 'last_month', 'limit' => 5]],
                 // unknown period is dropped
-                ['key' => 'production.downtime_hours', 'config' => ['period' => 'whenever']],
+                ['key' => 'production.daily_output_mt', 'config' => ['period' => 'whenever']],
             ],
         ])->assertOk();
 
@@ -116,7 +116,7 @@ class CommonDashboardTest extends TestCase
         $this->assertSame(['title' => 'Net P&L', 'period' => 'last_month'], $byKey['accounting.net_profit']);
         $this->assertSame(['title' => 'Low stock', 'limit' => 20], $byKey['inventory.low_stock_list']);
         $this->assertSame(['title' => 'Bank'], $byKey['accounting.cash']);
-        $this->assertSame([], $byKey['production.downtime_hours']);
+        $this->assertSame([], $byKey['production.daily_output_mt']);
     }
 
     public function test_provisioning_seeds_a_default_layout_from_the_plan_and_never_overwrites_it(): void

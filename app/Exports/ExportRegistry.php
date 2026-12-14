@@ -12,12 +12,7 @@ class ExportRegistry
         $normalizedType = str_replace('_', '-', $type);
 
         return match ($normalizedType) {
-            'boms' => BomExport::availableColumns(),
-            'routings' => RoutingExport::availableColumns(),
-            'work-centers' => WorkCenterExport::availableColumns(),
-            'machines' => MachineExport::availableColumns(),
-            'orders' => ProductionOrderExport::availableColumns(),
-            'wip' => ProductionWipExport::availableColumns(),
+            'plants', 'machines' => MachineExport::availableColumns(),
             'customers' => CustomerExport::availableColumns(),
             'invoices' => InvoiceExport::availableColumns(),
             'sales-orders' => SalesOrderExport::availableColumns(),
@@ -48,12 +43,7 @@ class ExportRegistry
         $normalizedType = str_replace('_', '-', $type);
 
         return match ($normalizedType) {
-            'boms' => 'Bill of Materials (BOM)',
-            'routings' => 'Production Routings',
-            'work-centers' => 'Work Centers',
-            'machines' => 'Production Machines',
-            'orders' => 'Production Orders',
-            'wip' => 'Work-In-Progress (WIP)',
+            'plants', 'machines' => 'Plants Master',
             'customers' => 'Customer Directory',
             'invoices' => 'Sales Invoices & E-Invoices',
             'sales-orders' => 'Sales Orders',

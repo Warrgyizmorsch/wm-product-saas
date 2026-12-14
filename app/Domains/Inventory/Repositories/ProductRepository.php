@@ -14,7 +14,7 @@ class ProductRepository
      */
     public function getPaginatedProducts(array $filters = [], int $perPage = 10): LengthAwarePaginator
     {
-        $query = Product::query()->whereNull('parent_id')->with(['uom', 'variants.images', 'variants.primaryImage', 'images', 'primaryImage', 'warehouseStocks']);
+        $query = Product::query()->whereNull('parent_id')->with(['uom', 'variants.uom', 'variants.warehouseStocks', 'variants.images', 'variants.primaryImage', 'images', 'primaryImage', 'warehouseStocks']);
 
         if (!empty($filters['search'])) {
             $search = trim($filters['search']);
@@ -53,12 +53,16 @@ class ProductRepository
     public function findWithDetails(Product $product): Product
     {
         $product->load([
-            'uom', 
-            'vendor', 
+            'uom',
+            'parent',
+            'bagProduct',
+            'vendor',
             'images',
             'primaryImage',
             'detailImages',
-            'warehouseStocks.warehouse', 
+            'warehouseStocks.warehouse',
+            'variants.uom',
+            'variants.bagProduct',
             'variants.images',
             'variants.primaryImage',
             'variants.warehouseStocks.warehouse',
@@ -72,7 +76,7 @@ class ProductRepository
             'stockReservations.warehouse'
         ]);
 
-        if ($product->variation_type === 'Variant') {
+        if ($product->isHeadProduct()) {
             $variantIds = $product->variants->pluck('id')->push($product->id);
             $transactions = \App\Domains\Inventory\Models\StockTransaction::with(['warehouse', 'product'])
                 ->whereIn('product_id', $variantIds)

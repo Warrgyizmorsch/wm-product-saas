@@ -284,43 +284,17 @@ class SalesAndDispatchOrderSyncTest extends TestCase
             ]
         ];
 
-        // 1. Dispatch 100% of physical goods
+        // 1. Dispatch 100% of physical goods -> auto-creates Posted Invoice & completes SO
         $dispatch = $dispatchService->createDispatchOrder($doData, $this->user->id);
         $dispatchService->shipDispatchOrder($dispatch);
 
-        $order->refresh();
-        $this->assertEquals('Shipped', $order->status); // Shipped, but not yet invoiced!
-
-        // 2. Invoice the order via InvoiceController or direct DB invoice + refresh
-        $response = $this->actingAs($this->user)
-            ->withHeader('X-Tenant', 'sync-test-tenant')
-            ->post(route('sales.invoices.store'), [
-                'sales_order_id' => $order->id,
-                'customer_id' => $this->customer->id,
-                'invoice_number' => 'INV-TEST-001',
-                'invoice_date' => now()->format('Y-m-d'),
-                'due_date' => now()->addDays(30)->format('Y-m-d'),
-                'total_amount' => 5000,
-                'items' => [
-                    [
-                        'sales_order_item_id' => $soItem->id,
-                        'product_id' => $this->product->id,
-                        'warehouse_id' => $this->warehouse->id,
-                        'item_name' => 'Enterprise Server Unit',
-                        'quantity' => 5,
-                        'unit_price' => 1000.00,
-                        'discount' => 0,
-                        'tax_rate' => 0,
-                    ]
-                ]
-            ]);
-
-        $response->assertSessionHasNoErrors();
-
-        // 3. SO must now automatically be Completed
+        $dispatch->refresh();
         $order->refresh();
         $soItem->refresh();
 
+        $this->assertNotNull($dispatch->invoice_id);
+        $this->assertEquals('Posted', $dispatch->invoice->status);
+        $this->assertEquals(5000.0, (float) $dispatch->invoice->total_amount);
         $this->assertEquals('Completed', $order->status);
         $this->assertEquals('Fulfilled', $soItem->status);
         $this->assertTrue($order->isFullyInvoiced());

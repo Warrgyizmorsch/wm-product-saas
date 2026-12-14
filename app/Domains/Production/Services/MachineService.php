@@ -5,7 +5,6 @@ namespace App\Domains\Production\Services;
 use App\Domains\HRMS\Models\Asset;
 use App\Domains\Production\DTO\MachineDTO;
 use App\Domains\Production\Models\Machine;
-use App\Domains\Production\Models\WorkCenterSection;
 use App\Domains\Production\Repositories\MachineRepositoryInterface;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -18,30 +17,15 @@ class MachineService
 
     public function create(MachineDTO $dto, int $tenantId, ?int $assetId = null): Machine
     {
-        $section = null;
-        if ($dto->section_id !== null) {
-            // Validate section belongs to tenant
-            $section = WorkCenterSection::find($dto->section_id);
-            if (!$section || $section->tenant_id !== $tenantId) {
-                throw new InvalidArgumentException('Invalid section selected.');
-            }
-
-            if (!$section->isActive()) {
-                throw new InvalidArgumentException('The selected section is inactive.');
-            }
-        }
-
-        // Validate unique code per tenant
         if ($this->repository->findByCode($dto->code, $tenantId)) {
             throw new InvalidArgumentException(
-                "A machine with code '{$dto->code}' already exists."
+                "A plant with code '{$dto->code}' already exists."
             );
         }
 
-        return DB::transaction(function () use ($dto, $section, $tenantId, $assetId) {
+        return DB::transaction(function () use ($dto, $tenantId, $assetId) {
             $data = array_merge($dto->toArray(), [
-                'tenant_id'  => $tenantId,
-                'section_id' => $section?->id,
+                'tenant_id' => $tenantId,
             ]);
 
             if ($assetId !== null) {
@@ -52,16 +36,11 @@ class MachineService
         });
     }
 
-    /**
-     * Link an existing Fixed Asset accounting record to an already-created
-     * machine — the retroactive/manual path (historical data, or a category
-     * flagged as production machinery after the asset was already purchased).
-     */
     public function linkAsset(int $machineId, int $assetId, int $tenantId): Machine
     {
         $machine = $this->repository->find($machineId);
         if (!$machine || $machine->tenant_id !== $tenantId) {
-            throw new InvalidArgumentException('Machine not found.');
+            throw new InvalidArgumentException('Plant not found.');
         }
 
         $this->validateAssetForLinking($assetId, $tenantId, $machineId);
@@ -73,19 +52,12 @@ class MachineService
     {
         $machine = $this->repository->find($machineId);
         if (!$machine || $machine->tenant_id !== $tenantId) {
-            throw new InvalidArgumentException('Machine not found.');
+            throw new InvalidArgumentException('Plant not found.');
         }
 
         return $this->repository->update($machineId, ['asset_id' => null]);
     }
 
-    /**
-     * Shared guard for both create-with-asset and link-asset: the asset must
-     * belong to the same tenant and not already be linked to a different
-     * machine (one-directional, at-most-one-machine-per-asset invariant
-     * enforced here rather than via a DB unique index, so a violation
-     * surfaces as a clear validation message instead of a constraint error).
-     */
     private function validateAssetForLinking(int $assetId, int $tenantId, ?int $excludeMachineId = null): int
     {
         $asset = Asset::find($assetId);
@@ -98,7 +70,7 @@ class MachineService
             ->exists();
 
         if ($alreadyLinked) {
-            throw new InvalidArgumentException('This asset is already linked to another machine.');
+            throw new InvalidArgumentException('This asset is already linked to another plant.');
         }
 
         return $assetId;
@@ -109,44 +81,17 @@ class MachineService
         $machine = $this->repository->find($id);
 
         if (!$machine) {
-            throw new InvalidArgumentException('Machine not found.');
+            throw new InvalidArgumentException('Plant not found.');
         }
 
-        $sectionId = $machine->section_id;
-
-        if ($dto->has_section_id) {
-            if ($dto->section_id !== null) {
-                // Validate section belongs to machine's tenant
-                $section = WorkCenterSection::find($dto->section_id);
-                if (!$section || $section->tenant_id !== $machine->tenant_id) {
-                    throw new InvalidArgumentException('Invalid section selected.');
-                }
-
-                if (!$section->isActive()) {
-                    throw new InvalidArgumentException('The selected section is inactive.');
-                }
-
-                $sectionId = $section->id;
-            } else {
-                $sectionId = null;
-            }
-        }
-
-        // Validate unique code (excluding self)
         $existing = $this->repository->findByCode($dto->code, $machine->tenant_id, $id);
         if ($existing) {
             throw new InvalidArgumentException(
-                "A machine with code '{$dto->code}' already exists."
+                "A plant with code '{$dto->code}' already exists."
             );
         }
 
-        return DB::transaction(function () use ($id, $dto, $sectionId) {
-            $data = array_merge($dto->toArray(), [
-                'section_id' => $sectionId,
-            ]);
-
-            return $this->repository->update($id, $data);
-        });
+        return $this->repository->update($id, $dto->toArray());
     }
 
     public function delete(int $id): bool
@@ -154,32 +99,15 @@ class MachineService
         $machine = $this->repository->find($id);
 
         if (!$machine) {
-            throw new InvalidArgumentException('Machine not found.');
+            throw new InvalidArgumentException('Plant not found.');
         }
 
-        // Prevent deletion if machine is assigned to routing operations
-        if ($machine->operations()->exists()) {
+        if ($machine->dailyLogs()->exists()) {
             throw new InvalidArgumentException(
-                'Cannot delete a machine that is referenced in routing operations. Set it to Inactive or Decommissioned instead.'
+                'Cannot delete a plant that has daily production logs. Set it to Inactive instead.'
             );
         }
 
         return $this->repository->delete($id);
-    }
-
-    /**
-     * Q5: AJAX endpoint data — get machines for a specific work center.
-     */
-    public function getMachinesForWorkCenter(int $workCenterId, bool $activeOnly = true): array
-    {
-        $machines = $this->repository->getByWorkCenter($workCenterId, $activeOnly);
-
-        return $machines->map(fn (Machine $m) => [
-            'id'     => $m->id,
-            'name'   => $m->name,
-            'code'   => $m->code,
-            'status' => $m->status,
-            'label'  => "{$m->name} ({$m->code})",
-        ])->values()->toArray();
     }
 }

@@ -43,11 +43,11 @@ class RbacGapsTest extends TestCase
         return $this->actingAs($user)->withHeader('X-Tenant', 'acme');
     }
 
-    public function test_scanner_page_needs_permission(): void
+    public function test_daily_logs_page_needs_permission(): void
     {
-        $this->signedIn($this->staff)->get(route('production.mes.scanner.index'))->assertForbidden();
+        $this->signedIn($this->staff)->get(route('production.logs.index'))->assertForbidden();
 
-        $this->signedIn($this->owner)->get(route('production.mes.scanner.index'))->assertOk();
+        $this->signedIn($this->owner)->get(route('production.logs.index'))->assertOk();
     }
 
     public function test_platform_admin_can_be_created_from_the_command(): void

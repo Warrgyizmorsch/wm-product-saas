@@ -10,14 +10,6 @@ return [
         'permission' => 'inventory.products.view',
     ],
     [
-        'section' => 'supply_chain', 'order' => 10, 'module' => 'inventory',
-        'label' => 'inventory.store', 'default' => 'Store', 'icon' => 'feather-archive',
-        'children' => [
-            ['label' => 'inventory.dispatch_orders', 'default' => 'Dispatch Orders', 'route' => 'inventory.dispatches.index', 'permission' => ['sales.dispatches.view', 'inventory.dispatches.view', 'inventory.warehouses.manage']],
-            ['label' => 'inventory.transporters_master', 'default' => 'Transporters Master', 'route' => 'platform.transporters.index', 'permission' => ['sales.dispatches.view', 'sales.orders.view', 'inventory.dispatches.view', 'inventory.warehouses.manage']],
-        ],
-    ],
-    [
         'section' => 'supply_chain', 'order' => 20,
         'label' => 'ui.inventory', 'default' => 'Inventory', 'icon' => 'feather-box',
         'children' => [

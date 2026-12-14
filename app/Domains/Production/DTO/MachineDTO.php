@@ -6,6 +6,7 @@ class MachineDTO
 {
     public function __construct(
         public readonly ?int    $section_id = null,
+        public readonly ?int    $default_warehouse_id = null,
         public readonly string  $name = '',
         public readonly string  $code = '',
         public readonly string  $status = 'active',
@@ -29,6 +30,10 @@ class MachineDTO
             ? (int) $data['section_id']
             : null;
 
+        $warehouseId = isset($data['default_warehouse_id']) && $data['default_warehouse_id'] !== ''
+            ? (int) $data['default_warehouse_id']
+            : null;
+
         $energySource = $data['energy_source'] ?? 'electricity';
         $consumption  = isset($data['consumption_per_hour']) && $data['consumption_per_hour'] !== '' ? (float) $data['consumption_per_hour'] : 0.0;
         $rate         = isset($data['energy_rate_per_unit']) && $data['energy_rate_per_unit'] !== '' ? (float) $data['energy_rate_per_unit'] : 0.0;
@@ -40,6 +45,7 @@ class MachineDTO
 
         return new self(
             section_id:              $sectionId,
+            default_warehouse_id:    $warehouseId,
             name:                    $data['name'] ?? '',
             code:                    strtoupper(trim($data['code'] ?? '')),
             status:                  $data['status'] ?? 'active',
@@ -61,6 +67,7 @@ class MachineDTO
     {
         return [
             'section_id'              => $this->section_id,
+            'default_warehouse_id'    => $this->default_warehouse_id,
             'name'                    => $this->name,
             'code'                    => $this->code,
             'status'                  => $this->status,

@@ -539,6 +539,11 @@ class AppServiceProvider extends ServiceProvider
         );
 
         \Illuminate\Support\Facades\Gate::policy(
+            \App\Domains\Production\Models\PlantProductionLog::class,
+            \App\Domains\Production\Policies\PlantProductionLogPolicy::class
+        );
+
+        \Illuminate\Support\Facades\Gate::policy(
             \App\Domains\Production\Models\Routing::class,
             \App\Domains\Production\Policies\RoutingPolicy::class
         );

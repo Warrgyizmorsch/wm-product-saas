@@ -284,12 +284,36 @@
                             </div>
 
                             <x-ui.odoo-form-ui type="select" :label="__('inventory.unit')" name="uom_id" required="true" :errorText="$errors->first('uom_id')">
-                                <option value="" disabled {{ old('uom_id') ? '' : 'selected' }}>{{ __('inventory.select_unit') }}</option>
+                                @php $defaultMtId = old('uom_id') ?: ($uoms->firstWhere('code', 'MT')?->id); @endphp
+                                <option value="" disabled {{ $defaultMtId ? '' : 'selected' }}>{{ __('inventory.select_unit') }}</option>
                                 <option value="__add_unit__" class="fw-bold text-primary">{{ __('inventory.add_new_unit') }}</option>
                                 @foreach($uoms as $uom)
-                                    <option value="{{ $uom->id }}" data-uom-category="{{ strtolower($uom->category ?? 'goods') }}" {{ old('uom_id') == $uom->id ? 'selected' : '' }}>{{ $uom->name }} ({{ $uom->code }})</option>
+                                    <option value="{{ $uom->id }}" data-uom-category="{{ strtolower($uom->category ?? 'goods') }}" {{ $defaultMtId == $uom->id ? 'selected' : '' }}>{{ $uom->name }} ({{ $uom->code }})</option>
                                 @endforeach
                             </x-ui.odoo-form-ui>
+
+                            <div class="physical-goods-only border rounded p-3 mb-3 bg-light-subtle">
+                                <h6 class="fw-bold text-primary mb-2 fs-12"><i class="feather-layers me-1"></i>Head / Child Product &amp; Bag Packing</h6>
+                                <div class="form-check mb-2">
+                                    <input class="form-check-input" type="checkbox" name="is_family_head" value="1" id="isFamilyHeadCheck" @checked(old('is_family_head'))>
+                                    <label class="form-check-label fw-semibold fs-12" for="isFamilyHeadCheck">Head Product (calculates stock from child pack sizes, holds no own stock)</label>
+                                </div>
+                                <div class="child-packing-fields">
+                                    <x-ui.odoo-form-ui type="select" label="Parent / Head Product (Optional)" name="parent_id" :errorText="$errors->first('parent_id')">
+                                        <option value="">Standalone Product (No Parent)</option>
+                                        @foreach($headProducts ?? [] as $hp)
+                                            <option value="{{ $hp->id }}" @selected(old('parent_id') == $hp->id)>{{ $hp->name }} ({{ $hp->sku }})</option>
+                                        @endforeach
+                                    </x-ui.odoo-form-ui>
+                                    <x-ui.odoo-form-ui type="input" label="Bag Size (kg)" name="bag_size_kg" inputType="number" step="any" min="0.001" placeholder="e.g., 25 or 50" :value="old('bag_size_kg')" helper-text="Used to convert MT to Bag count and auto-consume empty bags." :errorText="$errors->first('bag_size_kg')" />
+                                    <x-ui.odoo-form-ui type="select" label="Empty Bag Raw Material" name="bag_product_id" helper-text="Deducted automatically when producing/packing this product." :errorText="$errors->first('bag_product_id')">
+                                        <option value="">Auto-match by bag weight or select...</option>
+                                        @foreach($bagRawMaterials ?? [] as $bagRm)
+                                            <option value="{{ $bagRm->id }}" @selected(old('bag_product_id') == $bagRm->id)>{{ $bagRm->name }} ({{ $bagRm->sku }})</option>
+                                        @endforeach
+                                    </x-ui.odoo-form-ui>
+                                </div>
+                            </div>
 
                             <x-ui.odoo-form-ui type="select" :label="__('inventory.material_type')" name="type" required="true" :errorText="$errors->first('type')">
                                 <option value="finished_good" {{ old('type', 'finished_good') === 'finished_good' ? 'selected' : '' }}>{{ __('inventory.finished_good_std') }}</option>

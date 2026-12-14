@@ -220,15 +220,15 @@ class SalesOrderTest extends TestCase
             ->post(route('sales.dispatches.ship', $dispatch->id));
 
         $order->refresh();
-        $this->assertEquals('Shipped', $order->status);
+        $this->assertEquals('Completed', $order->status);
 
-        // 3. Try to cancel Shipped order (should fail validation)
+        // 3. Try to cancel Completed order (should fail validation)
         $response = $this->actingAs($this->user)
             ->withHeader('X-Tenant', 'test-tenant')
             ->post(route('sales.orders.cancel', $order->id));
 
         $order->refresh();
-        $this->assertEquals('Shipped', $order->status); // unchanged
+        $this->assertEquals('Completed', $order->status); // unchanged
     }
 
     /** @test */
@@ -355,15 +355,13 @@ class SalesOrderTest extends TestCase
             ->assertSee('SO-SUPPLIER-TEST')
             ->assertSee('Buy Widget');
 
-        // 2. Create Production Order — verify only Manufacture item is present
+        // 2. Blind Production Queue shows SO items directly without prices or standalone production order creation
         $response = $this->actingAs($this->user)
             ->withHeader('X-Tenant', 'test-tenant')
-            ->get(route('production.orders.create', ['sales_order_id' => $order->id]));
+            ->get(route('production.orders.show', $order->id));
 
         $response->assertStatus(200);
         $response->assertSee('Mfg Widget');
-        $prodSelect = $response->viewData('products')->pluck('name')->all();
-        $this->assertContains('Mfg Widget', $prodSelect);
-        $this->assertNotContains('Buy Widget', $prodSelect);
+        $response->assertSee('Buy Widget');
     }
 }

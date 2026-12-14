@@ -14,7 +14,7 @@ class DispatchOrderRepository
 {
     public function getPaginated(array $filters = [], int $perPage = 15): LengthAwarePaginator
     {
-        $query = DispatchOrder::query()->with(['customer', 'salesOrder.customer', 'materialRequirement']);
+        $query = DispatchOrder::query()->with(['customer', 'salesOrder.customer', 'materialRequirement', 'invoice']);
 
         if (!empty($filters['search'])) {
             $search = trim($filters['search']);
@@ -57,7 +57,7 @@ class DispatchOrderRepository
 
     public function getAllDispatches(): Collection
     {
-        return DispatchOrder::with(['salesOrder.customer', 'materialRequirement'])
+        return DispatchOrder::with(['salesOrder.customer', 'materialRequirement', 'invoice'])
             ->latest()
             ->get();
     }
@@ -275,7 +275,7 @@ class DispatchOrderRepository
 
     public function find(int $id): ?DispatchOrder
     {
-        return DispatchOrder::with(['customer', 'salesOrder', 'items.product', 'items.warehouse'])->find($id);
+        return DispatchOrder::with(['customer', 'salesOrder', 'invoice', 'items.product', 'items.warehouse'])->find($id);
     }
 
     public function getDispatchedQtyForMRItem(int $mrItemId): float

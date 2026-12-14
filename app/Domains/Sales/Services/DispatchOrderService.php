@@ -681,6 +681,13 @@ class DispatchOrderService
             // Synchronize fulfillment statuses across Material Requirement, MR Items, and Sales Order
             $this->syncFulfillmentStatuses((int)$dispatch->sales_order_id, $dispatch->material_requirement_id ? (int)$dispatch->material_requirement_id : null);
 
+            // Auto-generate and post Sales Invoice against the dispatched quantities
+            $this->createAutoInvoiceForDispatch($dispatch);
+
+            if ($dispatch->salesOrder) {
+                $dispatch->salesOrder->refreshFulfillmentStatus();
+            }
+
             try {
                 app(\App\Domains\Sales\Services\SalesAccountingService::class)->postDispatchOrderCogsJournal($dispatch);
             } catch (\Throwable $e) {
@@ -689,6 +696,153 @@ class DispatchOrderService
 
             return $dispatch;
         });
+    }
+
+    /**
+     * Automatically create and post a Sales Invoice for a shipped Dispatch Order.
+     */
+    public function createAutoInvoiceForDispatch(DispatchOrder $dispatch): ?\App\Domains\Sales\Models\Invoice
+    {
+        if (!empty($dispatch->invoice_id)) {
+            return $dispatch->invoice;
+        }
+
+        $dispatch->loadMissing(['salesOrder.customer', 'salesOrder.items', 'customer', 'items.salesOrderItem', 'items.product']);
+
+        $salesOrder = $dispatch->salesOrder;
+        $customerId = (int) ($dispatch->customer_id ?: $salesOrder?->customer_id ?? 0);
+        if ($customerId <= 0 || $dispatch->items->isEmpty()) {
+            return null;
+        }
+
+        $itemsPayload = [];
+        $soItemsToSync = [];
+
+        foreach ($dispatch->items as $doItem) {
+            $dispatchedQty = (float) ($doItem->quantity_dispatched > 0 ? $doItem->quantity_dispatched : $doItem->quantity_ordered);
+            if ($dispatchedQty <= 0.0001) {
+                continue;
+            }
+
+            $soItem = $doItem->salesOrderItem
+                ?: $salesOrder?->items?->firstWhere('product_id', (int) $doItem->product_id);
+
+            $billQty = $dispatchedQty;
+            if ($soItem) {
+                $alreadyInvoicedQty = (float) \App\Domains\Sales\Models\InvoiceItem::whereHas('invoice', function ($q) {
+                    $q->where('status', '!=', 'Cancelled');
+                })
+                    ->where('sales_order_item_id', $soItem->id)
+                    ->sum('quantity');
+
+                $remainingUnbilled = max(0.0, (float) $soItem->quantity - $alreadyInvoicedQty);
+                $billQty = min($dispatchedQty, $remainingUnbilled);
+                if ($billQty <= 0.0001) {
+                    continue;
+                }
+            }
+
+            $unitPriceInBase = $soItem
+                ? (float) $soItem->unit_price
+                : (float) ($doItem->product?->selling_price ?? 0);
+            $unitPrice = round(convert_from_base($unitPriceInBase), 4);
+
+            $discountInBase = 0.0;
+            if ($soItem && (float) $soItem->discount > 0) {
+                $soQty = max(0.0001, (float) $soItem->quantity);
+                $ratio = min(1.0, $billQty / $soQty);
+                $discountInBase = round((float) $soItem->discount * $ratio, 4);
+            }
+            $discount = round(convert_from_base($discountInBase), 4);
+
+            $taxRate = $soItem
+                ? (float) ($soItem->tax_rate ?? 0)
+                : (float) ($doItem->product?->gst_rate ?? 0);
+
+            $itemsPayload[] = [
+                'dispatch_item_id'             => $doItem->id,
+                'product_id'                   => $doItem->product_id,
+                'sales_order_item_id'          => $soItem?->id,
+                'material_requirement_item_id' => $doItem->material_requirement_item_id,
+                'warehouse_id'                 => $doItem->warehouse_id,
+                'item_name'                    => $soItem?->item_name ?? $doItem->product?->name ?? 'Item',
+                'description'                  => $soItem?->description ?? null,
+                'quantity'                     => $billQty,
+                'unit_price'                   => $unitPrice,
+                'discount'                     => $discount,
+                'tax_rate'                     => $taxRate,
+            ];
+
+            if ($soItem) {
+                $soItemsToSync[$soItem->id] = ($soItemsToSync[$soItem->id] ?? 0.0) + $billQty;
+            }
+        }
+
+        if (empty($itemsPayload)) {
+            return null;
+        }
+
+        $invoiceDate = $dispatch->dispatch_date
+            ? (is_string($dispatch->dispatch_date) ? $dispatch->dispatch_date : $dispatch->dispatch_date->toDateString())
+            : now()->toDateString();
+
+        $taxType = $salesOrder?->tax_type ?: 'item_wise_tax';
+        $hasItemDiscount = collect($itemsPayload)->contains(fn ($row) => ($row['discount'] ?? 0) > 0);
+        $discountType = $salesOrder?->discount_type ?: ($hasItemDiscount ? 'item_wise' : 'without_discount');
+        $taxMode = $salesOrder?->effective_tax_mode ?? 'exclusive';
+
+        $invoiceData = [
+            'tenant_id'      => (int) $dispatch->tenant_id,
+            'company_id'     => $dispatch->company_id ?? $salesOrder?->company_id,
+            'branch_id'      => $dispatch->branch_id ?? $salesOrder?->branch_id,
+            'customer_id'    => $customerId,
+            'project_id'     => $salesOrder?->project_id ?? null,
+            'sales_order_id' => $dispatch->sales_order_id,
+            'invoice_date'   => $invoiceDate,
+            'due_date'       => \Carbon\Carbon::parse($invoiceDate)->addDays(30)->toDateString(),
+            'payment_terms'  => $salesOrder?->payment_terms ?? 'Net 30',
+            'notes'          => trim("Auto-generated from Dispatch Order {$dispatch->dispatch_number}" . ($dispatch->notes ? "\n{$dispatch->notes}" : '')),
+            'tax_type'       => $taxType,
+            'discount_type'  => $discountType,
+            'tax_mode'       => $taxMode,
+            'gst_type'       => $salesOrder?->gst_type ?: null,
+            'items'          => $itemsPayload,
+        ];
+
+        $invoice = app(SalesInvoiceCreationService::class)->createDraftInvoice($invoiceData);
+        $invoice->update(['status' => 'Posted']);
+
+        $dispatch->update(['invoice_id' => $invoice->id]);
+
+        foreach ($dispatch->items as $doItem) {
+            $matchingInvoiceItem = $invoice->items->first(function ($invItem) use ($doItem) {
+                if ($doItem->sales_order_item_id && (int) $invItem->sales_order_item_id === (int) $doItem->sales_order_item_id) {
+                    return true;
+                }
+                return (int) $invItem->product_id === (int) $doItem->product_id;
+            });
+
+            if ($matchingInvoiceItem) {
+                $doItem->update(['invoice_item_id' => $matchingInvoiceItem->id]);
+            }
+        }
+
+        foreach ($soItemsToSync as $soItemId => $billedQty) {
+            $soItem = \App\Domains\Sales\Models\SalesOrderItem::find($soItemId);
+            if ($soItem) {
+                $soItem->increment('invoiced_qty', $billedQty);
+                $soItem->refresh();
+                $soItem->refreshStatus();
+            }
+        }
+
+        try {
+            event(new \App\Domains\Sales\Events\InvoicePosted($invoice));
+        } catch (\Throwable $e) {
+            // Keep dispatch workflow resilient if ledger listeners encounter partial setup
+        }
+
+        return $invoice->fresh(['items', 'customer']);
     }
 
     /**

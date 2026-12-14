@@ -10,8 +10,10 @@ class ProvisionInventoryDefaults
 {
     /** code => [name, category] */
     private const UOMS = [
-        'Pcs' => ['Pieces', 'Goods'],
+        'MT' => ['Metric Tons', 'Goods'],
         'Kg' => ['Kilograms', 'Goods'],
+        'Bag' => ['Bags', 'Goods'],
+        'Pcs' => ['Pieces', 'Goods'],
         'Mtr' => ['Meters', 'Goods'],
         'Set' => ['Set', 'Goods'],
         'HRS' => ['Hours', 'Service'],

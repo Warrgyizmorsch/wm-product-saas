@@ -91,7 +91,7 @@ class NavigationMenuTest extends TestCase
         $labels = $this->labels($this->menu($this->owner));
 
         $this->assertContains('Chart of Accounts', $labels);
-        $this->assertContains('Production Orders', $labels);
+        $this->assertContains('Sales Orders to Produce', $labels);
         $this->assertContains('Org Structure', $labels);
         $this->assertContains('Users', $labels);
         $this->assertNotContains('Tenants', $labels);
@@ -102,7 +102,7 @@ class NavigationMenuTest extends TestCase
     {
         $ownerLabels = $this->labels($this->menu($this->owner));
 
-        foreach (['Audit Logs', 'Posting Failures', 'Advance Payments', 'Lot Traceability', 'Quality Plans'] as $label) {
+        foreach (['Audit Logs', 'Posting Failures', 'Advance Payments', 'Daily Plant Logs', 'Plants'] as $label) {
             $this->assertContains($label, $ownerLabels);
         }
 
@@ -126,10 +126,12 @@ class NavigationMenuTest extends TestCase
         $labels = $this->labels($this->menu($this->owner));
 
         $this->assertContains('Sales Orders', $labels);
+        $this->assertContains('Dispatch Orders', $labels);
+        $this->assertContains('Transporters Master', $labels);
         $this->assertNotContains('Chart of Accounts', $labels);
         $this->assertNotContains('Production Orders', $labels);
-        // A group pinned to a module disappears whole, including its non-gated child.
-        $this->assertNotContains('Transporters Master', $labels);
+        // Modules outside the tenant's plan stay hidden.
+        $this->assertNotContains('Products', $labels);
     }
 
     public function test_org_structure_entries_need_org_permission(): void
@@ -231,14 +233,14 @@ class NavigationMenuTest extends TestCase
         $productionManager = $this->makeUser('production-mgr@acme.test', 'production_manager');
         $productionLabels = $this->labels($this->menu($productionManager));
 
-        foreach (['Production Dashboard', 'Quality Dashboard', 'NCR', 'Shop Floor (MES)', 'Live Andon Board'] as $label) {
+        foreach (['Production Dashboard', 'Sales Orders to Produce', 'Daily Plant Logs', 'Plants', 'Shifts'] as $label) {
             $this->assertContains($label, $productionLabels);
         }
 
         $accountant = $this->makeUser('accountant-prod@acme.test', 'accountant');
         $accountantLabels = $this->labels($this->menu($accountant));
 
-        foreach (['Production Dashboard', 'Quality Dashboard', 'NCR', 'Shop Floor (MES)'] as $label) {
+        foreach (['Production Dashboard', 'Sales Orders to Produce', 'Daily Plant Logs', 'Plants'] as $label) {
             $this->assertNotContains($label, $accountantLabels);
         }
     }
@@ -271,13 +273,11 @@ class NavigationMenuTest extends TestCase
         $this->assertTrue($this->find($onOrder, 'Sales Orders')['active']);
         $this->assertTrue($this->find($onOrder, 'Sales')['active']);
 
-        $onWorkCenter = $this->menu($this->owner, 'production.mes.work-centers.show');
-        $this->assertTrue($this->find($onWorkCenter, 'Work Center Board')['active']);
-        $this->assertFalse($this->find($onWorkCenter, 'Shop Floor (MES)')['active']);
+        $onPlant = $this->menu($this->owner, 'production.machines.show');
+        $this->assertTrue($this->find($onPlant, 'Plants')['active']);
 
-        $onMachine = $this->menu($this->owner, 'production.mes.machines.show');
-        $this->assertTrue($this->find($onMachine, 'Machine Board')['active']);
-        $this->assertFalse($this->find($onMachine, 'Shop Floor (MES)')['active']);
+        $onLog = $this->menu($this->owner, 'production.logs.show');
+        $this->assertTrue($this->find($onLog, 'Daily Plant Logs')['active']);
 
         $this->assertTrue($this->find($this->menu($this->owner, 'home'), 'Executive Dashboard')['active']);
     }

@@ -1,0 +1,270 @@
+<?php
+
+namespace App\Domains\Production\Services;
+
+use App\Domains\Inventory\Models\Product;
+use App\Domains\Inventory\Models\Warehouse;
+use App\Domains\Inventory\Services\StockService;
+use App\Domains\Production\Models\Machine;
+use App\Domains\Production\Models\PlantProductionEntry;
+use App\Domains\Production\Models\PlantProductionLog;
+use App\Domains\Production\Models\PlantProductionRawMaterial;
+use App\Domains\Production\Models\ProductionShift;
+use App\Domains\Sales\Models\SalesOrder;
+use App\Domains\Sales\Models\SalesOrderItem;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+class PlantProductionLogService
+{
+    public function createLog(array $data, int $tenantId, ?int $userId = null): PlantProductionLog
+    {
+        return DB::transaction(function () use ($data, $tenantId, $userId): PlantProductionLog {
+            $plant = Machine::where('tenant_id', $tenantId)->findOrFail((int) $data['plant_id']);
+            $logMode = ($data['log_mode'] ?? PlantProductionLog::MODE_DAILY) === PlantProductionLog::MODE_SHIFT
+                ? PlantProductionLog::MODE_SHIFT
+                : PlantProductionLog::MODE_DAILY;
+
+            $shiftId = null;
+            $shiftName = null;
+            if ($logMode === PlantProductionLog::MODE_SHIFT) {
+                if (! empty($data['shift_id'])) {
+                    $shift = ProductionShift::where('tenant_id', $tenantId)->findOrFail((int) $data['shift_id']);
+                    $shiftId = $shift->id;
+                    $shiftName = $shift->name;
+                } else {
+                    $shiftName = trim((string) ($data['shift_name'] ?? 'Shift')) ?: 'Shift';
+                }
+            }
+
+            $defaultWarehouseId = ! empty($data['warehouse_id'])
+                ? (int) $data['warehouse_id']
+                : ($plant->default_warehouse_id ?: Warehouse::ensureDefaultWarehouse($tenantId)->id);
+
+            $log = PlantProductionLog::create([
+                'tenant_id' => $tenantId,
+                'company_id' => $data['company_id'] ?? company_id(),
+                'branch_id' => $data['branch_id'] ?? branch_id(),
+                'plant_id' => $plant->id,
+                'log_date' => $data['log_date'],
+                'log_mode' => $logMode,
+                'shift_id' => $shiftId,
+                'shift_name' => $shiftName,
+                'warehouse_id' => $defaultWarehouseId,
+                'notes' => $data['notes'] ?? null,
+                'created_by' => $userId,
+            ]);
+
+            foreach ($data['entries'] as $index => $entryData) {
+                $this->persistEntry($log, $entryData, $tenantId, $defaultWarehouseId, (int) $index);
+            }
+
+            return $log->fresh(['plant', 'shift', 'warehouse', 'entries.product', 'entries.bagProduct', 'entries.rawMaterials.product', 'entries.salesOrder']);
+        });
+    }
+
+    private function persistEntry(PlantProductionLog $log, array $entryData, int $tenantId, int $defaultWarehouseId, int $index): PlantProductionEntry
+    {
+        $product = Product::where('tenant_id', $tenantId)->with(['uom', 'bagProduct'])->findOrFail((int) $entryData['product_id']);
+
+        if ($product->isHeadProduct()) {
+            throw ValidationException::withMessages([
+                "entries.{$index}.product_id" => "'{$product->name}' is a Head Product and cannot hold direct stock. Select a packed child product instead.",
+            ]);
+        }
+
+        $salesOrderId = ! empty($entryData['sales_order_id']) ? (int) $entryData['sales_order_id'] : null;
+        $salesOrderItem = null;
+        if (! empty($entryData['sales_order_item_id'])) {
+            $salesOrderItem = SalesOrderItem::query()
+                ->whereHas('salesOrder', fn ($q) => $q->where('tenant_id', $tenantId))
+                ->findOrFail((int) $entryData['sales_order_item_id']);
+            $salesOrderId = (int) $salesOrderItem->sales_order_id;
+        } elseif ($salesOrderId) {
+            SalesOrder::where('tenant_id', $tenantId)->findOrFail($salesOrderId);
+        }
+
+        $warehouseId = ! empty($entryData['warehouse_id']) ? (int) $entryData['warehouse_id'] : $defaultWarehouseId;
+        Warehouse::where('tenant_id', $tenantId)->findOrFail($warehouseId);
+
+        $producedQtyMt = round((float) $entryData['produced_qty_mt'], 4);
+        $packingType = trim((string) ($entryData['packing_type'] ?? 'Manual')) ?: 'Manual';
+
+        $explicitBagSize = isset($entryData['bag_size_kg']) && $entryData['bag_size_kg'] !== '' ? (float) $entryData['bag_size_kg'] : null;
+        $bagSizeKg = $explicitBagSize ?? $product->effectiveBagSizeKg();
+        $isLoose = strcasecmp($packingType, 'Loose') === 0;
+        $bagsCount = (! $isLoose && $bagSizeKg && $bagSizeKg > 0)
+            ? round(($producedQtyMt * 1000.0) / $bagSizeKg, 4)
+            : 0.0;
+
+        $bagProductId = ! empty($entryData['bag_product_id'])
+            ? (int) $entryData['bag_product_id']
+            : $product->resolveEmptyBagProduct()?->id;
+
+        $entry = PlantProductionEntry::create([
+            'tenant_id' => $tenantId,
+            'plant_production_log_id' => $log->id,
+            'sales_order_id' => $salesOrderId,
+            'sales_order_item_id' => $salesOrderItem?->id,
+            'product_id' => $product->id,
+            'warehouse_id' => $warehouseId,
+            'supervisor_name' => trim((string) $entryData['supervisor_name']),
+            'running_hours' => round((float) ($entryData['running_hours'] ?? 0), 2),
+            'units_consumed' => round((float) ($entryData['units_consumed'] ?? 0), 2),
+            'labor_type' => ($entryData['labor_type'] ?? PlantProductionEntry::LABOR_COUNT) === PlantProductionEntry::LABOR_COST
+                ? PlantProductionEntry::LABOR_COST
+                : PlantProductionEntry::LABOR_COUNT,
+            'labor_value' => round((float) ($entryData['labor_value'] ?? 0), 2),
+            'produced_qty_mt' => $producedQtyMt,
+            'packing_type' => $packingType,
+            'bag_size_kg' => $bagSizeKg,
+            'bags_count' => $bagsCount > 0 ? $bagsCount : null,
+            'bag_product_id' => $bagProductId,
+            'bag_qty_consumed' => ($bagsCount > 0 && $bagProductId) ? $bagsCount : 0.0,
+            'remarks' => $entryData['remarks'] ?? null,
+        ]);
+
+        // 1. Deduct manual raw materials used (entered in MT; converted to kg if that RM is stocked in kg)
+        foreach ($entryData['raw_materials'] ?? [] as $rmRow) {
+            if (empty($rmRow['product_id']) || (float) ($rmRow['quantity_mt'] ?? 0) <= 0) {
+                continue;
+            }
+            $rmProduct = Product::where('tenant_id', $tenantId)->with('uom')->findOrFail((int) $rmRow['product_id']);
+            $rmWarehouseId = ! empty($rmRow['warehouse_id']) ? (int) $rmRow['warehouse_id'] : $warehouseId;
+            $qtyMt = round((float) $rmRow['quantity_mt'], 4);
+            $stockOutQty = $rmProduct->isKgUom() ? round($qtyMt * 1000.0, 4) : $qtyMt;
+
+            StockService::recordOutflow(
+                $tenantId,
+                $rmProduct->id,
+                $rmWarehouseId,
+                $stockOutQty,
+                'PlantProductionLog',
+                $log->id,
+                [],
+                null,
+                $entry->id
+            );
+
+            PlantProductionRawMaterial::create([
+                'tenant_id' => $tenantId,
+                'plant_production_entry_id' => $entry->id,
+                'product_id' => $rmProduct->id,
+                'warehouse_id' => $rmWarehouseId,
+                'quantity_mt' => $qtyMt,
+            ]);
+        }
+
+        // 2. Auto-deduct empty bags from raw materials based on calculated bags_count
+        if ($bagsCount > 0 && $bagProductId) {
+            Product::where('tenant_id', $tenantId)->findOrFail($bagProductId);
+            StockService::recordOutflow(
+                $tenantId,
+                $bagProductId,
+                $warehouseId,
+                $bagsCount,
+                'PlantProductionLog',
+                $log->id,
+                [],
+                null,
+                $entry->id
+            );
+        }
+
+        // 3. Add finished goods stock to the child/packed product in inventory (rolls up dynamically to Head Product)
+        $fgInQty = $product->isKgUom() ? round($producedQtyMt * 1000.0, 4) : $producedQtyMt;
+        StockService::recordInflow(
+            $tenantId,
+            $product->id,
+            $warehouseId,
+            $fgInQty,
+            (float) ($product->cost_price ?? 0),
+            'PlantProductionLog',
+            $log->id
+        );
+
+        // 4. Track produced MT on linked Sales Order item (if any)
+        if ($salesOrderItem) {
+            $soIncr = $salesOrderItem->product && $salesOrderItem->product->isKgUom()
+                ? round($producedQtyMt * 1000.0, 4)
+                : $producedQtyMt;
+            $salesOrderItem->increment('produced_qty', $soIncr);
+        }
+
+        return $entry;
+    }
+
+    public function deleteLog(PlantProductionLog $log): void
+    {
+        DB::transaction(function () use ($log): void {
+            $log->loadMissing(['entries.product.uom', 'entries.rawMaterials.product.uom', 'entries.salesOrderItem.product.uom']);
+            $tenantId = (int) $log->tenant_id;
+
+            foreach ($log->entries as $entry) {
+                $warehouseId = (int) ($entry->warehouse_id ?: $log->warehouse_id);
+
+                // Reverse produced finished product inflow
+                if ($entry->product && $entry->produced_qty_mt > 0) {
+                    $fgQty = $entry->product->isKgUom()
+                        ? round((float) $entry->produced_qty_mt * 1000.0, 4)
+                        : round((float) $entry->produced_qty_mt, 4);
+
+                    StockService::recordOutflow(
+                        $tenantId,
+                        $entry->product_id,
+                        $warehouseId,
+                        $fgQty,
+                        'PlantProductionLogReversal',
+                        $log->id
+                    );
+                }
+
+                // Restore auto-consumed empty bags
+                if ($entry->bag_product_id && (float) ($entry->bag_qty_consumed ?? 0) > 0) {
+                    $bagProd = Product::where('tenant_id', $tenantId)->find($entry->bag_product_id);
+                    StockService::recordInflow(
+                        $tenantId,
+                        (int) $entry->bag_product_id,
+                        $warehouseId,
+                        (float) $entry->bag_qty_consumed,
+                        (float) ($bagProd?->cost_price ?? 0),
+                        'PlantProductionLogReversal',
+                        $log->id
+                    );
+                }
+
+                // Restore manually consumed raw materials
+                foreach ($entry->rawMaterials as $rm) {
+                    $rmProd = $rm->product;
+                    $rmQty = ($rmProd && $rmProd->isKgUom())
+                        ? round((float) $rm->quantity_mt * 1000.0, 4)
+                        : round((float) $rm->quantity_mt, 4);
+                    $rmWh = (int) ($rm->warehouse_id ?: $warehouseId);
+
+                    StockService::recordInflow(
+                        $tenantId,
+                        (int) $rm->product_id,
+                        $rmWh,
+                        $rmQty,
+                        (float) ($rmProd?->cost_price ?? 0),
+                        'PlantProductionLogReversal',
+                        $log->id
+                    );
+                }
+
+                // Revert SO item produced qty
+                if ($entry->salesOrderItem) {
+                    $soDecr = ($entry->salesOrderItem->product && $entry->salesOrderItem->product->isKgUom())
+                        ? round((float) $entry->produced_qty_mt * 1000.0, 4)
+                        : round((float) $entry->produced_qty_mt, 4);
+                    $newProduced = max(0.0, round((float) $entry->salesOrderItem->produced_qty - $soDecr, 4));
+                    $entry->salesOrderItem->update(['produced_qty' => $newProduced]);
+                }
+
+                $entry->delete();
+            }
+
+            $log->delete();
+        });
+    }
+}

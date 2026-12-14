@@ -52,11 +52,14 @@ class Product extends BaseModel
         'sku',
         'family', // same material in several pack sizes (and its unpacked kg product) share one key
         'type', // finished_good, raw_material, component, etc.
+        'is_family_head', // parent/head product whose stock rolls up from child products
         'default_production_model', // pure_manufacturing, subcontract_complete, subcontract_company_material, hybrid
         'supplier_method',
         'item_type', // Goods, Service
         'variation_type', // Single, Variant
         'uom_id',
+        'bag_size_kg',
+        'bag_product_id',
         'status',
         'unit_cost',
         'hsn_sac',
@@ -110,6 +113,9 @@ class Product extends BaseModel
         'weight' => 'float',
         'track_serial_number' => 'boolean',
         'track_batch' => 'boolean',
+        'is_family_head' => 'boolean',
+        'bag_size_kg' => 'float',
+        'bag_product_id' => 'integer',
         'attributes_config' => 'array',
         'variant_values' => 'array',
     ];
@@ -147,6 +153,114 @@ class Product extends BaseModel
     public function variants(): HasMany
     {
         return $this->hasMany(Product::class, 'parent_id');
+    }
+
+    public function children(): HasMany
+    {
+        return $this->hasMany(Product::class, 'parent_id');
+    }
+
+    public function bagProduct(): BelongsTo
+    {
+        return $this->belongsTo(Product::class, 'bag_product_id');
+    }
+
+    public function isHeadProduct(): bool
+    {
+        return (bool) $this->is_family_head || ($this->variation_type === 'Variant' && ! $this->parent_id);
+    }
+
+    public function isKgUom(): bool
+    {
+        $code = strtolower(trim((string) ($this->uom?->code ?? $this->uom?->name ?? '')));
+        return in_array($code, ['kg', 'kgs', 'kilogram', 'kilograms'], true);
+    }
+
+    public function toMetricTons(float $qty): float
+    {
+        return $this->isKgUom() ? round($qty / 1000.0, 4) : round($qty, 4);
+    }
+
+    public function toKilograms(?float $mtQty = null): float
+    {
+        $mt = $mtQty ?? $this->toMetricTons($this->total_stock);
+        return round($mt * 1000.0, 2);
+    }
+
+    public function effectiveBagSizeKg(): ?float
+    {
+        if ((float) ($this->bag_size_kg ?? 0) > 0) {
+            return (float) $this->bag_size_kg;
+        }
+        if ((float) ($this->weight ?? 0) > 0) {
+            return strtolower((string) $this->weight_unit) === 'g'
+                ? round((float) $this->weight / 1000.0, 4)
+                : (float) $this->weight;
+        }
+        return null;
+    }
+
+    public function bagsCount(?float $qtyInProductUom = null): float
+    {
+        $bagKg = $this->effectiveBagSizeKg();
+        if (! $bagKg || $bagKg <= 0) {
+            return 0.0;
+        }
+        $qty = $qtyInProductUom ?? $this->total_stock;
+        $kg = $this->isKgUom() ? $qty : ($qty * 1000.0);
+
+        return round($kg / $bagKg, 2);
+    }
+
+    public function mtFromBags(float $bags): float
+    {
+        $bagKg = $this->effectiveBagSizeKg();
+        if (! $bagKg || $bagKg <= 0) {
+            return 0.0;
+        }
+        return round(($bags * $bagKg) / 1000.0, 4);
+    }
+
+    public function resolveEmptyBagProduct(): ?self
+    {
+        if ($this->bag_product_id) {
+            return $this->bagProduct ?? self::withoutGlobalScopes()->find($this->bag_product_id);
+        }
+
+        $bagKg = $this->effectiveBagSizeKg();
+        if (! $bagKg || $bagKg <= 0) {
+            return null;
+        }
+
+        return self::query()
+            ->where('tenant_id', $this->tenant_id)
+            ->where('type', 'raw_material')
+            ->where('status', 'active')
+            ->where('family', ProductFamily::BAG_CODE)
+            ->where(function ($q) use ($bagKg) {
+                $q->where('bag_size_kg', $bagKg)->orWhere('weight', $bagKg);
+            })
+            ->orderBy('id')
+            ->first();
+    }
+
+    public function formatStockBreakdown(?float $qty = null): string
+    {
+        $stock = $qty ?? $this->total_stock;
+        $mt = $this->toMetricTons($stock);
+        $kg = $this->toKilograms($mt);
+        $fmtMt = rtrim(rtrim(number_format($mt, 3, '.', ','), '0'), '.') ?: '0';
+        $fmtKg = rtrim(rtrim(number_format($kg, 1, '.', ','), '0'), '.') ?: '0';
+
+        $bagKg = $this->effectiveBagSizeKg();
+        if (! $this->isHeadProduct() && $bagKg && $bagKg > 0) {
+            $bags = $this->bagsCount($stock);
+            $fmtBags = rtrim(rtrim(number_format($bags, 1, '.', ','), '0'), '.') ?: '0';
+            $fmtSize = rtrim(rtrim(number_format($bagKg, 2, '.', ''), '0'), '.');
+            return "{$fmtMt} MT ({$fmtKg} kg | {$fmtBags} bags x {$fmtSize} kg)";
+        }
+
+        return "{$fmtMt} MT ({$fmtKg} kg)";
     }
 
     public function stockTransactions(): HasMany
@@ -189,12 +303,23 @@ class Product extends BaseModel
      */
     public function getTotalStockAttribute(): float
     {
-        if ($this->variation_type === 'Variant') {
-            $variantWhSum = (float)$this->variants->sum(fn($v) => $v->warehouseStocks->sum('quantity'));
-            return $variantWhSum > 0 ? $variantWhSum : (float)$this->variants->sum('opening_stock');
+        if ($this->isHeadProduct()) {
+            $children = $this->relationLoaded('variants')
+                ? $this->variants
+                : $this->children()->with('warehouseStocks')->get();
+
+            return (float) $children->sum(function (Product $child) {
+                $whSum = (float) ($child->relationLoaded('warehouseStocks')
+                    ? $child->warehouseStocks->sum('quantity')
+                    : $child->warehouseStocks()->sum('quantity'));
+                $raw = $whSum > 0 ? $whSum : (float) $child->opening_stock;
+                return $child->toMetricTons($raw);
+            });
         }
-        $whSum = (float)$this->warehouseStocks->sum('quantity');
-        return $whSum > 0 ? $whSum : (float)$this->opening_stock;
+        $whSum = (float) ($this->relationLoaded('warehouseStocks')
+            ? $this->warehouseStocks->sum('quantity')
+            : $this->warehouseStocks()->sum('quantity'));
+        return $whSum > 0 ? $whSum : (float) $this->opening_stock;
     }
 
     public function images(): HasMany
@@ -281,10 +406,11 @@ class Product extends BaseModel
      */
     public function scopeSellable(\Illuminate\Database\Eloquent\Builder $query): void
     {
-        $query->where(function($q) {
-            $q->where('variation_type', '!=', 'Variant')
-              ->orWhereNotNull('parent_id');
-        });
+        $query->where('is_family_head', false)
+            ->where(function ($q) {
+                $q->where('variation_type', '!=', 'Variant')
+                  ->orWhereNotNull('parent_id');
+            });
     }
 
     /**

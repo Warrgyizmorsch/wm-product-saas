@@ -16,24 +16,21 @@ class UpdateMachineRequest extends FormRequest
     public function rules(): array
     {
         $tenantId = require_tenant_id();
-        $machineId = $this->route('machine');
+        $plantId = $this->route('plant') ?? $this->route('machine');
 
         return [
-            'section_id'         => [
-                'nullable',
-                'integer',
-                Rule::exists('production_work_center_sections', 'id')->where('tenant_id', $tenantId),
-            ],
-            'name'               => 'required|string|max:255',
-            'code'               => [
+            'default_warehouse_id'    => ['nullable', 'integer', Rule::exists('warehouses', 'id')->where('tenant_id', $tenantId)],
+            'name'                    => 'required|string|max:255',
+            'code'                    => [
                 'required', 'string', 'max:50',
                 Rule::unique('production_machines')
                     ->where('tenant_id', $tenantId)
-                    ->ignore($machineId),
+                    ->ignore($plantId),
             ],
-            'machine_type'       => 'nullable|string|max:100',
-            'manufacturer'       => 'nullable|string|max:255',
-            'capacity'                => 'required|numeric|gt:0|max:99999999.9999',
+            'machine_type'            => 'nullable|string|max:100',
+            'manufacturer'            => 'nullable|string|max:255',
+            'model_number'            => 'nullable|string|max:255',
+            'capacity'                => 'nullable|numeric|min:0|max:99999999.9999',
             'energy_source'           => ['nullable', 'string', Rule::in(['electricity', 'petrol', 'diesel', 'others'])],
             'consumption_per_hour'    => 'nullable|numeric|min:0',
             'energy_rate_per_unit'    => 'nullable|numeric|min:0',
@@ -47,11 +44,7 @@ class UpdateMachineRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'code.unique'        => 'A machine with this code already exists in your organization.',
-            'section_id.exists'  => 'The selected section does not exist.',
-            'capacity.required'  => 'The machine hourly capacity is required.',
-            'capacity.numeric'   => 'The machine hourly capacity must be a valid number.',
-            'capacity.gt'        => 'The machine hourly capacity must be greater than zero.',
+            'code.unique' => 'A plant with this code already exists in your organization.',
         ];
     }
 }

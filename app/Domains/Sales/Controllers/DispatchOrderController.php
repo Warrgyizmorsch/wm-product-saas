@@ -250,6 +250,7 @@ class DispatchOrderController extends Controller
             'driver_phone'            => ['nullable', 'string', 'max:50'],
             'dispatch_date'           => ['required', 'date'],
             'notes'                   => ['nullable', 'string'],
+            'auto_dispatch'           => ['nullable', 'boolean'],
             'items'                   => ['required', 'array', 'min:1'],
             'items.*.sales_order_item_id' => ['nullable', 'exists:sales_order_items,id'],
             'items.*.material_requirement_item_id' => ['nullable', 'exists:material_requirement_items,id'],
@@ -280,6 +281,20 @@ class DispatchOrderController extends Controller
         try {
             $dispatch = $this->dispatchService->createDispatchOrder($validated, Auth::id() ?? 1);
             \App\Domains\Sales\Services\SalesNotificationService::notifyDispatchCreated($dispatch);
+
+            if ($request->boolean('auto_dispatch')) {
+                $dispatch = $this->dispatchService->shipDispatchOrder($dispatch);
+                $dispatch->loadMissing('invoice');
+                \App\Domains\Sales\Services\SalesNotificationService::notifyDispatchShipped($dispatch);
+
+                $msg = "Dispatch Order {$dispatch->dispatch_number} dispatched & stock deducted successfully.";
+                if ($dispatch->invoice) {
+                    $msg .= " Auto-created Sales Invoice {$dispatch->invoice->invoice_number}.";
+                }
+
+                return redirect()->route('sales.dispatches.show', $dispatch->id)->with('success', $msg);
+            }
+
             return redirect()->route('sales.dispatches.index')->with('success', "Dispatch Order {$dispatch->dispatch_number} created successfully.");
         } catch (Exception $e) {
             return redirect()->back()->withInput()->with('error', $e->getMessage());
@@ -328,6 +343,7 @@ class DispatchOrderController extends Controller
 
         try {
             $dispatch = $this->dispatchService->shipDispatchOrder($dispatch);
+            $dispatch->loadMissing('invoice');
 
             \App\Domains\Sales\Services\SalesNotificationService::notifyDispatchShipped($dispatch);
 
@@ -336,8 +352,13 @@ class DispatchOrderController extends Controller
                 ? redirect()->to($redirectTo)
                 : redirect()->back();
 
+            $msg = "Dispatch Order {$dispatch->dispatch_number} marked as Shipped (Gate Outward) and physical stock deducted from warehouse successfully.";
+            if ($dispatch->invoice) {
+                $msg .= " Auto-created Sales Invoice {$dispatch->invoice->invoice_number}.";
+            }
+
             return $redirect
-                ->with('success', "Dispatch Order {$dispatch->dispatch_number} marked as Shipped (Gate Outward) and physical stock deducted from warehouse successfully.");
+                ->with('success', $msg);
         } catch (Exception $e) {
             $redirectTo = $request->input('redirect_to');
             $redirect = ($redirectTo && str_starts_with($redirectTo, '/') && !str_starts_with($redirectTo, '//') && !str_contains($redirectTo, '\\'))

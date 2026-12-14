@@ -549,11 +549,16 @@
                                     </td>
                                     <td>
                                         @if ($dispatch->salesOrder)
-                                            <a href="{{ route('sales.orders.show', $dispatch->sales_order_id) }}" class="text-muted fw-semibold">
+                                            <a href="{{ route('sales.orders.show', $dispatch->sales_order_id) }}" class="text-muted fw-semibold d-block">
                                                 {{ $dispatch->salesOrder->sales_order_number }}
                                             </a>
                                         @else
-                                            <span class="text-muted">—</span>
+                                            <span class="text-muted d-block">—</span>
+                                        @endif
+                                        @if ($dispatch->invoice_id && $dispatch->invoice)
+                                            <a href="{{ route('sales.invoices.show', $dispatch->invoice_id) }}" class="badge bg-soft-success text-success mt-1 fs-10">
+                                                <i class="feather-file-text me-1"></i>{{ $dispatch->invoice->invoice_number }}
+                                            </a>
                                         @endif
                                     </td>
                                     <td>

@@ -187,9 +187,19 @@ class ProductController extends Controller
         $vendors = Vendor::query()->where('status', 'active')->get();
         $warehouses = $this->warehouseRepo->getActive();
         $accountsData = $this->productRepo->getAccountsData();
+        $headProducts = Product::where('tenant_id', require_tenant_id())
+            ->whereNull('parent_id')
+            ->where(fn ($q) => $q->where('is_family_head', true)->orWhere('variation_type', 'Variant'))
+            ->orderBy('name')
+            ->get(['id', 'name', 'sku']);
+        $bagRawMaterials = Product::where('tenant_id', require_tenant_id())
+            ->where('type', 'raw_material')
+            ->where('status', 'active')
+            ->orderBy('name')
+            ->get(['id', 'name', 'sku', 'bag_size_kg', 'weight', 'family']);
 
         return view('modules.inventory.products.create', array_merge(
-            compact('uoms', 'vendors', 'warehouses'),
+            compact('uoms', 'vendors', 'warehouses', 'headProducts', 'bagRawMaterials'),
             $accountsData
         ));
     }
@@ -219,6 +229,10 @@ class ProductController extends Controller
                 }
             ],
             'uom_id' => 'nullable|exists:uoms,id',
+            'is_family_head' => 'nullable|boolean',
+            'parent_id' => ['nullable', 'integer', Rule::exists('products', 'id')->where(fn ($q) => $q->where('tenant_id', $tenantId))],
+            'bag_size_kg' => 'nullable|numeric|min:0.001|max:99999',
+            'bag_product_id' => ['nullable', 'integer', Rule::exists('products', 'id')->where(fn ($q) => $q->where('tenant_id', $tenantId))],
             'hsn_sac' => 'nullable|string|max:50',
             'gst_rate' => 'nullable|numeric|min:0|max:100',
             'preferred_vendor_id' => 'nullable|exists:vendors,id',
@@ -304,9 +318,21 @@ class ProductController extends Controller
         $warehouseStocksMap = $product->warehouseStocks->pluck('quantity', 'warehouse_id')->toArray();
         $warehouseCostsMap = $product->warehouseStocks->pluck('unit_cost', 'warehouse_id')->toArray();
         $accountsData = $this->productRepo->getAccountsData();
+        $headProducts = Product::where('tenant_id', require_tenant_id())
+            ->where('id', '!=', $product->id)
+            ->whereNull('parent_id')
+            ->where(fn ($q) => $q->where('is_family_head', true)->orWhere('variation_type', 'Variant'))
+            ->orderBy('name')
+            ->get(['id', 'name', 'sku']);
+        $bagRawMaterials = Product::where('tenant_id', require_tenant_id())
+            ->where('id', '!=', $product->id)
+            ->where('type', 'raw_material')
+            ->where('status', 'active')
+            ->orderBy('name')
+            ->get(['id', 'name', 'sku', 'bag_size_kg', 'weight', 'family']);
 
         return view('modules.inventory.products.edit', array_merge(
-            compact('product', 'uoms', 'vendors', 'warehouses', 'warehouseStocksMap', 'warehouseCostsMap'),
+            compact('product', 'uoms', 'vendors', 'warehouses', 'warehouseStocksMap', 'warehouseCostsMap', 'headProducts', 'bagRawMaterials'),
             $accountsData
         ));
     }
@@ -337,6 +363,10 @@ class ProductController extends Controller
                 Rule::unique('products', 'sku')->where(fn($q) => $q->where('tenant_id', $tenantId))->ignore($product->id)
             ],
             'uom_id' => 'nullable|exists:uoms,id',
+            'is_family_head' => 'nullable|boolean',
+            'parent_id' => ['nullable', 'integer', Rule::exists('products', 'id')->where(fn ($q) => $q->where('tenant_id', $tenantId))->whereNot('id', $product->id)],
+            'bag_size_kg' => 'nullable|numeric|min:0.001|max:99999',
+            'bag_product_id' => ['nullable', 'integer', Rule::exists('products', 'id')->where(fn ($q) => $q->where('tenant_id', $tenantId))],
             'hsn_sac' => 'nullable|string|max:50',
             'gst_rate' => 'nullable|numeric|min:0|max:100',
             'preferred_vendor_id' => 'nullable|exists:vendors,id',

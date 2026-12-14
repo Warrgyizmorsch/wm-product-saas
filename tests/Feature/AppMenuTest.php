@@ -100,7 +100,7 @@ class AppMenuTest extends TestCase
         }
 
         // Other groups stay grouped: an active page inside one keeps that group highlighted.
-        $active = collect($this->nav($this->owner, 'inventory.dispatches.index')['items'])->filter(fn (array $item) => $item['active']);
+        $active = collect($this->nav($this->owner, 'access.users.index')['items'])->filter(fn (array $item) => $item['active']);
         $this->assertCount(1, $active);
         $this->assertNotEmpty($active->first()['children']);
     }
@@ -110,6 +110,8 @@ class AppMenuTest extends TestCase
         $expected = [
             'crm.customers.index' => 'sales',
             'sales.orders.index' => 'sales',
+            'sales.dispatches.index' => 'sales',
+            'sales.transporters.index' => 'sales',
             'supply-chain.dashboard' => 'inventory',
             'inventory.products.index' => 'inventory',
             'purchase.bills.index' => 'purchase',

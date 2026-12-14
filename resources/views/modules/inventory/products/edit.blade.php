@@ -320,6 +320,27 @@
                                 <option value="service" {{ $product->type === 'service' ? 'selected' : '' }}>{{ __('inventory.service') }}</option>
                             </x-ui.odoo-form-ui>
 
+                            <div class="physical-goods-only border rounded p-3 mb-3 bg-light-subtle">
+                                <h6 class="fw-bold text-primary mb-2 fs-12"><i class="feather-layers me-1"></i>Head / Child Product &amp; Bag Packing</h6>
+                                <div class="form-check mb-2">
+                                    <input class="form-check-input" type="checkbox" name="is_family_head" value="1" id="isFamilyHeadCheck" @checked(old('is_family_head', $product->is_family_head))>
+                                    <label class="form-check-label fw-semibold fs-12" for="isFamilyHeadCheck">Head Product (rolls up child stock, holds no direct stock)</label>
+                                </div>
+                                <x-ui.odoo-form-ui type="select" label="Parent / Head Product (Optional)" name="parent_id">
+                                    <option value="">Standalone Product (No Parent)</option>
+                                    @foreach($headProducts ?? [] as $hp)
+                                        <option value="{{ $hp->id }}" @selected(old('parent_id', $product->parent_id) == $hp->id)>{{ $hp->name }} ({{ $hp->sku }})</option>
+                                    @endforeach
+                                </x-ui.odoo-form-ui>
+                                <x-ui.odoo-form-ui type="input" label="Bag Size (kg)" name="bag_size_kg" inputType="number" step="any" min="0.001" placeholder="e.g., 25 or 50" :value="old('bag_size_kg', $product->bag_size_kg)" />
+                                <x-ui.odoo-form-ui type="select" label="Empty Bag Raw Material" name="bag_product_id">
+                                    <option value="">Auto-match by bag weight or select...</option>
+                                    @foreach($bagRawMaterials ?? [] as $bagRm)
+                                        <option value="{{ $bagRm->id }}" @selected(old('bag_product_id', $product->bag_product_id) == $bagRm->id)>{{ $bagRm->name }} ({{ $bagRm->sku }})</option>
+                                    @endforeach
+                                </x-ui.odoo-form-ui>
+                            </div>
+
 
                             <x-ui.odoo-form-ui type="select" :label="__('inventory.status')" name="status" required="true">
                                 <option value="active" {{ $product->status === 'active' ? 'selected' : '' }}>{{ __('inventory.active') }}</option>

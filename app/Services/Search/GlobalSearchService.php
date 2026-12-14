@@ -250,94 +250,29 @@ class GlobalSearchService
     {
         $results = [];
 
-        // Production Orders
+        // Blind Sales Orders Queue (NO pricing/rate details exposed)
         if ($this->hasAnyPermission($user, ['production.order.create', 'production.order.update', 'production.intelligence.view', 'production.mes.execute'])) {
-            $orders = \App\Domains\Production\Models\ProductionOrder::query()
-                ->select(['id', 'order_number', 'status'])
-                ->where('order_number', 'like', "{$query}%")
+            $orders = \App\Domains\Sales\Models\SalesOrder::query()
+                ->select(['id', 'sales_order_number', 'order_date', 'status'])
+                ->whereIn('status', ['Confirmed', 'Processing', 'Partially Dispatched'])
+                ->where('sales_order_number', 'like', "{$query}%")
                 ->limit($limit)
                 ->get();
 
             foreach ($orders as $order) {
                 $results[] = [
-                    'category' => 'Production Orders',
-                    'title' => (string) $order->order_number,
-                    'subtitle' => 'Status: ' . ucfirst((string) $order->status),
+                    'category' => 'Production Queue (SO)',
+                    'title' => (string) $order->sales_order_number,
+                    'subtitle' => 'Order Date: ' . ($order->order_date ? \Carbon\Carbon::parse($order->order_date)->format('d M Y') : '—'),
                     'url' => route('production.orders.show', $order->id),
-                    'icon' => 'feather-play-circle',
+                    'icon' => 'feather-clipboard',
                 ];
             }
         }
 
-        // BOMs
-        if ($this->hasAnyPermission($user, ['production.bom.create', 'production.bom.update', 'production.intelligence.view'])) {
-            $boms = \App\Domains\Production\Models\ProductionBom::query()
-                ->select(['id', 'bom_number', 'bom_name', 'status'])
-                ->where(function ($q) use ($query) {
-                    $q->where('bom_number', 'like', "{$query}%")
-                      ->orWhere('bom_name', 'like', "%{$query}%");
-                })
-                ->limit($limit)
-                ->get();
-
-            foreach ($boms as $bom) {
-                $results[] = [
-                    'category' => 'Bill of Materials',
-                    'title' => (string) $bom->bom_number,
-                    'subtitle' => (string) ($bom->bom_name ?: 'BOM') . ' • ' . ucfirst((string) $bom->status),
-                    'url' => route('production.boms.show', $bom->id),
-                    'icon' => 'feather-layers',
-                ];
-            }
-        }
-
-        // Routings
-        if ($this->hasAnyPermission($user, ['production.routing.create', 'production.routing.update', 'production.intelligence.view'])) {
-            $routings = \App\Domains\Production\Models\Routing::query()
-                ->select(['id', 'routing_number', 'name', 'status'])
-                ->where(function ($q) use ($query) {
-                    $q->where('routing_number', 'like', "{$query}%")
-                      ->orWhere('name', 'like', "%{$query}%");
-                })
-                ->limit($limit)
-                ->get();
-
-            foreach ($routings as $routing) {
-                $results[] = [
-                    'category' => 'Routings',
-                    'title' => (string) ($routing->name ?: $routing->routing_number),
-                    'subtitle' => 'Routing: ' . $routing->routing_number . ' • ' . ucfirst((string) $routing->status),
-                    'url' => route('production.routing.show', $routing->id),
-                    'icon' => 'feather-git-commit',
-                ];
-            }
-        }
-
-        // Work Centers
-        if ($this->hasAnyPermission($user, ['production.work_center.manage', 'production.intelligence.view', 'production.mes.execute'])) {
-            $workCenters = \App\Domains\Production\Models\WorkCenter::query()
-                ->select(['id', 'code', 'name', 'status'])
-                ->where(function ($q) use ($query) {
-                    $q->where('code', 'like', "{$query}%")
-                      ->orWhere('name', 'like', "%{$query}%");
-                })
-                ->limit($limit)
-                ->get();
-
-            foreach ($workCenters as $wc) {
-                $results[] = [
-                    'category' => 'Work Centers',
-                    'title' => (string) ($wc->name ?: $wc->code),
-                    'subtitle' => 'Code: ' . $wc->code . ' • ' . ucfirst((string) $wc->status),
-                    'url' => route('production.work-centers.show', $wc->id),
-                    'icon' => 'feather-cpu',
-                ];
-            }
-        }
-
-        // Machines
+        // Plants (formerly Machines)
         if ($this->hasAnyPermission($user, ['production.machine.manage', 'production.intelligence.view', 'production.mes.execute'])) {
-            $machines = \App\Domains\Production\Models\Machine::query()
+            $plants = \App\Domains\Production\Models\Machine::query()
                 ->select(['id', 'code', 'name', 'status'])
                 ->where(function ($q) use ($query) {
                     $q->where('code', 'like', "{$query}%")
@@ -346,13 +281,13 @@ class GlobalSearchService
                 ->limit($limit)
                 ->get();
 
-            foreach ($machines as $machine) {
+            foreach ($plants as $plant) {
                 $results[] = [
-                    'category' => 'Machines',
-                    'title' => (string) ($machine->name ?: $machine->code),
-                    'subtitle' => 'Code: ' . $machine->code . ' • ' . ucfirst((string) $machine->status),
-                    'url' => route('production.machines.show', $machine->id),
-                    'icon' => 'feather-server',
+                    'category' => 'Plants',
+                    'title' => (string) ($plant->name ?: $plant->code),
+                    'subtitle' => 'Code: ' . $plant->code . ' • ' . ucfirst((string) $plant->status),
+                    'url' => route('production.plants.show', $plant->id),
+                    'icon' => 'feather-cpu',
                 ];
             }
         }

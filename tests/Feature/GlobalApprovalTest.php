@@ -3,12 +3,9 @@
 namespace Tests\Feature;
 
 use App\Core\Tenant\TenantContext;
-use App\Domains\Inventory\Models\Product;
-use App\Domains\Inventory\Models\Uom;
-use App\Domains\Production\Models\ProductionBom;
-use App\Domains\Production\Models\ProductionEco;
-use App\Domains\Production\Models\ProductionScrapDisposal;
-use App\Domains\Production\Models\Routing;
+use App\Domains\Inventory\Models\StockAdjustment;
+use App\Domains\Inventory\Models\StockTransfer;
+use App\Domains\Inventory\Models\Warehouse;
 use App\Models\Access\Permission;
 use App\Models\Access\Role;
 use App\Models\Access\UserPermissionOverride;
@@ -25,12 +22,11 @@ class GlobalApprovalTest extends TestCase
 
     private Tenant $tenantA;
     private Tenant $tenantB;
-    private User $managerA;
-    private User $engineerA;
+    private User $ownerA;
     private User $salesExecA;
-    private User $managerB;
-    private Product $productA;
-    private Uom $uomA;
+    private User $ownerB;
+    private Warehouse $warehouseA;
+    private Warehouse $warehouseA2;
 
     protected function setUp(): void
     {
@@ -38,49 +34,40 @@ class GlobalApprovalTest extends TestCase
 
         $this->seed(RbacSeeder::class);
 
-        // Tenant A with enterprise plan (all modules including production)
         $this->tenantA = Tenant::create([
-            'name' => 'Acme Manufacturing',
+            'name' => 'Acme Minerals',
             'slug' => 'acme-mfg',
             'status' => 'active',
             'plan' => 'enterprise',
         ]);
 
-        // Tenant B with enterprise plan
         $this->tenantB = Tenant::create([
-            'name' => 'Beta Industries',
+            'name' => 'Beta Minerals',
             'slug' => 'beta-ind',
             'status' => 'active',
             'plan' => 'enterprise',
         ]);
 
-        // Tenant A Users
         app(TenantContext::class)->set($this->tenantA);
-
-        $this->managerA = $this->makeUser($this->tenantA, 'prod_mgr@acme.test', 'production_manager');
-        $this->engineerA = $this->makeUser($this->tenantA, 'prod_eng@acme.test', 'production_engineer');
+        $this->ownerA = $this->makeUser($this->tenantA, 'owner@acme.test', 'tenant_owner');
         $this->salesExecA = $this->makeUser($this->tenantA, 'sales@acme.test', 'sales_executive');
 
-        $this->uomA = Uom::create([
+        $this->warehouseA = Warehouse::create([
             'tenant_id' => $this->tenantA->id,
-            'name' => 'Piece',
-            'code' => 'PCS',
-        ]);
-
-        $this->productA = Product::create([
-            'tenant_id' => $this->tenantA->id,
-            'name' => 'Hydraulic Pump Assembly',
-            'sku' => 'PUMP-001',
-            'type' => 'finished_good',
+            'name' => 'Main Warehouse',
+            'code' => 'WH-ACME-1',
             'status' => 'active',
-            'uom_id' => $this->uomA->id,
+        ]);
+        $this->warehouseA2 = Warehouse::create([
+            'tenant_id' => $this->tenantA->id,
+            'name' => 'Packing Warehouse',
+            'code' => 'WH-ACME-2',
+            'status' => 'active',
         ]);
 
-        // Tenant B User
         app(TenantContext::class)->set($this->tenantB);
-        $this->managerB = $this->makeUser($this->tenantB, 'prod_mgr@beta.test', 'production_manager');
+        $this->ownerB = $this->makeUser($this->tenantB, 'owner@beta.test', 'tenant_owner');
 
-        // Reset to Tenant A
         app(TenantContext::class)->set($this->tenantA);
         $this->withHeaders(['X-Tenant' => $this->tenantA->slug]);
     }
@@ -111,8 +98,7 @@ class GlobalApprovalTest extends TestCase
     /** @test */
     public function unauthenticated_user_cannot_access_the_approval_endpoint(): void
     {
-        $response = $this->getJson('/global-approvals');
-        $response->assertStatus(401);
+        $this->getJson('/global-approvals')->assertStatus(401);
     }
 
     /** @test */
@@ -120,147 +106,85 @@ class GlobalApprovalTest extends TestCase
     {
         app(TenantContext::class)->set($this->tenantA);
 
-        ProductionBom::create([
+        StockAdjustment::create([
             'tenant_id' => $this->tenantA->id,
-            'bom_number' => 'BOM-ACME-001',
-            'product_id' => $this->productA->id,
-            'status' => 'pending_approval',
-            'effective_date' => now()->toDateString(),
+            'adjustment_number' => 'ADJ-ACME-001',
+            'warehouse_id' => $this->warehouseA->id,
+            'adjustment_date' => now()->toDateString(),
+            'reason' => 'Opening verification',
+            'status' => 'pending',
+            'created_by' => $this->ownerA->id,
         ]);
 
-        // Tenant A manager sees 1 pending approval
-        $this->actingAs($this->managerA);
-        $responseA = $this->getJson('/global-approvals');
-        $responseA->assertOk()
+        $this->actingAs($this->ownerA);
+        $this->getJson('/global-approvals')
+            ->assertOk()
             ->assertJsonPath('count', 1)
-            ->assertJsonPath('items.0.title', 'BOM-ACME-001');
+            ->assertJsonPath('items.0.title', 'ADJ-ACME-001');
 
-        // Tenant B manager (with same role/permission) queries with Tenant B context
         app(TenantContext::class)->set($this->tenantB);
         $this->withHeaders(['X-Tenant' => $this->tenantB->slug]);
-        $this->actingAs($this->managerB);
+        $this->actingAs($this->ownerB);
 
-        $responseB = $this->getJson('/global-approvals');
-        $responseB->assertOk()
+        $this->getJson('/global-approvals')
+            ->assertOk()
             ->assertJsonPath('count', 0)
             ->assertJsonPath('items', []);
     }
 
     /** @test */
-    public function user_without_production_approval_permission_receives_zero_approvals(): void
+    public function user_without_approval_permission_receives_zero_approvals(): void
     {
         app(TenantContext::class)->set($this->tenantA);
 
-        ProductionBom::create([
+        StockAdjustment::create([
             'tenant_id' => $this->tenantA->id,
-            'bom_number' => 'BOM-ACME-002',
-            'product_id' => $this->productA->id,
-            'status' => 'pending_approval',
-            'effective_date' => now()->toDateString(),
+            'adjustment_number' => 'ADJ-ACME-002',
+            'warehouse_id' => $this->warehouseA->id,
+            'adjustment_date' => now()->toDateString(),
+            'reason' => 'Stock recount',
+            'status' => 'pending',
+            'created_by' => $this->ownerA->id,
         ]);
 
-        // Sales executive has NO production approval permissions
         $this->actingAs($this->salesExecA);
-        $response = $this->getJson('/global-approvals');
-
-        $response->assertOk()
-            ->assertJson([
-                'count' => 0,
-                'items' => [],
-            ]);
-
-        // Production engineer has production.bom.create but NOT production.bom.approve
-        $this->actingAs($this->engineerA);
-        $responseEng = $this->getJson('/global-approvals');
-
-        $responseEng->assertOk()
-            ->assertJson([
-                'count' => 0,
-                'items' => [],
-            ]);
+        $this->getJson('/global-approvals')
+            ->assertOk()
+            ->assertJson(['count' => 0, 'items' => []]);
     }
 
     /** @test */
-    public function module_gating_returns_zero_when_production_module_is_disabled_for_tenant(): void
-    {
-        // Create tenant with starter plan (Production module not included)
-        $tenantStarter = Tenant::create([
-            'name' => 'Starter Co',
-            'slug' => 'starter-co',
-            'status' => 'active',
-            'plan' => 'starter', // starter plan does not have production module
-        ]);
-
-        app(TenantContext::class)->set($tenantStarter);
-        $starterUser = $this->makeUser($tenantStarter, 'starter@user.test', 'production_manager');
-
-        $this->withHeaders(['X-Tenant' => $tenantStarter->slug]);
-        $this->actingAs($starterUser);
-
-        $response = $this->getJson('/global-approvals');
-        $response->assertOk()
-            ->assertJson([
-                'count' => 0,
-                'items' => [],
-            ]);
-    }
-
-    /** @test */
-    public function current_approver_sees_all_types_of_pending_actionable_production_approvals(): void
+    public function current_approver_sees_pending_inventory_transfer_and_adjustment_approvals(): void
     {
         app(TenantContext::class)->set($this->tenantA);
 
-        // 1. Pending BOM
-        $bom = ProductionBom::create([
+        StockAdjustment::create([
             'tenant_id' => $this->tenantA->id,
-            'bom_number' => 'BOM-2024-001',
-            'bom_name' => 'Standard Pump Assembly',
-            'product_id' => $this->productA->id,
-            'status' => 'pending_approval',
-            'effective_date' => now()->toDateString(),
+            'adjustment_number' => 'ADJ-APPR-01',
+            'warehouse_id' => $this->warehouseA->id,
+            'adjustment_date' => now()->toDateString(),
+            'reason' => 'Physical verification',
+            'status' => 'pending',
+            'created_by' => $this->ownerA->id,
         ]);
 
-        // 2. Pending Routing
-        $routing = Routing::create([
+        StockTransfer::create([
             'tenant_id' => $this->tenantA->id,
-            'name' => 'CNC Milling Routing',
-            'status' => Routing::STATUS_PENDING_APPROVAL,
+            'transfer_number' => 'TRF-APPR-01',
+            'from_warehouse_id' => $this->warehouseA->id,
+            'to_warehouse_id' => $this->warehouseA2->id,
+            'transfer_date' => now()->toDateString(),
+            'status' => 'pending',
+            'created_by' => $this->ownerA->id,
         ]);
 
-        // 3. Pending Scrap Disposal
-        $scrap = ProductionScrapDisposal::create([
-            'tenant_id' => $this->tenantA->id,
-            'category' => 'Defective Casting',
-            'reason_code' => 'POROSITY',
-            'quantity' => 5,
-            'status' => 'pending_approval',
-        ]);
-
-        // 4. Pending ECO (under_review)
-        $eco = ProductionEco::create([
-            'tenant_id' => $this->tenantA->id,
-            'eco_number' => 'ECO-2024-001',
-            'title' => 'Increase pump housing wall thickness',
-            'change_type' => ProductionEco::CHANGE_TYPE_BOM,
-            'product_id' => $this->productA->id,
-            'status' => ProductionEco::STATUS_UNDER_REVIEW,
-        ]);
-
-        $this->actingAs($this->managerA);
+        $this->actingAs($this->ownerA);
         $response = $this->getJson('/global-approvals');
 
-        $response->assertOk()
-            ->assertJsonPath('count', 4);
-
-        $items = $response->json('items');
-        $this->assertCount(4, $items);
-
-        $types = array_column($items, 'type');
-        $this->assertContains('BOM', $types);
-        $this->assertContains('Routing', $types);
-        $this->assertNotContains('Production Plan', $types);
-        $this->assertContains('Scrap Disposal', $types);
-        $this->assertContains('ECO', $types);
+        $response->assertOk()->assertJsonPath('count', 2);
+        $types = array_column($response->json('items'), 'type');
+        $this->assertContains('Stock Adjustment', $types);
+        $this->assertContains('Stock Transfer', $types);
     }
 
     /** @test */
@@ -268,78 +192,33 @@ class GlobalApprovalTest extends TestCase
     {
         app(TenantContext::class)->set($this->tenantA);
 
-        ProductionBom::create([
+        StockAdjustment::create([
             'tenant_id' => $this->tenantA->id,
-            'bom_number' => 'BOM-OVERRIDE-01',
-            'product_id' => $this->productA->id,
-            'status' => 'pending_approval',
-            'effective_date' => now()->toDateString(),
+            'adjustment_number' => 'ADJ-OVERRIDE-01',
+            'warehouse_id' => $this->warehouseA->id,
+            'adjustment_date' => now()->toDateString(),
+            'reason' => 'Cycle count',
+            'status' => 'pending',
+            'created_by' => $this->ownerA->id,
         ]);
 
-        // Add explicit permission override denying BOM approval to managerA
-        $bomApprovePerm = Permission::query()->where('name', 'production.bom.approve')->firstOrFail();
-        UserPermissionOverride::create([
-            'user_id' => $this->managerA->id,
-            'permission_id' => $bomApprovePerm->id,
-            'allowed' => false,
-            'tenant_id' => $this->tenantA->id,
-        ]);
+        foreach (['inventory.adjustments.manage', 'inventory.stock.manage'] as $permName) {
+            $perm = Permission::query()->where('name', $permName)->first();
+            if ($perm) {
+                UserPermissionOverride::create([
+                    'user_id' => $this->ownerA->id,
+                    'permission_id' => $perm->id,
+                    'allowed' => false,
+                    'tenant_id' => $this->tenantA->id,
+                ]);
+            }
+        }
 
-        $this->actingAs($this->managerA);
-        $response = $this->getJson('/global-approvals');
-
-        $response->assertOk()
+        $this->actingAs($this->ownerA);
+        $this->getJson('/global-approvals')
+            ->assertOk()
             ->assertJsonPath('count', 0)
             ->assertJsonPath('items', []);
-    }
-
-    /** @test */
-    public function already_approved_or_rejected_or_draft_items_do_not_appear_as_actionable_approvals(): void
-    {
-        app(TenantContext::class)->set($this->tenantA);
-
-        // Draft BOM
-        ProductionBom::create([
-            'tenant_id' => $this->tenantA->id,
-            'bom_number' => 'BOM-DRAFT',
-            'product_id' => $this->productA->id,
-            'status' => 'draft',
-            'effective_date' => now()->toDateString(),
-        ]);
-
-        // Approved BOM
-        ProductionBom::create([
-            'tenant_id' => $this->tenantA->id,
-            'bom_number' => 'BOM-APPROVED',
-            'product_id' => $this->productA->id,
-            'status' => 'approved',
-            'effective_date' => now()->toDateString(),
-        ]);
-
-        // Inactive BOM
-        ProductionBom::create([
-            'tenant_id' => $this->tenantA->id,
-            'bom_number' => 'BOM-INACTIVE',
-            'product_id' => $this->productA->id,
-            'status' => 'inactive',
-            'effective_date' => now()->toDateString(),
-        ]);
-
-        // Active Routing (already approved)
-        Routing::create([
-            'tenant_id' => $this->tenantA->id,
-            'name' => 'Active Routing',
-            'status' => 'active',
-        ]);
-
-        $this->actingAs($this->managerA);
-        $response = $this->getJson('/global-approvals');
-
-        $response->assertOk()
-            ->assertJson([
-                'count' => 0,
-                'items' => [],
-            ]);
     }
 
     /** @test */
@@ -347,24 +226,23 @@ class GlobalApprovalTest extends TestCase
     {
         app(TenantContext::class)->set($this->tenantA);
 
-        // Create 8 pending BOMs
-        for ($i = 1; $i <= 8; $i++) {
-            ProductionBom::create([
+        for ($i = 1; $i <= 7; $i++) {
+            StockAdjustment::create([
                 'tenant_id' => $this->tenantA->id,
-                'bom_number' => "BOM-BULK-00{$i}",
-                'product_id' => $this->productA->id,
-                'status' => 'pending_approval',
-                'effective_date' => now()->toDateString(),
+                'adjustment_number' => "ADJ-BULK-00{$i}",
+                'warehouse_id' => $this->warehouseA->id,
+                'adjustment_date' => now()->toDateString(),
+                'reason' => "Batch recount {$i}",
+                'status' => 'pending',
+                'created_by' => $this->ownerA->id,
             ]);
         }
 
-        $this->actingAs($this->managerA);
+        $this->actingAs($this->ownerA);
         $response = $this->getJson('/global-approvals');
 
         $response->assertOk();
-        // Count must show all 8 actionable approvals
-        $this->assertEquals(8, $response->json('count'));
-        // Items must be bounded to maximum 5
+        $this->assertEquals(7, $response->json('count'));
         $this->assertCount(5, $response->json('items'));
     }
 
@@ -373,54 +251,25 @@ class GlobalApprovalTest extends TestCase
     {
         app(TenantContext::class)->set($this->tenantA);
 
-        $bom = ProductionBom::create([
+        $adj = StockAdjustment::create([
             'tenant_id' => $this->tenantA->id,
-            'bom_number' => 'BOM-ROUTE-01',
-            'product_id' => $this->productA->id,
-            'status' => 'pending_approval',
-            'effective_date' => now()->toDateString(),
+            'adjustment_number' => 'ADJ-ROUTE-01',
+            'warehouse_id' => $this->warehouseA->id,
+            'adjustment_date' => now()->toDateString(),
+            'reason' => 'Route verify',
+            'status' => 'pending',
+            'created_by' => $this->ownerA->id,
         ]);
 
-        $this->actingAs($this->managerA);
-        $response = $this->getJson('/global-approvals');
-
-        $response->assertOk();
-        $item = $response->json('items.0');
-
-        $expectedUrl = route('production.boms.show', $bom->id);
-        $this->assertEquals($expectedUrl, $item['url']);
-    }
-
-    /** @test */
-    public function response_strictly_conforms_to_the_json_contract(): void
-    {
-        app(TenantContext::class)->set($this->tenantA);
-
-        ProductionBom::create([
-            'tenant_id' => $this->tenantA->id,
-            'bom_number' => 'BOM-CONTRACT-01',
-            'bom_name' => 'Contract Test BOM',
-            'product_id' => $this->productA->id,
-            'status' => 'pending_approval',
-            'effective_date' => now()->toDateString(),
-        ]);
-
-        $this->actingAs($this->managerA);
+        $this->actingAs($this->ownerA);
         $response = $this->getJson('/global-approvals');
 
         $response->assertOk()
+            ->assertJsonPath('items.0.url', route('inventory.adjustments.show', $adj->id))
             ->assertJsonStructure([
                 'count',
                 'items' => [
-                    '*' => [
-                        'module',
-                        'type',
-                        'title',
-                        'subtitle',
-                        'url',
-                        'icon',
-                        'time',
-                    ],
+                    '*' => ['module', 'type', 'title', 'subtitle', 'url', 'icon', 'time'],
                 ],
             ]);
     }

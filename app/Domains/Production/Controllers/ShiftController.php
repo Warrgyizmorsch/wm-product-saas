@@ -2,24 +2,25 @@
 
 namespace App\Domains\Production\Controllers;
 
-use App\Http\Controllers\Controller;
+use App\Domains\Production\Models\ProductionShift;
 use App\Domains\Production\Requests\StoreShiftRequest;
-use App\Domains\Production\Repositories\WorkCenterRepositoryInterface;
+use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 
 class ShiftController extends Controller
 {
-    public function __construct(
-        private readonly WorkCenterRepositoryInterface $workCenterRepository
-    ) {
-    }
-
     public function index(Request $request)
     {
         abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.execute'), 403);
 
-        $filters = $request->only(['search']);
-        $shifts = $this->workCenterRepository->paginateShifts($filters, 10)->withQueryString();
+        $tenantId = require_tenant_id();
+        $search = trim((string) $request->input('search', ''));
+
+        $shifts = ProductionShift::where('tenant_id', $tenantId)
+            ->when($search !== '', fn ($q) => $q->where(fn ($sub) => $sub->where('name', 'like', "%{$search}%")->orWhere('code', 'like', "%{$search}%")))
+            ->orderBy('name')
+            ->paginate(10)
+            ->withQueryString();
 
         return view('modules.production.shifts.index', compact('shifts'));
     }
@@ -40,16 +41,16 @@ class ShiftController extends Controller
         $data['overtime_allowed'] = $request->boolean('overtime_allowed');
         $data['active'] = $request->boolean('active', true);
 
-        $this->workCenterRepository->createShift($data);
+        ProductionShift::create($data);
 
         return redirect()->route('production.shifts.index')
-            ->with('success', 'Shift logged successfully.');
+            ->with('success', 'Shift created successfully.');
     }
 
     public function edit(int $id)
     {
         abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.execute'), 403);
-        $shift = $this->workCenterRepository->findShift($id);
+        $shift = ProductionShift::where('tenant_id', require_tenant_id())->find($id);
         abort_if(!$shift, 404, 'Shift not found.');
 
         return view('modules.production.shifts.edit', compact('shift'));
@@ -59,14 +60,14 @@ class ShiftController extends Controller
     {
         abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.execute'), 403);
 
-        $shift = $this->workCenterRepository->findShift($id);
+        $shift = ProductionShift::where('tenant_id', require_tenant_id())->find($id);
         abort_if(!$shift, 404, 'Shift not found.');
 
         $data = $request->validated();
         $data['overtime_allowed'] = $request->boolean('overtime_allowed');
         $data['active'] = $request->boolean('active');
 
-        $this->workCenterRepository->updateShift($id, $data);
+        $shift->update($data);
 
         return redirect()->route('production.shifts.index')
             ->with('success', 'Shift updated successfully.');
@@ -76,10 +77,10 @@ class ShiftController extends Controller
     {
         abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.execute'), 403);
 
-        $shift = $this->workCenterRepository->findShift($id);
+        $shift = ProductionShift::where('tenant_id', require_tenant_id())->find($id);
         abort_if(!$shift, 404, 'Shift not found.');
 
-        $this->workCenterRepository->deleteShift($id);
+        $shift->delete();
 
         return redirect()->route('production.shifts.index')
             ->with('success', 'Shift deleted.');
