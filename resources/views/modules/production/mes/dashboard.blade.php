@@ -515,7 +515,7 @@
                                         <th class="text-center" style="min-width: 90px; width: 90px;">{{ __('production.done_qty') }}</th>
                                         <th class="text-center" style="min-width: 90px; width: 90px;">{{ __('production.pending_qty') }}</th>
                                         <th style="min-width: 120px; width: 120px;">{{ __('production.assign_to') }}</th>
-                                        <th class="pe-3" style="min-width: 120px; width: 120px;">Executed By</th>
+                                        <th class="pe-3" style="min-width: 120px; width: 120px;">{{ __('production.executed_by') }}</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -673,7 +673,7 @@
                                                                     @csrf
                                                                     <button type="submit" class="btn btn-sm btn-outline-primary fw-semibold px-2 py-1 fs-11 d-inline-flex align-items-center gap-1 text-nowrap"
                                                                         title="Raise the subcontract PR / PO for this operation (follows Production → Subcontract Settings). A dispatch slip is made only against the approved PO.">
-                                                                        <i class="feather-shopping-cart fs-12"></i>Raise PR / PO</button>
+                                                                        <i class="feather-shopping-cart fs-12"></i>{{ __('production.raise_pr_po') }}</button>
                                                                 </form>
                                                             @elseif($scDoc)
                                                                 <span class="badge {{ $scPoApproved ? 'bg-soft-primary text-primary border-primary-subtle' : 'bg-soft-warning text-dark border-warning-subtle' }} border fs-9"
@@ -684,7 +684,7 @@
                                                                 <a href="{{ route('production.subcontract.delivery-challans.create', ['production_order_id' => $orderOp->production_order_id, 'operation_id' => $orderOp->id]) }}"
                                                                     class="btn btn-sm btn-primary fw-semibold px-2 py-1 fs-11 text-white shadow-sm d-inline-flex align-items-center gap-1 text-nowrap"
                                                                     title="Dispatch slip: send our material / the previous operation's output to the vendor ({{ rtrim(rtrim(number_format($scUnitsNotYetSent, 4, '.', ''), '0'), '.') }} unit(s) can be sent now)">
-                                                                    <i class="feather-truck fs-12"></i>Dispatch</a>
+                                                                    <i class="feather-truck fs-12"></i>{{ __('production.dispatch') }}</a>
                                                             @endif
                                                             @if($scCanReceive)
                                                                 <a href="{{ route('production.subcontract.receipts.create', ['operation_id' => $orderOp->id, 'source' => 'shop_floor']) }}"
@@ -718,7 +718,7 @@
                                                                 <a href="{{ route('production.subcontract.delivery-challans.show', $scOut->first()->id) }}"
                                                                     class="badge bg-soft-warning text-dark border border-warning fs-9 text-decoration-none"
                                                                     title="Part of the work is back, the rest is still with the vendor: {{ $scTip }}">
-                                                                    <i class="feather-truck me-1"></i>Partly received</a>
+                                                                    <i class="feather-truck me-1"></i>{{ __('production.partly_received') }}</a>
                                                             @elseif($scDraft)
                                                                 <a href="{{ route('production.subcontract.delivery-challans.show', $scDraft->id) }}"
                                                                     class="badge bg-soft-warning text-dark border border-warning fs-9 text-decoration-none"
@@ -954,8 +954,7 @@
                                                         <i class="feather-truck me-1 text-purple"></i>{{ $vendorName }}
                                                     </span>
                                                     <small
-                                                        class="badge bg-soft-purple text-purple fs-9 mt-0.5 border border-purple-subtle d-inline-block">Outsourced
-                                                        Process</small>
+                                                        class="badge bg-soft-purple text-purple fs-9 mt-0.5 border border-purple-subtle d-inline-block">{{ __('production.outsourced_process') }}</small>
                                                 @else
                                                     <span class="fw-semibold text-dark d-block text-wrap" data-bs-toggle="tooltip"
                                                         data-bs-placement="top"
@@ -965,7 +964,7 @@
                                                                 class="feather-cpu me-1"></i>{{ $op->machine->name }}</small>
                                                     @elseif($op->manualProduction)
                                                         <small class="text-muted d-block fs-9 text-wrap mt-0.5"><i
-                                                                class="feather-users me-1"></i>{{ $op->manualProduction->batch_name }} <span class="badge bg-soft-secondary text-secondary fs-9">Manual batch</span></small>
+                                                                class="feather-users me-1"></i>{{ $op->manualProduction->batch_name }} <span class="badge bg-soft-secondary text-secondary fs-9">{{ __('production.manual_batch') }}</span></small>
                                                     @endif
                                                 @endif
                                             </td>

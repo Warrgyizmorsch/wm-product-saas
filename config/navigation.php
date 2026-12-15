@@ -89,16 +89,16 @@ return [
     */
 
     'apps' => [
-        'crm' => ['label' => 'CRM', 'icon' => 'feather-users', 'description' => 'Leads, deals, customers, activities', 'color' => '#7C3AED', 'group' => 'Revenue Cycle'],
-        'sales' => ['label' => 'Sales', 'icon' => 'feather-shopping-cart', 'description' => 'Quotations, orders, invoices, receipts', 'color' => '#2563EB', 'group' => 'Revenue Cycle'],
-        'inventory' => ['label' => 'Inventory', 'icon' => 'feather-box', 'description' => 'Products, stock, warehouses, store', 'color' => '#EA580C', 'group' => 'Supply Chain'],
-        'purchase' => ['label' => 'Purchase', 'icon' => 'feather-truck', 'description' => 'Suppliers, POs, bills, goods receipts', 'color' => '#0D9488', 'group' => 'Supply Chain'],
-        'production' => ['label' => 'Production', 'icon' => 'feather-cpu', 'description' => 'BOM, orders, shop floor, quality', 'color' => '#DB2777', 'group' => 'Manufacturing'],
-        'hrms' => ['label' => 'HR & Payroll', 'icon' => 'feather-user-check', 'description' => 'Employees, attendance, leave, payroll', 'color' => '#16A34A', 'group' => 'People'],
-        'accounting' => ['label' => 'Accounting', 'icon' => 'feather-credit-card', 'description' => 'Ledgers, journals, tax, reports', 'color' => '#CA8A04', 'group' => 'Core Financials'],
-        'projects' => ['label' => 'Projects', 'icon' => 'feather-briefcase', 'description' => 'Projects, milestones, tasks', 'color' => '#4F46E5', 'group' => 'Revenue Cycle'],
-        'visitor' => ['label' => 'Visitor Management', 'icon' => 'feather-user-check', 'description' => 'Visitor passes, check-in, live headcount', 'color' => '#059669', 'group' => 'Workspace'],
-        'admin' => ['label' => 'Administration', 'icon' => 'feather-shield', 'description' => 'Tenants, plans, users, roles, audit', 'color' => '#475569', 'group' => 'Administration'],
+        'crm' => ['label' => 'CRM', 'label_key' => 'ui.crm', 'icon' => 'feather-users', 'description' => 'Leads, deals, customers, activities', 'color' => '#7C3AED', 'group' => 'Revenue Cycle', 'group_key' => 'ui.revenue_cycle'],
+        'sales' => ['label' => 'Sales', 'label_key' => 'ui.sales', 'icon' => 'feather-shopping-cart', 'description' => 'Quotations, orders, invoices, receipts', 'color' => '#2563EB', 'group' => 'Revenue Cycle', 'group_key' => 'ui.revenue_cycle'],
+        'inventory' => ['label' => 'Inventory', 'label_key' => 'ui.inventory', 'icon' => 'feather-box', 'description' => 'Products, stock, warehouses, store', 'color' => '#EA580C', 'group' => 'Supply Chain', 'group_key' => 'ui.supply_chain'],
+        'purchase' => ['label' => 'Purchase', 'label_key' => 'ui.purchase', 'icon' => 'feather-truck', 'description' => 'Suppliers, POs, bills, goods receipts', 'color' => '#0D9488', 'group' => 'Supply Chain', 'group_key' => 'ui.supply_chain'],
+        'production' => ['label' => 'Production', 'label_key' => 'ui.production', 'icon' => 'feather-cpu', 'description' => 'BOM, orders, shop floor, quality', 'color' => '#DB2777', 'group' => 'Manufacturing', 'group_key' => 'ui.manufacturing'],
+        'hrms' => ['label' => 'HR & Payroll', 'label_key' => 'ui.hr_payroll', 'icon' => 'feather-user-check', 'description' => 'Employees, attendance, leave, payroll', 'color' => '#16A34A', 'group' => 'People', 'group_key' => 'ui.people'],
+        'accounting' => ['label' => 'Accounting', 'label_key' => 'ui.accounting', 'icon' => 'feather-credit-card', 'description' => 'Ledgers, journals, tax, reports', 'color' => '#CA8A04', 'group' => 'Core Financials', 'group_key' => 'ui.core_financials'],
+        'projects' => ['label' => 'Projects', 'label_key' => 'ui.projects', 'icon' => 'feather-briefcase', 'description' => 'Projects, milestones, tasks', 'color' => '#4F46E5', 'group' => 'Revenue Cycle', 'group_key' => 'ui.revenue_cycle'],
+        'visitor' => ['label' => 'Visitor Management', 'label_key' => 'ui.visitor_management', 'icon' => 'feather-user-check', 'description' => 'Visitor passes, check-in, live headcount', 'color' => '#059669', 'group' => 'Workspace', 'group_key' => 'ui.workspace'],
+        'admin' => ['label' => 'Administration', 'label_key' => 'ui.administration', 'icon' => 'feather-shield', 'description' => 'Tenants, plans, users, roles, audit', 'color' => '#475569', 'group' => 'Administration', 'group_key' => 'ui.administration'],
     ],
 
     /*

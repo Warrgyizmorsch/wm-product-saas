@@ -153,7 +153,7 @@
                         @foreach($shifts as $index => $shift)
                             <strong>{{ $shift->name }}</strong> ({{ substr($shift->start_time, 0, 5) }} - {{ substr($shift->end_time, 0, 5) }}{{ $shift->break_minutes > 0 ? ', break: ' . $shift->break_minutes . 'm' : '' }}){{ $index < $shifts->count() - 1 ? ', ' : '' }}
                         @endforeach
-                        &middot; {{ $workCenter->efficiency_percentage }}% efficiency across {{ $workCenter->machines()->where('status', \App\Domains\Production\Models\Machine::STATUS_ACTIVE)->count() ?: 1 }} active machine(s).
+                        &middot; {{ $workCenter->efficiency_percentage }}% efficiency across {{ $workCenter->activeMachines()->count() ?: 1 }} active machine(s).
                     @else
                         Standard Shift (8h) &middot; {{ $workCenter->efficiency_percentage }}% efficiency.
                     @endif

@@ -1723,11 +1723,15 @@
                 }
             }
         }
-
-        $(document).ready(function() {
-            $('.table-responsive').on('scroll', function() {
-                $('.select2-hidden-accessible').select2('close');
-            });
-        });
     </script>
+
+    @push('scripts')
+        <script>
+            $(document).ready(function() {
+                $('.table-responsive').on('scroll', function() {
+                    $('.select2-hidden-accessible').select2('close');
+                });
+            });
+        </script>
+    @endpush
 @endsection

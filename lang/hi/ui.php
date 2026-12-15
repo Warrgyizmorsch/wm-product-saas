@@ -137,4 +137,11 @@ return [
     'currency_rate_missing_ui' => 'इस मुद्रा के लिए रूपांतरण दर कॉन्फ़िगर नहीं है। कृपया कोई अन्य मुद्रा चुनें या एडमिन से संपर्क करें।',
     'currency_rate_missing_validation' => 'इस मुद्रा (:code) के लिए रूपांतरण दर कॉन्फ़िगर नहीं है। कृपया कोई अन्य मुद्रा चुनें या एडमिन से संपर्क करें।',
     'currency_invalid_or_inactive' => 'चयनित मुद्रा अमान्य या निष्क्रिय है।',
+    'enterprise_modules' => 'एंटरप्राइज़ मॉड्यूल',
+    'manufacturing' => 'विनिर्माण',
+    'hr_payroll' => 'एचआर और पेरोल',
+    'people' => 'कर्मचारी वर्ग',
+    'core_financials' => 'मुख्य वित्तीय',
+    'visitor_management' => 'आगंतुक प्रबंधन',
+    'collapse_sidebar' => 'साइडबार संक्षिप्त करें',
 ];

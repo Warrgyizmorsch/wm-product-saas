@@ -88,7 +88,7 @@
             </span>
         </div>
 
-        <div class="d-flex align-items-center gap-2 ms-auto">
+        <div class="d-flex align-items-center flex-wrap gap-2 ms-auto">
             @if($activeStepIndex > 0)
                 @php $prevStep = $steps[$activeStepIndex - 1]; @endphp
                 <a href="{{ Route::has($prevStep['route']) ? route($prevStep['route']) : '#' }}"

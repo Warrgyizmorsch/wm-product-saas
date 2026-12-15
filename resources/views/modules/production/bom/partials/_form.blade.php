@@ -198,11 +198,11 @@
                     </x-ui.odoo-form-ui>
                     <small class="form-text text-muted fs-11 mb-3 d-block">
                         <i class="feather-info me-1 text-primary"></i>
-                        <strong>Manufacturing:</strong> Live production &amp; MRP.
-                        <strong>Engineering:</strong> Design review only.
-                        <strong>Sales Kit:</strong> Sales bundles.
-                        <strong>Phantom:</strong> Blow-through sub-assembly.
-                        <strong>Subcontracting:</strong> Outsourced structure.
+                        <strong>{{ __('production.bom_type_manufacturing') }}:</strong> {{ __('production.bom_type_manufacturing_hint') }}
+                        <strong>{{ __('production.bom_type_engineering') }}:</strong> {{ __('production.bom_type_engineering_hint') }}
+                        <strong>{{ __('production.bom_type_sales') }}:</strong> {{ __('production.bom_type_sales_hint') }}
+                        <strong>{{ __('production.bom_type_phantom') }}:</strong> {{ __('production.bom_type_phantom_hint') }}
+                        <strong>{{ __('production.bom_type_subcontracting') }}:</strong> {{ __('production.bom_type_subcontracting_hint') }}
                     </small>
 
                     <x-ui.odoo-form-ui type="select" :label="__('production.usage_context')" name="usage_context"
@@ -231,7 +231,7 @@
                         @endforeach
                     </x-ui.odoo-form-ui>
                     <small class="form-text text-muted fs-11 mb-3 d-block">
-                        <i class="feather-lock me-1 text-secondary"></i>Auto-assigned from product master (read-only)
+                        <i class="feather-lock me-1 text-secondary"></i>{{ __('production.bom_uom_readonly_hint') }}
                     </small>
 
                     <x-ui.odoo-form-ui type="select" :label="__('production.process_routing') ?? 'Process Routing'" name="routing_id"
@@ -245,7 +245,7 @@
                         @endforeach
                     </x-ui.odoo-form-ui>
                     <small class="form-text text-muted fs-11 mb-2 d-block">
-                        <i class="feather-git-commit me-1 text-primary"></i>Process route defining operations and work centers
+                        <i class="feather-git-commit me-1 text-primary"></i>{{ __('production.bom_routing_hint') }}
                     </small>
 
                     <!-- BM-IMPL-14: Live Routing Advisory Banner -->

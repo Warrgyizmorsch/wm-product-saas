@@ -209,7 +209,9 @@
                                         <div class="fw-bold text-dark fs-14">{{ $r->orderOperation->name ?? '—' }}</div>
                                         <small class="text-muted">Order: <strong>{{ $r->schedule->order->order_number ?? '—' }}</strong> | WC: {{ $r->workCenter->name ?? '—' }}</small>
                                     </div>
-                                    <x-ui.button href="{{ route('production.mes.operator.execution', $r->production_order_operation_id) }}" variant="light" icon="feather-arrow-right" class="btn-touch border"></x-ui.button>
+                                    <x-ui.button href="{{ route('production.mes.operator.execution', $r->production_order_operation_id) }}" variant="light" icon="feather-arrow-right" class="btn-touch border" aria-label="Open execution for {{ $r->orderOperation->name ?? 'operation' }}">
+                                        <span class="visually-hidden">Open execution</span>
+                                    </x-ui.button>
                                 </div>
                             @empty
                                 <div class="text-center py-5 text-muted">

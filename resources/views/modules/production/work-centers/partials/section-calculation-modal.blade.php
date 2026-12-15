@@ -1450,13 +1450,20 @@
 <script>
 if (!window.batchCollapseSyncInitialized) {
     window.batchCollapseSyncInitialized = true;
-    $(document).on('show.bs.collapse', '.batch-collapse-pane', function () {
-        var id = $(this).attr('id');
-        $('[data-bs-target="#' + id + '"]').attr('aria-expanded', 'true');
+    var syncBatchCollapseExpanded = function (e, expanded) {
+        var el = e.target;
+        if (!el || !el.classList || !el.classList.contains('batch-collapse-pane') || !el.id) {
+            return;
+        }
+        document.querySelectorAll('[data-bs-target="#' + el.id + '"]').forEach(function (btn) {
+            btn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+        });
+    };
+    document.addEventListener('show.bs.collapse', function (e) {
+        syncBatchCollapseExpanded(e, true);
     });
-    $(document).on('hide.bs.collapse', '.batch-collapse-pane', function () {
-        var id = $(this).attr('id');
-        $('[data-bs-target="#' + id + '"]').attr('aria-expanded', 'false');
+    document.addEventListener('hide.bs.collapse', function (e) {
+        syncBatchCollapseExpanded(e, false);
     });
 }
 </script>

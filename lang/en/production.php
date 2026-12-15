@@ -2592,6 +2592,25 @@ return array (
   'status_oee_below_threshold' => 'OEE Below Threshold',
   'status_scrap_rate_high' => 'High Scrap Rate',
   'status_machine_idle_limit' => 'Machine Idle Limit',
+
+  // Localization additions for orders, BOM form & MES dashboard
+  'hybrid' => 'Hybrid',
+  'company_material' => 'Company Material',
+  'vendor_material' => 'Vendor Material',
+  'vendor_missing' => 'Vendor Missing',
+  'bom_type_manufacturing_hint' => 'Live production & MRP.',
+  'bom_type_engineering_hint' => 'Design review only.',
+  'bom_type_sales_hint' => 'Sales bundles.',
+  'bom_type_phantom_hint' => 'Blow-through sub-assembly.',
+  'bom_type_subcontracting_hint' => 'Outsourced structure.',
+  'bom_uom_readonly_hint' => 'Auto-assigned from product master (read-only)',
+  'bom_routing_hint' => 'Process route defining operations and work centers',
+  'executed_by' => 'Executed By',
+  'raise_pr_po' => 'Raise PR / PO',
+  'dispatch' => 'Dispatch',
+  'partly_received' => 'Partly received',
+  'outsourced_process' => 'Outsourced Process',
+  'manual_batch' => 'Manual batch',
 );
 
 
