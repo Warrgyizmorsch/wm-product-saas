@@ -133,7 +133,7 @@ class ProductionBackwardOverlapSchedulingTest extends TestCase
             'setup_time_planned' => $setupMinutes,
             'processing_time_planned' => $procMinutes,
             'total_time_planned' => $setupMinutes + ($procMinutes * $quantity),
-            'overlap_enabled' => $overlap,
+            'queue_threshold_enabled' => $overlap,
             'transfer_batch_quantity' => $batchQty,
             'transfer_lag_minutes' => $lagMinutes,
         ]);
@@ -150,7 +150,7 @@ class ProductionBackwardOverlapSchedulingTest extends TestCase
             'setup_time_planned' => 10.0,
             'processing_time_planned' => 2.0,
             'total_time_planned' => 10.0 + (2.0 * $quantity),
-            'overlap_enabled' => false,
+            'queue_threshold_enabled' => false,
             'transfer_batch_quantity' => 0.0,
             'transfer_lag_minutes' => 0,
         ]);
@@ -483,7 +483,7 @@ class ProductionBackwardOverlapSchedulingTest extends TestCase
             'setup_time_planned' => 10.0,
             'processing_time_planned' => 2.0,
             'total_time_planned' => 50.0,
-            'overlap_enabled' => true,
+            'queue_threshold_enabled' => true,
             'transfer_batch_quantity' => 5.0,
             'transfer_lag_minutes' => 0,
         ]);
@@ -500,7 +500,7 @@ class ProductionBackwardOverlapSchedulingTest extends TestCase
             'setup_time_planned' => 5.0,
             'processing_time_planned' => 1.0,
             'total_time_planned' => 25.0,
-            'overlap_enabled' => false,
+            'queue_threshold_enabled' => false,
             'transfer_batch_quantity' => 0.0,
             'transfer_lag_minutes' => 0,
         ]);
@@ -571,7 +571,7 @@ class ProductionBackwardOverlapSchedulingTest extends TestCase
             'setup_time_planned' => 10.0,
             'processing_time_planned' => 2.0,
             'total_time_planned' => 50.0,
-            'overlap_enabled' => true,
+            'queue_threshold_enabled' => true,
             'transfer_batch_quantity' => 5.0,
             'transfer_lag_minutes' => 0,
         ]);
@@ -589,7 +589,7 @@ class ProductionBackwardOverlapSchedulingTest extends TestCase
             'setup_time_planned' => 0.0,
             'processing_time_planned' => 1.0,
             'total_time_planned' => 20.0,
-            'overlap_enabled' => false,
+            'queue_threshold_enabled' => false,
         ]);
 
         // Successor Op 20 (Parallel branch B, starts at 12:00 PM)
@@ -605,7 +605,7 @@ class ProductionBackwardOverlapSchedulingTest extends TestCase
             'setup_time_planned' => 0.0,
             'processing_time_planned' => 1.0,
             'total_time_planned' => 20.0,
-            'overlap_enabled' => false,
+            'queue_threshold_enabled' => false,
         ]);
 
         $schedule = app(SchedulingService::class)->generateBackwardSchedule($order, Carbon::parse('2026-08-03 16:00:00'));

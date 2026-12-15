@@ -59,8 +59,12 @@ class ProductionOrderService
                 app(ProductionBomService::class)->validateBomTreeForExecution($bom, $tenantId);
             }
 
-            $branchId = $data['branch_id'] ?? branch_id() ?? app(\App\Core\Branch\BranchContext::class)->id();
-            $companyId = $data['company_id'] ?? company_id() ?? app(\App\Core\Company\CompanyContext::class)->id();
+            [$companyId, $branchId] = \App\Domains\Production\Support\OrgScope::resolve(
+                $tenantId,
+                isset($data['company_id']) ? (int) $data['company_id'] : null,
+                isset($data['branch_id']) ? (int) $data['branch_id'] : null,
+                $userId
+            );
 
             $order = ProductionOrder::create([
                 'tenant_id' => $tenantId,
@@ -114,8 +118,12 @@ class ProductionOrderService
                 ? $plan->production_model
                 : ProductionOrder::MODEL_PURE_MANUFACTURING;
 
-            $branchId = $plan->branch_id ?? branch_id() ?? app(\App\Core\Branch\BranchContext::class)->id();
-            $companyId = $plan->company_id ?? company_id() ?? app(\App\Core\Company\CompanyContext::class)->id();
+            [$companyId, $branchId] = \App\Domains\Production\Support\OrgScope::resolve(
+                (int) $plan->tenant_id,
+                $plan->company_id ? (int) $plan->company_id : null,
+                $plan->branch_id ? (int) $plan->branch_id : null,
+                $userId
+            );
 
             // PO-IMPL-04: manufactured products need a usable BOM + its Routing (same blocking rules as Create)
             $planBomId = $plan->bom_id;
@@ -284,7 +292,6 @@ class ProductionOrderService
                     'uses_previous_op_output' => $this->usesPreviousOpOutput($order->bom_id, $routingOp), // TF-01
                     'vendor_supplies_materials' => $this->vendorSuppliesMaterials($order->bom_id, $routingOp), // SF-2
                     'queue_threshold_enabled' => (bool) ($routingOp?->queue_threshold_enabled ?? $routingOp?->overlap_enabled ?? false),
-                    'overlap_enabled' => (bool) ($routingOp?->queue_threshold_enabled ?? $routingOp?->overlap_enabled ?? false),
                     'transfer_batch_quantity' => (float) ($routingOp?->transfer_batch_quantity ?? 0.0000),
                     'transfer_lag_minutes' => (int) ($routingOp?->transfer_lag_minutes ?? 0),
                     'is_parallel' => (bool) ($routingOp?->is_parallel ?? false),
@@ -395,7 +402,12 @@ class ProductionOrderService
 
             // PO-IMPL-04 (PO-01 / PO-02 / PO-07): BOM → its Routing (never routings.product_id), blocking checks and
             // the Tab 1 selection, through the shared engineering service (same rules as the FormRequests).
-            $branchId = $data['branch_id'] ?? branch_id() ?? app(\App\Core\Branch\BranchContext::class)->id();
+            [$companyId, $branchId] = \App\Domains\Production\Support\OrgScope::resolve(
+                $tenantId,
+                isset($data['company_id']) ? (int) $data['company_id'] : null,
+                isset($data['branch_id']) ? (int) $data['branch_id'] : null,
+                $userId
+            );
             $product = Product::withoutGlobalScopes()->where('tenant_id', $tenantId)->findOrFail($productId);
             $resolution = $this->resolveOrderEngineering($data, $product, $tenantId);
             $bom = $resolution['bom'];        // null for bought / traded products (PO-02)
@@ -406,8 +418,6 @@ class ProductionOrderService
             $productionModel = $hasExplicitModel
                 ? $data['production_model']
                 : ProductionOrder::MODEL_PURE_MANUFACTURING;
-
-            $companyId = $data['company_id'] ?? company_id() ?? app(\App\Core\Company\CompanyContext::class)->id();
 
             $projectId = $data['project_id'] ?? null;
             $projectTaskId = $data['project_task_id'] ?? null;
@@ -1825,7 +1835,6 @@ class ProductionOrderService
                 'uses_previous_op_output' => $this->usesPreviousOpOutput($bom->id, $routingOp), // TF-01
                 'vendor_supplies_materials' => $this->vendorSuppliesMaterials($bom->id, $routingOp), // SF-2
                 'queue_threshold_enabled' => (bool) ($routingOp->queue_threshold_enabled ?? $routingOp->overlap_enabled ?? false),
-                'overlap_enabled' => (bool) ($routingOp->queue_threshold_enabled ?? $routingOp->overlap_enabled ?? false),
                 'transfer_batch_quantity' => (float) ($routingOp->transfer_batch_quantity ?? 0.0000),
                 'transfer_lag_minutes' => (int) ($routingOp->transfer_lag_minutes ?? 0),
                 'is_parallel' => (bool) ($routingOp->is_parallel ?? false),
@@ -2302,7 +2311,6 @@ class ProductionOrderService
             'uses_previous_op_output' => $this->usesPreviousOpOutput($entry['source_bom_id'] ?? null, $routingOp), // TF-01
             'vendor_supplies_materials' => $this->vendorSuppliesMaterials($entry['source_bom_id'] ?? null, $routingOp), // SF-2
             'queue_threshold_enabled' => (bool) ($routingOp->queue_threshold_enabled ?? $routingOp->overlap_enabled ?? false),
-            'overlap_enabled' => (bool) ($routingOp->queue_threshold_enabled ?? $routingOp->overlap_enabled ?? false),
             'transfer_batch_quantity' => (float) ($routingOp->transfer_batch_quantity ?? 0.0000),
             'transfer_lag_minutes' => (int) ($routingOp->transfer_lag_minutes ?? 0),
             'is_parallel' => (bool) ($routingOp->is_parallel ?? false),

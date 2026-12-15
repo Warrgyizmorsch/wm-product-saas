@@ -318,8 +318,12 @@ class MaintenanceWorkOrderService
     public function createWorkOrder(int $tenantId, array $data, ?int $userId = null): ProductionMaintenanceWorkOrder
     {
         return DB::transaction(function () use ($tenantId, $data, $userId) {
-            $branchId = $data['branch_id'] ?? branch_id() ?? app(\App\Core\Branch\BranchContext::class)->id();
-            $companyId = $data['company_id'] ?? company_id() ?? app(\App\Core\Company\CompanyContext::class)->id();
+            [$companyId, $branchId] = \App\Domains\Production\Support\OrgScope::resolve(
+                $tenantId,
+                isset($data['company_id']) ? (int) $data['company_id'] : null,
+                isset($data['branch_id']) ? (int) $data['branch_id'] : null,
+                $userId
+            );
 
             $data['tenant_id']  = $tenantId;
             $data['company_id'] = $companyId;
@@ -584,8 +588,12 @@ class MaintenanceWorkOrderService
             ]);
 
             // 3. Create Breakdown Work Order
-            $branchId = $machine->branch_id ?? branch_id() ?? app(\App\Core\Branch\BranchContext::class)->id();
-            $companyId = $machine->company_id ?? company_id() ?? app(\App\Core\Company\CompanyContext::class)->id();
+            [$companyId, $branchId] = \App\Domains\Production\Support\OrgScope::resolve(
+                $tenantId,
+                $machine->company_id ? (int) $machine->company_id : null,
+                $machine->branch_id ? (int) $machine->branch_id : null,
+                $userId
+            );
             $woNumber = $this->codeService->generateWorkOrderNumber($tenantId, $branchId);
 
             $wo = $this->repository->createWorkOrder([

@@ -30,7 +30,7 @@ class StoreProductionOrderRequest extends FormRequest
             'project_task_id' => 'nullable|integer',
             'company_id' => 'nullable|integer',
             'branch_id' => 'nullable|integer',
-            'quantity_ordered' => 'required|numeric|min:0.0001',
+            'quantity_ordered' => 'required|numeric|min:0.0001|max:99999999.9999',
             'production_mode' => 'nullable|string|in:standard,batch,serial,batch_and_serial',
             'production_model' => 'nullable|string|in:pure_manufacturing,subcontract_complete,subcontract_company_material,hybrid',
             'start_date' => 'required|date',

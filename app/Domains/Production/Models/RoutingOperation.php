@@ -74,7 +74,6 @@ class RoutingOperation extends BaseModel
         'is_parallel',
         'parallel_type',
         'queue_threshold_enabled',
-        'overlap_enabled',
         'transfer_batch_quantity',
         'transfer_lag_minutes',
     ];
@@ -108,7 +107,6 @@ class RoutingOperation extends BaseModel
         'quality_required'          => 'boolean',
         'is_external'               => 'boolean',
         'queue_threshold_enabled'   => 'boolean',
-        'overlap_enabled'           => 'boolean',
         'transfer_batch_quantity'   => 'float',
         'transfer_lag_minutes'      => 'integer',
     ];

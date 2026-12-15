@@ -2,17 +2,17 @@
 
 namespace App\Domains\Production\Models;
 
+use App\Core\Database\BaseModel;
 use App\Domains\Inventory\Models\Vendor;
 use App\Domains\Inventory\Models\Warehouse;
 use App\Models\Concerns\BelongsToBranch;
 use App\Models\Concerns\BelongsToCompany;
 use App\Models\User;
-use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
-class DeliveryChallan extends Model
+class DeliveryChallan extends BaseModel
 {
     use SoftDeletes, BelongsToCompany, BelongsToBranch;
 

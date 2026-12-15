@@ -164,14 +164,15 @@ class RoutingOperationCostCalculator
             $resource = collect($resources['machines'] ?? [])->first(fn($m) => (int) $m['id'] === (int) $op['machine_id']);
             if ($resource) {
                 $speed = (float) ($resource['speed_minutes_per_unit'] ?? 0);
-                $machineRate = self::r4((float) ($resource['operating_cost_per_hour'] ?? 0) / 60);
-                $laborRate = self::r4((float) ($resource['operator_labor_cost_per_hour'] ?? $resources['operator_labor_cost_per_machine_per_hour'] ?? 0) / 60);
+                // Keep /60 unrounded for downstream unit/setup multiplication; round stored rates only at output.
+                $machineRate = (float) ($resource['operating_cost_per_hour'] ?? 0) / 60;
+                $laborRate = (float) ($resource['operator_labor_cost_per_hour'] ?? $resources['operator_labor_cost_per_machine_per_hour'] ?? 0) / 60;
             }
         } elseif (!empty($op['section_manual_production_id'])) {
             $resource = collect($resources['manual_batches'] ?? [])->first(fn($b) => (int) $b['id'] === (int) $op['section_manual_production_id']);
             if ($resource) {
                 $speed = (float) ($resource['speed_minutes_per_unit'] ?? 0);
-                $laborRate = self::r4((float) ($resource['labor_cost_per_hour'] ?? 0) / 60);
+                $laborRate = (float) ($resource['labor_cost_per_hour'] ?? 0) / 60;
             }
         }
 
@@ -186,8 +187,8 @@ class RoutingOperationCostCalculator
 
         return ['figures' => [
             'processing_time_minutes' => $run,
-            'labor_cost_rate'         => $laborRate,
-            'machine_cost_rate'       => $machineRate,
+            'labor_cost_rate'         => self::r4($laborRate),
+            'machine_cost_rate'       => self::r4($machineRate),
             'labor_cost_per_unit'     => $laborPerUnit,
             'machine_cost_per_unit'   => $machinePerUnit,
             'cost_per_unit'           => self::r4($laborPerUnit + $machinePerUnit),

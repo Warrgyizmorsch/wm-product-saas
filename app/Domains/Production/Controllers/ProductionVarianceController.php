@@ -77,7 +77,16 @@ class ProductionVarianceController extends Controller
     public function show(Request $request, ProductionOrder $order): View|JsonResponse
     {
         $user = auth()->user();
-        abort_unless($user && $user->hasProductionPermission('production.order.view'), 403, 'Unauthorized.');
+        abort_unless(
+            $user && (
+                $user->hasProductionPermission('production.order.view')
+                || $user->hasProductionPermission('production.order.create')
+                || $user->hasProductionPermission('production.order.update')
+                || $user->hasProductionPermission('production.intelligence.view')
+            ),
+            403,
+            'Unauthorized.'
+        );
 
         $tenantId = (int) $user->tenant_id;
         abort_unless($order->tenant_id === $tenantId, 403, 'Unauthorized tenant access.');

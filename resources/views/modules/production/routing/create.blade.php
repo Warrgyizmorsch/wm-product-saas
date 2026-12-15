@@ -1596,13 +1596,13 @@
                     let speed = 0, laborRate = 0, machineRate = 0;
                     if (m) {
                         speed = parseFloat(m.speed_minutes_per_unit || 0);
-                        machineRate = r4(parseFloat(m.operating_cost_per_hour || 0) / 60);
+                        machineRate = parseFloat(m.operating_cost_per_hour || 0) / 60;
                         const opLabor = (m.operator_labor_cost_per_hour !== undefined && m.operator_labor_cost_per_hour !== null)
                             ? m.operator_labor_cost_per_hour : (meta.operator_labor_cost_per_machine_per_hour || 0);
-                        laborRate = r4(parseFloat(opLabor || 0) / 60);
+                        laborRate = parseFloat(opLabor || 0) / 60;
                     } else if (b) {
                         speed = parseFloat(b.speed_minutes_per_unit || 0);
-                        laborRate = r4(parseFloat(b.labor_cost_per_hour || 0) / 60);
+                        laborRate = parseFloat(b.labor_cost_per_hour || 0) / 60;
                     }
 
                     const run = r4(speed);
@@ -1612,8 +1612,8 @@
 
                     return {
                         processing_time_minutes: run,
-                        labor_cost_rate: laborRate,
-                        machine_cost_rate: machineRate,
+                        labor_cost_rate: r4(laborRate),
+                        machine_cost_rate: r4(machineRate),
                         labor_cost_per_unit: laborPerUnit,
                         machine_cost_per_unit: machinePerUnit,
                         cost_per_unit: r4(laborPerUnit + machinePerUnit),

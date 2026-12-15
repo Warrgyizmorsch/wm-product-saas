@@ -128,8 +128,11 @@ class PmScheduleService
                 }
 
                 // Generate unique WO number
-                $branchId = $schedule->machine?->branch_id ?? branch_id() ?? app(\App\Core\Branch\BranchContext::class)->id();
-                $companyId = $schedule->machine?->company_id ?? company_id() ?? app(\App\Core\Company\CompanyContext::class)->id();
+                [$companyId, $branchId] = \App\Domains\Production\Support\OrgScope::resolve(
+                    $tenantId,
+                    $schedule->machine?->company_id ? (int) $schedule->machine->company_id : null,
+                    $schedule->machine?->branch_id ? (int) $schedule->machine->branch_id : null
+                );
                 $woNumber = $this->codeService->generateWorkOrderNumber($tenantId, $branchId);
 
                 $workOrder = $this->repository->createWorkOrder([

@@ -2,14 +2,14 @@
 
 namespace App\Domains\Production\Models;
 
+use App\Core\Database\BaseModel;
 use App\Domains\Inventory\Models\Product;
 use App\Domains\Inventory\Models\Warehouse;
 use App\Models\Concerns\BelongsToBranch;
 use App\Models\Concerns\BelongsToCompany;
-use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-class DeliveryChallanItem extends Model
+class DeliveryChallanItem extends BaseModel
 {
     use BelongsToCompany, BelongsToBranch;
 
