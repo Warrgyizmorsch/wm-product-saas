@@ -881,7 +881,7 @@ class ProductionMasterImportService
                     if ($bom) {
                         $bomService->update($bom->id, $dto);
                     } else {
-                        $bomService->create($dto);
+                        $bomService->create($dto, null, $tenantId);
                     }
                     $successCount++;
                 }

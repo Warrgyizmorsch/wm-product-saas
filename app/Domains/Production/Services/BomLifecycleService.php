@@ -58,7 +58,10 @@ class BomLifecycleService
         // Rule 3: Existing-version date rule
         // A new version cannot start before the applicable active version's start date
         if ($productId > 0) {
-            $resolvedTenantId = $tenantId ?: (tenant_id() ?? 1);
+            $resolvedTenantId = $tenantId ?: current_tenant_id();
+            if (!$resolvedTenantId) {
+                throw new InvalidArgumentException('Tenant context is required to validate BOM effective dates.');
+            }
 
             $activeQuery = ProductionBom::withoutGlobalScopes()
                 ->where('tenant_id', $resolvedTenantId)

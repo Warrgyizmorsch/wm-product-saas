@@ -38,9 +38,12 @@ class ProductionBomService
     /**
      * Create a new Bill of Materials draft.
      */
-    public function create(ProductionBomDTO $dto, ?int $creatorUserId = null): ProductionBom
+    public function create(ProductionBomDTO $dto, ?int $creatorUserId = null, ?int $tenantId = null): ProductionBom
     {
-        $tenantId = tenant_id() ?? app(\App\Core\Tenant\TenantContext::class)->id() ?? 1;
+        $tenantId = $tenantId ?? current_tenant_id();
+        if (!$tenantId) {
+            throw new InvalidArgumentException('Tenant context is required to create a BOM.');
+        }
 
         $bomNumber = trim($dto->bom_number ?? '');
 
