@@ -28,6 +28,18 @@ trait HasProductionPermissions
         ]);
     }
 
+    /** @param list<string> $permissions */
+    public function hasAnyProductionPermission(array $permissions, ?int $targetTenantId = null): bool
+    {
+        foreach ($permissions as $permission) {
+            if ($this->hasProductionPermission($permission, $targetTenantId)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /**
      * Check if the user can manage production master data.
      */

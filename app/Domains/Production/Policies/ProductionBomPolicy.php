@@ -7,14 +7,21 @@ use App\Models\User;
 
 class ProductionBomPolicy
 {
+    private const VIEW_PERMISSIONS = [
+        'production.bom.create',
+        'production.bom.update',
+        'production.bom.approve',
+    ];
+
     public function viewAny(User $user): bool
     {
-        return true;
+        return $user->hasAnyProductionPermission(self::VIEW_PERMISSIONS);
     }
 
     public function view(User $user, ProductionBom $bom): bool
     {
-        return $bom->tenant_id === $user->tenant_id;
+        return (int) $bom->tenant_id === (int) $user->tenant_id
+            && $user->hasAnyProductionPermission(self::VIEW_PERMISSIONS, (int) $bom->tenant_id);
     }
 
     public function create(User $user): bool
@@ -31,8 +38,7 @@ class ProductionBomPolicy
     public function delete(User $user, ProductionBom $bom): bool
     {
         return in_array($bom->status, ['draft', 'under_revision'])
-            && ($user->hasProductionPermission('production.bom.update', $bom->tenant_id)
-                || ($user->role === 'admin' && $user->tenant_id === $bom->tenant_id));
+            && $user->hasProductionPermission('production.bom.update', $bom->tenant_id);
     }
 
     public function approve(User $user, ProductionBom $bom): bool

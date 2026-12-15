@@ -201,7 +201,7 @@ class ProductionOrderRepository implements ProductionOrderRepositoryInterface
             'requisitionSlips.items.product',
             'requisitionSlips.items.uom',
             'requisitionSlips.purchaseRequisitions.items',
-            'schedules',
+            'schedules.operations',
             'batches',
             'serialNumbers',
         ])->find($id);

@@ -23,6 +23,7 @@ class SchedulingService
     private array $workCentersCache = [];
     private array $calendarsCache = [];
     private array $shiftsCache = [];
+    private array $calendarHolidaysCache = [];
 
     public function clearCache(): void
     {
@@ -30,6 +31,180 @@ class SchedulingService
         $this->calendarsCache = [];
         $this->shiftsCache = [];
         $this->resourcesCache = [];
+        $this->calendarHolidaysCache = [];
+    }
+
+    /**
+     * Preload work-center capacity, shift, calendar, holiday, and resource caches in bulk
+     * to avoid N+1 queries when evaluating many work centers in a single request.
+     *
+     * @param  \Illuminate\Support\Collection<int, WorkCenter>  $workCenters
+     */
+    public function preloadWorkCenters(int $tenantId, \Illuminate\Support\Collection $workCenters): void
+    {
+        if ($workCenters->isEmpty()) {
+            return;
+        }
+
+        $wcIds = [];
+        $calIds = [];
+        foreach ($workCenters as $wc) {
+            $wcIds[] = (int) $wc->id;
+            $this->workCentersCache[$wc->id] = $wc;
+            if ($wc->production_calendar_id) {
+                $calIds[(int) $wc->production_calendar_id] = (int) $wc->production_calendar_id;
+            }
+        }
+
+        $calendarsById = !empty($calIds)
+            ? ProductionCalendar::withoutGlobalScopes()->whereIn('id', array_values($calIds))->get()->keyBy('id')
+            : collect();
+
+        $defaultCalendar = ProductionCalendar::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('is_default', true)
+            ->first() ?? new ProductionCalendar([
+                'name' => 'Mon-Fri Fallback Calendar',
+                'working_days' => [1, 2, 3, 4, 5],
+            ]);
+
+        $resolvedCalIds = [];
+        foreach ($workCenters as $wc) {
+            $cal = ($wc->production_calendar_id && $calendarsById->has($wc->production_calendar_id))
+                ? $calendarsById->get($wc->production_calendar_id)
+                : $defaultCalendar;
+            $this->calendarsCache[$wc->id] = $cal;
+            if ($cal->id) {
+                $resolvedCalIds[(int) $cal->id] = (int) $cal->id;
+            }
+        }
+
+        if (!empty($resolvedCalIds)) {
+            foreach ($resolvedCalIds as $cid) {
+                $this->calendarHolidaysCache[$cid] = [];
+            }
+            $holidays = ProductionCalendarHoliday::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->whereIn('production_calendar_id', array_values($resolvedCalIds))
+                ->where('active', true)
+                ->get(['production_calendar_id', 'holiday_date']);
+
+            foreach ($holidays as $holiday) {
+                if ($holiday->holiday_date) {
+                    $dateStr = Carbon::parse($holiday->holiday_date)->toDateString();
+                    $this->calendarHolidaysCache[(int) $holiday->production_calendar_id][$dateStr] = true;
+                }
+            }
+        }
+
+        $sections = WorkCenterSection::withoutGlobalScopes()
+            ->whereIn('work_center_id', $wcIds)
+            ->whereNull('deleted_at')
+            ->get();
+
+        $sectionsByWc = $sections->groupBy('work_center_id');
+        $sectionsById = $sections->keyBy('id');
+        $allSectionIds = $sections->pluck('id')->all();
+
+        $machines = !empty($allSectionIds)
+            ? Machine::withoutGlobalScopes()
+                ->whereIn('section_id', $allSectionIds)
+                ->where('status', Machine::STATUS_ACTIVE)
+                ->get(['id', 'section_id'])
+            : collect();
+
+        $batches = !empty($allSectionIds)
+            ? SectionManualProduction::withoutGlobalScopes()
+                ->whereIn('section_id', $allSectionIds)
+                ->where('active', true)
+                ->whereNull('deleted_at')
+                ->get(['id', 'section_id', 'shift_id'])
+            : collect();
+
+        $allShiftIds = [];
+        foreach ($sections as $sec) {
+            foreach ($sec->getAssignedShiftIds() as $sid) {
+                $allShiftIds[$sid] = $sid;
+            }
+        }
+        foreach ($batches as $batch) {
+            if ($batch->shift_id) {
+                $allShiftIds[(int) $batch->shift_id] = (int) $batch->shift_id;
+            }
+        }
+
+        $shiftsById = !empty($allShiftIds)
+            ? ProductionShift::withoutGlobalScopes()->whereIn('id', array_values($allShiftIds))->get()->keyBy('id')
+            : collect();
+
+        $machinesByWc = [];
+        foreach ($machines as $machine) {
+            $sec = $sectionsById->get($machine->section_id);
+            if ($sec) {
+                $machinesByWc[(int) $sec->work_center_id][] = $machine;
+            }
+        }
+
+        $batchesByWc = [];
+        foreach ($batches as $batch) {
+            $sec = $sectionsById->get($batch->section_id);
+            if ($sec) {
+                $batchesByWc[(int) $sec->work_center_id][] = $batch;
+            }
+        }
+
+        $isActive = fn($shift) => (bool) ($shift->active ?? true);
+
+        foreach ($workCenters as $wc) {
+            $wcId = (int) $wc->id;
+            $wcSections = $sectionsByWc->get($wcId, collect())->values();
+
+            foreach ($wcSections as $sec) {
+                $secShifts = new \Illuminate\Database\Eloquent\Collection(
+                    collect($sec->getAssignedShiftIds())
+                        ->map(fn($sid) => $shiftsById->get($sid))
+                        ->filter()
+                        ->values()
+                        ->all()
+                );
+                $sec->setRelation('shifts', $secShifts);
+                $this->shiftsCache["{$wcId}:{$sec->id}:0"] = $secShifts->filter($isActive)->values();
+            }
+
+            $wc->setRelation('sections', new \Illuminate\Database\Eloquent\Collection($wcSections->all()));
+            $wcEffectiveShifts = $wc->getEffectiveShifts(true);
+            $this->shiftsCache[$wcId] = $wcEffectiveShifts;
+
+            $resources = [];
+            foreach ($machinesByWc[$wcId] ?? [] as $machine) {
+                $resources[] = [
+                    'type' => 'machine',
+                    'id' => (int) $machine->id,
+                    'section_id' => $machine->section_id ? (int) $machine->section_id : null,
+                    'manual_production_id' => null,
+                ];
+            }
+
+            foreach ($batchesByWc[$wcId] ?? [] as $batch) {
+                $secId = $batch->section_id ? (int) $batch->section_id : null;
+                $batchId = (int) $batch->id;
+                $resources[] = [
+                    'type' => 'batch',
+                    'id' => $batchId,
+                    'section_id' => $secId,
+                    'manual_production_id' => $batchId,
+                ];
+
+                $batchShift = $batch->shift_id ? $shiftsById->get($batch->shift_id) : null;
+                $resolved = ($batchShift && $isActive($batchShift))
+                    ? collect([$batchShift])
+                    : ($secId ? ($this->shiftsCache["{$wcId}:{$secId}:0"] ?? $wcEffectiveShifts) : $wcEffectiveShifts);
+                $this->shiftsCache[$wcId . ':' . ($secId ?: 0) . ':' . $batchId] = $resolved;
+                $this->shiftsCache[$wcId . ':0:' . $batchId] = $resolved;
+            }
+
+            $this->resourcesCache[$wcId] = $resources;
+        }
     }
 
     public function __construct(
@@ -2392,15 +2567,21 @@ class SchedulingService
         }
 
         if ($calendar->id) {
-            $isHoliday = ProductionCalendarHoliday::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->where('production_calendar_id', $calendar->id)
-                ->whereDate('holiday_date', $date)
-                ->where('active', true)
-                ->exists();
+            if (array_key_exists($calendar->id, $this->calendarHolidaysCache)) {
+                if (isset($this->calendarHolidaysCache[$calendar->id][$date->toDateString()])) {
+                    return false;
+                }
+            } else {
+                $isHoliday = ProductionCalendarHoliday::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('production_calendar_id', $calendar->id)
+                    ->whereDate('holiday_date', $date)
+                    ->where('active', true)
+                    ->exists();
 
-            if ($isHoliday) {
-                return false;
+                if ($isHoliday) {
+                    return false;
+                }
             }
         }
 

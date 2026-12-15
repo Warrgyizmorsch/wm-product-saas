@@ -9,12 +9,13 @@ class ExternalWorkerAllocationPolicy
 {
     public function viewAny(User $user): bool
     {
-        return true;
+        return $user->hasProductionPermission('production.work_center.manage');
     }
 
     public function view(User $user, ExternalWorkerAllocation $allocation): bool
     {
-        return (int) $allocation->tenant_id === (int) $user->tenant_id;
+        return (int) $allocation->tenant_id === (int) $user->tenant_id
+            && $user->hasProductionPermission('production.work_center.manage', (int) $allocation->tenant_id);
     }
 
     public function create(User $user): bool

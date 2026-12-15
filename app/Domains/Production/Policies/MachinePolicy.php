@@ -9,12 +9,13 @@ class MachinePolicy
 {
     public function viewAny(User $user): bool
     {
-        return true;
+        return $user->hasProductionPermission('production.machine.manage');
     }
 
     public function view(User $user, Machine $machine): bool
     {
-        return $machine->tenant_id === $user->tenant_id;
+        return (int) $machine->tenant_id === (int) $user->tenant_id
+            && $user->hasProductionPermission('production.machine.manage', (int) $machine->tenant_id);
     }
 
     public function create(User $user): bool

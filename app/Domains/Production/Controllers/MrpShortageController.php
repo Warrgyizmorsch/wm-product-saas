@@ -69,18 +69,38 @@ class MrpShortageController extends Controller
             ? (int) $request->input('warehouse_id')
             : null;
 
-        // Automatically gather demand from ALL pending Material Requisitions (MRs)
+        // Gather demand either from manual simulation params or pending Material Requisitions (MRs)
         $demandInputs = [];
-        foreach ($pendingMrs as $mr) {
-            foreach ($mr->items as $item) {
-                if (!$item->product_id) continue;
-                $orderedQty = (float) ($item->quantity_ordered > 0 ? $item->quantity_ordered : $item->quantity);
+        $mode = $request->input('mode');
+        $isManualMode = $mode === 'manual' || ($mode === null && $request->filled('product_id') && $request->filled('quantity'));
+
+        if ($isManualMode) {
+            $manualProductId = (int) $request->input('product_id', 0);
+            $manualQty = (float) $request->input('quantity', 0);
+            if ($manualProductId > 0 && $manualQty > 0) {
                 $demandInputs[] = [
-                    'product_id' => $item->product_id,
-                    'quantity' => $orderedQty,
+                    'product_id' => $manualProductId,
+                    'quantity' => $manualQty,
                     'warehouse_id' => $selectedWarehouseId,
-                    'source_ref' => "MR #{$mr->requirement_number}",
+                    'source_ref' => 'Manual Demand',
                 ];
+            }
+        } else {
+            $mrIds = array_filter(array_map('intval', (array) $request->input('mr_ids', [])));
+            foreach ($pendingMrs as $mr) {
+                if (!empty($mrIds) && !in_array((int) $mr->id, $mrIds, true)) {
+                    continue;
+                }
+                foreach ($mr->items as $item) {
+                    if (!$item->product_id) continue;
+                    $orderedQty = (float) ($item->quantity_ordered > 0 ? $item->quantity_ordered : $item->quantity);
+                    $demandInputs[] = [
+                        'product_id' => $item->product_id,
+                        'quantity' => $orderedQty,
+                        'warehouse_id' => $selectedWarehouseId,
+                        'source_ref' => "MR #{$mr->requirement_number}",
+                    ];
+                }
             }
         }
 

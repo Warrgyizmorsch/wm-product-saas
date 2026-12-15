@@ -141,11 +141,11 @@ class QualityInspectionApiController extends ApiBaseController
         $user = auth()->user();
         abort_unless(
             $user && (
-                $user->role === 'admin'
-                || $user->role === 'super_admin'
-                || $user->hasProductionPermission('production.quality.manage')
-                || $user->hasProductionPermission('production.mes.execute')
-                || $user->hasProductionPermission('production.order.update')
+                $user->hasAnyProductionPermission([
+                    'production.quality.manage',
+                    'production.mes.execute',
+                    'production.order.update',
+                ])
                 || $user->can('manage', ProductionQualityInspection::class)
             ),
             403,

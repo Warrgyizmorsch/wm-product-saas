@@ -32,7 +32,7 @@ class ProductionWipApiController extends ApiBaseController
      */
     public function index(Request $request): JsonResponse
     {
-        abort_unless(auth()->user() && (auth()->user()->role === 'admin' || auth()->user()->hasProductionPermission('production.mes.execute')), 403);
+        abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.execute'), 403);
 
         $tenantId = $this->getTenantId();
 
@@ -67,7 +67,7 @@ class ProductionWipApiController extends ApiBaseController
      */
     public function show(int $id): JsonResponse
     {
-        abort_unless(auth()->user() && (auth()->user()->role === 'admin' || auth()->user()->hasProductionPermission('production.mes.execute')), 403);
+        abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.execute'), 403);
 
         $tenantId = $this->getTenantId();
 
@@ -87,7 +87,7 @@ class ProductionWipApiController extends ApiBaseController
      */
     public function transfer(Request $request, int $id): JsonResponse
     {
-        abort_unless(auth()->user() && (auth()->user()->role === 'admin' || auth()->user()->hasProductionPermission('production.mes.execute')), 403);
+        abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.execute'), 403);
 
         $tenantId = $this->getTenantId();
         $wip = ProductionWip::where('tenant_id', $tenantId)->findOrFail($id);
@@ -137,7 +137,7 @@ class ProductionWipApiController extends ApiBaseController
      */
     public function convert(Request $request, int $id): JsonResponse
     {
-        abort_unless(auth()->user() && (auth()->user()->role === 'admin' || auth()->user()->hasProductionPermission('production.mes.execute')), 403);
+        abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.execute'), 403);
 
         $tenantId = $this->getTenantId();
         $wip = ProductionWip::where('tenant_id', $tenantId)->findOrFail($id);
@@ -172,7 +172,7 @@ class ProductionWipApiController extends ApiBaseController
      */
     public function export(Request $request)
     {
-        abort_unless(auth()->user() && (auth()->user()->role === 'admin' || auth()->user()->hasProductionPermission('production.mes.execute')), 403);
+        abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.execute'), 403);
 
         $tenantId = $this->getTenantId();
         $format = $request->query('format', 'xlsx');

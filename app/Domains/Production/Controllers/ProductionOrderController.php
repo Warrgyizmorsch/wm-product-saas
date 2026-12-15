@@ -241,12 +241,10 @@ class ProductionOrderController extends Controller
             }
         }
 
-        foreach ($order->operations as $op) {
-            try {
-                $this->executionService->reconcileOperationQuantities($op->id);
-            } catch (\Exception $e) {
-                // Fail-safe to avoid blocking page load
-            }
+        try {
+            $this->executionService->reconcileOrderOperationsQuantities($order);
+        } catch (\Exception $e) {
+            // Fail-safe to avoid blocking page load
         }
 
         // UR-05 (the user's rule): every time this screen loads, ALL readiness checks run again and the saved operation status is
@@ -921,7 +919,7 @@ class ProductionOrderController extends Controller
     /** SF-6 (docs/production_ui_rules_review_2026-11-27.md): "Raise PR / PO" on the order's Subcontract tab. */
     public function generateSubcontractPr(ProductionOrder $order, ProductionOrderOperation $operation)
     {
-        Gate::authorize('update', $order);
+        Gate::authorize('procureSubcontract', $order);
         $tenantId = require_tenant_id();
 
         // the operation must belong to this order (and tenant)

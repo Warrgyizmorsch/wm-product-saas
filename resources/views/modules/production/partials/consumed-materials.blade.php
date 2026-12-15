@@ -2,11 +2,11 @@
 @if(config('production.temp_flow'))
     @php
         $cmId = $cmId ?? 'cm' . uniqid();
-        $cmProducts = \App\Domains\Inventory\Models\Product::query()
+        $cmProducts = $cmProducts ?? \App\Domains\Inventory\Models\Product::query()
             ->where(fn ($q) => $q->whereNull('item_type')->orWhere('item_type', '!=', 'Service'))
             ->where(fn ($q) => $q->whereNull('status')->orWhere('status', 'active'))
             ->orderBy('name')->get(['id', 'name', 'sku']);
-        $cmWarehouses = \App\Domains\Inventory\Models\Warehouse::query()
+        $cmWarehouses = $cmWarehouses ?? \App\Domains\Inventory\Models\Warehouse::query()
             ->where(fn ($q) => $q->whereNull('status')->orWhere('status', 'active'))
             ->orderByDesc('is_default')->orderBy('name')->get(['id', 'name']);
     @endphp

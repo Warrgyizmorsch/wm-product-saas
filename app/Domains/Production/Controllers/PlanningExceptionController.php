@@ -8,6 +8,7 @@ use App\Domains\Production\Services\PlanningExceptionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
 
 class PlanningExceptionController extends Controller
@@ -21,6 +22,7 @@ class PlanningExceptionController extends Controller
      */
     public function index(Request $request): View|JsonResponse
     {
+        Gate::authorize('viewAny', ProductionOrder::class);
         $tenantId = (int) (auth()->user()->tenant_id ?? require_tenant_id());
         $filters = [
             'severity' => $request->query('severity'),
@@ -62,6 +64,7 @@ class PlanningExceptionController extends Controller
      */
     public function show(Request $request, ProductionOrder $order): View|JsonResponse
     {
+        Gate::authorize('view', $order);
         $tenantId = (int) (auth()->user()->tenant_id ?? require_tenant_id());
         abort_unless((int) $order->tenant_id === $tenantId, 403, 'Unauthorized tenant access.');
 

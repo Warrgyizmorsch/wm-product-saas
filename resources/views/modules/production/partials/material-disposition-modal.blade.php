@@ -12,7 +12,9 @@
     $scrappableMats = ($op->scrappable_materials ?? collect())
         ->reject(fn ($m) => in_array($m['type_label'] ?? '', ['Operation Output Component', 'Finished Product Assembly'], true))
         ->values();
-    $reservations = $order ? $order->reservations()->with(['product.uom', 'uom', 'warehouse'])->get() : collect();
+    $reservations = $order
+        ? ($order->relationLoaded('reservations') ? $order->reservations : $order->reservations()->with(['product.uom', 'uom', 'warehouse'])->get())
+        : collect();
     $modalTitle = '<i class="feather-package text-primary me-2"></i>Material Disposition — <span class="fs-12 text-muted fw-normal">Order: <strong>' . e($order->order_number ?? 'N/A') . '</strong> | Operation: <strong>' . e($op->name ?? ('Op #' . ($op->sequence ?? 1))) . '</strong></span>';
 
     $fmtQ = static fn ($v) => rtrim(rtrim(number_format((float) $v, 4, '.', ''), '0'), '.');

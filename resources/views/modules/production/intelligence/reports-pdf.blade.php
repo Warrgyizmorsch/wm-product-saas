@@ -60,6 +60,12 @@
         }
         table.data-table .text-right { text-align: right; }
         table.data-table .text-center { text-align: center; }
+        .mono { font-family: monospace; }
+        .sub { color: #64748b; font-size: 7.5pt; }
+        .val-ok { color: #16a34a; font-weight: bold; }
+        .val-bad { color: #dc2626; font-weight: bold; }
+        .val-blue { color: #2563eb; font-weight: bold; }
+        .val-muted { color: #94a3b8; }
 
         /* ── KPI strip ────────────────────────────────── */
         .kpi-strip {
@@ -162,6 +168,12 @@
         </tr>
     </table>
 </div>
+
+@if(!empty($pdfTruncated))
+    <div class="wip-banner">
+        Showing first {{ number_format($pdfTruncated['shown']) }} of {{ number_format($pdfTruncated['total']) }} records in PDF export. Use CSV or Excel export for the full dataset.
+    </div>
+@endif
 
 {{-- ════════════════════════════════════════════════════════
      ORDER DETAIL
@@ -578,16 +590,16 @@
                     $sc = match($r['status']) { 'completed' => 'badge-success', 'in_progress' => 'badge-primary', 'released' => 'badge-info', 'draft' => 'badge-dark', 'locked' => 'badge-dark', default => 'badge-dark' };
                 @endphp
                 <tr>
-                    <td style="font-weight:bold; font-family:monospace;">{{ $r['order_number'] }}</td>
-                    <td>{{ $r['product_name'] }}<br><span style="font-family:monospace; color:#64748b; font-size:7.5pt;">{{ $r['product_sku'] }}</span></td>
+                    <td class="mono" style="font-weight:bold;">{{ $r['order_number'] }}</td>
+                    <td>{{ $r['product_name'] }}<br><span class="mono sub">{{ $r['product_sku'] }}</span></td>
                     <td><span class="badge {{ $sc }}">{{ ucfirst(str_replace('_',' ',$r['status'])) }}</span></td>
                     <td class="text-right">{{ number_format($r['planned_qty'], 2) }}</td>
-                    <td class="text-right" style="color:#16a34a; font-weight:bold;">{{ number_format($r['produced_qty'], 2) }}</td>
-                    <td class="text-right" style="{{ $r['scrapped_qty'] > 0 ? 'color:#dc2626;font-weight:bold' : 'color:#94a3b8' }}">{{ number_format($r['scrapped_qty'], 2) }}</td>
-                    <td class="text-right" style="color:#2563eb; font-weight:bold;">{{ $r['completion_pct'] }}%</td>
+                    <td class="text-right val-ok">{{ number_format($r['produced_qty'], 2) }}</td>
+                    <td class="text-right {{ $r['scrapped_qty'] > 0 ? 'val-bad' : 'val-muted' }}">{{ number_format($r['scrapped_qty'], 2) }}</td>
+                    <td class="text-right val-blue">{{ $r['completion_pct'] }}%</td>
                     <td class="text-right">{{ $r['yield_pct'] }}%</td>
-                    <td style="color:#64748b; font-size:7.5pt;">{{ $r['start_date'] }}</td>
-                    <td style="color:#64748b; font-size:7.5pt;">{{ $r['end_date'] }}</td>
+                    <td class="sub">{{ $r['start_date'] }}</td>
+                    <td class="sub">{{ $r['end_date'] }}</td>
                 </tr>
             @empty
                 <tr><td colspan="10" class="text-center" style="color:#94a3b8; padding:8px;">No production orders found.</td></tr>

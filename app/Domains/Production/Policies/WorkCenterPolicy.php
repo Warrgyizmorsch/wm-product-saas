@@ -9,12 +9,13 @@ class WorkCenterPolicy
 {
     public function viewAny(User $user): bool
     {
-        return true;
+        return $user->hasProductionPermission('production.work_center.manage');
     }
 
     public function view(User $user, WorkCenter $workCenter): bool
     {
-        return $workCenter->tenant_id === $user->tenant_id;
+        return (int) $workCenter->tenant_id === (int) $user->tenant_id
+            && $user->hasProductionPermission('production.work_center.manage', (int) $workCenter->tenant_id);
     }
 
     public function create(User $user): bool

@@ -1116,7 +1116,12 @@
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        @forelse($workCenter->activityLogs()->orderByDesc('id')->take(20)->get() as $log)
+                                        @php
+                                            $modalActivityLogs = $workCenter->relationLoaded('activityLogs')
+                                                ? $workCenter->activityLogs->take(20)
+                                                : $workCenter->activityLogs()->with('user')->orderByDesc('id')->take(20)->get();
+                                        @endphp
+                                        @forelse($modalActivityLogs as $log)
                                             <tr>
                                                 <td class="font-monospace text-muted fs-11">
                                                     {{ $log->created_at->format('Y-m-d H:i:s') }}

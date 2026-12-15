@@ -143,6 +143,7 @@ class MaintenanceWorkOrderController extends Controller
 
     public function schedule(Request $request, int $id): RedirectResponse
     {
+        \Illuminate\Support\Facades\Gate::authorize('create', \App\Domains\Production\Models\Machine::class);
         $tenantId  = require_tenant_id();
         $validated = $request->validate([
             'planned_start'          => ['required', 'date'],
@@ -170,6 +171,7 @@ class MaintenanceWorkOrderController extends Controller
 
     public function start(int $id): RedirectResponse
     {
+        \Illuminate\Support\Facades\Gate::authorize('create', \App\Domains\Production\Models\Machine::class);
         $tenantId = require_tenant_id();
         try {
             $wo = $this->service->startWorkOrder($id, $tenantId, auth()->id());
@@ -184,6 +186,7 @@ class MaintenanceWorkOrderController extends Controller
 
     public function complete(Request $request, int $id): RedirectResponse
     {
+        \Illuminate\Support\Facades\Gate::authorize('create', \App\Domains\Production\Models\Machine::class);
         $tenantId  = require_tenant_id();
         $validated = $request->validate([
             'work_performed'           => ['required', 'string'],
@@ -258,6 +261,7 @@ class MaintenanceWorkOrderController extends Controller
 
     public function cancel(Request $request, int $id): RedirectResponse
     {
+        \Illuminate\Support\Facades\Gate::authorize('create', \App\Domains\Production\Models\Machine::class);
         $tenantId = require_tenant_id();
 
         $wo = ProductionMaintenanceWorkOrder::where('tenant_id', $tenantId)->with('machine')->findOrFail($id);
@@ -289,6 +293,7 @@ class MaintenanceWorkOrderController extends Controller
 
     public function reportBreakdown(Request $request): RedirectResponse
     {
+        \Illuminate\Support\Facades\Gate::authorize('create', \App\Domains\Production\Models\Machine::class);
         $tenantId  = require_tenant_id();
         $validated = $request->validate([
             'machine_id' => ['required', 'integer'],
@@ -315,6 +320,7 @@ class MaintenanceWorkOrderController extends Controller
 
     public function addSpare(Request $request, int $id): RedirectResponse
     {
+        \Illuminate\Support\Facades\Gate::authorize('create', \App\Domains\Production\Models\Machine::class);
         $tenantId  = require_tenant_id();
         $validated = $request->validate([
             'product_id'    => ['required', 'integer'],
@@ -341,6 +347,7 @@ class MaintenanceWorkOrderController extends Controller
 
     public function issueSpare(Request $request, int $spareId): RedirectResponse
     {
+        \Illuminate\Support\Facades\Gate::authorize('create', \App\Domains\Production\Models\Machine::class);
         $tenantId  = require_tenant_id();
         $validated = $request->validate([
             'issue_qty' => ['required', 'numeric', 'min:0.0001'],
@@ -364,6 +371,7 @@ class MaintenanceWorkOrderController extends Controller
 
     public function addAssignment(Request $request, int $id): RedirectResponse
     {
+        \Illuminate\Support\Facades\Gate::authorize('create', \App\Domains\Production\Models\Machine::class);
         $tenantId = require_tenant_id();
         $validated = $request->validate([
             'assignments' => ['required', 'array', 'min:1'],

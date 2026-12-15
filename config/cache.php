@@ -17,6 +17,9 @@ return [
 
     'default' => env('CACHE_STORE', 'database'),
 
+    // FileStore::increment() is unlocked; route RateLimiter to database when CACHE_STORE=file.
+    'limiter' => env('CACHE_LIMITER', env('CACHE_STORE', 'database') === 'file' ? 'database' : null),
+
     /*
     |--------------------------------------------------------------------------
     | Cache Stores

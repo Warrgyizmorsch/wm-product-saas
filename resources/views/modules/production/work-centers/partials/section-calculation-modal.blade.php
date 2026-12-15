@@ -551,7 +551,8 @@
 
                                             // Graceful live fallback for legacy snapshot if cost details were not precalculated
                                             if ($isLatest && empty($empDetails) && empty($allocDetails) && isset($b['id'])) { // live fallback only for the latest snapshot (WC-IMPL-20)
-                                                $liveBatch = \App\Domains\Production\Models\SectionManualProduction::with(['employees.employee.designation', 'externalWorkerAllocations.payGrade'])->find($b['id']);
+                                                $liveBatch = ($section->relationLoaded('manualProductions') ? $section->manualProductions->firstWhere('id', $b['id']) : null)
+                                                    ?? \App\Domains\Production\Models\SectionManualProduction::with(['employees.employee.designation', 'externalWorkerAllocations.payGrade'])->find($b['id']);
                                                 if ($liveBatch) {
                                                     $shiftClock = (float) ($b['shift_clock_hours'] ?? ($shiftMap[$b['shift_id'] ?? null]['duration_hours'] ?? 8.0));
                                                     if ($shiftClock <= 0) $shiftClock = 8.0;

@@ -348,6 +348,7 @@ class ProductionPlanController extends Controller
 
     public function getEngineeringOptions(Request $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('viewAny', ProductionPlan::class);
         $productId = $request->input('product_id');
         $tenantId = require_tenant_id();
 
@@ -382,6 +383,7 @@ class ProductionPlanController extends Controller
 
     public function getBomExplosion(Request $request)
     {
+        \Illuminate\Support\Facades\Gate::authorize('viewAny', ProductionPlan::class);
         $productId = $request->input('product_id');
         $bomId = $request->input('bom_id');
         $qtyToManufacture = (float) $request->input('quantity', 1.0);

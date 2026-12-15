@@ -22,7 +22,7 @@ class WipController extends Controller
 
     public function index(Request $request)
     {
-        abort_unless(auth()->user() && (auth()->user()->role === 'admin' || auth()->user()->hasProductionPermission('production.mes.execute')), 403);
+        abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.execute'), 403);
         $tenantId = require_tenant_id();
 
         // Self-heal: initialize WIP for any existing released or in-progress orders that do not have a WIP card yet
@@ -104,7 +104,7 @@ class WipController extends Controller
      */
     public function finalQc(Request $request, int $orderId)
     {
-        abort_unless(auth()->user() && (auth()->user()->role === 'admin' || auth()->user()->hasProductionPermission('production.mes.execute')), 403);
+        abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.execute'), 403);
 
         $request->validate([
             'accepted_qty' => 'required|numeric|min:0',
@@ -142,7 +142,7 @@ class WipController extends Controller
      */
     public function getWorkCenterBatches(Request $request, int $orderId, int $workCenterId)
     {
-        abort_unless(auth()->user() && (auth()->user()->role === 'admin' || auth()->user()->hasProductionPermission('production.mes.execute')), 403);
+        abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.execute'), 403);
         $tenantId = require_tenant_id();
 
         $order = \App\Domains\Production\Models\ProductionOrder::where('tenant_id', $tenantId)->findOrFail($orderId);
@@ -182,7 +182,7 @@ class WipController extends Controller
 
     public function show(int $id)
     {
-        abort_unless(auth()->user() && (auth()->user()->role === 'admin' || auth()->user()->hasProductionPermission('production.mes.execute')), 403);
+        abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.execute'), 403);
         $tenantId = require_tenant_id();
 
         $wip = ProductionWip::where('tenant_id', $tenantId)
@@ -196,7 +196,7 @@ class WipController extends Controller
 
     public function transfer(Request $request, int $id)
     {
-        abort_unless(auth()->user() && (auth()->user()->role === 'admin' || auth()->user()->hasProductionPermission('production.mes.execute')), 403);
+        abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.execute'), 403);
         $tenantId = require_tenant_id();
 
         $wip = ProductionWip::where('tenant_id', $tenantId)->findOrFail($id);
@@ -243,7 +243,7 @@ class WipController extends Controller
 
     public function adjust(Request $request, int $id)
     {
-        abort_unless(auth()->user() && (auth()->user()->role === 'admin' || auth()->user()->hasProductionPermission('production.mes.execute')), 403);
+        abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.execute'), 403);
 
         $request->validate([
             'quantity' => 'required|numeric|min:0',
@@ -270,7 +270,7 @@ class WipController extends Controller
 
     public function convertToFg(Request $request, int $id)
     {
-        abort_unless(auth()->user() && (auth()->user()->role === 'admin' || auth()->user()->hasProductionPermission('production.mes.execute')), 403);
+        abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.execute'), 403);
 
         $request->validate([
             'warehouse_id' => 'required|exists:warehouses,id',
@@ -295,7 +295,7 @@ class WipController extends Controller
 
     public function convertOrderToFg(Request $request, int $orderId)
     {
-        abort_unless(auth()->user() && (auth()->user()->role === 'admin' || auth()->user()->hasProductionPermission('production.mes.execute')), 403);
+        abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.execute'), 403);
 
         $request->validate([
             'warehouse_id' => 'required|exists:warehouses,id',

@@ -1,7 +1,7 @@
 {{-- Temp no-BOM flow: materials consumed on an order — by operation, by material, and every logged line. --}}
 @if(config('production.temp_flow'))
     @php
-        $cmRows = collect(app(\App\Domains\Production\Services\ProductionMaterialService::class)->consumptionReport($order));
+        $cmRows = isset($cmRows) ? collect($cmRows) : collect(app(\App\Domains\Production\Services\ProductionMaterialService::class)->consumptionReport($order));
         $cmByOperation = $cmRows->groupBy(fn ($r) => $r['operation_id'])->map(fn ($g) => [
             'operation' => trim(($g->first()['operation_number'] ?? '') . ' ' . ($g->first()['operation_name'] ?? '')),
             'lines' => $g->count(), 'logs' => $g->pluck('log_id')->unique()->count(),
