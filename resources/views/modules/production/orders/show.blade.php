@@ -478,6 +478,20 @@
                         @endif
                     </div>
                 </div>
+                @if($order->orderRequests->isNotEmpty())
+                    <div class="row erp-form-row mb-2">
+                        <div class="col-md-4"><span class="fw-semibold text-muted fs-13">MO Request:</span></div>
+                        <div class="col-md-8 d-flex flex-wrap gap-1">
+                            @foreach($order->orderRequests as $moReq)
+                                <button type="button"
+                                    class="badge bg-soft-primary text-primary border border-primary-subtle font-monospace fs-12"
+                                    onclick="openMoRequestModal({{ $moReq->id }})">
+                                    <i class="feather-eye me-1"></i>REQ-{{ str_pad($moReq->id, 5, '0', STR_PAD_LEFT) }}
+                                </button>
+                            @endforeach
+                        </div>
+                    </div>
+                @endif
                 @if($order->project)
                     <div class="row erp-form-row mb-2">
                         <div class="col-md-4">
@@ -4475,4 +4489,5 @@
                 container.innerHTML = html;
             }
         </script>
+    @include('modules.production.orders.partials.mo-request-modal')
 @endsection

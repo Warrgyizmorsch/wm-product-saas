@@ -208,6 +208,7 @@ Route::prefix('production')
         Route::resource('plans', ProductionPlanController::class);
 
         // ── Production Orders ─────────────────────────────────────────────────
+        Route::get('order-requests/{orderRequest}/modal', [ProductionOrderController::class, 'showRequestModal'])->whereNumber('orderRequest')->name('order-requests.modal');
         Route::post('plans/{plan}/create-order', [ProductionOrderController::class, 'createFromPlan'])->name('plans.create-order');
         Route::get('orders/ajax-engineering-status', [ProductionOrderController::class, 'getEngineeringStatus'])->name('orders.engineering-status'); // PO-IMPL-05
         Route::post('orders/bulk-action', [ProductionOrderController::class, 'bulkAction'])->name('orders.bulk-action');

@@ -100,7 +100,12 @@
                     <!-- Left Column -->
                     <div class="col-md-6 border-end">
                         <x-ui.odoo-form-ui type="select" :label="__('production.sales_order_request')" name="production_order_request_id" id="production_order_request_select">
-                            <option value="">{{ __('production.select_sales_request') }}</option>
+                            @if($productionOrderRequests->isEmpty())
+                                <option value="">No active MO Requests available to link</option>
+                                <option value="" disabled>Raise an MO Request from a Material Requirement to link it here.</option>
+                            @else
+                                <option value="">{{ __('production.select_sales_request') }}</option>
+                            @endif
                             @foreach($productionOrderRequests as $request)
                                 @php
                                     $deliveryItem = $request->materialRequirementItem;
@@ -110,14 +115,13 @@
                                 @endphp
                                 <option value="{{ $request->id }}"
                                     data-product-id="{{ $request->product_id }}"
+                                    data-product-label="{{ $product ? ($product->name . ' (' . $product->sku . ')') : '' }}"
                                     data-qty="{{ $request->quantity_requested }}"
                                     data-sales-order-id="{{ $sales?->id }}"
                                     data-sales-order-item-id="{{ $deliveryItem?->sales_order_item_id }}"
                                     @selected(old('production_order_request_id', $productionOrderRequestId ?? null) == $request->id)>
-                                    {{ $sales?->sales_order_number ?? 'Sales Order #' . ($sales?->id ?? 'N/A') }}
-                                    @if($delivery)
-                                        / {{ $delivery->requirement_number }}
-                                    @endif
+                                    REQ-{{ str_pad($request->id, 5, '0', STR_PAD_LEFT) }}
+                                    ({{ $sales?->sales_order_number ?? 'Direct' }}@if($delivery) / {{ $delivery->requirement_number }}@endif)
                                     @if($product)
                                         — {{ $product->name }} ({{ $product->sku }})
                                     @endif

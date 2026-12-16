@@ -326,6 +326,11 @@ class ProductionOrder extends BaseModel
         return $this->hasMany(ProductionSchedule::class, 'production_order_id');
     }
 
+    public function orderRequests(): HasMany
+    {
+        return $this->hasMany(ProductionOrderRequest::class, 'production_order_id');
+    }
+
     // ── Status Helpers ──
 
     public function isDraft(): bool

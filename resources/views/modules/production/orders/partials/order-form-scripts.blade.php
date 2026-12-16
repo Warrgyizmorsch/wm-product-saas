@@ -13,11 +13,17 @@
                     $('#sales_order_item_id').val('');
                 }
 
+                if (productId !== undefined && productId !== '') {
+                    var $prodSelect = $('#product_select');
+                    var pidStr = String(productId);
+                    if (!$prodSelect.find('option[value="' + pidStr + '"]').length) {
+                        var productLabel = selectedOption.data('product-label') || ('Product #' + pidStr);
+                        $prodSelect.append(new Option(productLabel, pidStr, true, true));
+                    }
+                    $prodSelect.val(pidStr).trigger('change').trigger('change.select2');
+                }
                 if (qty !== undefined && qty !== '') {
                     $('input[name="quantity_ordered"]').val(qty).trigger('input');
-                }
-                if (productId !== undefined && productId !== '') {
-                    $('#product_select').val(productId).trigger('change');
                 }
                 if (salesOrderId !== undefined && salesOrderId !== '') {
                     $('#sales_order_id').val(salesOrderId);

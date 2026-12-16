@@ -90,6 +90,7 @@ class MaterialRequirementController extends Controller
         $delivery = $this->requirementRepo->find($id);
         if (!$delivery) abort(404);
         $this->authorize('view', $delivery);
+        $delivery->loadMissing('items.productionOrderRequests');
 
         $warehouses = Warehouse::query()->where('status', 'active')->orderBy('name')->get();
         $defaultWarehouseId = Warehouse::where('tenant_id', $delivery->tenant_id)->orderBy('is_default', 'desc')->first()?->id ?? 1;

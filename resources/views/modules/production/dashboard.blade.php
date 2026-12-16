@@ -2480,11 +2480,15 @@
                                         @endphp
                                         <tr>
                                             <td class="ps-4">
-                                                <span
-                                                    class="fw-bold text-dark font-monospace">REQ-{{ str_pad($req->id, 5, '0', STR_PAD_LEFT) }}</span>
+                                                <button type="button"
+                                                    class="btn btn-link p-0 fw-bold text-primary font-monospace text-decoration-none"
+                                                    onclick="openMoRequestModal({{ $req->id }})"
+                                                    title="View MO Request details">
+                                                    REQ-{{ str_pad($req->id, 5, '0', STR_PAD_LEFT) }}
+                                                </button>
                                                 @if($so)
                                                     <div class="fs-11 text-muted font-monospace">SO:
-                                                        {{ $so->order_number ?? 'SO-' . $so->id }}
+                                                        {{ $so->sales_order_number ?? ('SO-' . $so->id) }}
                                                     </div>
                                                     @if($customer)
                                                         <small class="text-muted d-block fs-11">{{ $customer->name }}</small>
@@ -2508,10 +2512,17 @@
                                                 <x-ui.status-badge :status="$req->status" />
                                             </td>
                                             <td class="text-center pe-4">
-                                                <x-ui.button variant="primary" icon="feather-plus"
-                                                    href="{{ route('production.orders.create', ['request_id' => $req->id]) }}">
-                                                    {{ __('production.create_order') }}
-                                                </x-ui.button>
+                                                <div class="d-inline-flex align-items-center gap-1">
+                                                    <button type="button" class="btn btn-sm btn-light border"
+                                                        onclick="openMoRequestModal({{ $req->id }})"
+                                                        title="View MO Request">
+                                                        <i class="feather-eye"></i>
+                                                    </button>
+                                                    <x-ui.button variant="primary" icon="feather-plus"
+                                                        href="{{ route('production.orders.create', ['production_order_request_id' => $req->id]) }}">
+                                                        {{ __('production.create_order') }}
+                                                    </x-ui.button>
+                                                </div>
                                             </td>
                                         </tr>
                                     @empty
@@ -2876,6 +2887,8 @@
         </div>
 
     </div>
+
+    @include('modules.production.orders.partials.mo-request-modal')
 
     @push('scripts')
         <script>

@@ -95,6 +95,11 @@ class MaterialRequirementItem extends Model
         return $this->belongsTo(ProductionOrder::class, 'production_order_id');
     }
 
+    public function productionOrderRequests(): HasMany
+    {
+        return $this->hasMany(\App\Domains\Production\Models\ProductionOrderRequest::class, 'material_requirement_item_id');
+    }
+
     public function dispatchItems(): HasMany
     {
         return $this->hasMany(DispatchOrderItem::class, 'material_requirement_item_id');

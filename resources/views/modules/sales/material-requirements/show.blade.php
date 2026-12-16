@@ -660,11 +660,21 @@
                                                         @elseif ($method === 'manufacture')
                                                             @php
                                                                 $hasShortage = $availableQty < $pendingQty;
+                                                                $allMoReqs = $item->productionOrderRequests->sortByDesc('id');
+                                                                $activeMoReq = $allMoReqs->first(fn($r) => !in_array($r->status, ['rejected', 'completed', 'cancelled', 'production-order-cancelled'], true));
+                                                                $pastCancelledMoReqs = $allMoReqs->filter(fn($r) => in_array($r->status, ['cancelled', 'production-order-cancelled'], true));
                                                             @endphp
                                                             @if ($item->status === 'Waiting Production')
                                                                 <x-ui.badge :soft="true" variant="warning" class="fs-11 px-2 py-1 w-100 text-center fw-semibold">
                                                                     <i class="feather-clock me-1"></i>{{ __('crm.mo_raised') }}
                                                                 </x-ui.badge>
+                                                                @if ($activeMoReq)
+                                                                    <button type="button"
+                                                                        class="btn btn-xs btn-soft-primary w-100 mt-1 fs-11 fw-semibold"
+                                                                        onclick="openMoRequestModal({{ $activeMoReq->id }})">
+                                                                        <i class="feather-eye me-1"></i>REQ-{{ str_pad($activeMoReq->id, 5, '0', STR_PAD_LEFT) }}
+                                                                    </button>
+                                                                @endif
                                                             @else
                                                                 <div id="indent-btn-wrap-{{ $item->id }}" data-pending="{{ (int)$pendingQty }}" class="w-100 {{ $hasShortage ? '' : 'd-none' }}" style="{{ $hasShortage ? '' : 'display: none;' }}">
                                                                     <button
@@ -675,6 +685,14 @@
                                                                     ><i class="feather-cpu me-1"></i>{{ __('crm.gen_mo') }}</button>
                                                                 </div>
                                                             @endif
+                                                            @foreach ($pastCancelledMoReqs as $pastReq)
+                                                                <button type="button"
+                                                                    class="btn btn-xs btn-soft-secondary w-100 mt-1 fs-11 text-muted"
+                                                                    onclick="openMoRequestModal({{ $pastReq->id }})"
+                                                                    title="View cancelled MO Request">
+                                                                    <i class="feather-eye me-1"></i>REQ-{{ str_pad($pastReq->id, 5, '0', STR_PAD_LEFT) }} (Cancelled)
+                                                                </button>
+                                                            @endforeach
                                                         @endif
                                                     @else
                                                         <x-ui.badge :soft="true" variant="success" class="fs-11 px-2.5 py-1 fw-bold">
@@ -1084,6 +1102,7 @@
     </div>
 
     <x-ui.master-modals :masters="['warehouse']" />
+    @include('modules.production.orders.partials.mo-request-modal')
 @endsection
 
 

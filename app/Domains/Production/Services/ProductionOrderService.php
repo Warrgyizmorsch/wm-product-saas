@@ -1170,10 +1170,41 @@ class ProductionOrderService
                 }
             }
 
-            ProductionOrderRequest::where('tenant_id', $order->tenant_id)
+            $linkedRequests = ProductionOrderRequest::where('tenant_id', $order->tenant_id)
                 ->where('production_order_id', $order->id)
-                ->whereNotIn('status', ['completed', 'rejected', 'cancelled'])
-                ->update(['status' => 'cancelled']);
+                ->whereNotIn('status', ['completed', 'rejected', 'cancelled', 'production-order-cancelled'])
+                ->with(['materialRequirementItem.materialRequirement'])
+                ->get();
+
+            $mrService = app(\App\Domains\Sales\Services\MaterialRequirementService::class);
+            $touchedMrIds = [];
+
+            foreach ($linkedRequests as $req) {
+                $req->update(['status' => 'production-order-cancelled']);
+
+                $mrItem = $req->materialRequirementItem;
+                if ($mrItem) {
+                    $hasActiveReq = ProductionOrderRequest::where('tenant_id', $order->tenant_id)
+                        ->where('material_requirement_item_id', $mrItem->id)
+                        ->whereNotIn('status', ['rejected', 'completed', 'cancelled', 'production-order-cancelled'])
+                        ->exists();
+
+                    $itemUpdates = [];
+                    if ((int) $mrItem->production_order_id === (int) $order->id) {
+                        $itemUpdates['production_order_id'] = null;
+                    }
+                    if (!$hasActiveReq && $mrItem->status === 'Waiting Production') {
+                        $itemUpdates['status'] = (float) $mrItem->quantity_reserved > 0 ? 'Partially Reserved' : 'Pending';
+                    }
+                    if (!empty($itemUpdates)) {
+                        $mrItem->update($itemUpdates);
+                    }
+                    if ($mrItem->materialRequirement && !isset($touchedMrIds[$mrItem->materialRequirement->id])) {
+                        $touchedMrIds[$mrItem->materialRequirement->id] = true;
+                        $mrService->updateOverallDeliveryStatus($mrItem->materialRequirement->fresh());
+                    }
+                }
+            }
         });
     }
 

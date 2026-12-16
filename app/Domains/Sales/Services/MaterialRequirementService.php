@@ -191,7 +191,7 @@ class MaterialRequirementService
         return DB::transaction(function () use ($item, $qtyToMfg, $notes, $tenantId) {
             $existingRequest = ProductionOrderRequest::where('tenant_id', $tenantId)
                 ->where('material_requirement_item_id', $item->id)
-                ->whereNotIn('status', ['rejected', 'completed', 'cancelled'])
+                ->whereNotIn('status', ['rejected', 'completed', 'cancelled', 'production-order-cancelled'])
                 ->lockForUpdate()
                 ->first();
 

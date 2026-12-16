@@ -10,8 +10,6 @@
 @endpush
 
 @push('scripts')
-    <script src="{{ asset('assets/vendors/js/select2.min.js') }}"></script>
-    <script src="{{ asset('assets/vendors/js/select2-active.min.js') }}"></script>
     @include('modules.production.orders.partials.order-form-scripts')
 @endpush
 

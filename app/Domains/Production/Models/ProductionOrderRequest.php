@@ -53,4 +53,9 @@ class ProductionOrderRequest extends BaseModel
     {
         return $this->belongsTo(ProductionPlan::class, 'production_plan_id');
     }
+
+    public function createdBy(): BelongsTo
+    {
+        return $this->belongsTo(\App\Models\User::class, 'created_by');
+    }
 }

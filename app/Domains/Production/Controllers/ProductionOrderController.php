@@ -46,6 +46,83 @@ class ProductionOrderController extends Controller
         return view('modules.production.orders.index', compact('orders', 'statusCounts'));
     }
 
+    /**
+     * Return JSON details for an MO Request (ProductionOrderRequest) modal.
+     */
+    public function showRequestModal(int $orderRequest)
+    {
+        $user = Auth::user();
+        if (
+            !$user
+            || (
+                !Gate::forUser($user)->allows('viewAny', ProductionOrder::class)
+                && !Gate::forUser($user)->allows('viewAny', \App\Domains\Sales\Models\MaterialRequirement::class)
+            )
+        ) {
+            abort(403, 'Unauthorized.');
+        }
+
+        $tenantId = require_tenant_id();
+        $req = ProductionOrderRequest::where('tenant_id', $tenantId)
+            ->with([
+                'product',
+                'createdBy',
+                'productionOrder' => fn($q) => $q->withTrashed(),
+                'productionPlan',
+                'materialRequirementItem.materialRequirement.salesOrder.customer',
+                'materialRequirementItem.salesOrderItem.salesOrder.customer',
+            ])
+            ->findOrFail($orderRequest);
+
+        $mrItem = $req->materialRequirementItem;
+        $mr = $mrItem?->materialRequirement;
+        $so = $mrItem?->salesOrderItem?->salesOrder ?? $mr?->salesOrder;
+        $customer = $so?->customer;
+
+        return response()->json([
+            'id' => $req->id,
+            'ref' => 'REQ-' . str_pad((string) $req->id, 5, '0', STR_PAD_LEFT),
+            'status' => $req->status,
+            'quantity_requested' => (float) $req->quantity_requested,
+            'notes' => $req->notes,
+            'created_by' => $req->createdBy?->name,
+            'created_at' => $req->created_at?->format('d M Y, H:i'),
+            'product' => $req->product ? [
+                'id' => $req->product->id,
+                'name' => $req->product->name,
+                'sku' => $req->product->sku,
+            ] : null,
+            'material_requirement' => $mr ? [
+                'id' => $mr->id,
+                'number' => $mr->requirement_number,
+                'item_status' => $mrItem?->status,
+                'url' => route('inventory.material-requirements.show', $mr->id),
+            ] : null,
+            'sales_order' => $so ? [
+                'id' => $so->id,
+                'number' => $so->sales_order_number,
+                'customer' => $customer?->name,
+                'url' => route('sales.orders.show', $so->id),
+            ] : null,
+            'production_plan' => $req->productionPlan ? [
+                'id' => $req->productionPlan->id,
+                'number' => $req->productionPlan->plan_number ?? ('PLAN-' . $req->productionPlan->id),
+                'url' => route('production.plans.show', $req->productionPlan->id),
+            ] : null,
+            'production_order' => $req->productionOrder ? [
+                'id' => $req->productionOrder->id,
+                'number' => $req->productionOrder->order_number,
+                'status' => $req->productionOrder->status,
+                'url' => route('production.orders.show', $req->productionOrder->id),
+            ] : null,
+            'create_order_url' => (!$req->production_order_id
+                    && !in_array($req->status, ['cancelled', 'rejected', 'completed', 'production-order-cancelled'], true)
+                    && Gate::forUser($user)->allows('create', ProductionOrder::class))
+                ? route('production.orders.create', ['production_order_request_id' => $req->id])
+                : null,
+        ]);
+    }
+
     public function create(Request $request)
     {
         Gate::authorize('create', ProductionOrder::class);
@@ -213,6 +290,7 @@ class ProductionOrderController extends Controller
         abort_if(!$order, 404, 'Production Order not found.');
 
         Gate::authorize('view', $order);
+        $order->loadMissing('orderRequests');
 
         // Auto-completion is a separate concern and stays.
         if (in_array($order->status, ['released', 'in_progress'])) {
