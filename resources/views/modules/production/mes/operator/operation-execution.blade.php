@@ -36,6 +36,8 @@
 
 @section('content')
 
+    @include('modules.production.mes.partials.shift-timer-controls')
+
     {{-- ── MES Operation Execution Workflow Guidance Component ── --}}
     @php
         $maxSeq = $order->operations->max('sequence');
@@ -353,15 +355,61 @@
                     <x-ui.card :title="__('production.touch_controls')" class="h-100 border">
                         <div class="d-flex flex-column h-100 justify-content-between p-2">
                             @if($scheduleOp && ($scheduleOp->status === 'running' || $scheduleOp->status === 'paused'))
+                                @php $execShiftCtx = $shiftContext ?? []; @endphp
                                 <div class="text-center mb-4 bg-light py-3 rounded border">
                                     <div class="text-muted fs-11 uppercase font-semibold mb-1">Active Execution Time</div>
-                                    <h1 class="display-6 fw-bold text-dark font-monospace mb-0" id="opLiveTimer"
+                                    <h1 class="display-6 fw-bold text-dark font-monospace mb-0 mes-smart-timer" id="opLiveTimer"
+                                        data-sched-op-id="{{ $scheduleOp->id }}"
+                                        data-op-label="{{ ($order->order_number ?? '') . ' · ' . ($op->name ?? '') }}"
+                                        data-has-shift="{{ !empty($execShiftCtx['has_shift']) ? '1' : '0' }}"
+                                        data-shift-name="{{ $execShiftCtx['shift_name'] ?? '' }}"
+                                        data-shift-end-label="{{ $execShiftCtx['end_time'] ?? '' }}"
+                                        data-shift-end-at="{{ $execShiftCtx['shift_end_at'] ?? '' }}"
+                                        data-snoozed-until="{{ $execShiftCtx['shift_warning_snoozed_until'] ?? '' }}"
+                                        data-auto-pause-at="{{ $execShiftCtx['auto_pause_at'] ?? '' }}"
+                                        data-is-overtime="{{ !empty($execShiftCtx['is_overtime']) ? '1' : '0' }}"
+                                        data-server-time="{{ now()->toIso8601String() }}"
                                         data-status="{{ $scheduleOp->status }}"
                                         data-start="{{ $scheduleOp->actual_start ? $scheduleOp->actual_start->toIso8601String() : '' }}"
                                         data-paused-at="{{ $scheduleOp->last_paused_at ? $scheduleOp->last_paused_at->toIso8601String() : '' }}"
                                         data-accumulated-paused="{{ $scheduleOp->accumulated_paused_seconds ?? 0 }}">
                                         00:00:00
                                     </h1>
+                                    <div class="mt-2 d-flex justify-content-center flex-wrap gap-1.5 align-items-center">
+                                        @if(!empty($execShiftCtx['has_shift']))
+                                            <span class="badge bg-soft-info text-info border fs-11">
+                                                <i class="feather-clock me-1"></i>{{ $execShiftCtx['shift_name'] }} ({{ $execShiftCtx['start_time'] ?? '' }}–{{ $execShiftCtx['end_time'] ?? '' }})
+                                            </span>
+                                        @endif
+                                        <span class="badge bg-warning text-dark font-monospace fs-11 mes-overtime-badge {{ !empty($execShiftCtx['is_overtime']) ? '' : 'd-none' }}" data-op-id="{{ $scheduleOp->id }}">
+                                            <i class="feather-zap me-1"></i>OVERTIME
+                                        </span>
+                                        <span class="badge bg-soft-primary text-primary border border-primary-subtle font-monospace fs-11 mes-autopause-badge {{ !empty($execShiftCtx['has_auto_pause_scheduled']) ? '' : 'd-none' }}" data-op-id="{{ $scheduleOp->id }}">
+                                            Auto-Pause in <span class="countdown-val">--:--</span>
+                                            <button type="button" class="btn-close ms-1 mes-act-cancel-autopause" data-sched-op="{{ $scheduleOp->id }}" style="font-size: 8px;" title="Clear Auto-Pause"></button>
+                                        </span>
+                                    </div>
+                                    @if($scheduleOp->status === 'running')
+                                        <div class="mt-2 d-flex justify-content-center flex-wrap gap-1">
+                                            <div class="btn-group btn-group-sm">
+                                                <button type="button" class="btn btn-outline-secondary dropdown-toggle fs-11" data-bs-toggle="dropdown" aria-expanded="false">
+                                                    <i class="feather-clock me-1"></i>Set Auto-Pause Timer
+                                                </button>
+                                                <ul class="dropdown-menu fs-12">
+                                                    <li><button type="button" class="dropdown-item mes-act-autopause" data-sched-op="{{ $scheduleOp->id }}" data-minutes="15">After 15 minutes</button></li>
+                                                    <li><button type="button" class="dropdown-item mes-act-autopause" data-sched-op="{{ $scheduleOp->id }}" data-minutes="30">After 30 minutes</button></li>
+                                                    <li><button type="button" class="dropdown-item mes-act-autopause" data-sched-op="{{ $scheduleOp->id }}" data-minutes="50">After 50 minutes</button></li>
+                                                    <li><button type="button" class="dropdown-item mes-act-autopause" data-sched-op="{{ $scheduleOp->id }}" data-minutes="60">After 1 hour</button></li>
+                                                    <li><button type="button" class="dropdown-item mes-act-autopause-custom" data-sched-op="{{ $scheduleOp->id }}">Custom minutes...</button></li>
+                                                </ul>
+                                            </div>
+                                            @if(empty($execShiftCtx['is_overtime']))
+                                                <button type="button" class="btn btn-sm btn-outline-primary fs-11 mes-act-overtime" data-sched-op="{{ $scheduleOp->id }}">
+                                                    <i class="feather-zap me-1"></i>Continue (Overtime)
+                                                </button>
+                                            @endif
+                                        </div>
+                                    @endif
                                 </div>
                             @endif
 
@@ -582,6 +630,14 @@
                 </div>
             @endif
 
+            @include('modules.production.mes.partials.time-logs-table', [
+                'timeLogs' => $timeLogs ?? collect(),
+                'operationsForAdjustment' => collect([$op])->filter(fn ($o) => $o->actual_start_time || in_array($o->status, ['running', 'paused', 'completed'], true)),
+                'defaultOperationId' => $op->id,
+                'canAdjustTime' => $canAdjustTime ?? false,
+                'modalId' => 'opManualTimeGapModal',
+            ])
+
         </x-ui.odoo-form-ui>
 
     </div>{{-- end .erp-single-panel --}}
@@ -661,7 +717,15 @@
                                 {{ number_format($item['remaining_to_process'], 2) }})
                             </option>
                         @endforeach
-                    </x-ui.odoo-form-ui>
+                        @include('modules.production.mes.partials.time-logs-table', [
+                'timeLogs' => $timeLogs ?? collect(),
+                'operationsForAdjustment' => collect([$op])->filter(fn ($o) => $o->actual_start_time || in_array($o->status, ['running', 'paused', 'completed'], true)),
+                'defaultOperationId' => $op->id,
+                'canAdjustTime' => $canAdjustTime ?? false,
+                'modalId' => 'opManualTimeGapModal',
+            ])
+
+        </x-ui.odoo-form-ui>
                 @endif
                 <x-ui.odoo-form-ui type="input"
                     label="{{ $isQcRequired ? 'Processed Output Qty (Pending QC)' : 'Quantity Produced / Output' }}"
@@ -691,6 +755,14 @@
                     {{ $operator->name }} ({{ ucfirst($operator->role) }})
                 </option>
             @endforeach
+            @include('modules.production.mes.partials.time-logs-table', [
+                'timeLogs' => $timeLogs ?? collect(),
+                'operationsForAdjustment' => collect([$op])->filter(fn ($o) => $o->actual_start_time || in_array($o->status, ['running', 'paused', 'completed'], true)),
+                'defaultOperationId' => $op->id,
+                'canAdjustTime' => $canAdjustTime ?? false,
+                'modalId' => 'opManualTimeGapModal',
+            ])
+
         </x-ui.odoo-form-ui>
 
         <x-ui.odoo-form-ui type="textarea" label="Remarks / Instructions" name="remarks"

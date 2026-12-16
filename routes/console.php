@@ -36,6 +36,11 @@ Schedule::command('production:process-calculation-countdowns')
     ->everyMinute()
     ->withoutOverlapping();
 
+// Auto-pause running MES operations when their scheduled shift-end / auto-pause timer expires.
+Schedule::command('production:process-auto-pauses')
+    ->everyMinute()
+    ->withoutOverlapping();
+
 // PX-10: operation readiness is refreshed on events and by this sweep — never by opening an order page.
 Schedule::command('production:reconcile-readiness')
     ->everyFiveMinutes()

@@ -383,6 +383,13 @@ class ProductionOrderOperation extends BaseModel
         return $this->hasMany(ProductionOrderProgressLog::class, 'operation_id');
     }
 
+    public function timeLogs(): HasMany
+    {
+        return $this->hasMany(ProductionOperationTimeLog::class, 'production_order_operation_id')
+            ->orderBy('occurred_at')
+            ->orderBy('id');
+    }
+
     public function scheduleOperation(): \Illuminate\Database\Eloquent\Relations\HasOne
     {
         return $this->hasOne(ProductionScheduleOperation::class, 'production_order_operation_id');

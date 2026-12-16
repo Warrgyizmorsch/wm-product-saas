@@ -6,9 +6,13 @@ use App\Http\Controllers\Controller;
 use App\Domains\Production\Models\ProductionSchedule;
 use App\Domains\Production\Models\ProductionScheduleOperation;
 use App\Domains\Production\Services\MesExecutionService;
+use App\Domains\Production\Services\OperationShiftContextService;
+use App\Domains\Production\Services\OperationTimeLogService;
 use Illuminate\Http\Request;
 use App\Domains\Production\Requests\MesCompleteOperationRequest;
+use Illuminate\Support\Carbon;
 use InvalidArgumentException;
+use App\Domains\Production\Models\ProductionOperationTimeLog;
 use App\Domains\Production\Models\ProductionOperatorAssignment;
 use App\Domains\Production\Models\ProductionOrderOperation;
 use App\Domains\Production\Models\ProductionBatch;
@@ -27,7 +31,9 @@ use Illuminate\Support\Facades\DB;
 class MesController extends Controller
 {
     public function __construct(
-        private readonly MesExecutionService $mesService
+        private readonly MesExecutionService $mesService,
+        private readonly ?OperationTimeLogService $timeLogService = null,
+        private readonly ?OperationShiftContextService $shiftContextService = null
     ) {
     }
 
@@ -44,6 +50,8 @@ class MesController extends Controller
         $productId = $request->input('product_id');
         $workCenterId = $request->input('work_center_id');
         $status = $request->input('status');
+
+        $this->resolveTimeLogService()->processExpiredAutoPauses($tenantId);
 
         // Retrieve active schedules in this tenant with operations
         $activeSchedulesQuery = ProductionSchedule::with([
@@ -295,6 +303,15 @@ class MesController extends Controller
         // Shifts assigned/active
         $shifts = ProductionShift::where('tenant_id', $tenantId)->where('active', true)->get();
 
+        // Smart Shift Timer Context per schedule operation (real shift windows + snooze/auto-pause/overtime)
+        $shiftCtxSvc = $this->resolveShiftContextService();
+        $shiftContextsBySchedOp = [];
+        foreach ($activeSchedules as $sched) {
+            foreach ($sched->operations as $sOp) {
+                $shiftContextsBySchedOp[$sOp->id] = $shiftCtxSvc->getShiftContext($sOp);
+            }
+        }
+
         // Operators list for shopfloor operator assignment, Work Centers, & Machines (QF-05: no plan picker any more)
         $operators = \App\Models\User::where('tenant_id', $tenantId)->get();
         $workCenters = \App\Domains\Production\Models\WorkCenter::where('tenant_id', $tenantId)->where(function($q) { $q->where('status', 'active')->orWhereNull('status'); })->get();
@@ -320,7 +337,8 @@ class MesController extends Controller
             'mesBomItemsByKey',
             'mesLoggedQtyByOp',
             'mesQcAggByOp',
-            'mesScrapsByOp'
+            'mesScrapsByOp',
+            'shiftContextsBySchedOp'
         ));
     }
 
@@ -900,6 +918,7 @@ class MesController extends Controller
     {
         abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.execute'), 403);
         $tenantId = require_tenant_id();
+        $this->resolveTimeLogService()->processExpiredAutoPauses($tenantId);
         $op = ProductionOrderOperation::with(['order.product', 'workCenter', 'machine', 'manualProduction'])->findOrFail($opId);
 
         $order = $op->order;
@@ -961,6 +980,18 @@ class MesController extends Controller
         // QU-05: this operation's NCRs with units still to decide and its open rework orders (buttons to those pages)
         $ncrActions = app(\App\Domains\Production\Services\NcrDecisionService::class)->forOperations($tenantId, [$op->id]);
 
+        $shiftContext = $scheduleOp ? $this->resolveShiftContextService()->getShiftContext($scheduleOp) : null;
+        $timeLogs = ProductionOperationTimeLog::where('tenant_id', $tenantId)
+            ->where('production_order_operation_id', $op->id)
+            ->where('is_active', true)
+            ->with(['shift', 'machine', 'operator', 'creator'])
+            ->orderByDesc('occurred_at')
+            ->orderByDesc('id')
+            ->get();
+        $canAdjustTime = auth()->user()->hasProductionPermission('production.mes.adjust_time')
+            && $order
+            && $this->resolveTimeLogService()->canAdjustOrder($order);
+
         return view('modules.production.mes.operator.operation-execution', compact(
             'ncrActions',
             'op',
@@ -980,7 +1011,197 @@ class MesController extends Controller
             'scrapQty',
             'rejectedQty',
             'remainingQty',
-            'progressPercent'
+            'progressPercent',
+            'shiftContext',
+            'timeLogs',
+            'canAdjustTime'
         ));
+    }
+
+    public function shiftTimersStatus(Request $request)
+    {
+        abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.execute'), 403);
+        $tenantId = require_tenant_id();
+
+        $rawIds = $request->input('schedule_op_ids', []);
+        if (is_string($rawIds)) {
+            $rawIds = array_filter(explode(',', $rawIds));
+        }
+        $scheduleOpIds = array_values(array_unique(array_filter(array_map('intval', (array) $rawIds))));
+
+        return response()->json(
+            $this->resolveTimeLogService()->getShiftTimersStatus($tenantId, $scheduleOpIds)
+        );
+    }
+
+    public function snoozeShiftWarning(Request $request, int $op)
+    {
+        abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.execute'), 403);
+
+        $validated = $request->validate([
+            'minutes' => 'nullable|integer|min:1|max:240',
+        ]);
+
+        try {
+            $tenantId = require_tenant_id();
+            $schedOp = ProductionScheduleOperation::where('tenant_id', $tenantId)->findOrFail($op);
+            $minutes = (int) ($validated['minutes'] ?? 10);
+            $updated = $this->resolveTimeLogService()->snoozeShiftWarning($schedOp, $minutes);
+
+            return $this->timerActionResponse($request, "Shift warning snoozed for {$minutes} minute(s).", [
+                'schedule_operation_id' => $updated->id,
+                'shift_context'         => $this->resolveShiftContextService()->getShiftContext($updated),
+            ]);
+        } catch (InvalidArgumentException $e) {
+            return $this->timerErrorResponse($request, $e->getMessage());
+        }
+    }
+
+    public function scheduleAutoPause(Request $request, int $op)
+    {
+        abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.execute'), 403);
+
+        $validated = $request->validate([
+            'auto_pause_at' => 'nullable|date',
+            'minutes'       => 'nullable|integer|min:1|max:1440',
+        ]);
+
+        try {
+            $tenantId = require_tenant_id();
+            $schedOp = ProductionScheduleOperation::where('tenant_id', $tenantId)->findOrFail($op);
+
+            if (!empty($validated['auto_pause_at'])) {
+                $autoPauseAt = Carbon::parse($validated['auto_pause_at']);
+            } elseif (!empty($validated['minutes'])) {
+                $autoPauseAt = now()->addMinutes((int) $validated['minutes']);
+            } else {
+                $ctx = $this->resolveShiftContextService()->getShiftContext($schedOp);
+                if (empty($ctx['shift_end_at'])) {
+                    throw new InvalidArgumentException('No active shift end time could be resolved; please specify an auto-pause time.');
+                }
+                $autoPauseAt = Carbon::parse($ctx['shift_end_at']);
+            }
+
+            $updated = $this->resolveTimeLogService()->scheduleAutoPause($schedOp, $autoPauseAt);
+
+            return $this->timerActionResponse(
+                $request,
+                'Auto-pause scheduled for ' . $updated->auto_pause_at->format('Y-m-d H:i:s') . '.',
+                [
+                    'schedule_operation_id' => $updated->id,
+                    'shift_context'         => $this->resolveShiftContextService()->getShiftContext($updated),
+                ]
+            );
+        } catch (InvalidArgumentException $e) {
+            return $this->timerErrorResponse($request, $e->getMessage());
+        }
+    }
+
+    public function cancelAutoPause(Request $request, int $op)
+    {
+        abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.execute'), 403);
+
+        try {
+            $tenantId = require_tenant_id();
+            $schedOp = ProductionScheduleOperation::where('tenant_id', $tenantId)->findOrFail($op);
+            $updated = $this->resolveTimeLogService()->cancelAutoPause($schedOp);
+
+            return $this->timerActionResponse($request, 'Scheduled auto-pause cancelled.', [
+                'schedule_operation_id' => $updated->id,
+                'shift_context'         => $this->resolveShiftContextService()->getShiftContext($updated),
+            ]);
+        } catch (InvalidArgumentException $e) {
+            return $this->timerErrorResponse($request, $e->getMessage());
+        }
+    }
+
+    public function continueOvertime(Request $request, int $op)
+    {
+        abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.execute'), 403);
+
+        $validated = $request->validate([
+            'remarks' => 'nullable|string|max:500',
+        ]);
+
+        try {
+            $tenantId = require_tenant_id();
+            $schedOp = ProductionScheduleOperation::where('tenant_id', $tenantId)->findOrFail($op);
+            $updated = $this->resolveTimeLogService()->continueOvertime(
+                $schedOp,
+                auth()->id(),
+                $validated['remarks'] ?? null
+            );
+
+            return $this->timerActionResponse($request, 'Operation switched to overtime tracking.', [
+                'schedule_operation_id' => $updated->id,
+                'shift_context'         => $this->resolveShiftContextService()->getShiftContext($updated),
+            ]);
+        } catch (InvalidArgumentException $e) {
+            return $this->timerErrorResponse($request, $e->getMessage());
+        }
+    }
+
+    public function addManualTimeGap(Request $request, int $orderOp)
+    {
+        abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.adjust_time'), 403);
+
+        $validated = $request->validate([
+            'pause_at'  => 'required|date',
+            'resume_at' => 'required|date|after:pause_at',
+            'remarks'   => 'nullable|string|max:1000',
+        ]);
+
+        try {
+            $tenantId = require_tenant_id();
+            $operation = ProductionOrderOperation::where('tenant_id', $tenantId)->findOrFail($orderOp);
+            $result = $this->resolveTimeLogService()->addManualTimeGap(
+                $operation,
+                Carbon::parse($validated['pause_at']),
+                Carbon::parse($validated['resume_at']),
+                $validated['remarks'] ?? null,
+                (int) auth()->id()
+            );
+
+            return $this->timerActionResponse($request, 'Manual time gap logged and operation time recalculated.', [
+                'order_operation_id' => $operation->id,
+                'recalculation'      => $result['recalculation'],
+            ]);
+        } catch (InvalidArgumentException $e) {
+            return $this->timerErrorResponse($request, $e->getMessage());
+        }
+    }
+
+    private function resolveTimeLogService(): OperationTimeLogService
+    {
+        return $this->timeLogService ?? app(OperationTimeLogService::class);
+    }
+
+    private function resolveShiftContextService(): OperationShiftContextService
+    {
+        return $this->shiftContextService ?? app(OperationShiftContextService::class);
+    }
+
+    private function timerActionResponse(Request $request, string $message, array $payload = [])
+    {
+        if ($request->expectsJson()) {
+            return response()->json(array_merge([
+                'success' => true,
+                'message' => $message,
+            ], $payload));
+        }
+
+        return redirect()->back()->with('success', $message);
+    }
+
+    private function timerErrorResponse(Request $request, string $message)
+    {
+        if ($request->expectsJson()) {
+            return response()->json([
+                'success' => false,
+                'message' => $message,
+            ], 422);
+        }
+
+        return redirect()->back()->with('error', $message);
     }
 }

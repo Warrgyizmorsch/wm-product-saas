@@ -5,8 +5,10 @@ namespace App\Domains\Production\Controllers;
 use App\Http\Controllers\Controller;
 use App\Domains\Production\Models\ProductionWip;
 use App\Domains\Production\Models\ProductionWipTransaction;
+use App\Domains\Production\Models\ProductionOperationTimeLog;
 use App\Domains\Production\Models\ProductionOrderOperation;
 use App\Domains\Production\Repositories\ProductionWipRepositoryInterface;
+use App\Domains\Production\Services\OperationTimeLogService;
 use App\Domains\Production\Services\ProductionWipService;
 use App\Domains\Inventory\Models\Warehouse;
 use Illuminate\Http\Request;
@@ -185,13 +187,31 @@ class WipController extends Controller
         abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.execute'), 403);
         $tenantId = require_tenant_id();
 
+        $timeLogService = app(OperationTimeLogService::class);
+        $timeLogService->processExpiredAutoPauses($tenantId);
+
         $wip = ProductionWip::where('tenant_id', $tenantId)
             ->with(['order.operations.workCenter', 'product', 'currentRoutingOperation', 'currentWorkCenter', 'currentMachine', 'transactions.fromOperation', 'transactions.toOperation', 'transactions.operator'])
             ->findOrFail($id);
 
         $warehouses = Warehouse::where('tenant_id', $tenantId)->orderByDesc('is_default')->get();
 
-        return view('modules.production.wip.show', compact('wip', 'warehouses'));
+        $timeLogs = ProductionOperationTimeLog::where('tenant_id', $tenantId)
+            ->where(function ($q) use ($wip) {
+                $q->where('production_wip_id', $wip->id)
+                    ->orWhere('production_order_id', $wip->production_order_id);
+            })
+            ->where('is_active', true)
+            ->with(['orderOperation', 'shift', 'machine', 'operator', 'creator'])
+            ->orderByDesc('occurred_at')
+            ->orderByDesc('id')
+            ->get();
+
+        $canAdjustTime = auth()->user()->hasProductionPermission('production.mes.adjust_time')
+            && $wip->order
+            && $timeLogService->canAdjustOrder($wip->order);
+
+        return view('modules.production.wip.show', compact('wip', 'warehouses', 'timeLogs', 'canAdjustTime'));
     }
 
     public function transfer(Request $request, int $id)

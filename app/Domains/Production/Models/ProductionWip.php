@@ -125,6 +125,13 @@ class ProductionWip extends BaseModel
         return $this->hasMany(ProductionWipTransaction::class, 'wip_id');
     }
 
+    public function timeLogs(): HasMany
+    {
+        return $this->hasMany(ProductionOperationTimeLog::class, 'production_wip_id')
+            ->orderBy('occurred_at')
+            ->orderBy('id');
+    }
+
     public function creator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');

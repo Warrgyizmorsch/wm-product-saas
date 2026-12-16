@@ -84,6 +84,7 @@ class RbacSeeder extends Seeder
         // PX-09: only the production manager may log output beyond the ready quantity (every use is logged).
         $this->grant($roles['production_manager'], [
             'production.mes.override_readiness' => $permissions['production.mes.override_readiness'],
+            'production.mes.adjust_time' => $permissions['production.mes.adjust_time'],
         ], RolePermission::SCOPE_TENANT);
 
         $this->grant($roles['sales_manager'], [
@@ -626,6 +627,7 @@ class RbacSeeder extends Seeder
             ['name' => 'production.order.cancel', 'module' => 'production', 'entity' => 'order', 'action' => 'cancel'],
             ['name' => 'production.mes.execute', 'module' => 'production', 'entity' => 'mes', 'action' => 'execute'],
             ['name' => 'production.mes.override_readiness', 'module' => 'production', 'entity' => 'mes', 'action' => 'override_readiness'],
+            ['name' => 'production.mes.adjust_time', 'module' => 'production', 'entity' => 'mes', 'action' => 'adjust_time'],
             ['name' => 'production.schedule.manage', 'module' => 'production', 'entity' => 'schedule', 'action' => 'manage'],
             ['name' => 'production.intelligence.view', 'module' => 'production', 'entity' => 'intelligence', 'action' => 'view'],
             ['name' => 'production.quality.manage', 'module' => 'production', 'entity' => 'quality', 'action' => 'manage'],

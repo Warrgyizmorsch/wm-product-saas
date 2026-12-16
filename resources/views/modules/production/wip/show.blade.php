@@ -314,6 +314,18 @@
                     </div>
                 </div>
             </div>
+
+            {{-- Shop-Floor Time & Event Logs (Play, Pause, Auto-Pause, Progress & Manual Gaps) --}}
+            <div class="col-12">
+                @include('modules.production.mes.partials.time-logs-table', [
+                    'timeLogs' => $timeLogs ?? collect(),
+                    'operationsForAdjustment' => ($wip->order?->operations ?? collect())
+                        ->where('is_external', false)
+                        ->filter(fn ($o) => $o->actual_start_time || in_array($o->status, ['running', 'paused', 'completed'], true)),
+                    'canAdjustTime' => $canAdjustTime ?? false,
+                    'modalId' => 'wipManualTimeGapModal',
+                ])
+            </div>
         </div>
     </div>
 

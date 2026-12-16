@@ -293,6 +293,8 @@ Route::prefix('production')
 
         // ── MES / Shop Floor ──────────────────────────────────────────────────
         Route::get('mes', [MesController::class, 'dashboard'])->name('mes.dashboard');
+        Route::get('mes/shift-timers-status', [MesController::class, 'shiftTimersStatus'])->name('mes.shift-timers-status');
+        Route::post('mes/operations/{orderOp}/manual-time-gap', [MesController::class, 'addManualTimeGap'])->name('mes.operations.manual-time-gap');
 
         // Keep the concrete downtime endpoint ahead of the generic operation route so
         // /production/mes/downtime/start resolves to DowntimeController instead of MesController.
@@ -305,6 +307,10 @@ Route::prefix('production')
         Route::post('mes/{op}/hold', [MesController::class, 'hold'])->name('mes.hold');
         Route::post('mes/{op}/cancel', [MesController::class, 'cancel'])->name('mes.cancel');
         Route::post('mes/{op}/andon-alert', [MesController::class, 'reportAndonAlert'])->name('mes.andon-alert');
+        Route::post('mes/{op}/snooze-shift-warning', [MesController::class, 'snoozeShiftWarning'])->name('mes.snooze-shift-warning');
+        Route::post('mes/{op}/schedule-auto-pause', [MesController::class, 'scheduleAutoPause'])->name('mes.schedule-auto-pause');
+        Route::post('mes/{op}/cancel-auto-pause', [MesController::class, 'cancelAutoPause'])->name('mes.cancel-auto-pause');
+        Route::post('mes/{op}/continue-overtime', [MesController::class, 'continueOvertime'])->name('mes.continue-overtime');
 
         Route::post('mes/{op}/scrap', [MesController::class, 'recordOperationalScrap'])->name('mes.scrap');
         // SF-6: "Raise PR / PO" for an outsourced operation from the MES floor (order-operation id)

@@ -329,6 +329,8 @@
 
 @section('content')
 
+    @include('modules.production.mes.partials.shift-timer-controls')
+
     {{-- ── Shop Floor (MES) Workflow Guidance Component ── --}}
     <x-ui.workflow-guide :title="__('production.whats_next')">
         @if(isset($activeSchedules) && $activeSchedules->count() > 0)
@@ -783,6 +785,24 @@
                                                                         <i class="feather-check-circle fs-12"></i>
                                                                     </button>
                                                                 </span>
+                                                                <div class="btn-group d-inline-block">
+                                                                    <button type="button" class="action-icon-btn dropdown-toggle"
+                                                                        data-bs-toggle="dropdown" aria-expanded="false"
+                                                                        title="Shift Auto-Pause Timer / Overtime">
+                                                                        <i class="feather-clock fs-12"></i>
+                                                                    </button>
+                                                                    <ul class="dropdown-menu fs-12 shadow-sm">
+                                                                        <li class="dropdown-header fs-10 text-uppercase">Auto-Pause After (Optional)</li>
+                                                                        <li><button type="button" class="dropdown-item mes-act-autopause" data-sched-op="{{ $op->id }}" data-minutes="15">After 15 minutes</button></li>
+                                                                        <li><button type="button" class="dropdown-item mes-act-autopause" data-sched-op="{{ $op->id }}" data-minutes="30">After 30 minutes</button></li>
+                                                                        <li><button type="button" class="dropdown-item mes-act-autopause" data-sched-op="{{ $op->id }}" data-minutes="50">After 50 minutes</button></li>
+                                                                        <li><button type="button" class="dropdown-item mes-act-autopause" data-sched-op="{{ $op->id }}" data-minutes="60">After 1 hour</button></li>
+                                                                        <li><button type="button" class="dropdown-item mes-act-autopause-custom" data-sched-op="{{ $op->id }}">Custom minutes...</button></li>
+                                                                        <li><hr class="dropdown-divider"></li>
+                                                                        <li><button type="button" class="dropdown-item mes-act-overtime text-primary" data-sched-op="{{ $op->id }}"><i class="feather-zap me-1"></i>Continue Working (Overtime)</button></li>
+                                                                        <li><button type="button" class="dropdown-item mes-act-cancel-autopause text-danger" data-sched-op="{{ $op->id }}">Clear Auto-Pause Timer</button></li>
+                                                                    </ul>
+                                                                </div>
                                                             @elseif(in_array($op->status, ['paused', 'ready'], true) && $matBlocked)
                                                                 {{-- TT-04: Start / Resume refused while the issued material does not cover the next unit --}}
                                                                 <span class="action-icon-btn opacity-65 border-danger" data-bs-toggle="tooltip"
@@ -814,6 +834,24 @@
                                                                         <i class="feather-check-circle fs-12"></i>
                                                                     </button>
                                                                 </span>
+                                                                <div class="btn-group d-inline-block">
+                                                                    <button type="button" class="action-icon-btn dropdown-toggle"
+                                                                        data-bs-toggle="dropdown" aria-expanded="false"
+                                                                        title="Shift Auto-Pause Timer / Overtime">
+                                                                        <i class="feather-clock fs-12"></i>
+                                                                    </button>
+                                                                    <ul class="dropdown-menu fs-12 shadow-sm">
+                                                                        <li class="dropdown-header fs-10 text-uppercase">Auto-Pause After (Optional)</li>
+                                                                        <li><button type="button" class="dropdown-item mes-act-autopause" data-sched-op="{{ $op->id }}" data-minutes="15">After 15 minutes</button></li>
+                                                                        <li><button type="button" class="dropdown-item mes-act-autopause" data-sched-op="{{ $op->id }}" data-minutes="30">After 30 minutes</button></li>
+                                                                        <li><button type="button" class="dropdown-item mes-act-autopause" data-sched-op="{{ $op->id }}" data-minutes="50">After 50 minutes</button></li>
+                                                                        <li><button type="button" class="dropdown-item mes-act-autopause" data-sched-op="{{ $op->id }}" data-minutes="60">After 1 hour</button></li>
+                                                                        <li><button type="button" class="dropdown-item mes-act-autopause-custom" data-sched-op="{{ $op->id }}">Custom minutes...</button></li>
+                                                                        <li><hr class="dropdown-divider"></li>
+                                                                        <li><button type="button" class="dropdown-item mes-act-overtime text-primary" data-sched-op="{{ $op->id }}"><i class="feather-zap me-1"></i>Continue Working (Overtime)</button></li>
+                                                                        <li><button type="button" class="dropdown-item mes-act-cancel-autopause text-danger" data-sched-op="{{ $op->id }}">Clear Auto-Pause Timer</button></li>
+                                                                    </ul>
+                                                                </div>
                                                             @elseif($op->status === 'ready')
                                                                 <form method="POST" action="{{ route('production.mes.start', $op->id) }}"
                                                                     class="d-inline">
@@ -920,10 +958,22 @@
                                                     @endif
                                                 </div>
 
+                                                @php
+                                                    $shiftCtx = $shiftContextsBySchedOp[$op->id] ?? [];
+                                                @endphp
                                                 @if($op->status === 'running')
-                                                    <div class="mt-1">
+                                                    <div class="mt-1 d-flex flex-wrap align-items-center gap-1">
                                                         <span
-                                                            class="badge bg-soft-success text-success border font-monospace mes-timer-block shadow-none py-1 px-1.5 fs-10"
+                                                            class="badge bg-soft-success text-success border font-monospace mes-timer-block mes-smart-timer shadow-none py-1 px-1.5 fs-10"
+                                                            data-sched-op-id="{{ $op->id }}"
+                                                            data-op-label="{{ ($order->order_number ?? '') . ' · ' . ($orderOp->name ?? 'Operation #' . $op->id) }}"
+                                                            data-has-shift="{{ !empty($shiftCtx['has_shift']) ? '1' : '0' }}"
+                                                            data-shift-name="{{ $shiftCtx['shift_name'] ?? '' }}"
+                                                            data-shift-end-label="{{ $shiftCtx['end_time'] ?? '' }}"
+                                                            data-shift-end-at="{{ $shiftCtx['shift_end_at'] ?? '' }}"
+                                                            data-snoozed-until="{{ $shiftCtx['shift_warning_snoozed_until'] ?? '' }}"
+                                                            data-auto-pause-at="{{ $shiftCtx['auto_pause_at'] ?? '' }}"
+                                                            data-is-overtime="{{ !empty($shiftCtx['is_overtime']) ? '1' : '0' }}"
                                                             data-start="{{ $op->actual_start ? $op->actual_start->toISOString() : '' }}"
                                                             data-planned-start="{{ $op->planned_start ? $op->planned_start->toISOString() : '' }}"
                                                             data-finish="{{ $op->planned_finish ? $op->planned_finish->toISOString() : '' }}"
@@ -934,6 +984,10 @@
                                                             data-bs-placement="top" title="Active Run Time (Excluding Paused Time)">
                                                             <i class="feather-clock me-1"></i><span
                                                                 class="timer-elapsed">00:00:00</span>
+                                                        </span>
+                                                        <span class="badge bg-warning text-dark font-monospace fs-9 py-0.5 px-1.5 mes-overtime-badge {{ !empty($shiftCtx['is_overtime']) ? '' : 'd-none' }}" data-op-id="{{ $op->id }}">OVERTIME</span>
+                                                        <span class="badge bg-soft-info text-info border border-info-subtle font-monospace fs-9 py-0.5 px-1.5 mes-autopause-badge {{ !empty($shiftCtx['has_auto_pause_scheduled']) ? '' : 'd-none' }}" data-op-id="{{ $op->id }}">
+                                                            Auto-Pause <span class="countdown-val">--:--</span>
                                                         </span>
                                                     </div>
                                                 @elseif($op->status === 'paused')
@@ -977,8 +1031,16 @@
                                                     <small class="text-muted d-block fs-9 mt-0.5">Vendor time:
                                                         {{ \App\Domains\Production\Services\SubcontractDates::formatHours($orderOp->vendorTotalHours()) }}</small>
                                                 @else
+                                                    @php
+                                                        $shiftLabel = !empty($shiftCtx['has_shift'])
+                                                            ? ($shiftCtx['shift_name'] . ' (' . ($shiftCtx['start_time'] ?? '') . '–' . ($shiftCtx['end_time'] ?? '') . ')')
+                                                            : __('production.day_shift');
+                                                    @endphp
                                                     <span class="badge bg-soft-info text-info border fs-10" data-bs-toggle="tooltip"
-                                                        data-bs-placement="top" title="Active Shift: Day Shift">{{ __('production.day_shift') }}</span>
+                                                        data-bs-placement="top" title="Active Shift: {{ $shiftLabel }}">{{ !empty($shiftCtx['has_shift']) ? $shiftCtx['shift_name'] : __('production.day_shift') }}</span>
+                                                    @if(!empty($shiftCtx['has_shift']))
+                                                        <small class="text-muted d-block fs-9 font-monospace mt-0.5">{{ $shiftCtx['start_time'] ?? '' }}–{{ $shiftCtx['end_time'] ?? '' }}</small>
+                                                    @endif
                                                     <small
                                                         class="text-muted d-block fs-9 mt-0.5">Target={{ number_format($moQty, 0) }}</small>
                                                 @endif

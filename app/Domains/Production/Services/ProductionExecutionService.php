@@ -7,6 +7,7 @@ use App\Domains\Inventory\Models\Warehouse;
 use App\Domains\Inventory\Services\StockService;
 use App\Domains\Production\Models\ProductionBatch;
 use App\Domains\Production\Models\ProductionLotTrace;
+use App\Domains\Production\Models\ProductionOperationTimeLog;
 use App\Domains\Production\Models\ProductionOrder;
 use App\Domains\Production\Models\ProductionOrderOperation;
 use App\Domains\Production\Models\ProductionOrderProgressLog;
@@ -48,9 +49,10 @@ class ProductionExecutionService
         bool $completeOperation = false,
         ?string $idempotencyKey = null,
         ?int $batchId = null,
-        array $consumedMaterials = []
+        array $consumedMaterials = [],
+        bool $recordTimeLog = true
     ): ProductionOrderProgressLog {
-        return DB::transaction(function () use ($operationId, $produced, $rejected, $scrapped, $setupMinutes, $runMinutes, $remarks, $machineId, $userId, $completeOperation, $idempotencyKey, $batchId, $consumedMaterials) {
+        return DB::transaction(function () use ($operationId, $produced, $rejected, $scrapped, $setupMinutes, $runMinutes, $remarks, $machineId, $userId, $completeOperation, $idempotencyKey, $batchId, $consumedMaterials, $recordTimeLog) {
             $op = ProductionOrderOperation::findOrFail($operationId);
             $order = $op->order;
 
@@ -404,6 +406,38 @@ class ProductionExecutionService
                 $order->status = ProductionOrder::STATUS_IN_PROGRESS;
                 $order->actual_start_date = now();
                 $order->save();
+            }
+
+            if ($recordTimeLog) {
+                $resolvedSchedOp = isset($schedOp)
+                    ? $schedOp
+                    : \App\Domains\Production\Models\ProductionScheduleOperation::where('production_order_operation_id', $op->id)->first();
+                if ($completeOperation && $resolvedSchedOp) {
+                    $resolvedSchedOp->update([
+                        'auto_pause_at'               => null,
+                        'shift_warning_snoozed_until' => null,
+                    ]);
+                }
+
+                $timeEventType = $completeOperation
+                    ? ProductionOperationTimeLog::EVENT_COMPLETED
+                    : ProductionOperationTimeLog::EVENT_PROGRESS_LOGGED;
+
+                app(OperationTimeLogService::class)->recordEvent($op, $timeEventType, [
+                    'schedule_operation' => $resolvedSchedOp,
+                    'production_wip_id'  => $wip?->id,
+                    'machine_id'         => $machineId ?? $resolvedSchedOp?->machine_id ?? $op->machine_id,
+                    'operator_id'        => $userId,
+                    'shift_id'           => $resolvedSchedOp?->active_shift_id,
+                    'source_category'    => ProductionOperationTimeLog::SOURCE_USER_ACTION,
+                    'occurred_at'        => $log->recorded_at ?? now(),
+                    'logged_at'          => now(),
+                    'duration_seconds'   => (int) round($runMinutes * 60),
+                    'quantity_produced'  => $produced,
+                    'is_overtime'        => (bool) ($resolvedSchedOp?->is_overtime ?? false),
+                    'remarks'            => $remarks,
+                    'created_by'         => $userId ?? auth()->id(),
+                ]);
             }
 
             return $log;

@@ -5,6 +5,7 @@ namespace App\Domains\Production\Models;
 use App\Core\Database\BaseModel;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class ProductionScheduleOperation extends BaseModel
 {
@@ -53,6 +54,12 @@ class ProductionScheduleOperation extends BaseModel
         'last_paused_at',
         'accumulated_paused_seconds',
         'shift_code',
+        'active_shift_id',
+        'shift_warning_snoozed_until',
+        'auto_pause_at',
+        'is_overtime',
+        'overtime_started_at',
+        'exact_close_warned_at',
         'quality_checkpoint_status',
         'maintenance_hold_status',
         'lane',
@@ -75,6 +82,12 @@ class ProductionScheduleOperation extends BaseModel
         'actual_finish'              => 'datetime',
         'last_paused_at'             => 'datetime',
         'accumulated_paused_seconds' => 'integer',
+        'active_shift_id'            => 'integer',
+        'shift_warning_snoozed_until' => 'datetime',
+        'auto_pause_at'              => 'datetime',
+        'is_overtime'                => 'boolean',
+        'overtime_started_at'        => 'datetime',
+        'exact_close_warned_at'      => 'datetime',
         'planned_duration_minutes'   => 'float',
         'sequence'                   => 'integer',
         'section_id'                 => 'integer',
@@ -137,10 +150,22 @@ class ProductionScheduleOperation extends BaseModel
         return $this->belongsTo(\App\Models\User::class, 'last_adjusted_by');
     }
 
-    public function changeLogs(): \Illuminate\Database\Eloquent\Relations\HasMany
+    public function changeLogs(): HasMany
     {
         return $this->hasMany(ProductionScheduleChangeLog::class, 'production_schedule_operation_id')
             ->orderBy('id', 'desc');
+    }
+
+    public function activeShift(): BelongsTo
+    {
+        return $this->belongsTo(ProductionShift::class, 'active_shift_id');
+    }
+
+    public function timeLogs(): HasMany
+    {
+        return $this->hasMany(ProductionOperationTimeLog::class, 'production_schedule_operation_id')
+            ->orderBy('occurred_at')
+            ->orderBy('id');
     }
 
     // ─── Dynamic Variance Attributes ──────────────────────────────────────────
