@@ -919,7 +919,7 @@ class MesController extends Controller
         abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.execute'), 403);
         $tenantId = require_tenant_id();
         $this->resolveTimeLogService()->processExpiredAutoPauses($tenantId);
-        $op = ProductionOrderOperation::with(['order.product', 'workCenter', 'machine', 'manualProduction'])->findOrFail($opId);
+        $op = ProductionOrderOperation::with(['order.product', 'workCenter', 'machine', 'manualProduction', 'scheduleOperation'])->findOrFail($opId);
 
         $order = $op->order;
         $batchService = app(\App\Domains\Production\Services\BatchProductionService::class);
@@ -988,6 +988,7 @@ class MesController extends Controller
             ->orderByDesc('occurred_at')
             ->orderByDesc('id')
             ->get();
+        $revisionHistories = $this->resolveTimeLogService()->getRevisionHistoryMap($timeLogs);
         $canAdjustTime = auth()->user()->hasProductionPermission('production.mes.adjust_time')
             && $order
             && $this->resolveTimeLogService()->canAdjustOrder($order);
@@ -1014,6 +1015,7 @@ class MesController extends Controller
             'progressPercent',
             'shiftContext',
             'timeLogs',
+            'revisionHistories',
             'canAdjustTime'
         ));
     }
@@ -1165,6 +1167,34 @@ class MesController extends Controller
             return $this->timerActionResponse($request, 'Manual time gap logged and operation time recalculated.', [
                 'order_operation_id' => $operation->id,
                 'recalculation'      => $result['recalculation'],
+            ]);
+        } catch (InvalidArgumentException $e) {
+            return $this->timerErrorResponse($request, $e->getMessage());
+        }
+    }
+
+    public function adjustTimeLogTimestamp(Request $request, int $timeLog)
+    {
+        abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.adjust_time'), 403);
+
+        $validated = $request->validate([
+            'occurred_at' => 'required|date',
+            'remarks'     => 'nullable|string|max:1000',
+        ]);
+
+        try {
+            $tenantId = require_tenant_id();
+            $log = ProductionOperationTimeLog::where('tenant_id', $tenantId)->findOrFail($timeLog);
+            $result = $this->resolveTimeLogService()->adjustEventTimestamp(
+                $log,
+                Carbon::parse($validated['occurred_at']),
+                $validated['remarks'] ?? null,
+                (int) auth()->id()
+            );
+
+            return $this->timerActionResponse($request, 'Event timestamp corrected and operation time recalculated.', [
+                'time_log_id'   => $log->id,
+                'recalculation' => $result['recalculation'],
             ]);
         } catch (InvalidArgumentException $e) {
             return $this->timerErrorResponse($request, $e->getMessage());

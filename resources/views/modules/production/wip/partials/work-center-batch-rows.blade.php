@@ -44,7 +44,10 @@
                 <span class="badge bg-soft-secondary text-secondary text-uppercase fs-10">Completed</span>
             @endif
         </td>
-        <td class="text-end">
+        <td class="text-end text-nowrap">
+            <a href="{{ route('production.wip.show', $sw->id) }}#shopfloor-time-logs-card" class="btn btn-xs btn-soft-info py-0 px-2 fs-11 me-1" title="View Time Logs &amp; Adjust Time Gaps">
+                <i class="feather-clock me-0.5"></i>Time Logs
+            </a>
             <a href="{{ route('production.wip.show', $sw->id) }}" class="btn btn-xs btn-outline-primary py-0 px-2 fs-11">
                 View Detail
             </a>

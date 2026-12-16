@@ -48,6 +48,9 @@ class ProductionOperationTimeLog extends BaseModel
     ];
 
     protected $fillable = [
+        'root_log_id',
+        'parent_log_id',
+        'superseded_by_log_id',
         'tenant_id',
         'production_order_id',
         'production_order_operation_id',
@@ -59,6 +62,7 @@ class ProductionOperationTimeLog extends BaseModel
         'event_type',
         'source_category',
         'occurred_at',
+        'previous_occurred_at',
         'logged_at',
         'duration_seconds',
         'quantity_produced',
@@ -69,6 +73,9 @@ class ProductionOperationTimeLog extends BaseModel
     ];
 
     protected $casts = [
+        'root_log_id'                      => 'integer',
+        'parent_log_id'                    => 'integer',
+        'superseded_by_log_id'             => 'integer',
         'tenant_id'                        => 'integer',
         'production_order_id'              => 'integer',
         'production_order_operation_id'    => 'integer',
@@ -78,6 +85,7 @@ class ProductionOperationTimeLog extends BaseModel
         'operator_id'                      => 'integer',
         'shift_id'                         => 'integer',
         'occurred_at'                      => 'datetime',
+        'previous_occurred_at'             => 'datetime',
         'logged_at'                        => 'datetime',
         'duration_seconds'                 => 'integer',
         'quantity_produced'                => 'float',
@@ -91,6 +99,21 @@ class ProductionOperationTimeLog extends BaseModel
     public function order(): BelongsTo
     {
         return $this->belongsTo(ProductionOrder::class, 'production_order_id');
+    }
+
+    public function rootLog(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'root_log_id');
+    }
+
+    public function parentLog(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'parent_log_id');
+    }
+
+    public function supersededBy(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'superseded_by_log_id');
     }
 
     public function orderOperation(): BelongsTo

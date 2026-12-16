@@ -191,7 +191,7 @@ class WipController extends Controller
         $timeLogService->processExpiredAutoPauses($tenantId);
 
         $wip = ProductionWip::where('tenant_id', $tenantId)
-            ->with(['order.operations.workCenter', 'product', 'currentRoutingOperation', 'currentWorkCenter', 'currentMachine', 'transactions.fromOperation', 'transactions.toOperation', 'transactions.operator'])
+            ->with(['order.operations.workCenter', 'order.operations.scheduleOperation', 'product', 'currentRoutingOperation', 'currentWorkCenter', 'currentMachine', 'transactions.fromOperation', 'transactions.toOperation', 'transactions.operator'])
             ->findOrFail($id);
 
         $warehouses = Warehouse::where('tenant_id', $tenantId)->orderByDesc('is_default')->get();
@@ -207,11 +207,13 @@ class WipController extends Controller
             ->orderByDesc('id')
             ->get();
 
+        $revisionHistories = $timeLogService->getRevisionHistoryMap($timeLogs);
+
         $canAdjustTime = auth()->user()->hasProductionPermission('production.mes.adjust_time')
             && $wip->order
             && $timeLogService->canAdjustOrder($wip->order);
 
-        return view('modules.production.wip.show', compact('wip', 'warehouses', 'timeLogs', 'canAdjustTime'));
+        return view('modules.production.wip.show', compact('wip', 'warehouses', 'timeLogs', 'revisionHistories', 'canAdjustTime'));
     }
 
     public function transfer(Request $request, int $id)

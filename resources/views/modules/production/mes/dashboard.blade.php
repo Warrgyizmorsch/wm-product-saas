@@ -834,24 +834,6 @@
                                                                         <i class="feather-check-circle fs-12"></i>
                                                                     </button>
                                                                 </span>
-                                                                <div class="btn-group d-inline-block">
-                                                                    <button type="button" class="action-icon-btn dropdown-toggle"
-                                                                        data-bs-toggle="dropdown" aria-expanded="false"
-                                                                        title="Shift Auto-Pause Timer / Overtime">
-                                                                        <i class="feather-clock fs-12"></i>
-                                                                    </button>
-                                                                    <ul class="dropdown-menu fs-12 shadow-sm">
-                                                                        <li class="dropdown-header fs-10 text-uppercase">Auto-Pause After (Optional)</li>
-                                                                        <li><button type="button" class="dropdown-item mes-act-autopause" data-sched-op="{{ $op->id }}" data-minutes="15">After 15 minutes</button></li>
-                                                                        <li><button type="button" class="dropdown-item mes-act-autopause" data-sched-op="{{ $op->id }}" data-minutes="30">After 30 minutes</button></li>
-                                                                        <li><button type="button" class="dropdown-item mes-act-autopause" data-sched-op="{{ $op->id }}" data-minutes="50">After 50 minutes</button></li>
-                                                                        <li><button type="button" class="dropdown-item mes-act-autopause" data-sched-op="{{ $op->id }}" data-minutes="60">After 1 hour</button></li>
-                                                                        <li><button type="button" class="dropdown-item mes-act-autopause-custom" data-sched-op="{{ $op->id }}">Custom minutes...</button></li>
-                                                                        <li><hr class="dropdown-divider"></li>
-                                                                        <li><button type="button" class="dropdown-item mes-act-overtime text-primary" data-sched-op="{{ $op->id }}"><i class="feather-zap me-1"></i>Continue Working (Overtime)</button></li>
-                                                                        <li><button type="button" class="dropdown-item mes-act-cancel-autopause text-danger" data-sched-op="{{ $op->id }}">Clear Auto-Pause Timer</button></li>
-                                                                    </ul>
-                                                                </div>
                                                             @elseif($op->status === 'ready')
                                                                 <form method="POST" action="{{ route('production.mes.start', $op->id) }}"
                                                                     class="d-inline">

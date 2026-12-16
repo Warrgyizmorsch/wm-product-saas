@@ -265,6 +265,230 @@ class OperationTimeLogService
     }
 
     /**
+     * Adjust occurred_at on an existing lifecycle time log (e.g., delayed Resume or late Pause),
+     * re-tag it as manual_entry with audit trail, recompute pair duration, and recalculate totals.
+     *
+     * @return array<string, mixed>
+     */
+    public function adjustEventTimestamp(
+        ProductionOperationTimeLog $log,
+        Carbon $newOccurredAt,
+        ?string $remarks,
+        int $userId
+    ): array {
+        $adjustableTypes = [
+            ProductionOperationTimeLog::EVENT_STARTED,
+            ProductionOperationTimeLog::EVENT_PAUSED,
+            ProductionOperationTimeLog::EVENT_AUTO_PAUSED,
+            ProductionOperationTimeLog::EVENT_MANUAL_PAUSE,
+            ProductionOperationTimeLog::EVENT_RESUMED,
+            ProductionOperationTimeLog::EVENT_MANUAL_RESUME,
+            ProductionOperationTimeLog::EVENT_COMPLETED,
+        ];
+
+        if (!in_array($log->event_type, $adjustableTypes, true)) {
+            throw new InvalidArgumentException("Timestamps cannot be adjusted for event type [{$log->event_type}].");
+        }
+
+        if ($newOccurredAt->gt(now())) {
+            throw new InvalidArgumentException('Adjusted timestamp cannot be in the future.');
+        }
+
+        return DB::transaction(function () use ($log, $newOccurredAt, $remarks, $userId, $adjustableTypes): array {
+            $lockedLog = ProductionOperationTimeLog::withoutGlobalScopes()
+                ->lockForUpdate()
+                ->findOrFail($log->id);
+
+            if (!$lockedLog->is_active) {
+                throw new InvalidArgumentException('This time log entry has already been superseded by a newer revision.');
+            }
+
+            $orderOp = ProductionOrderOperation::withoutGlobalScopes()
+                ->lockForUpdate()
+                ->findOrFail($lockedLog->production_order_operation_id);
+
+            $schedOp = ProductionScheduleOperation::withoutGlobalScopes()
+                ->where('production_order_operation_id', $orderOp->id)
+                ->lockForUpdate()
+                ->first();
+
+            $order = ProductionOrder::withoutGlobalScopes()->findOrFail($orderOp->production_order_id);
+            if (!$this->canAdjustOrder($order)) {
+                throw new InvalidArgumentException('Cannot adjust time logs for a closed or cancelled production order.');
+            }
+
+            $timelineLogs = ProductionOperationTimeLog::withoutGlobalScopes()
+                ->where('tenant_id', $lockedLog->tenant_id)
+                ->where('production_order_operation_id', $orderOp->id)
+                ->where('is_active', true)
+                ->whereIn('event_type', $adjustableTypes)
+                ->orderBy('occurred_at')
+                ->orderBy('id')
+                ->get()
+                ->values();
+
+            $pos = $timelineLogs->search(fn (ProductionOperationTimeLog $item) => (int) $item->id === (int) $lockedLog->id);
+            $prevLog = ($pos !== false && $pos > 0) ? $timelineLogs->get($pos - 1) : null;
+            $nextLog = ($pos !== false && $pos + 1 < $timelineLogs->count()) ? $timelineLogs->get($pos + 1) : null;
+
+            if ($prevLog && $newOccurredAt->lt($prevLog->occurred_at)) {
+                throw new InvalidArgumentException(
+                    "Timestamp ({$newOccurredAt->format('d/m/Y H:i:s')}) cannot be earlier than the preceding {$prevLog->event_type} event ({$prevLog->occurred_at->format('d/m/Y H:i:s')})."
+                );
+            }
+            if ($nextLog && $newOccurredAt->gt($nextLog->occurred_at)) {
+                throw new InvalidArgumentException(
+                    "Timestamp ({$newOccurredAt->format('d/m/Y H:i:s')}) cannot be later than the following {$nextLog->event_type} event ({$nextLog->occurred_at->format('d/m/Y H:i:s')})."
+                );
+            }
+
+            $now = now();
+            $oldStr = $lockedLog->occurred_at ? $lockedLog->occurred_at->format('d/m/Y H:i:s') : '—';
+            $newStr = $newOccurredAt->format('d/m/Y H:i:s');
+            $cleanRemarks = trim((string) $remarks);
+            $auditSummary = "Updated from {$oldStr} → {$newStr}";
+            $combinedRemarks = $cleanRemarks !== '' ? "{$cleanRemarks} ({$auditSummary})" : $auditSummary;
+
+            // Compute new pause interval duration if this is a resume after a pause
+            $newDurationSeconds = $lockedLog->duration_seconds;
+            if (in_array($lockedLog->event_type, [ProductionOperationTimeLog::EVENT_RESUMED, ProductionOperationTimeLog::EVENT_MANUAL_RESUME], true)
+                && $prevLog
+                && in_array($prevLog->event_type, [ProductionOperationTimeLog::EVENT_PAUSED, ProductionOperationTimeLog::EVENT_AUTO_PAUSED, ProductionOperationTimeLog::EVENT_MANUAL_PAUSE], true)) {
+                $newDurationSeconds = max(0, $newOccurredAt->timestamp - $prevLog->occurred_at->timestamp);
+            }
+
+            $rootId = $lockedLog->root_log_id ?? $lockedLog->id;
+            $resolvedShiftId = ($schedOp ? $this->shiftContextService->resolveActiveShift($schedOp, $newOccurredAt)?->id : null)
+                ?? $lockedLog->shift_id;
+
+            // Append immutable new revision record (original row stays completely intact)
+            $newLog = ProductionOperationTimeLog::create([
+                'root_log_id'                      => $rootId,
+                'parent_log_id'                    => $lockedLog->id,
+                'superseded_by_log_id'             => null,
+                'tenant_id'                        => $lockedLog->tenant_id,
+                'production_order_id'              => $lockedLog->production_order_id,
+                'production_order_operation_id'    => $lockedLog->production_order_operation_id,
+                'production_schedule_operation_id' => $lockedLog->production_schedule_operation_id,
+                'production_wip_id'                => $lockedLog->production_wip_id,
+                'machine_id'                       => $lockedLog->machine_id,
+                'operator_id'                      => $lockedLog->operator_id,
+                'shift_id'                         => $resolvedShiftId,
+                'event_type'                       => $lockedLog->event_type,
+                'source_category'                  => ProductionOperationTimeLog::SOURCE_MANUAL_ENTRY,
+                'occurred_at'                      => $newOccurredAt,
+                'previous_occurred_at'             => $lockedLog->occurred_at,
+                'logged_at'                        => $now,
+                'duration_seconds'                 => $newDurationSeconds,
+                'quantity_produced'                => $lockedLog->quantity_produced,
+                'is_overtime'                      => $lockedLog->is_overtime,
+                'remarks'                          => $combinedRemarks,
+                'created_by'                       => $userId,
+                'is_active'                        => true,
+            ]);
+
+            // Supersede old log without altering any of its historical values
+            $lockedLog->is_active = false;
+            $lockedLog->superseded_by_log_id = $newLog->id;
+            $lockedLog->save();
+
+            // Update next resume's cached duration_seconds if a pause timestamp changed
+            if (in_array($newLog->event_type, [ProductionOperationTimeLog::EVENT_PAUSED, ProductionOperationTimeLog::EVENT_AUTO_PAUSED, ProductionOperationTimeLog::EVENT_MANUAL_PAUSE], true)
+                && $nextLog
+                && in_array($nextLog->event_type, [ProductionOperationTimeLog::EVENT_RESUMED, ProductionOperationTimeLog::EVENT_MANUAL_RESUME], true)) {
+                $nextLog->duration_seconds = max(0, $nextLog->occurred_at->timestamp - $newOccurredAt->timestamp);
+                $nextLog->save();
+            }
+
+            // Sync boundary timestamps on schedOp & orderOp if applicable
+            if ($newLog->event_type === ProductionOperationTimeLog::EVENT_STARTED && (!$prevLog)) {
+                if ($schedOp) {
+                    $schedOp->actual_start = $newOccurredAt;
+                    $schedOp->save();
+                }
+                $orderOp->actual_start_time = $newOccurredAt;
+                $orderOp->save();
+            } elseif ($newLog->event_type === ProductionOperationTimeLog::EVENT_COMPLETED && (!$nextLog)) {
+                if ($schedOp) {
+                    $schedOp->actual_finish = $newOccurredAt;
+                    $schedOp->save();
+                }
+                $orderOp->actual_end_time = $newOccurredAt;
+                $orderOp->save();
+            } elseif ($schedOp && $schedOp->isPaused() && !$nextLog
+                && in_array($newLog->event_type, [ProductionOperationTimeLog::EVENT_PAUSED, ProductionOperationTimeLog::EVENT_AUTO_PAUSED], true)) {
+                $schedOp->last_paused_at = $newOccurredAt;
+                $schedOp->save();
+            }
+
+            $recalculation = $this->recalculateFromLogs($orderOp);
+
+            return [
+                'original_log'  => $lockedLog->fresh(),
+                'log'           => $newLog->fresh(),
+                'recalculation' => $recalculation,
+            ];
+        });
+    }
+
+    /**
+     * Build a map of full revision history chains keyed by active log ID.
+     *
+     * @param  Collection<int, ProductionOperationTimeLog>  $activeLogs
+     * @return array<int, array<int, array<string, mixed>>>
+     */
+    public function getRevisionHistoryMap(Collection $activeLogs): array
+    {
+        $rootIds = $activeLogs
+            ->map(fn (ProductionOperationTimeLog $l) => (int) ($l->root_log_id ?? $l->id))
+            ->filter(fn (int $id) => $id > 0)
+            ->unique()
+            ->values()
+            ->all();
+
+        if (empty($rootIds)) {
+            return [];
+        }
+
+        $chainRows = ProductionOperationTimeLog::withoutGlobalScopes()
+            ->with(['creator', 'operator'])
+            ->where(function ($q) use ($rootIds) {
+                $q->whereIn('id', $rootIds)->orWhereIn('root_log_id', $rootIds);
+            })
+            ->orderBy('id')
+            ->get();
+
+        $byRoot = [];
+        foreach ($chainRows as $row) {
+            $rootId = (int) ($row->root_log_id ?? $row->id);
+            $byRoot[$rootId][] = [
+                'id'                   => (int) $row->id,
+                'is_original'          => $row->parent_log_id === null,
+                'is_active'            => (bool) $row->is_active,
+                'event_type'           => $row->event_type,
+                'source_category'      => $row->source_category,
+                'occurred_at'          => $row->occurred_at?->format('d/m/Y H:i:s'),
+                'previous_occurred_at' => $row->previous_occurred_at?->format('d/m/Y H:i:s'),
+                'logged_at'            => ($row->logged_at ?? $row->created_at)?->format('d/m/Y H:i:s'),
+                'duration_seconds'     => $row->duration_seconds,
+                'by_name'              => $row->creator?->name ?? $row->operator?->name ?? 'System',
+                'remarks'              => $row->remarks,
+            ];
+        }
+
+        $result = [];
+        foreach ($activeLogs as $active) {
+            $rootId = (int) ($active->root_log_id ?? $active->id);
+            $chain = $byRoot[$rootId] ?? [];
+            if (count($chain) > 1) {
+                $result[(int) $active->id] = $chain;
+            }
+        }
+
+        return $result;
+    }
+
+    /**
      * Recompute paused/active seconds from chronological logs, update accumulated_paused_seconds,
      * and proportionally update processing_time_actual (and progress logs) so costing updates automatically.
      *
@@ -565,6 +789,7 @@ class OperationTimeLogService
      */
     public function getShiftTimersStatus(int $tenantId, array $scheduleOperationIds = []): array
     {
+        $autoPausedCount = $this->processExpiredAutoPauses($tenantId);
         $now = now();
 
         $query = ProductionScheduleOperation::withoutGlobalScopes()
@@ -588,7 +813,7 @@ class OperationTimeLogService
         $timers = [];
 
         foreach ($operations as $schedOp) {
-            $timers[] = [
+            $timers[(int) $schedOp->id] = [
                 'schedule_operation_id'      => (int) $schedOp->id,
                 'order_operation_id'         => (int) $schedOp->production_order_operation_id,
                 'production_order_id'        => (int) $schedOp->production_order_id,
@@ -602,8 +827,9 @@ class OperationTimeLogService
         }
 
         return [
-            'server_time' => $now->toIso8601String(),
-            'timers'      => $timers,
+            'server_time'       => $now->toIso8601String(),
+            'auto_paused_count' => $autoPausedCount,
+            'timers'            => $timers,
         ];
     }
 
@@ -680,10 +906,6 @@ class OperationTimeLogService
         $hasLifecyclePauseLogs = false;
 
         foreach ($logs as $log) {
-            if ($log->source_category === ProductionOperationTimeLog::SOURCE_MANUAL_ENTRY) {
-                continue;
-            }
-
             if (in_array($log->event_type, [
                 ProductionOperationTimeLog::EVENT_PAUSED,
                 ProductionOperationTimeLog::EVENT_AUTO_PAUSED,

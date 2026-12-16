@@ -632,6 +632,7 @@
 
             @include('modules.production.mes.partials.time-logs-table', [
                 'timeLogs' => $timeLogs ?? collect(),
+                'revisionHistories' => $revisionHistories ?? [],
                 'operationsForAdjustment' => collect([$op])->filter(fn ($o) => $o->actual_start_time || in_array($o->status, ['running', 'paused', 'completed'], true)),
                 'defaultOperationId' => $op->id,
                 'canAdjustTime' => $canAdjustTime ?? false,
@@ -719,6 +720,7 @@
                         @endforeach
                         @include('modules.production.mes.partials.time-logs-table', [
                 'timeLogs' => $timeLogs ?? collect(),
+                'revisionHistories' => $revisionHistories ?? [],
                 'operationsForAdjustment' => collect([$op])->filter(fn ($o) => $o->actual_start_time || in_array($o->status, ['running', 'paused', 'completed'], true)),
                 'defaultOperationId' => $op->id,
                 'canAdjustTime' => $canAdjustTime ?? false,
@@ -757,6 +759,7 @@
             @endforeach
             @include('modules.production.mes.partials.time-logs-table', [
                 'timeLogs' => $timeLogs ?? collect(),
+                'revisionHistories' => $revisionHistories ?? [],
                 'operationsForAdjustment' => collect([$op])->filter(fn ($o) => $o->actual_start_time || in_array($o->status, ['running', 'paused', 'completed'], true)),
                 'defaultOperationId' => $op->id,
                 'canAdjustTime' => $canAdjustTime ?? false,

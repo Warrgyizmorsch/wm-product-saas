@@ -1,13 +1,54 @@
-{{-- Smart Shift-End Warning Banner, Auto-Pause Countdown & Overtime Controls --}}
+{{-- Smart Shift-End Warning Banner, Auto-Pause Countdown, Custom Timer Modal & Overtime Controls --}}
 <div id="mesShiftWarningContainer" class="mb-3"></div>
+<div id="mesTimerErrorBanner" class="alert alert-danger d-none mb-3 py-2 px-3 fs-12"></div>
 
 @once
+    <div class="modal fade" id="mesCustomAutoPauseModal" tabindex="-1" aria-labelledby="mesCustomAutoPauseModalLabel" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered modal-sm">
+            <div class="modal-content border-0 shadow">
+                <div class="modal-header border-bottom py-2.5">
+                    <h6 class="modal-title fw-bold mb-0" id="mesCustomAutoPauseModalLabel">
+                        <i class="feather-clock text-primary me-1"></i>Set Auto-Pause Timer
+                    </h6>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <form id="mesCustomAutoPauseForm">
+                    <div class="modal-body p-3 fs-12">
+                        <div class="text-muted mb-2">
+                            Operation: <strong class="text-dark" id="mesCustomApOpLabel">Operation</strong>
+                        </div>
+                        <div class="d-flex flex-wrap gap-1.5 mb-2">
+                            <button type="button" class="btn btn-sm btn-outline-primary px-2.5 py-1 fw-semibold mes-ap-preset" data-mins="5">5m</button>
+                            <button type="button" class="btn btn-sm btn-outline-primary px-2.5 py-1 fw-semibold mes-ap-preset" data-mins="15">15m</button>
+                            <button type="button" class="btn btn-sm btn-outline-primary px-2.5 py-1 fw-semibold mes-ap-preset" data-mins="30">30m</button>
+                            <button type="button" class="btn btn-sm btn-outline-primary px-2.5 py-1 fw-semibold mes-ap-preset" data-mins="50">50m</button>
+                            <button type="button" class="btn btn-sm btn-outline-primary px-2.5 py-1 fw-semibold mes-ap-preset" data-mins="60">1h</button>
+                        </div>
+                        <label class="form-label fw-semibold fs-12 mb-1">Auto-pause after (minutes)</label>
+                        <input type="number" id="mesCustomApMinutesInput" class="form-control form-control-sm font-monospace fw-bold"
+                            min="1" max="1440" value="30" required>
+                        <div class="text-muted fs-11 mt-1.5" id="mesCustomApPreview">
+                            Pauses automatically at — (does not auto-complete).
+                        </div>
+                    </div>
+                    <div class="modal-footer border-top py-2">
+                        <button type="button" class="btn btn-sm btn-light border" data-bs-dismiss="modal">Cancel</button>
+                        <button type="submit" class="btn btn-sm btn-primary fw-semibold" id="mesCustomApSubmitBtn">
+                            Start Timer
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
     @push('scripts')
         <script>
             document.addEventListener('DOMContentLoaded', function () {
                 const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || @js(csrf_token());
                 const statusEndpoint = @js(route('production.mes.shift-timers-status'));
                 const container = document.getElementById('mesShiftWarningContainer');
+                const errorBanner = document.getElementById('mesTimerErrorBanner');
                 if (!container) return;
 
                 let serverClockOffsetMs = 0;
@@ -21,6 +62,13 @@
 
                 function nowMs() {
                     return Date.now() + serverClockOffsetMs;
+                }
+
+                function showTimerError(msg) {
+                    if (!errorBanner) return;
+                    errorBanner.textContent = msg || 'Timer action failed.';
+                    errorBanner.classList.remove('d-none');
+                    setTimeout(() => errorBanner.classList.add('d-none'), 5000);
                 }
 
                 function formatCountdown(secs) {
@@ -48,6 +96,7 @@
 
                 let autoPauseSyncInFlight = false;
                 let lastPollAt = 0;
+                let reloadingNow = false;
 
                 async function postTimerAction(url, body = {}) {
                     const res = await fetch(url, {
@@ -96,6 +145,7 @@
                 }
 
                 async function syncFromServer(forceReloadIfPaused = false) {
+                    if (reloadingNow) return;
                     const tracked = collectTrackedElements();
                     if (!tracked.length) return;
                     const ids = tracked.map(el => el.dataset.schedOpId).filter(Boolean);
@@ -109,25 +159,36 @@
                         });
                         if (!res.ok) return;
                         const payload = await res.json();
-                        if (payload.auto_paused_count > 0 && forceReloadIfPaused) {
-                            window.location.reload();
-                            return;
-                        }
                         if (payload.server_time) {
                             const srv = new Date(payload.server_time).getTime();
                             if (!isNaN(srv)) serverClockOffsetMs = srv - Date.now();
                         }
+                        if (Number(payload.auto_paused_count || 0) > 0 && forceReloadIfPaused) {
+                            reloadingNow = true;
+                            window.location.reload();
+                            return;
+                        }
                         const items = payload.timers || {};
+                        const itemById = Array.isArray(items)
+                            ? Object.fromEntries(items.map(i => [String(i.schedule_operation_id), i]))
+                            : items;
+
+                        let shouldReload = false;
                         tracked.forEach(el => {
-                            const id = el.dataset.schedOpId;
-                            if (items[id]) {
-                                if (items[id].status && items[id].status !== 'running' && forceReloadIfPaused) {
-                                    window.location.reload();
-                                    return;
+                            const id = String(el.dataset.schedOpId);
+                            const timerRow = itemById[id];
+                            if (timerRow) {
+                                if (timerRow.status && timerRow.status !== 'running' && forceReloadIfPaused) {
+                                    shouldReload = true;
                                 }
-                                applyShiftContextToElement(el, items[id].shift_context);
+                                applyShiftContextToElement(el, timerRow.shift_context);
                             }
                         });
+                        if (shouldReload) {
+                            reloadingNow = true;
+                            window.location.reload();
+                            return;
+                        }
                         renderBannersAndBadges();
                     } catch (e) {
                         // Silent background sync retry
@@ -158,12 +219,14 @@
                         const hasAutoPause = autoPauseMs && autoPauseMs > curNow;
                         const isSnoozed = snoozedUntilMs && snoozedUntilMs > curNow;
 
-                        // Check expired auto-pause deadline
-                        if (autoPauseMs && autoPauseMs <= curNow && !autoPauseSyncInFlight) {
+                        // Check expired auto-pause deadline: immediately freeze visual timer & trigger server pause
+                        if (autoPauseMs && autoPauseMs <= curNow) {
+                            el.dataset.status = 'paused';
+                            el.dataset.lastPausedAt = new Date(autoPauseMs).toISOString();
+                            el.setAttribute('data-paused-at', new Date(autoPauseMs).toISOString());
                             expiredTriggered = true;
                         }
 
-                        // Update per-operation inline status pills (if present alongside timer)
                         const otBadge = document.querySelector('.mes-overtime-badge[data-op-id="' + schedOpId + '"]');
                         if (otBadge) {
                             otBadge.classList.toggle('d-none', !isOvertime);
@@ -181,7 +244,7 @@
                             }
                         }
 
-                        if (!hasShift || !shiftEndMs || isOvertime || hasAutoPause) {
+                        if (!hasShift || !shiftEndMs || isOvertime || hasAutoPause || (autoPauseMs && autoPauseMs <= curNow)) {
                             return;
                         }
 
@@ -189,7 +252,6 @@
                         const hasEnded = secsToEnd <= 0;
                         const isNearing = !hasEnded && secsToEnd <= (15 * 60);
 
-                        // Rule: At exact shift close (hasEnded), ALWAYS warn regardless of earlier snooze!
                         if (!hasEnded && (!isNearing || isSnoozed)) {
                             return;
                         }
@@ -240,14 +302,12 @@
                         `);
                     });
 
-                    // Only replace DOM if signature changed so open Bootstrap dropdowns aren't closed mid-click
                     const newSignature = alertsHtml.map(h => h.match(/data-alert-op-id="[^"]+"/)?.[0] || '').join('|') + ':' + (alertsHtml.length ? '1' : '0');
                     const prevHasAlert = container.dataset.sig || '';
                     if (newSignature !== prevHasAlert) {
                         container.dataset.sig = newSignature;
                         container.innerHTML = alertsHtml.join('');
                     } else if (alertsHtml.length) {
-                        // Update countdown text smoothly without tearing down open dropdown menus
                         tracked.forEach(el => {
                             const id = el.dataset.schedOpId;
                             const card = container.querySelector('[data-alert-op-id="' + id + '"]');
@@ -270,13 +330,71 @@
                     if (expiredTriggered && !autoPauseSyncInFlight) {
                         autoPauseSyncInFlight = true;
                         syncFromServer(true).finally(() => {
-                            setTimeout(() => { autoPauseSyncInFlight = false; }, 3000);
+                            setTimeout(() => { autoPauseSyncInFlight = false; }, 2000);
                         });
                     }
                 }
 
-                // Event delegation for warning banner buttons & inline auto-pause buttons
+                // Custom Auto-Pause Modal Controller
+                const customModalEl = document.getElementById('mesCustomAutoPauseModal');
+                const customForm = document.getElementById('mesCustomAutoPauseForm');
+                const customMinsInput = document.getElementById('mesCustomApMinutesInput');
+                const customOpLabel = document.getElementById('mesCustomApOpLabel');
+                const customPreview = document.getElementById('mesCustomApPreview');
+                const customSubmitBtn = document.getElementById('mesCustomApSubmitBtn');
+                let activeCustomOpId = null;
+
+                function updateCustomPreview() {
+                    if (!customPreview || !customMinsInput) return;
+                    const mins = parseInt(customMinsInput.value || '0', 10);
+                    if (!isNaN(mins) && mins >= 1 && mins <= 1440) {
+                        const target = new Date(nowMs() + mins * 60000);
+                        customPreview.textContent = 'Will auto-pause at ' + target.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) + ' (does not auto-complete).';
+                    } else {
+                        customPreview.textContent = 'Enter minutes between 1 and 1440.';
+                    }
+                }
+
+                if (customMinsInput) {
+                    customMinsInput.addEventListener('input', updateCustomPreview);
+                }
+
+                if (customForm) {
+                    customForm.addEventListener('submit', async function (e) {
+                        e.preventDefault();
+                        if (!activeCustomOpId) return;
+                        const mins = parseInt((customMinsInput?.value || '').trim(), 10);
+                        if (isNaN(mins) || mins < 1 || mins > 1440) {
+                            showTimerError('Please enter a valid number of minutes between 1 and 1440.');
+                            return;
+                        }
+                        if (customSubmitBtn) customSubmitBtn.disabled = true;
+                        try {
+                            const data = await postTimerAction(routeFor(routes.autoPause, activeCustomOpId), { minutes: mins });
+                            const el = document.querySelector('.mes-smart-timer[data-sched-op-id="' + activeCustomOpId + '"]');
+                            if (el && data.shift_context) applyShiftContextToElement(el, data.shift_context);
+                            container.dataset.sig = '';
+                            renderBannersAndBadges();
+                            if (customModalEl && typeof bootstrap !== 'undefined') {
+                                bootstrap.Modal.getOrCreateInstance(customModalEl).hide();
+                            }
+                        } catch (err) {
+                            showTimerError(err.message);
+                        } finally {
+                            if (customSubmitBtn) customSubmitBtn.disabled = false;
+                        }
+                    });
+                }
+
+                // Event delegation for warning banner buttons, presets & inline auto-pause buttons
                 document.addEventListener('click', async function (e) {
+                    const presetBtn = e.target.closest('.mes-ap-preset');
+                    if (presetBtn && customMinsInput) {
+                        customMinsInput.value = presetBtn.dataset.mins || '30';
+                        updateCustomPreview();
+                        return;
+                    }
+
                     const pauseBtn = e.target.closest('.mes-act-pause');
                     if (pauseBtn) {
                         const id = pauseBtn.dataset.schedOp;
@@ -285,7 +403,7 @@
                             await postTimerAction(routeFor(routes.pause, id), { remarks: 'Paused from shift-end prompt' });
                             window.location.reload();
                         } catch (err) {
-                            alert(err.message);
+                            showTimerError(err.message);
                             pauseBtn.disabled = false;
                         }
                         return;
@@ -302,29 +420,22 @@
                             container.dataset.sig = '';
                             renderBannersAndBadges();
                         } catch (err) {
-                            alert(err.message);
+                            showTimerError(err.message);
                         }
                         return;
                     }
 
                     const apCustomBtn = e.target.closest('.mes-act-autopause-custom');
-                    if (apCustomBtn) {
-                        const id = apCustomBtn.dataset.schedOp;
-                        const input = window.prompt('Auto-pause this operation after how many minutes? (1 - 1440)', '50');
-                        if (input === null) return;
-                        const mins = parseInt(input.trim(), 10);
-                        if (isNaN(mins) || mins < 1 || mins > 1440) {
-                            alert('Please enter a valid number of minutes between 1 and 1440.');
-                            return;
+                    if (apCustomBtn && customModalEl) {
+                        activeCustomOpId = apCustomBtn.dataset.schedOp;
+                        const timerEl = document.querySelector('.mes-smart-timer[data-sched-op-id="' + activeCustomOpId + '"]');
+                        if (customOpLabel) {
+                            customOpLabel.textContent = timerEl?.dataset?.opLabel || ('Operation #' + activeCustomOpId);
                         }
-                        try {
-                            const data = await postTimerAction(routeFor(routes.autoPause, id), { minutes: mins });
-                            const el = document.querySelector('.mes-smart-timer[data-sched-op-id="' + id + '"]');
-                            if (el && data.shift_context) applyShiftContextToElement(el, data.shift_context);
-                            container.dataset.sig = '';
-                            renderBannersAndBadges();
-                        } catch (err) {
-                            alert(err.message);
+                        if (customMinsInput) customMinsInput.value = '50';
+                        updateCustomPreview();
+                        if (typeof bootstrap !== 'undefined') {
+                            bootstrap.Modal.getOrCreateInstance(customModalEl).show();
                         }
                         return;
                     }
@@ -339,7 +450,7 @@
                             container.dataset.sig = '';
                             renderBannersAndBadges();
                         } catch (err) {
-                            alert(err.message);
+                            showTimerError(err.message);
                         }
                         return;
                     }
@@ -355,7 +466,7 @@
                             container.dataset.sig = '';
                             renderBannersAndBadges();
                         } catch (err) {
-                            alert(err.message);
+                            showTimerError(err.message);
                         }
                         return;
                     }
@@ -370,7 +481,7 @@
                             container.dataset.sig = '';
                             renderBannersAndBadges();
                         } catch (err) {
-                            alert(err.message);
+                            showTimerError(err.message);
                         }
                     }
                 });
@@ -378,7 +489,10 @@
                 renderBannersAndBadges();
                 setInterval(function () {
                     renderBannersAndBadges();
-                    if (Date.now() - lastPollAt > 30000) {
+                    const tracked = collectTrackedElements();
+                    const hasActiveAutoPause = tracked.some(el => !!el.dataset.autoPauseAt);
+                    const pollIntervalMs = hasActiveAutoPause ? 5000 : 20000;
+                    if (Date.now() - lastPollAt >= pollIntervalMs) {
                         lastPollAt = Date.now();
                         syncFromServer(true);
                     }

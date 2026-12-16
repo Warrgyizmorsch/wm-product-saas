@@ -739,7 +739,10 @@
                                         <span class="badge bg-soft-secondary text-secondary text-uppercase">Completed</span>
                                     @endif
                                 </td>
-                                <td class="text-end">
+                                <td class="text-end text-nowrap">
+                                    <a href="{{ route('production.wip.show', $wip->id) }}#shopfloor-time-logs-card" class="btn btn-xs btn-soft-info py-1 px-2 fs-11 me-1" title="View Shop-Floor Time Logs">
+                                        <i class="feather-clock me-1"></i>Time Logs
+                                    </a>
                                     <x-ui.action-dropdown :viewUrl="route('production.wip.show', $wip->id)" />
                                 </td>
                             </tr>

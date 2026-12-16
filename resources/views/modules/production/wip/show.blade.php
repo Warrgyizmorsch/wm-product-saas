@@ -38,8 +38,21 @@
         @endif
         <x-ui.button variant="light" class="border" data-bs-toggle="modal" data-bs-target="#adjustWipModal"
             icon="feather-sliders">
-            {{ __('production.adjust') }}
+            Adjust Qty
         </x-ui.button>
+        @php
+            $wipAdjOps = ($wip->order?->operations ?? collect())
+                ->where('is_external', false)
+                ->filter(fn ($o) => $o->actual_start_time || $o->scheduleOperation?->actual_start || in_array($o->status, ['running', 'paused', 'completed'], true));
+        @endphp
+        <a href="#shopfloor-time-logs-card" class="btn btn-soft-info border px-3">
+            <i class="feather-clock me-1"></i>Time Logs ({{ ($timeLogs ?? collect())->count() }})
+        </a>
+        @if(($canAdjustTime ?? false) && $wipAdjOps->isNotEmpty())
+            <button type="button" class="btn btn-primary px-3" data-bs-toggle="modal" data-bs-target="#wipManualTimeGapModal">
+                <i class="feather-edit-2 me-1"></i>Adjust Time
+            </button>
+        @endif
         @php
             $order = $wip->order;
             $isFgCard = ($wip->product_id === null || (int) $wip->product_id === (int) ($order?->product_id ?? 0));
@@ -319,9 +332,8 @@
             <div class="col-12">
                 @include('modules.production.mes.partials.time-logs-table', [
                     'timeLogs' => $timeLogs ?? collect(),
-                    'operationsForAdjustment' => ($wip->order?->operations ?? collect())
-                        ->where('is_external', false)
-                        ->filter(fn ($o) => $o->actual_start_time || in_array($o->status, ['running', 'paused', 'completed'], true)),
+                    'revisionHistories' => $revisionHistories ?? [],
+                    'operationsForAdjustment' => $wipAdjOps ?? collect(),
                     'canAdjustTime' => $canAdjustTime ?? false,
                     'modalId' => 'wipManualTimeGapModal',
                 ])

@@ -295,6 +295,7 @@ Route::prefix('production')
         Route::get('mes', [MesController::class, 'dashboard'])->name('mes.dashboard');
         Route::get('mes/shift-timers-status', [MesController::class, 'shiftTimersStatus'])->name('mes.shift-timers-status');
         Route::post('mes/operations/{orderOp}/manual-time-gap', [MesController::class, 'addManualTimeGap'])->name('mes.operations.manual-time-gap');
+        Route::post('mes/time-logs/{timeLog}/adjust-timestamp', [MesController::class, 'adjustTimeLogTimestamp'])->name('mes.time-logs.adjust-timestamp');
 
         // Keep the concrete downtime endpoint ahead of the generic operation route so
         // /production/mes/downtime/start resolves to DowntimeController instead of MesController.
