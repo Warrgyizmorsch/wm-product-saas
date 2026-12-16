@@ -167,12 +167,17 @@ class ReportingService
         $end   = empty($filters['date_end']) ? Carbon::today()->endOfDay() : Carbon::parse($filters['date_end'])->endOfDay();
 
         $query = ProductionOrder::withoutGlobalScopes()
+            ->select([
+                'id', 'tenant_id', 'order_number', 'product_id', 'status',
+                'quantity_ordered', 'quantity_produced', 'quantity_scrapped', 'quantity_rejected',
+                'start_date', 'end_date', 'actual_start_date', 'actual_end_date', 'created_at',
+            ])
             ->where('tenant_id', $tenantId)
             ->where(function ($q) use ($start, $end) {
                 $q->whereBetween('start_date', [$start->toDateString(), $end->toDateString()])
                     ->orWhereBetween('created_at', [$start, $end]);
             })
-            ->with(['product.uom']);
+            ->with(['product:id,name,sku,uom_id', 'product.uom:id,code']);
 
         if (!empty($filters['status'])) {
             $query->where('status', $filters['status']);

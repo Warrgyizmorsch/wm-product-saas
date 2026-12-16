@@ -412,6 +412,7 @@ class RoutingController extends Controller
 
     public function getOperationsForAjax(int $id): \Illuminate\Http\JsonResponse
     {
+        \Illuminate\Support\Facades\Gate::authorize('viewAny', \App\Domains\Production\Models\Routing::class);
         $routing = \App\Domains\Production\Models\Routing::with([
             'operations' => function($q) {
                 $q->orderBy('sequence', 'asc');

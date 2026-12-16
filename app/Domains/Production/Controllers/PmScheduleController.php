@@ -9,6 +9,7 @@ use App\Domains\Production\Services\PmScheduleService;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
 
 class PmScheduleController extends Controller
@@ -21,6 +22,7 @@ class PmScheduleController extends Controller
 
     public function index(Request $request): View
     {
+        Gate::authorize('viewAny', Machine::class);
         $tenantId = require_tenant_id();
         $filters  = $request->only(['machine_id', 'is_active', 'search']);
         $schedules = $this->repository->paginatePmSchedules($tenantId, $filters, 10)->withQueryString();
@@ -31,12 +33,14 @@ class PmScheduleController extends Controller
 
     public function create(): View
     {
+        Gate::authorize('create', Machine::class);
         $machines = $this->machineRepository->getAll();
         return view('modules.production.maintenance.schedules.create', compact('machines'));
     }
 
     public function store(Request $request): RedirectResponse
     {
+        Gate::authorize('create', Machine::class);
         $tenantId = require_tenant_id();
 
         $validated = $request->validate([
@@ -69,6 +73,7 @@ class PmScheduleController extends Controller
 
     public function edit(int $id): View
     {
+        Gate::authorize('viewAny', Machine::class);
         $tenantId = require_tenant_id();
         $schedule = $this->repository->findPmSchedule($id, $tenantId);
         abort_if(!$schedule, 404, 'PM Schedule not found.');
@@ -80,6 +85,7 @@ class PmScheduleController extends Controller
 
     public function update(Request $request, int $id): RedirectResponse
     {
+        Gate::authorize('create', Machine::class);
         $tenantId = require_tenant_id();
 
         $validated = $request->validate([
@@ -114,6 +120,7 @@ class PmScheduleController extends Controller
 
     public function destroy(int $id): RedirectResponse
     {
+        Gate::authorize('create', Machine::class);
         $tenantId = require_tenant_id();
         try {
             $this->repository->deletePmSchedule($id, $tenantId);
@@ -125,6 +132,7 @@ class PmScheduleController extends Controller
 
     public function generateWorkOrders(Request $request): RedirectResponse
     {
+        Gate::authorize('create', Machine::class);
         $tenantId = require_tenant_id();
         try {
             $generated = $this->service->generateDueWorkOrders($tenantId);

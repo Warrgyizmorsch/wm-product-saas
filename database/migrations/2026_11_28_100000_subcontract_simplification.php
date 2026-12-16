@@ -202,7 +202,8 @@ return new class extends Migration
 
     private function dropServiceProductForeignKey(string $tableName): void
     {
-        if (!Schema::hasColumn($tableName, 'subcontract_service_product_id')) {
+        // SQLite cannot drop foreign keys by name; dropColumn rebuilds the table without them.
+        if (DB::getDriverName() === 'sqlite' || !Schema::hasColumn($tableName, 'subcontract_service_product_id')) {
             return;
         }
         foreach (Schema::getForeignKeys($tableName) as $foreignKey) {

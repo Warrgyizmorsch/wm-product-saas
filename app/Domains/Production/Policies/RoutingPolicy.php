@@ -7,14 +7,22 @@ use App\Models\User;
 
 class RoutingPolicy
 {
+    private const VIEW_PERMISSIONS = [
+        'production.routing.create',
+        'production.routing.update',
+        'production.routing.approve',
+        'production.routing.cancel',
+    ];
+
     public function viewAny(User $user): bool
     {
-        return true;
+        return $user->hasAnyProductionPermission(self::VIEW_PERMISSIONS);
     }
 
     public function view(User $user, Routing $routing): bool
     {
-        return $routing->tenant_id === $user->tenant_id;
+        return (int) $routing->tenant_id === (int) $user->tenant_id
+            && $user->hasAnyProductionPermission(self::VIEW_PERMISSIONS, (int) $routing->tenant_id);
     }
 
     public function create(User $user): bool
@@ -31,8 +39,7 @@ class RoutingPolicy
     public function delete(User $user, Routing $routing): bool
     {
         return $routing->isDraft()
-            && ($user->hasProductionPermission('production.routing.update', $routing->tenant_id)
-                || ($user->role === 'admin' && $user->tenant_id === $routing->tenant_id));
+            && $user->hasProductionPermission('production.routing.update', $routing->tenant_id);
     }
 
     public function submit(User $user, Routing $routing): bool

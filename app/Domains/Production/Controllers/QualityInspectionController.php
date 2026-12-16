@@ -109,6 +109,10 @@ class QualityInspectionController extends Controller
 
     public function operatorQuickInspection(Request $request)
     {
+        abort_unless(
+            auth()->user() && auth()->user()->hasAnyProductionPermission(['production.quality.manage', 'production.mes.execute']),
+            403
+        );
         $tenantId = require_tenant_id();
         $validated = $request->validate([
             'production_order_operation_id' => 'nullable|integer',

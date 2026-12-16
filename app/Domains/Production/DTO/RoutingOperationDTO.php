@@ -188,7 +188,6 @@ class RoutingOperationDTO
             'is_external'                    => $this->is_external,
             'vendor_id'                      => $this->vendor_id,
             'queue_threshold_enabled'        => $this->queue_threshold_enabled,
-            'overlap_enabled'               => $this->overlap_enabled,
             'transfer_batch_quantity'        => $this->transfer_batch_quantity,
             'transfer_lag_minutes'           => $this->transfer_lag_minutes,
             'vendor_dispatch_hours'          => $this->vendor_dispatch_hours,

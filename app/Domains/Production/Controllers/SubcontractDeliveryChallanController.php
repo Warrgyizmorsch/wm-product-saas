@@ -95,6 +95,7 @@ class SubcontractDeliveryChallanController extends Controller
 
     public function checkStock(Request $request)
     {
+        $this->authorize('viewAny', DeliveryChallan::class);
         $tenantId = require_tenant_id();
         $warehouseId = $request->query('warehouse_id');
         $productId = $request->query('product_id');

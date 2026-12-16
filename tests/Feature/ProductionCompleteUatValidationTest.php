@@ -130,7 +130,7 @@ class ProductionCompleteUatValidationTest extends TestCase
             'machine_id'               => $this->machineA->id,
             'setup_time_minutes'       => 20,
             'processing_time_minutes'  => 3,
-            'overlap_enabled'          => true,
+            'queue_threshold_enabled'  => true,
             'transfer_batch_quantity'  => 10.0,
             'transfer_lag_minutes'     => 5,
         ]);
@@ -145,7 +145,7 @@ class ProductionCompleteUatValidationTest extends TestCase
             'machine_id'               => $this->machineB->id,
             'setup_time_minutes'       => 10,
             'processing_time_minutes'  => 2,
-            'overlap_enabled'          => false,
+            'queue_threshold_enabled'  => false,
             'transfer_batch_quantity'  => 0.0,
             'transfer_lag_minutes'     => 0,
         ]);
@@ -176,7 +176,7 @@ class ProductionCompleteUatValidationTest extends TestCase
             'setup_time_planned'      => 20.0,
             'processing_time_planned' => 3.0,
             'total_time_planned'      => 170.0,
-            'overlap_enabled'         => $rOp10->overlap_enabled,
+            'queue_threshold_enabled' => $rOp10->overlap_enabled,
             'transfer_batch_quantity' => $rOp10->transfer_batch_quantity,
             'transfer_lag_minutes'    => $rOp10->transfer_lag_minutes,
         ]);
@@ -535,7 +535,7 @@ class ProductionCompleteUatValidationTest extends TestCase
                 'machine_id'              => $this->machineA->id,
                 'setup_time_minutes'      => 20,
                 'processing_time_minutes' => 3,
-                'overlap_enabled'         => true,
+                'queue_threshold_enabled' => true,
                 'transfer_batch_quantity' => 10.0,
                 'transfer_lag_minutes'    => 5,
             ]);
@@ -550,7 +550,7 @@ class ProductionCompleteUatValidationTest extends TestCase
                 'machine_id'              => $this->machineB->id,
                 'setup_time_minutes'      => 10,
                 'processing_time_minutes' => 2,
-                'overlap_enabled'         => false,
+                'queue_threshold_enabled' => false,
                 'transfer_batch_quantity' => 0.0,
                 'transfer_lag_minutes'    => 0,
             ]);
@@ -564,7 +564,7 @@ class ProductionCompleteUatValidationTest extends TestCase
                 'work_center_id'          => $this->wcPacking->id,
                 'setup_time_minutes'      => 5,
                 'processing_time_minutes' => 1,
-                'overlap_enabled'         => false,
+                'queue_threshold_enabled' => false,
             ]);
         }
 

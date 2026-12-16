@@ -8,6 +8,7 @@ use App\Domains\Production\Models\ProductionPmSchedule;
 use App\Domains\Production\Repositories\MaintenanceRepositoryInterface;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
 
 class MaintenanceDashboardController extends Controller
@@ -18,6 +19,7 @@ class MaintenanceDashboardController extends Controller
 
     public function index(Request $request): View
     {
+        Gate::authorize('viewAny', Machine::class);
         $tenantId = require_tenant_id();
 
         $machinesUnderMaintenance = Machine::where('tenant_id', $tenantId)

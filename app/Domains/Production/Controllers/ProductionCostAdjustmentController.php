@@ -84,8 +84,7 @@ class ProductionCostAdjustmentController extends Controller
             abort(403, 'Unauthorized tenant access.');
         }
 
-        $canDelete = $user->role === 'admin'
-            || $user->hasProductionPermission('production.cost_adjustment.delete', $order->tenant_id)
+        $canDelete = $user->hasProductionPermission('production.cost_adjustment.delete', $order->tenant_id)
             || $user->hasProductionPermission('production.order.update', $order->tenant_id);
 
         if (!$canDelete) {
@@ -114,8 +113,7 @@ class ProductionCostAdjustmentController extends Controller
             abort(404, 'Attachment file not found.');
         }
 
-        $canDownload = $user->role === 'admin'
-            || $user->hasProductionPermission('production.cost_adjustment.download', $order->tenant_id)
+        $canDownload = $user->hasProductionPermission('production.cost_adjustment.download', $order->tenant_id)
             || $user->hasProductionPermission('production.cost_adjustment.view', $order->tenant_id)
             || $user->hasProductionPermission('production.order.view', $order->tenant_id);
 

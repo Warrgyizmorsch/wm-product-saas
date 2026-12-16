@@ -28,15 +28,13 @@ class ProductionDashboardApiController extends ApiBaseController
     {
         $user = auth()->user();
         abort_unless(
-            $user && (
-                $user->role === 'admin'
-                || $user->role === 'super_admin'
-                || $user->hasProductionPermission('production.intelligence.view')
-                || $user->hasProductionPermission('production.order.view')
-                || $user->hasProductionPermission('production.order.create')
-                || $user->hasProductionPermission('production.order.update')
-                || $user->hasProductionPermission('production.mes.execute')
-            ),
+            $user && $user->hasAnyProductionPermission([
+                'production.intelligence.view',
+                'production.order.view',
+                'production.order.create',
+                'production.order.update',
+                'production.mes.execute',
+            ]),
             403,
             'Unauthorized access to Production Dashboard.'
         );

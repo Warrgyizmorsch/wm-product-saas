@@ -1002,16 +1002,32 @@
                                                 </tr>
                                             </thead>
                                             <tbody>
-                                                @forelse($order->operations->where('is_external', true) as $extOp)
-                                                    @php
-                                                        // SF-5 / SF-6: job-work cost = vendor bills made from this operation's receipt GRNs (written against its PO)
-                                                        $opReceiptIds = \App\Domains\Production\Models\ProductionSubcontractReceipt::where('production_order_operation_id', $extOp->id)->pluck('id');
-                                                        $billedCost = $opReceiptIds->isEmpty() ? 0.0 : (float) \Illuminate\Support\Facades\DB::table('vendor_bills')
+                                                @php
+                                                    $extOpsList = $order->operations->where('is_external', true);
+                                                    $extOpIds = $extOpsList->pluck('id')->all();
+                                                    $extReceiptsByOp = empty($extOpIds)
+                                                        ? collect()
+                                                        : \App\Domains\Production\Models\ProductionSubcontractReceipt::whereIn('production_order_operation_id', $extOpIds)
+                                                            ->get()
+                                                            ->groupBy('production_order_operation_id');
+                                                    $allExtReceiptIds = $extReceiptsByOp->flatten(1)->pluck('id')->all();
+                                                    $billedCostByReceipt = empty($allExtReceiptIds)
+                                                        ? collect()
+                                                        : \Illuminate\Support\Facades\DB::table('vendor_bills')
                                                             ->join('goods_receipt_notes', 'goods_receipt_notes.id', '=', 'vendor_bills.goods_receipt_note_id')
                                                             ->where('goods_receipt_notes.source_type', 'subcontract_receipt')
-                                                            ->whereIn('goods_receipt_notes.source_id', $opReceiptIds)
+                                                            ->whereIn('goods_receipt_notes.source_id', $allExtReceiptIds)
                                                             ->whereRaw("LOWER(COALESCE(vendor_bills.status, '')) != 'cancelled'")
-                                                            ->sum('vendor_bills.subtotal');
+                                                            ->groupBy('goods_receipt_notes.source_id')
+                                                            ->selectRaw('goods_receipt_notes.source_id, SUM(vendor_bills.subtotal) as billed_total')
+                                                            ->pluck('billed_total', 'goods_receipt_notes.source_id');
+                                                    $scDates = app(\App\Domains\Production\Services\SubcontractDates::class);
+                                                @endphp
+                                                @forelse($extOpsList as $extOp)
+                                                    @php
+                                                        // SF-5 / SF-6: job-work cost = vendor bills made from this operation's receipt GRNs (written against its PO)
+                                                        $opReceipts = $extReceiptsByOp->get($extOp->id, collect());
+                                                        $billedCost = (float) $opReceipts->sum(fn ($r) => (float) ($billedCostByReceipt->get($r->id) ?? 0.0));
 
                                                         // H-06: quantities from the dispatch slips and receipts of this operation
                                                         $scBalance = $matBalanceService->getMaterialBalance($order->tenant_id, $order->id, $extOp->id);
@@ -1020,12 +1036,11 @@
                                                         $receivedQty = $extOp->quantity_produced ?? 0;
                                                         $rejectedQty = $extOp->quantity_rejected ?? 0;
                                                         $scrappedQty = $extOp->quantity_scrapped ?? 0;
-                                                        $qcPending = (float) \App\Domains\Production\Models\ProductionSubcontractReceipt::where('production_order_operation_id', $extOp->id)
-                                                            ->where('status', 'qc_pending')->get()
+                                                        $qcPending = (float) $opReceipts
+                                                            ->where('status', 'qc_pending')
                                                             ->sum(fn ($r) => max(0, $r->received_qty - $r->scrapped_qty - $r->rejected_qty - $r->accepted_qty));
 
                                                         // H-02 / N-18: dates from the operation's scheduled start (one rule, SubcontractDates)
-                                                        $scDates = app(\App\Domains\Production\Services\SubcontractDates::class);
                                                         $plannedDispatch = $scDates->leavesPlant($extOp)->format('d/m/Y');
                                                         $actualDispatch = $extOp->actual_start_time ? $extOp->actual_start_time->format('d/m/Y H:i') : '—';
                                                         $expectedReturn = $scDates->expectedReturnDate($extOp)->format('d/m/Y');
@@ -1238,7 +1253,12 @@
                                 </div>
                             </div>
 
-                            @include('modules.production.partials.consumed-materials-report', ['order' => $order])
+                            @php
+                                $cmReportRows = config('production.temp_flow')
+                                    ? collect(app(\App\Domains\Production\Services\ProductionMaterialService::class)->consumptionReport($order))
+                                    : collect();
+                            @endphp
+                            @include('modules.production.partials.consumed-materials-report', ['order' => $order, 'cmRows' => $cmReportRows])
 
                             @if(isset($wipWorkCenterSummaries) && $wipWorkCenterSummaries->isNotEmpty())
                                 {{-- Summary Metrics Cards --}}
@@ -2138,7 +2158,7 @@
                         {{-- Tab 5: Material Issues --}}
                         <div class="tab-pane fade {{ $activeTab === 'vtab-issues' ? 'show active' : '' }}" id="vtab-issues"
                             role="tabpanel" aria-labelledby="vtab-issues-tab">
-                            @include('modules.production.partials.consumed-materials-report', ['order' => $order])
+                            @include('modules.production.partials.consumed-materials-report', ['order' => $order, 'cmRows' => $cmReportRows ?? collect()])
                             <h5 class="fw-bold text-dark mb-3">{{ __('production.material_issues_log') }}</h5>
                             <div class="table-responsive">
                                 <table class="erp-thin-table">
@@ -3669,15 +3689,18 @@
             </x-ui.modal>
 
             @php
-                $opsWithTarget = $order->operations->map(function ($op) use ($order) {
+                $orderBomItemsByMat = $order->bom_id
+                    ? \App\Domains\Production\Models\ProductionBomItem::where('tenant_id', $order->tenant_id)
+                        ->where('bom_id', $order->bom_id)
+                        ->get()
+                        ->keyBy('material_id')
+                    : collect();
+                $opsWithTarget = $order->operations->map(function ($op) use ($order, $orderBomItemsByMat) {
                     $arr = $op->toArray();
                     if (!empty($op->target_produced_qty) && (float) $op->target_produced_qty > 0) {
                         $arr['computed_target_qty'] = (float) $op->target_produced_qty;
                     } elseif (!empty($op->source_product_id) && $op->source_product_id !== $order->product_id) {
-                        $bomItem = \App\Domains\Production\Models\ProductionBomItem::where('tenant_id', $op->tenant_id)
-                            ->where('bom_id', $order->bom_id)
-                            ->where('material_id', $op->source_product_id)
-                            ->first();
+                        $bomItem = $orderBomItemsByMat->get($op->source_product_id);
                         $ratio = ($bomItem && (float) $bomItem->quantity > 0) ? (float) $bomItem->quantity : 1.0;
                         $arr['computed_target_qty'] = (float) $order->quantity_ordered * $ratio;
                     } else {

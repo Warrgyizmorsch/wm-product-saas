@@ -459,6 +459,7 @@ class ProductionScheduleController extends Controller
 
     public function calendarView(ProductionScheduleCalendarRequest $request)
     {
+        $this->authorize('viewAny', ProductionSchedule::class);
         $tenantId = require_tenant_id();
         $validated = $request->validated();
 
@@ -469,6 +470,7 @@ class ProductionScheduleController extends Controller
 
     public function workCenterView(Request $request)
     {
+        $this->authorize('viewAny', ProductionSchedule::class);
         $tenantId = require_tenant_id();
         $workCenters = WorkCenter::active()->with(['machines'])->get();
 

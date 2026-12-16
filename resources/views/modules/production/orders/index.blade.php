@@ -201,13 +201,13 @@
                         <h6 class="fw-bold text-dark fs-12 mb-3"><i class="feather-sliders me-1 text-primary"></i> {{ __('production.filter_options') }}</h6>
 
                         <div class="mb-3">
-                            <label class="form-label fw-bold fs-11 text-uppercase text-muted mb-1">{{ __('production.search_keywords') }}</label>
-                            <x-ui.odoo-form-ui type="input" name="search" :placeholder="__('production.search_orders_placeholder')" value="{{ request('search') }}" />
+                            <label for="orders-filter-search" class="form-label fw-bold fs-11 text-uppercase text-muted mb-1">{{ __('production.search_keywords') }}</label>
+                            <x-ui.odoo-form-ui type="input" id="orders-filter-search" name="search" :placeholder="__('production.search_orders_placeholder')" value="{{ request('search') }}" aria-label="{{ __('production.search_keywords') }}" />
                         </div>
 
                         <div class="mb-3">
-                            <label class="form-label fw-bold fs-11 text-uppercase text-muted mb-1">{{ __('production.status') }}</label>
-                            <x-ui.odoo-form-ui type="select" name="status">
+                            <label for="orders-filter-status" class="form-label fw-bold fs-11 text-uppercase text-muted mb-1">{{ __('production.status') }}</label>
+                            <x-ui.odoo-form-ui type="select" id="orders-filter-status" name="status" aria-label="{{ __('production.status') }}">
                                 <option value="">{{ __('production.all_statuses') }}</option>
                                 <option value="draft" {{ request('status') === 'draft' ? 'selected' : '' }}>{{ __('production.draft') }}</option>
                                 <option value="locked" {{ request('status') === 'locked' ? 'selected' : '' }}>{{ __('production.locked') }}</option>
@@ -220,8 +220,8 @@
                         </div>
 
                         <div class="mb-3">
-                            <label class="form-label fw-bold fs-11 text-uppercase text-muted mb-1">{{ __('production.production_mode') }}</label>
-                            <x-ui.odoo-form-ui type="select" name="production_mode">
+                            <label for="orders-filter-mode" class="form-label fw-bold fs-11 text-uppercase text-muted mb-1">{{ __('production.production_mode') }}</label>
+                            <x-ui.odoo-form-ui type="select" id="orders-filter-mode" name="production_mode" aria-label="{{ __('production.production_mode') }}">
                                 <option value="">{{ __('production.all_production_modes') }}</option>
                                 <option value="standard" {{ request('production_mode') === 'standard' ? 'selected' : '' }}>{{ __('production.standard') }}</option>
                                 <option value="batch" {{ request('production_mode') === 'batch' ? 'selected' : '' }}>{{ __('production.batch') }}</option>
@@ -231,10 +231,10 @@
                         </div>
 
                         <div class="mb-3">
-                            <label class="form-label fw-bold fs-11 text-uppercase text-muted mb-1">{{ __('production.scheduled_dates') }}</label>
+                            <label for="orders-filter-start-date" class="form-label fw-bold fs-11 text-uppercase text-muted mb-1">{{ __('production.scheduled_dates') }}</label>
                             <div class="d-flex gap-2">
-                                <x-ui.odoo-form-ui type="input" name="start_date" value="{{ request('start_date') }}" />
-                                <x-ui.odoo-form-ui type="input" name="end_date" value="{{ request('end_date') }}" />
+                                <x-ui.odoo-form-ui type="input" id="orders-filter-start-date" name="start_date" value="{{ request('start_date') }}" aria-label="Start date" />
+                                <x-ui.odoo-form-ui type="input" id="orders-filter-end-date" name="end_date" value="{{ request('end_date') }}" aria-label="End date" />
                             </div>
                         </div>
 
@@ -276,7 +276,8 @@
             <thead>
                 <tr>
                     <th style="width:3%" class="text-center">
-                        <input type="checkbox" id="check-all-orders" class="form-check-input">
+                        <label for="check-all-orders" class="visually-hidden">Select all production orders</label>
+                        <input type="checkbox" id="check-all-orders" class="form-check-input" aria-label="Select all production orders">
                     </th>
                     <th style="width:14%">{{ __('production.order_number') }}</th>
                     <th style="width:22%">{{ __('production.finished_product') }}</th>
@@ -291,7 +292,7 @@
                 @forelse($orders as $order)
                     <tr>
                         <td class="text-center">
-                            <input type="checkbox" class="form-check-input order-checkbox" value="{{ $order->id }}">
+                            <input type="checkbox" class="form-check-input order-checkbox" value="{{ $order->id }}" aria-label="Select production order {{ $order->order_number }}">
                         </td>
                         <td>
                             <a href="{{ route('production.orders.show', $order->id) }}" class="fw-bold text-primary hover-primary">
@@ -348,25 +349,25 @@
                             @if($hasExt)
                                 <div class="d-flex flex-wrap gap-1 mt-1">
                                     @if($isHybrid)
-                                        <span class="badge bg-soft-primary text-primary font-monospace fs-10" title="Hybrid Routing (Internal + Subcontract)">Hybrid</span>
+                                        <span class="badge bg-soft-primary text-primary font-monospace fs-10" title="Hybrid Routing (Internal + Subcontract)">{{ __('production.hybrid') }}</span>
                                     @elseif($isPureSubcontract)
-                                        <span class="badge bg-soft-info text-info font-monospace fs-10" title="Subcontract Routing">Subcontract</span>
+                                        <span class="badge bg-soft-info text-info font-monospace fs-10" title="Subcontract Routing">{{ __('production.subcontract') }}</span>
                                     @endif
 
                                     @if($hasCompanyMat)
-                                        <span class="badge bg-soft-secondary text-secondary font-monospace fs-10" title="Company Supplied Material">Company Material</span>
+                                        <span class="badge bg-soft-secondary text-secondary font-monospace fs-10" title="Company Supplied Material">{{ __('production.company_material') }}</span>
                                     @elseif($hasVendorMat)
-                                        <span class="badge bg-soft-secondary text-secondary font-monospace fs-10" title="Vendor Supplied Material">Vendor Material</span>
+                                        <span class="badge bg-soft-secondary text-secondary font-monospace fs-10" title="Vendor Supplied Material">{{ __('production.vendor_material') }}</span>
                                     @endif
 
                                     @if($missingVendor)
-                                        <span class="badge bg-danger text-white fs-10" title="Missing Subcontract Vendor Configuration"><i class="feather-alert-triangle me-1"></i>Vendor Missing</span>
+                                        <span class="badge bg-danger text-white fs-10" title="Missing Subcontract Vendor Configuration"><i class="feather-alert-triangle me-1"></i>{{ __('production.vendor_missing') }}</span>
                                     @endif
                                     @if($qcHold)
-                                        <span class="badge bg-warning text-dark fs-10" title="Subcontract Receipt Pending Quality Inspection"><i class="feather-clock me-1"></i>QC Pending</span>
+                                        <span class="badge bg-warning text-dark fs-10" title="Subcontract Receipt Pending Quality Inspection"><i class="feather-clock me-1"></i>{{ __('production.qc_pending') }}</span>
                                     @endif
                                     @if($delayedVendor)
-                                        <span class="badge bg-danger text-white fs-10" title="Vendor Return Overdue"><i class="feather-clock me-1"></i>Overdue</span>
+                                        <span class="badge bg-danger text-white fs-10" title="Vendor Return Overdue"><i class="feather-clock me-1"></i>{{ __('production.overdue') }}</span>
                                     @endif
                                 </div>
                             @endif

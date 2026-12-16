@@ -20,7 +20,7 @@ class StoreProductionOrderApiRequest extends ApiFormRequest
             'bom_id'                      => 'nullable|exists:production_boms,id',
             'routing_id'                  => 'nullable|exists:routings,id',
             'production_plan_id'          => 'nullable|exists:production_plans,id',
-            'quantity_ordered'            => 'required|numeric|min:0.0001',
+            'quantity_ordered'            => 'required|numeric|min:0.0001|max:99999999.9999',
             'production_mode'             => 'nullable|string|in:standard,batch,serial,batch_and_serial',
             'production_model'            => 'nullable|string|in:pure_manufacturing,subcontract_complete,subcontract_company_material,hybrid',
             'start_date'                  => 'required|date',

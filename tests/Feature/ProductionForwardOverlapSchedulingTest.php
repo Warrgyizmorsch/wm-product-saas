@@ -144,7 +144,7 @@ class ProductionForwardOverlapSchedulingTest extends TestCase
             'setup_time_planned' => $setupMinutes,
             'processing_time_planned' => $cycleTimeMinutes,
             'total_time_planned' => $setupMinutes + ($cycleTimeMinutes * $quantity),
-            'overlap_enabled' => $overlapEnabled,
+            'queue_threshold_enabled' => $overlapEnabled,
             'transfer_batch_quantity' => $transferBatchQty,
             'transfer_lag_minutes' => $transferLagMinutes,
         ]);
@@ -162,7 +162,7 @@ class ProductionForwardOverlapSchedulingTest extends TestCase
             'setup_time_planned' => 10.0,
             'processing_time_planned' => 2.0,
             'total_time_planned' => 10.0 + (2.0 * $quantity),
-            'overlap_enabled' => false,
+            'queue_threshold_enabled' => false,
             'transfer_batch_quantity' => 0.0,
             'transfer_lag_minutes' => 0,
         ]);
@@ -477,7 +477,7 @@ class ProductionForwardOverlapSchedulingTest extends TestCase
             'setup_time_planned' => 10.0,
             'processing_time_planned' => 2.0,
             'total_time_planned' => 50.0,
-            'overlap_enabled' => true,
+            'queue_threshold_enabled' => true,
             'transfer_batch_quantity' => 5.0,
             'transfer_lag_minutes' => 0,
         ]);
@@ -494,7 +494,7 @@ class ProductionForwardOverlapSchedulingTest extends TestCase
             'setup_time_planned' => 5.0,
             'processing_time_planned' => 1.0,
             'total_time_planned' => 25.0,
-            'overlap_enabled' => false,
+            'queue_threshold_enabled' => false,
             'transfer_batch_quantity' => 0.0,
             'transfer_lag_minutes' => 0,
         ]);
@@ -552,7 +552,7 @@ class ProductionForwardOverlapSchedulingTest extends TestCase
             'setup_time_planned' => 10.0,
             'processing_time_planned' => 2.0,
             'total_time_planned' => 50.0,
-            'overlap_enabled' => true,
+            'queue_threshold_enabled' => true,
             'transfer_batch_quantity' => 5.0,
             'transfer_lag_minutes' => 0,
         ]);
@@ -569,7 +569,7 @@ class ProductionForwardOverlapSchedulingTest extends TestCase
             'setup_time_planned' => 5.0,
             'processing_time_planned' => 1.0,
             'total_time_planned' => 25.0,
-            'overlap_enabled' => false,
+            'queue_threshold_enabled' => false,
             'transfer_batch_quantity' => 0.0,
             'transfer_lag_minutes' => 0,
         ]);
@@ -614,7 +614,7 @@ class ProductionForwardOverlapSchedulingTest extends TestCase
             'setup_time_planned' => 10.0,
             'processing_time_planned' => 2.5,
             'total_time_planned' => 60.0,
-            'overlap_enabled' => false,
+            'queue_threshold_enabled' => false,
             'is_parallel' => true,
             'parallel_group' => 'G1',
         ]);
@@ -632,7 +632,7 @@ class ProductionForwardOverlapSchedulingTest extends TestCase
             'setup_time_planned' => 10.0,
             'processing_time_planned' => 2.0,
             'total_time_planned' => 50.0,
-            'overlap_enabled' => true,
+            'queue_threshold_enabled' => true,
             'transfer_batch_quantity' => 10.0,
             'transfer_lag_minutes' => 0,
             'is_parallel' => true,

@@ -46,6 +46,7 @@ class ProductionBomController extends Controller
 
     public function checkChildBom(int $productId)
     {
+        \Illuminate\Support\Facades\Gate::authorize('viewAny', ProductionBom::class);
         $tenantId = require_tenant_id();
 
         $boms = $this->bomRepository->getBomsByProductUnscoped($productId, $tenantId);

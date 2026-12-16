@@ -724,7 +724,8 @@ class ProductionExecutionService
         }
 
         return DB::transaction(function () use ($orderId, $quantity, $qualityStatus, $remarks, $userId, $warehouseId, $productionBatchNumber, $serialNumbers) {
-            $order = ProductionOrder::findOrFail($orderId);
+            // Lock order row so concurrent receive-fg requests serialize their cap check.
+            $order = ProductionOrder::lockForUpdate()->findOrFail($orderId);
 
             if ($order->isClosed() || $order->isCancelled()) {
                 throw new InvalidArgumentException('Cannot receive finished goods on a closed or cancelled order.');
@@ -740,6 +741,16 @@ class ProductionExecutionService
             }
             app(FinalQualityGateService::class)->assertCanReceive($order, $quantity);
 
+            $alreadyReceived = (float) ProductionOrderReceipt::where('tenant_id', $order->tenant_id)
+                ->where('production_order_id', $order->id)
+                ->sum('quantity_received');
+            $remainingAllowed = max(0.0, round((float) $order->quantity_ordered - $alreadyReceived, 4));
+            if (round($quantity, 4) > $remainingAllowed + 1e-6) {
+                throw new InvalidArgumentException(
+                    "Cannot receive {$quantity} units: total received would exceed ordered quantity ({$order->quantity_ordered}). Remaining receivable: {$remainingAllowed}."
+                );
+            }
+
             $warehouseId = $warehouseId ?: $this->defaultWarehouseId($order->tenant_id);
 
             if (!$warehouseId) {
@@ -754,9 +765,7 @@ class ProductionExecutionService
 
             // ── Step 3: Increment order-level quantity_produced ───────────────
             // quantity_produced represents total finished goods accepted from this order.
-            $orderReceiptsTotal = (float) ProductionOrderReceipt::where('tenant_id', $order->tenant_id)
-                ->where('production_order_id', $order->id)
-                ->sum('quantity_received') + $quantity;
+            $orderReceiptsTotal = $alreadyReceived + $quantity;
             $order->quantity_produced = max((float) $order->quantity_produced, $orderReceiptsTotal);
             $order->save();
 
@@ -944,5 +953,48 @@ class ProductionExecutionService
         }
 
         return $op;
+    }
+
+    /**
+     * Batch-reconcile quantity_scrapped for all operations of an order using 2 aggregate queries.
+     */
+    public function reconcileOrderOperationsQuantities(ProductionOrder $order): void
+    {
+        $ops = $order->relationLoaded('operations')
+            ? $order->operations
+            : $order->operations()->get();
+
+        if ($ops->isEmpty()) {
+            return;
+        }
+
+        $opIds = $ops->pluck('id')->all();
+
+        $scrapsByOp = ProductionOrderScrap::whereIn('production_order_operation_id', $opIds)
+            ->selectRaw('production_order_operation_id, product_id, COALESCE(SUM(quantity), 0) as total_qty')
+            ->groupBy('production_order_operation_id', 'product_id')
+            ->get()
+            ->groupBy('production_order_operation_id');
+
+        $logScrapsByOp = ProductionOrderProgressLog::whereIn('operation_id', $opIds)
+            ->selectRaw('operation_id, COALESCE(SUM(quantity_scrapped), 0) as total_qty')
+            ->groupBy('operation_id')
+            ->pluck('total_qty', 'operation_id');
+
+        foreach ($ops as $op) {
+            $outputPid = $op->product_id ?? $op->source_product_id ?? $order->product_id;
+            $opScraps = $scrapsByOp->get($op->id, collect());
+            $scrapSum = (float) $opScraps
+                ->filter(fn ($row) => !$outputPid || $row->product_id === null || (int) $row->product_id === (int) $outputPid)
+                ->sum('total_qty');
+
+            $logScrapSum = (float) ($logScrapsByOp->get($op->id) ?? 0);
+            $actualScrap = max($scrapSum, $logScrapSum);
+
+            if (abs((float) $op->quantity_scrapped - $actualScrap) > 0.0001) {
+                $op->quantity_scrapped = $actualScrap;
+                $op->save();
+            }
+        }
     }
 }

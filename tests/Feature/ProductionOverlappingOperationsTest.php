@@ -132,7 +132,7 @@ class ProductionOverlappingOperationsTest extends TestCase
             'work_center_id' => $this->workCenter1->id,
             'setup_time_minutes' => 10,
             'processing_time_minutes' => 5,
-            'overlap_enabled' => false,
+            'queue_threshold_enabled' => false,
             'transfer_batch_quantity' => 0.0000,
         ]);
 
@@ -145,7 +145,7 @@ class ProductionOverlappingOperationsTest extends TestCase
             'work_center_id' => $this->workCenter2->id,
             'setup_time_minutes' => 15,
             'processing_time_minutes' => 10,
-            'overlap_enabled' => false,
+            'queue_threshold_enabled' => false,
             'transfer_batch_quantity' => 0.0000,
         ]);
     }
@@ -154,7 +154,7 @@ class ProductionOverlappingOperationsTest extends TestCase
     {
         if ($enableOverlap) {
             $this->op10->update([
-                'overlap_enabled' => true,
+                'queue_threshold_enabled' => true,
                 'transfer_batch_quantity' => $transferBatch,
             ]);
         }

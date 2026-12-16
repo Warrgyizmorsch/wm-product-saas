@@ -15,7 +15,10 @@ use App\Domains\Production\Models\ProductionBatch;
 use App\Domains\Production\Models\ProductionSerialNumber;
 use App\Domains\Production\Models\ProductionShift;
 
+use App\Domains\Production\Models\ProductionBomItem;
 use App\Domains\Production\Models\ProductionOrderScrap;
+use App\Domains\Production\Models\ProductionOrderProgressLog;
+use App\Domains\Production\Models\ProductionQualityInspection;
 use App\Domains\Production\Models\ProductionNcr;
 use App\Domains\Production\Models\ProductionReworkOrder;
 use App\Domains\Production\Models\ProductionOrderReservation;
@@ -45,9 +48,18 @@ class MesController extends Controller
         // Retrieve active schedules in this tenant with operations
         $activeSchedulesQuery = ProductionSchedule::with([
             'order.product',
+            'order.operations.predecessorDependencies',
+            'order.operations.scheduleOperation',
+            'order.operations.routingOperation',
+            'order.operations.machine',
+            'order.operations.workCenter',
+            'order.reservations.product.uom',
+            'order.reservations.uom',
+            'order.reservations.warehouse',
             'operations.workCenter',
             'operations.machine',
             'operations.orderOperation.vendor',
+            'operations.orderOperation.sourceProduct',
             'operations.orderOperation.routingOperation',
             'operations.orderOperation.predecessorDependencies',
             'operations.orderOperation.latestDeliveryChallan',
@@ -102,9 +114,9 @@ class MesController extends Controller
         // Auto-evaluate readiness & completion for active schedules so next operations show ready instantly
         $poService = app(\App\Domains\Production\Services\ProductionOrderService::class);
         foreach ($activeSchedules as $sched) {
-            if ($sched->production_order_id) {
-                $poService->reconcileOperationReadiness($sched->production_order_id);
-                $poService->evaluateAndAutoCompleteOrder($sched->production_order_id, $userId);
+            if ($sched->order) {
+                $poService->reconcileOperationReadiness($sched->order);
+                $poService->evaluateAndAutoCompleteOrder($sched->order, $userId);
             }
         }
 
@@ -142,7 +154,16 @@ class MesController extends Controller
 
         // Running operations (for stopwatch timer block countdowns)
         $running = ProductionScheduleOperation::where('tenant_id', $tenantId)
-            ->with(['schedule.order.product', 'workCenter', 'machine', 'manualProduction'])
+            ->with([
+                'schedule.order.product',
+                'workCenter',
+                'machine',
+                'manualProduction',
+                'orderOperation.routingOperation',
+                'orderOperation.operatorAssignments.user',
+                'orderOperation.vendor',
+                'orderOperation.sourceProduct',
+            ])
             ->whereHas('schedule', fn($q) => $q->whereIn('status', [ProductionSchedule::STATUS_RELEASED, ProductionSchedule::STATUS_IN_PROGRESS]))
             ->where('status', ProductionScheduleOperation::STATUS_RUNNING)
             ->orderBy('planned_start')
@@ -150,7 +171,16 @@ class MesController extends Controller
 
         // Paused operations (for completion modals)
         $paused = ProductionScheduleOperation::where('tenant_id', $tenantId)
-            ->with(['schedule.order.product', 'workCenter', 'machine', 'manualProduction'])
+            ->with([
+                'schedule.order.product',
+                'workCenter',
+                'machine',
+                'manualProduction',
+                'orderOperation.routingOperation',
+                'orderOperation.operatorAssignments.user',
+                'orderOperation.vendor',
+                'orderOperation.sourceProduct',
+            ])
             ->whereHas('schedule', fn($q) => $q->whereIn('status', [ProductionSchedule::STATUS_RELEASED, ProductionSchedule::STATUS_IN_PROGRESS]))
             ->where('status', ProductionScheduleOperation::STATUS_PAUSED)
             ->orderBy('planned_start')
@@ -174,6 +204,7 @@ class MesController extends Controller
             'operations.workCenter',
             'operations.machine',
             'operations.orderOperation.vendor',
+            'operations.orderOperation.routingOperation',
             'operations.orderOperation.predecessorDependencies',
             'operations.orderOperation.latestDeliveryChallan',
             'operations.orderOperation.deliveryChallans',
@@ -187,6 +218,64 @@ class MesController extends Controller
             ->orderBy('completed_at', 'desc')
             ->limit(5)
             ->get();
+
+        // Batch-preload per-operation metrics used repeatedly across schedule rows and modals
+        $allSchedOps = $activeSchedules->flatMap->operations
+            ->concat($recentlyCompletedSchedules->flatMap->operations)
+            ->concat($running)
+            ->concat($paused);
+
+        $allOrderOps = $allSchedOps->map->orderOperation->filter();
+        $allOrderOpIds = $allOrderOps->pluck('id')->unique()->values()->all();
+        $qcOrderOpIds = $allOrderOps
+            ->filter(fn ($orderOp) => (bool) ($orderOp->quality_required || ($orderOp->routingOperation?->quality_required ?? false)))
+            ->pluck('id')
+            ->unique()
+            ->values()
+            ->all();
+
+        $allBomIds = $activeSchedules->pluck('order.bom_id')
+            ->concat($recentlyCompletedSchedules->pluck('order.bom_id'))
+            ->concat($running->pluck('schedule.order.bom_id'))
+            ->concat($paused->pluck('schedule.order.bom_id'))
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        $mesBomItemsByKey = [];
+        if (!empty($allBomIds)) {
+            $bomItems = ProductionBomItem::where('tenant_id', $tenantId)
+                ->whereIn('bom_id', $allBomIds)
+                ->get(['bom_id', 'material_id', 'quantity']);
+            foreach ($bomItems as $bi) {
+                $mesBomItemsByKey[$bi->bom_id . ':' . $bi->material_id] = $bi;
+            }
+        }
+
+        $mesLoggedQtyByOp = !empty($qcOrderOpIds)
+            ? ProductionOrderProgressLog::whereIn('operation_id', $qcOrderOpIds)
+                ->selectRaw('operation_id, COALESCE(SUM(quantity_produced), 0) as total')
+                ->groupBy('operation_id')
+                ->pluck('total', 'operation_id')
+            : collect();
+
+        $mesQcAggByOp = !empty($qcOrderOpIds)
+            ? ProductionQualityInspection::whereIn('production_order_operation_id', $qcOrderOpIds)
+                ->selectRaw("production_order_operation_id, COALESCE(SUM(COALESCE(inspected_quantity, passed_qty + failed_qty)), 0) as inspected_total, SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) as approved_records, COALESCE(SUM(CASE WHEN status = 'approved' AND result = 'passed' THEN inspected_quantity ELSE 0 END), 0) as approved_passed, COALESCE(SUM(CASE WHEN status = 'approved' AND result = 'failed' THEN inspected_quantity ELSE 0 END), 0) as approved_failed")
+                ->groupBy('production_order_operation_id')
+                ->get()
+                ->keyBy('production_order_operation_id')
+            : collect();
+
+        $mesScrapsByOp = !empty($allOrderOpIds)
+            ? ProductionOrderScrap::where('tenant_id', $tenantId)
+                ->whereIn('production_order_operation_id', $allOrderOpIds)
+                ->selectRaw('production_order_operation_id, product_id, COALESCE(SUM(quantity), 0) as total')
+                ->groupBy('production_order_operation_id', 'product_id')
+                ->get()
+                ->groupBy('production_order_operation_id')
+            : collect();
 
         // Orders list for filtering active shopfloor orders
         $orders = \App\Domains\Production\Models\ProductionOrder::where('tenant_id', $tenantId)
@@ -227,7 +316,11 @@ class MesController extends Controller
             'orders',
             'products',
             'materialBalances',
-            'ncrActions'
+            'ncrActions',
+            'mesBomItemsByKey',
+            'mesLoggedQtyByOp',
+            'mesQcAggByOp',
+            'mesScrapsByOp'
         ));
     }
 
@@ -300,7 +393,8 @@ class MesController extends Controller
         abort_unless(auth()->user()->hasProductionPermission('production.mes.execute'), 403);
         $tenantId = require_tenant_id();
         $op = ProductionOrderOperation::where('tenant_id', $tenantId)->findOrFail($orderOp);
-        \Illuminate\Support\Facades\Gate::authorize('update', $op->order);
+        abort_unless($op->order, 404);
+        \Illuminate\Support\Facades\Gate::authorize('procureSubcontract', $op->order);
 
         return app(ProductionOrderController::class)->raiseSubcontractPurchasing($op, $tenantId);
     }

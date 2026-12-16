@@ -47,7 +47,7 @@
                     @endif
                 </span>
             </a>
-            <button type="button" class="ax-sidebar-collapse d-none d-lg-inline-flex" id="ax-sidebar-collapse" title="{{ __('Collapse sidebar') }}" aria-label="{{ __('Collapse sidebar') }}">
+            <button type="button" class="ax-sidebar-collapse d-none d-lg-inline-flex" id="ax-sidebar-collapse" title="{{ __('ui.collapse_sidebar') }}" aria-label="{{ __('ui.collapse_sidebar') }}">
                 <i class="feather-chevrons-left"></i>
             </button>
         </div>
@@ -128,7 +128,7 @@
 
                 {{-- Every other app the user can open --}}
                 @if ($otherApps->isNotEmpty())
-                    <li class="nxl-item nxl-caption"><span>{{ __('Enterprise Modules') }}</span></li>
+                    <li class="nxl-item nxl-caption"><span>{{ __('ui.enterprise_modules') }}</span></li>
                     @foreach ($otherApps as $app)
                         <li class="nxl-item ax-app-link" data-app="{{ $app['key'] }}">
                             <a href="{{ $app['url'] }}" class="nxl-link" title="{{ $app['description'] ?? $app['label'] }}">

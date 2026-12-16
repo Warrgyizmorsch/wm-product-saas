@@ -45,14 +45,12 @@ class ProductionDashboardController extends Controller
     {
         $user = auth()->user();
         abort_unless(
-            $user && (
-                $user->role === 'admin'
-                || $user->role === 'super_admin'
-                || $user->hasProductionPermission('production.intelligence.view')
-                || $user->hasProductionPermission('production.order.create')
-                || $user->hasProductionPermission('production.order.update')
-                || $user->hasProductionPermission('production.mes.execute')
-            ),
+            $user && $user->hasAnyProductionPermission([
+                'production.intelligence.view',
+                'production.order.create',
+                'production.order.update',
+                'production.mes.execute',
+            ]),
             403,
             'Unauthorized access to Production Dashboard.'
         );
@@ -278,26 +276,61 @@ class ProductionDashboardController extends Controller
         // 2. Work-Center Capacity, Planned Load & Bottleneck Indicators
         $workCenters = WorkCenter::where('tenant_id', $tenantId)
             ->where('status', 'active')
-            ->with(['machines'])
+            ->withCount('machines')
             ->orderBy('name')
             ->get();
 
         $today = today();
         $workCenterLoads = [];
+        $wcIds = $workCenters->pluck('id')->all();
 
-        foreach ($workCenters as $wc) {
-            $availCapMinutes = (float) $this->schedulingService->calculateCapacity($wc->id, $today);
+        if (!empty($wcIds)) {
+            $this->schedulingService->preloadWorkCenters($tenantId, $workCenters);
 
-            $scheduledMinutes = 0.0;
-            $todayOps = ProductionScheduleOperation::where('tenant_id', $tenantId)
-                ->where('work_center_id', $wc->id)
+            $todayOpsByWc = ProductionScheduleOperation::where('tenant_id', $tenantId)
+                ->whereIn('work_center_id', $wcIds)
                 ->whereNotIn('status', [
                     ProductionScheduleOperation::STATUS_CANCELLED,
                     ProductionScheduleOperation::STATUS_SKIPPED,
                 ])
                 ->whereDate('planned_start', '<=', $today)
                 ->whereDate('planned_finish', '>=', $today)
+                ->get()
+                ->groupBy('work_center_id');
+
+            $opStatusCounts = ProductionScheduleOperation::where('tenant_id', $tenantId)
+                ->whereIn('work_center_id', $wcIds)
+                ->whereIn('status', [
+                    ProductionScheduleOperation::STATUS_RUNNING,
+                    ProductionScheduleOperation::STATUS_READY,
+                    ProductionScheduleOperation::STATUS_WAITING,
+                ])
+                ->selectRaw('work_center_id, status, COUNT(*) as cnt')
+                ->groupBy('work_center_id', 'status')
                 ->get();
+
+            $runningCountsByWc = [];
+            $waitingCountsByWc = [];
+            foreach ($opStatusCounts as $row) {
+                $wId = (int) $row->work_center_id;
+                $cnt = (int) $row->cnt;
+                if ($row->status === ProductionScheduleOperation::STATUS_RUNNING) {
+                    $runningCountsByWc[$wId] = ($runningCountsByWc[$wId] ?? 0) + $cnt;
+                } else {
+                    $waitingCountsByWc[$wId] = ($waitingCountsByWc[$wId] ?? 0) + $cnt;
+                }
+            }
+        } else {
+            $todayOpsByWc = collect();
+            $runningCountsByWc = [];
+            $waitingCountsByWc = [];
+        }
+
+        foreach ($workCenters as $wc) {
+            $availCapMinutes = (float) $this->schedulingService->calculateCapacity($wc->id, $today);
+
+            $scheduledMinutes = 0.0;
+            $todayOps = $todayOpsByWc->get($wc->id, collect());
 
             foreach ($todayOps as $op) {
                 $scheduledMinutes += $this->schedulingService->calculateOperationScheduledMinutesOnDate($op, $today);
@@ -314,18 +347,8 @@ class ProductionDashboardController extends Controller
                 default              => 'Normal',
             };
 
-            $runningOpsCount = ProductionScheduleOperation::where('tenant_id', $tenantId)
-                ->where('work_center_id', $wc->id)
-                ->where('status', ProductionScheduleOperation::STATUS_RUNNING)
-                ->count();
-
-            $waitingOpsCount = ProductionScheduleOperation::where('tenant_id', $tenantId)
-                ->where('work_center_id', $wc->id)
-                ->whereIn('status', [
-                    ProductionScheduleOperation::STATUS_READY,
-                    ProductionScheduleOperation::STATUS_WAITING,
-                ])
-                ->count();
+            $runningOpsCount = $runningCountsByWc[$wc->id] ?? 0;
+            $waitingOpsCount = $waitingCountsByWc[$wc->id] ?? 0;
 
             $workCenterLoads[] = [
                 'id'                => $wc->id,
@@ -339,7 +362,7 @@ class ProductionDashboardController extends Controller
                 'status'            => $bottleneckStatus,
                 'running_ops'       => $runningOpsCount,
                 'waiting_ops'       => $waitingOpsCount,
-                'machine_count'     => $wc->machines->count(),
+                'machine_count'     => (int) ($wc->machines_count ?? 0),
             ];
         }
 

@@ -9,12 +9,13 @@ class ProductionEcoPolicy
 {
     public function viewAny(User $user): bool
     {
-        return true;
+        return $this->canManageMasterChanges($user);
     }
 
     public function view(User $user, ProductionEco $eco): bool
     {
-        return $eco->tenant_id === $user->tenant_id;
+        return (int) $eco->tenant_id === (int) $user->tenant_id
+            && $this->canManageMasterChanges($user, (int) $eco->tenant_id);
     }
 
     public function create(User $user): bool

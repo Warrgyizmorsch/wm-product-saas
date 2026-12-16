@@ -1715,8 +1715,14 @@
                     </h5>
                     <small class="text-muted">Real-time log of debounce triggers, calculation rollups, manual batch changes, and configuration updates</small>
                 </div>
+                @php
+                    $activityLogsCount = $workCenter->activity_logs_count ?? $workCenter->activityLogs()->count();
+                    $recentActivityLogs = $workCenter->relationLoaded('activityLogs')
+                        ? $workCenter->activityLogs->take(10)
+                        : $workCenter->activityLogs()->with('user')->orderByDesc('id')->take(10)->get();
+                @endphp
                 <button type="button" class="btn btn-xs btn-outline-primary" data-bs-toggle="modal" data-bs-target="#allActivityLogsModal">
-                    <i class="feather-list me-1"></i>View All Logs ({{ $workCenter->activityLogs()->count() }})
+                    <i class="feather-list me-1"></i>View All Logs ({{ $activityLogsCount }})
                 </button>
             </div>
 
@@ -1734,7 +1740,7 @@
                             </tr>
                         </thead>
                         <tbody>
-                            @forelse($workCenter->activityLogs()->orderByDesc('id')->take(10)->get() as $log)
+                            @forelse($recentActivityLogs as $log)
                                 <tr>
                                     <td class="font-monospace text-muted fs-11">
                                         {{ $log->created_at->format('Y-m-d H:i:s') }}
@@ -1794,10 +1800,10 @@
                         </tbody>
                     </table>
                 </div>
-                @if($workCenter->activityLogs()->count() > 10)
+                @if($activityLogsCount > 10)
                     <div class="card-footer bg-light py-2 text-center border-top">
                         <button type="button" class="btn btn-xs btn-link text-primary text-decoration-none fw-semibold" data-bs-toggle="modal" data-bs-target="#allActivityLogsModal">
-                            <i class="feather-list me-1"></i>View all {{ $workCenter->activityLogs()->count() }} activity & audit logs &rarr;
+                            <i class="feather-list me-1"></i>View all {{ $activityLogsCount }} activity & audit logs &rarr;
                         </button>
                     </div>
                 @endif

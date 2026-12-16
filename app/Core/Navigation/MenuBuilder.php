@@ -260,7 +260,21 @@ class MenuBuilder
         $apps = [];
         foreach ($definitions as $key => $definition) {
             if (! empty($itemsByApp[$key])) {
-                $apps[$key] = ['key' => $key, 'active' => false, 'url' => $this->landingUrl($itemsByApp[$key])] + $definition;
+                $label = isset($definition['label_key'])
+                    ? $this->label(['label' => $definition['label_key'], 'default' => $definition['label'] ?? $key])
+                    : ($definition['label'] ?? $key);
+                $group = isset($definition['group_key'])
+                    ? $this->label(['label' => $definition['group_key'], 'default' => $definition['group'] ?? $label])
+                    : ($definition['group'] ?? $label);
+
+                $apps[$key] = [
+                    'key' => $key,
+                    'active' => false,
+                    'url' => $this->landingUrl($itemsByApp[$key]),
+                    'default_label' => $definition['label'] ?? $label,
+                ] + $definition;
+                $apps[$key]['label'] = $label;
+                $apps[$key]['group'] = $group;
             }
         }
 
@@ -290,6 +304,7 @@ class MenuBuilder
     {
         $flat = [];
         $appLabel = mb_strtolower(trim($app['label'] ?? ''));
+        $appDefaultLabel = mb_strtolower(trim($app['default_label'] ?? $app['label'] ?? ''));
 
         foreach ($items as $item) {
             $itemLabel = mb_strtolower(trim($item['label'] ?? ''));
@@ -298,7 +313,7 @@ class MenuBuilder
 
             $isMatch = ($item['children'] !== []) && (
                 $itemLabel === $appLabel
-                || ($itemDefault !== '' && $itemDefault === $appLabel)
+                || ($itemDefault !== '' && ($itemDefault === $appLabel || $itemDefault === $appDefaultLabel))
                 || ($itemRaw !== '' && (
                     Str::endsWith($itemRaw, '.'.$appKey) 
                     || Str::endsWith($itemRaw, '_'.$appKey) 

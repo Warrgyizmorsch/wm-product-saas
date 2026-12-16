@@ -141,15 +141,43 @@ class WorkCenterController extends Controller
             'sections.latestCalculation',
             'sections.machines',
             'sections.manualProductions.employees.employee.shift',
+            'sections.manualProductions.employees.employee.designation',
             'sections.manualProductions.externalAllocations.payGrade',
             'sections.manualProductions.externalAllocations.shift',
             'sections.manualProductions.shift',
             'sections.externalWorkerAllocations.payGrade',
             'sections.externalWorkerAllocations.shift',
             'sections.employeeAssignments.employee.shift',
+            'sections.employeeAssignments.employee.designation',
+            'sections.employeeAssignments.employee.department',
             'employeeAssignments.employee.shift',
-            'activityLogs' => fn($q) => $q->orderByDesc('id')->take(20),
+            'employeeAssignments.employee.designation',
+            'employeeAssignments.employee.department',
+            'activityLogs' => fn($q) => $q->with('user')->orderByDesc('id')->take(20),
         ]);
+        $workCenter->loadCount('activityLogs');
+
+        // Preload section shifts on each loaded section (shifts() returns a Builder, not an Eloquent relation)
+        $shiftsById = $availableShifts->keyBy('id');
+        $missingShiftIds = $workCenter->sections
+            ->flatMap(fn($sec) => $sec->getAssignedShiftIds())
+            ->unique()
+            ->reject(fn($sid) => $shiftsById->has($sid))
+            ->values()
+            ->all();
+        if (!empty($missingShiftIds)) {
+            $shiftsById = $shiftsById->merge(ProductionShift::whereIn('id', $missingShiftIds)->get()->keyBy('id'));
+        }
+        foreach ($workCenter->sections as $sec) {
+            $secShifts = new \Illuminate\Database\Eloquent\Collection(
+                collect($sec->getAssignedShiftIds())
+                    ->map(fn($sid) => $shiftsById->get($sid))
+                    ->filter()
+                    ->values()
+                    ->all()
+            );
+            $sec->setRelation('shifts', $secShifts);
+        }
 
         return view('modules.production.work-centers.show', compact(
             'workCenter',

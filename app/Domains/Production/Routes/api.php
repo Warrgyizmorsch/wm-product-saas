@@ -35,6 +35,8 @@ Route::middleware([
     'production.api.secret',
     'tenant',
     'auth:sanctum',
+    'company',
+    'branch',
     'production.api.tenant',
     'throttle:production-api',
 ])->group(function () {

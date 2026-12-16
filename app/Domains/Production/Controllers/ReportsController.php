@@ -16,6 +16,8 @@ use Barryvdh\DomPDF\Facade\Pdf;
 
 class ReportsController extends Controller
 {
+    private const PDF_MAX_ROWS = 1000;
+
     private const REPORT_TITLES = [
         'machine'              => 'Machine Performance & OEE Report',
         'work-center'          => 'Work Center Performance & OEE Report',
@@ -529,7 +531,25 @@ class ReportsController extends Controller
         $displayTitle = self::REPORT_TITLES[$type];
         $filename     = "report_{$type}_" . now()->format('Ymd_His') . '.pdf';
 
-        $pdf = Pdf::loadView('modules.production.intelligence.reports-pdf', compact('reportData', 'type', 'displayTitle'))
+        // DomPDF materializes DOM/CSS frames in PHP memory; cap detail rows so large datasets cannot OOM.
+        $pdfTruncated = null;
+        $listKey = match ($type) {
+            'downtime'         => 'downtimes',
+            'daily-production' => 'detailed_logs',
+            default            => 'data',
+        };
+        if (isset($reportData[$listKey])) {
+            $rows = $reportData[$listKey];
+            $total = is_countable($rows) ? count($rows) : 0;
+            if ($total > self::PDF_MAX_ROWS) {
+                $reportData[$listKey] = $rows instanceof \Illuminate\Support\Collection
+                    ? $rows->take(self::PDF_MAX_ROWS)
+                    : array_slice($rows, 0, self::PDF_MAX_ROWS);
+                $pdfTruncated = ['shown' => self::PDF_MAX_ROWS, 'total' => $total];
+            }
+        }
+
+        $pdf = Pdf::loadView('modules.production.intelligence.reports-pdf', compact('reportData', 'type', 'displayTitle', 'pdfTruncated'))
             ->setPaper('a4', 'landscape')
             ->setOption(['dpi' => 150, 'defaultFont' => 'sans-serif']);
 

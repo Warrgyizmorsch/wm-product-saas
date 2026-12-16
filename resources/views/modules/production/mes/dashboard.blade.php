@@ -515,7 +515,7 @@
                                         <th class="text-center" style="min-width: 90px; width: 90px;">{{ __('production.done_qty') }}</th>
                                         <th class="text-center" style="min-width: 90px; width: 90px;">{{ __('production.pending_qty') }}</th>
                                         <th style="min-width: 120px; width: 120px;">{{ __('production.assign_to') }}</th>
-                                        <th class="pe-3" style="min-width: 120px; width: 120px;">Executed By</th>
+                                        <th class="pe-3" style="min-width: 120px; width: 120px;">{{ __('production.executed_by') }}</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -545,10 +545,12 @@
                                             if ((float) ($orderOp->target_produced_qty ?? 0) > 0) {
                                                 $moQty = (float) $orderOp->target_produced_qty;
                                             } elseif ($orderOp->source_product_id && (int) $orderOp->source_product_id !== (int) $order->product_id) {
-                                                $bomItem = \App\Domains\Production\Models\ProductionBomItem::where('tenant_id', $op->tenant_id)
-                                                    ->where('bom_id', $order->bom_id)
-                                                    ->where('material_id', $orderOp->source_product_id)
-                                                    ->first();
+                                                $bomItem = isset($mesBomItemsByKey)
+                                                    ? ($mesBomItemsByKey[($order->bom_id ?? 0) . ':' . $orderOp->source_product_id] ?? null)
+                                                    : \App\Domains\Production\Models\ProductionBomItem::where('tenant_id', $op->tenant_id)
+                                                        ->where('bom_id', $order->bom_id)
+                                                        ->where('material_id', $orderOp->source_product_id)
+                                                        ->first();
                                                 $ratio = ($bomItem && (float) $bomItem->quantity > 0) ? (float) $bomItem->quantity : 1.0;
                                                 $moQty = (float) $order->quantity_ordered * $ratio;
                                             } else {
@@ -557,12 +559,22 @@
 
                                             $doneQty = (float) ($orderOp->quantity_produced ?? 0.0);
                                             $isQcRequired = (bool) ($orderOp->quality_required || ($orderOp->routingOperation?->quality_required ?? false));
-                                            $pendingQcQty = app(\App\Domains\Production\Services\MesExecutionService::class)->getPendingQcQuantity($orderOp->id);
-                                            // QD: the operation's performed inspection records, for the QC badge tooltip
-                                            $qcStats = $isQcRequired ? \App\Domains\Production\Models\ProductionQualityInspection::where('production_order_operation_id', $orderOp->id)
-                                                ->where('status', 'approved')
-                                                ->selectRaw("COUNT(*) as records, COALESCE(SUM(CASE WHEN result = 'passed' THEN inspected_quantity ELSE 0 END), 0) as passed, COALESCE(SUM(CASE WHEN result = 'failed' THEN inspected_quantity ELSE 0 END), 0) as failed")
-                                                ->first() : null;
+                                            $qcAggRow = ($isQcRequired && isset($mesQcAggByOp)) ? $mesQcAggByOp->get($orderOp->id) : null;
+                                            if ($isQcRequired && isset($mesLoggedQtyByOp)) {
+                                                $pendingQcQty = max(0.0, (float) ($mesLoggedQtyByOp->get($orderOp->id) ?? 0.0) - (float) ($qcAggRow->inspected_total ?? 0.0));
+                                                $qcStats = $qcAggRow ? (object) [
+                                                    'records' => (int) ($qcAggRow->approved_records ?? 0),
+                                                    'passed'  => (float) ($qcAggRow->approved_passed ?? 0.0),
+                                                    'failed'  => (float) ($qcAggRow->approved_failed ?? 0.0),
+                                                ] : null;
+                                            } else {
+                                                $pendingQcQty = app(\App\Domains\Production\Services\MesExecutionService::class)->getPendingQcQuantity($orderOp->id);
+                                                // QD: the operation's performed inspection records, for the QC badge tooltip
+                                                $qcStats = $isQcRequired ? \App\Domains\Production\Models\ProductionQualityInspection::where('production_order_operation_id', $orderOp->id)
+                                                    ->where('status', 'approved')
+                                                    ->selectRaw("COUNT(*) as records, COALESCE(SUM(CASE WHEN result = 'passed' THEN inspected_quantity ELSE 0 END), 0) as passed, COALESCE(SUM(CASE WHEN result = 'failed' THEN inspected_quantity ELSE 0 END), 0) as failed")
+                                                    ->first() : null;
+                                            }
                                             $qcTip = 'Waiting for QC: ' . number_format($pendingQcQty, 0) . ' · ' . (int) ($qcStats->records ?? 0) . ' inspection record(s): ' . number_format((float) ($qcStats->passed ?? 0), 0) . ' passed, ' . number_format((float) ($qcStats->failed ?? 0), 0) . ' failed. One record = one quantity with one result.';
                                             $acceptedQty = (float) ($orderOp->quantity_produced ?? 0.0);
                                             $rejectedQty = (float) ($orderOp->quantity_rejected ?? 0.0);
@@ -570,11 +582,15 @@
                                             $pendingQty = max(0.0, $moQty - ($doneQty + $pendingQcQty + $scrappedQty + $rejectedQty));
                                             $isCompleted = ($op->status === 'completed') || ($doneQty >= $moQty && $moQty > 0);
                                             $outputPid = $orderOp->product_id ?? $orderOp->source_product_id ?? $order->product_id;
-                                            $rmScrapQty = (float) \App\Domains\Production\Models\ProductionOrderScrap::where('tenant_id', $op->tenant_id)
-                                                ->where('production_order_id', $op->production_order_id ?? $op->order_id)
-                                                ->where('production_order_operation_id', $orderOp->id)
-                                                ->where('product_id', '!=', $outputPid)
-                                                ->sum('quantity');
+                                            $rmScrapQty = isset($mesScrapsByOp)
+                                                ? (float) $mesScrapsByOp->get($orderOp->id, collect())
+                                                    ->filter(fn ($row) => (int) ($row->product_id ?? 0) !== (int) $outputPid)
+                                                    ->sum('total')
+                                                : (float) \App\Domains\Production\Models\ProductionOrderScrap::where('tenant_id', $op->tenant_id)
+                                                    ->where('production_order_id', $op->production_order_id ?? $op->order_id)
+                                                    ->where('production_order_operation_id', $orderOp->id)
+                                                    ->where('product_id', '!=', $outputPid)
+                                                    ->sum('quantity');
 
                                             $activeAssignment = $orderOp->relationLoaded('operatorAssignments')
                                                 ? $orderOp->operatorAssignments->whereIn('status', ['assigned', 'accepted'])->sortByDesc('id')->first()
@@ -657,7 +673,7 @@
                                                                     @csrf
                                                                     <button type="submit" class="btn btn-sm btn-outline-primary fw-semibold px-2 py-1 fs-11 d-inline-flex align-items-center gap-1 text-nowrap"
                                                                         title="Raise the subcontract PR / PO for this operation (follows Production → Subcontract Settings). A dispatch slip is made only against the approved PO.">
-                                                                        <i class="feather-shopping-cart fs-12"></i>Raise PR / PO</button>
+                                                                        <i class="feather-shopping-cart fs-12"></i>{{ __('production.raise_pr_po') }}</button>
                                                                 </form>
                                                             @elseif($scDoc)
                                                                 <span class="badge {{ $scPoApproved ? 'bg-soft-primary text-primary border-primary-subtle' : 'bg-soft-warning text-dark border-warning-subtle' }} border fs-9"
@@ -668,7 +684,7 @@
                                                                 <a href="{{ route('production.subcontract.delivery-challans.create', ['production_order_id' => $orderOp->production_order_id, 'operation_id' => $orderOp->id]) }}"
                                                                     class="btn btn-sm btn-primary fw-semibold px-2 py-1 fs-11 text-white shadow-sm d-inline-flex align-items-center gap-1 text-nowrap"
                                                                     title="Dispatch slip: send our material / the previous operation's output to the vendor ({{ rtrim(rtrim(number_format($scUnitsNotYetSent, 4, '.', ''), '0'), '.') }} unit(s) can be sent now)">
-                                                                    <i class="feather-truck fs-12"></i>Dispatch</a>
+                                                                    <i class="feather-truck fs-12"></i>{{ __('production.dispatch') }}</a>
                                                             @endif
                                                             @if($scCanReceive)
                                                                 <a href="{{ route('production.subcontract.receipts.create', ['operation_id' => $orderOp->id, 'source' => 'shop_floor']) }}"
@@ -702,7 +718,7 @@
                                                                 <a href="{{ route('production.subcontract.delivery-challans.show', $scOut->first()->id) }}"
                                                                     class="badge bg-soft-warning text-dark border border-warning fs-9 text-decoration-none"
                                                                     title="Part of the work is back, the rest is still with the vendor: {{ $scTip }}">
-                                                                    <i class="feather-truck me-1"></i>Partly received</a>
+                                                                    <i class="feather-truck me-1"></i>{{ __('production.partly_received') }}</a>
                                                             @elseif($scDraft)
                                                                 <a href="{{ route('production.subcontract.delivery-challans.show', $scDraft->id) }}"
                                                                     class="badge bg-soft-warning text-dark border border-warning fs-9 text-decoration-none"
@@ -938,8 +954,7 @@
                                                         <i class="feather-truck me-1 text-purple"></i>{{ $vendorName }}
                                                     </span>
                                                     <small
-                                                        class="badge bg-soft-purple text-purple fs-9 mt-0.5 border border-purple-subtle d-inline-block">Outsourced
-                                                        Process</small>
+                                                        class="badge bg-soft-purple text-purple fs-9 mt-0.5 border border-purple-subtle d-inline-block">{{ __('production.outsourced_process') }}</small>
                                                 @else
                                                     <span class="fw-semibold text-dark d-block text-wrap" data-bs-toggle="tooltip"
                                                         data-bs-placement="top"
@@ -949,7 +964,7 @@
                                                                 class="feather-cpu me-1"></i>{{ $op->machine->name }}</small>
                                                     @elseif($op->manualProduction)
                                                         <small class="text-muted d-block fs-9 text-wrap mt-0.5"><i
-                                                                class="feather-users me-1"></i>{{ $op->manualProduction->batch_name }} <span class="badge bg-soft-secondary text-secondary fs-9">Manual batch</span></small>
+                                                                class="feather-users me-1"></i>{{ $op->manualProduction->batch_name }} <span class="badge bg-soft-secondary text-secondary fs-9">{{ __('production.manual_batch') }}</span></small>
                                                     @endif
                                                 @endif
                                             </td>
@@ -1100,10 +1115,12 @@
                                 if ($activeOrderOp && (float) ($activeOrderOp->target_produced_qty ?? 0) > 0) {
                                     $activeTargetQty = (float) $activeOrderOp->target_produced_qty;
                                 } elseif ($activeOrderOp && $activeOrder && $activeOrderOp->source_product_id && (int) $activeOrderOp->source_product_id !== (int) $activeOrder->product_id) {
-                                    $bomItem = \App\Domains\Production\Models\ProductionBomItem::where('tenant_id', $activeOp->tenant_id ?? require_tenant_id())
-                                        ->where('bom_id', $activeOrder->bom_id)
-                                        ->where('material_id', $activeOrderOp->source_product_id)
-                                        ->first();
+                                    $bomItem = isset($mesBomItemsByKey)
+                                        ? ($mesBomItemsByKey[($activeOrder->bom_id ?? 0) . ':' . $activeOrderOp->source_product_id] ?? null)
+                                        : \App\Domains\Production\Models\ProductionBomItem::where('tenant_id', $activeOp->tenant_id ?? require_tenant_id())
+                                            ->where('bom_id', $activeOrder->bom_id)
+                                            ->where('material_id', $activeOrderOp->source_product_id)
+                                            ->first();
                                     $ratio = ($bomItem && (float) $bomItem->quantity > 0) ? (float) $bomItem->quantity : 1.0;
                                     $activeTargetQty = (float) $activeOrder->quantity_ordered * $ratio;
                                 } else {
@@ -1111,18 +1128,34 @@
                                 }
 
                                 $activeOutputProductId = $activeOrderOp->product_id ?? $activeOrderOp->source_product_id ?? $activeOrder->product_id;
-                                $activeScrapQty = max(
-                                    (float) ($activeOrderOp->quantity_scrapped ?? 0.0),
-                                    (float) \App\Domains\Production\Models\ProductionOrderScrap::where('tenant_id', $activeOp->tenant_id ?? require_tenant_id())
+                                $activeOpOutputScrap = isset($mesScrapsByOp)
+                                    ? (float) $mesScrapsByOp->get($activeOrderOp->id, collect())
+                                        ->filter(fn ($row) => $row->product_id === null || (int) $row->product_id === (int) $activeOutputProductId)
+                                        ->sum('total')
+                                    : (float) \App\Domains\Production\Models\ProductionOrderScrap::where('tenant_id', $activeOp->tenant_id ?? require_tenant_id())
                                         ->where('production_order_id', $activeOp->production_order_id ?? $activeOp->order_id)
                                         ->where('production_order_operation_id', $activeOp->production_order_operation_id ?? $activeOp->id)
                                         ->where(function ($q) use ($activeOutputProductId) {
                                             $q->where('product_id', $activeOutputProductId)
                                                 ->orWhereNull('product_id');
                                         })
-                                        ->sum('quantity')
+                                        ->sum('quantity');
+                                $activeScrapQty = max(
+                                    (float) ($activeOrderOp->quantity_scrapped ?? 0.0),
+                                    $activeOpOutputScrap
                                 );
-                                $activePendingQcQty = app(\App\Domains\Production\Services\MesExecutionService::class)->getPendingQcQuantity($activeOrderOp->id);
+                                $activeIsQcRequiredCheck = (bool) ($activeOrderOp->quality_required || ($activeOrderOp->routingOperation?->quality_required ?? false));
+                                if ($activeIsQcRequiredCheck && isset($mesLoggedQtyByOp) && isset($mesQcAggByOp)) {
+                                    $activePendingQcQty = max(
+                                        0.0,
+                                        (float) ($mesLoggedQtyByOp->get($activeOrderOp->id) ?? 0.0)
+                                            - (float) ($mesQcAggByOp->get($activeOrderOp->id)?->inspected_total ?? 0.0)
+                                    );
+                                } elseif (!$activeIsQcRequiredCheck) {
+                                    $activePendingQcQty = 0.0;
+                                } else {
+                                    $activePendingQcQty = app(\App\Domains\Production\Services\MesExecutionService::class)->getPendingQcQuantity($activeOrderOp->id);
+                                }
                                 $activeRemainingToComplete = max(0.0, $activeTargetQty - (($activeOrderOp->quantity_produced ?? 0.0) + $activePendingQcQty + $activeScrapQty + ($activeOrderOp->quantity_rejected ?? 0.0)));
                             @endphp
                             <x-ui.modal id="completeModal{{ $activeOp->id }}"
@@ -1161,8 +1194,8 @@
                                         <div class="col-md-4">
                                             <x-ui.odoo-form-ui type="select" label="Employee" name="operator_id">
                                                 <option value="">{{ __('production.none_selected') }}</option>
-                                                @foreach(\App\Models\User::pluck('name', 'id') as $uId => $uName)
-                                                    <option value="{{ $uId }}" {{ (int) ($activeOp->assigned_operator_id ?? auth()->id()) === (int) $uId ? 'selected' : '' }}>{{ $uName }}</option>
+                                                @foreach($operators as $opUser)
+                                                    <option value="{{ $opUser->id }}" {{ (int) ($activeOp->assigned_operator_id ?? auth()->id()) === (int) $opUser->id ? 'selected' : '' }}>{{ $opUser->name }}</option>
                                                 @endforeach
                                             </x-ui.odoo-form-ui>
                                         </div>
@@ -1206,8 +1239,15 @@
                                         @endif
 
                                         @unless($activeOrderOp->is_external)
+                                            @php
+                                                $mesCmProducts ??= $products->filter(fn ($p) => ($p->item_type ?? null) !== 'Service' && ($p->status === null || $p->status === 'active'))->values();
+                                            @endphp
                                             <div class="col-md-12">
-                                                @include('modules.production.partials.consumed-materials', ['cmId' => 'cmMesDash' . $activeOp->id])
+                                                @include('modules.production.partials.consumed-materials', [
+                                                    'cmId' => 'cmMesDash' . $activeOp->id,
+                                                    'cmProducts' => $mesCmProducts,
+                                                    'cmWarehouses' => $warehouses,
+                                                ])
                                             </div>
                                         @endunless
 

@@ -4,6 +4,7 @@ namespace App\Domains\Production\Services;
 
 use App\Core\Branch\BranchContext;
 use App\Domains\Production\Models\ProductionOrder;
+use Illuminate\Support\Facades\DB;
 
 class ProductionOrderNumberService
 {
@@ -15,17 +16,20 @@ class ProductionOrderNumberService
         $branchId = $branchId ?? branch_id() ?? app(BranchContext::class)->id();
         $year = date('Y');
         $prefix = "ORD-{$year}-";
-        
-        $query = ProductionOrder::withoutGlobalScopes()
-            ->whereNull('deleted_at')
+
+        // Serialize concurrent number generation per tenant inside the caller's DB transaction
+        // so parallel requests (even with branch_id=NULL or 0 existing orders) cannot pick the same number.
+        DB::table('tenants')->where('id', $tenantId)->lockForUpdate()->value('id');
+
+        $baseQuery = fn () => ProductionOrder::withTrashed()
+            ->withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
-            ->where('order_number', 'like', "{$prefix}%");
+            ->when($branchId !== null, fn ($q) => $q->where('branch_id', $branchId));
 
-        if ($branchId !== null) {
-            $query->where('branch_id', $branchId);
-        }
-
-        $latestOrder = $query->orderBy('id', 'desc')->first();
+        $latestOrder = $baseQuery()
+            ->where('order_number', 'like', "{$prefix}%")
+            ->orderBy('id', 'desc')
+            ->first();
 
         if (!$latestOrder) {
             $num = $prefix . str_pad('1', 6, '0', STR_PAD_LEFT);
@@ -42,11 +46,8 @@ class ProductionOrderNumberService
             }
         }
 
-        // Loop to guarantee absolute uniqueness within tenant and branch
-        $existsQuery = fn(string $testNum) => ProductionOrder::withoutGlobalScopes()
-            ->whereNull('deleted_at')
-            ->where('tenant_id', $tenantId)
-            ->when($branchId !== null, fn($q) => $q->where('branch_id', $branchId))
+        // Loop to guarantee absolute uniqueness within tenant and branch (including soft-deleted rows)
+        $existsQuery = fn(string $testNum) => $baseQuery()
             ->where('order_number', $testNum)
             ->exists();
 

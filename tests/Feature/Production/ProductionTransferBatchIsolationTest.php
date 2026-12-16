@@ -82,7 +82,7 @@ class ProductionTransferBatchIsolationTest extends TestCase
             'name' => 'Cutting',
             'work_center_id' => $this->workCenter->id,
             'transfer_batch_quantity' => $transferBatchQty,
-            'overlap_enabled' => $overlapEnabled,
+            'queue_threshold_enabled' => $overlapEnabled,
         ]);
 
         $rOp20 = RoutingOperation::create([
@@ -93,7 +93,7 @@ class ProductionTransferBatchIsolationTest extends TestCase
             'name' => 'Assembly',
             'work_center_id' => $this->workCenter->id,
             'transfer_batch_quantity' => 0.0,
-            'overlap_enabled' => false,
+            'queue_threshold_enabled' => false,
         ]);
 
         $order = ProductionOrder::create([
@@ -120,7 +120,7 @@ class ProductionTransferBatchIsolationTest extends TestCase
             'quantity_produced' => 0.0,
             'quantity_transferred_out' => 0.0,
             'transfer_batch_quantity' => $transferBatchQty,
-            'overlap_enabled' => $overlapEnabled,
+            'queue_threshold_enabled' => $overlapEnabled,
         ]);
 
         $op20 = ProductionOrderOperation::create([

@@ -325,9 +325,9 @@ class CrossAssemblyQueueThresholdTest extends TestCase
         );
 
         // Contrast case: If SFG final op had queue_threshold_enabled = false, Finish-to-Start applies
-        $sfgOp->update(['queue_threshold_enabled' => false, 'overlap_enabled' => false]);
+        $sfgOp->update(['queue_threshold_enabled' => false]);
         $sfgOrderOp = $order->operations()->where('operation_number', 'SFG-10')->first();
-        $sfgOrderOp->update(['queue_threshold_enabled' => false, 'overlap_enabled' => false]);
+        $sfgOrderOp->update(['queue_threshold_enabled' => false]);
 
         $ftsSchedule = $this->schedulingService->generateForwardSchedule($order, $startDate);
         $ftsSfgSchedOp = $ftsSchedule->operations->firstWhere('orderOperation.operation_number', 'SFG-10');

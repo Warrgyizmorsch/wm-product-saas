@@ -766,7 +766,7 @@ class MultiModelPhase2Test extends TestCase
             'vendor_id' => $vendor->id,
             'work_center_id' => $wc->id,
             'subcontract_lead_time_days' => 2, // 2880 mins
-            'overlap_enabled' => true,
+            'queue_threshold_enabled' => true,
             'transfer_batch_quantity' => 5,
         ]);
 

@@ -295,10 +295,111 @@ class ProductionReadinessService
      */
     public function beginOrderContext(ProductionOrder $order): void
     {
+        $tenantId = (int) $order->tenant_id;
         $matSvc = app(OperationMaterialService::class);
         $ctxOps = $matSvc->orderedOperations($order);
         $ctxResolved = $matSvc->resolveAll($ctxOps);
-        $this->orderCtx[$order->id] = ['ops' => $ctxOps, 'resolved' => $ctxResolved, 'pool' => $matSvc->poolAllocation($order, $ctxOps, $ctxResolved)];
+
+        $routingIds = $ctxOps->pluck('source_routing_id')->filter()->unique()->values()->all();
+        $bomIds = $ctxOps->pluck('source_bom_id')->filter()->unique()->values()->all();
+        $routingOpIds = $ctxOps->pluck('routing_operation_id')->filter()->unique()->values()->all();
+
+        // Precompute which (routing_id, bom_id) pairs define operation material allocations
+        $hasAllocationsByKey = [];
+        if (!empty($routingIds)) {
+            $routingOpMap = \App\Domains\Production\Models\RoutingOperation::withoutGlobalScopes()
+                ->whereIn('routing_id', $routingIds)
+                ->pluck('routing_id', 'id');
+
+            $allocRows = $routingOpMap->isEmpty()
+                ? collect()
+                : \App\Domains\Production\Models\RoutingOperationMaterial::withoutGlobalScopes()
+                    ->whereIn('routing_operation_id', $routingOpMap->keys()->all())
+                    ->get(['routing_operation_id', 'bom_id']);
+
+            foreach ($allocRows as $ar) {
+                $rId = (int) ($routingOpMap->get($ar->routing_operation_id) ?? 0);
+                if ($rId) {
+                    $hasAllocationsByKey["{$rId}:0"] = true;
+                    if ($ar->bom_id) {
+                        $hasAllocationsByKey["{$rId}:{$ar->bom_id}"] = true;
+                    }
+                }
+            }
+        }
+
+        // Preload legacy non-pooled material fallback data only if any op needs it
+        $needsLegacyMaterialCtx = $ctxOps->contains(function ($op) use ($hasAllocationsByKey) {
+            if (!$op->source_routing_id) {
+                return true;
+            }
+            $key = $op->source_routing_id . ':' . ($op->source_bom_id ?: 0);
+            return empty($hasAllocationsByKey[$key]);
+        });
+
+        $reservations = collect();
+        $bomItemsByBom = collect();
+        $bomsById = collect();
+        $routingOpMaterialsByOp = collect();
+        if ($needsLegacyMaterialCtx) {
+            $reservations = ProductionOrderReservation::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('production_order_id', $order->id)
+                ->with(['product'])
+                ->get();
+
+            if (!empty($bomIds)) {
+                $bomItemsByBom = ProductionBomItem::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->whereIn('bom_id', $bomIds)
+                    ->get()
+                    ->groupBy('bom_id');
+
+                $bomsById = \App\Domains\Production\Models\ProductionBom::withoutGlobalScopes()
+                    ->whereIn('id', $bomIds)
+                    ->get()
+                    ->keyBy('id');
+            }
+
+            if (!empty($routingOpIds)) {
+                $routingOpMaterialsByOp = \App\Domains\Production\Models\RoutingOperationMaterial::withoutGlobalScopes()
+                    ->whereIn('routing_operation_id', $routingOpIds)
+                    ->get()
+                    ->groupBy('routing_operation_id');
+            }
+        }
+
+        $needsQc = $ctxOps->contains(fn ($op) => (bool) ($op->quality_required || ($op->routingOperation?->quality_required ?? false)));
+        $inspectionsByOp = $needsQc
+            ? ProductionQualityInspection::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('production_order_id', $order->id)
+                ->get()
+                ->groupBy('production_order_operation_id')
+            : collect();
+
+        $hasWipBatch = ($order->track_batch || $order->track_serial_number)
+            ? ($order->relationLoaded('wips')
+                ? $order->wips->isNotEmpty()
+                : ProductionWip::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('production_order_id', $order->id)
+                    ->exists())
+            : false;
+
+        $this->orderCtx[$order->id] = [
+            'ops' => $ctxOps,
+            'resolved' => $ctxResolved,
+            'pool' => $matSvc->poolAllocation($order, $ctxOps, $ctxResolved),
+            'has_allocations_by_key' => $hasAllocationsByKey,
+            'reservations' => $reservations,
+            'sfg_product_ids' => $ctxOps->pluck('source_product_id')->filter()->values()->all(),
+            'bom_items_by_bom' => $bomItemsByBom,
+            'boms_by_id' => $bomsById,
+            'routing_op_materials_by_op' => $routingOpMaterialsByOp,
+            'inspections_by_op' => $inspectionsByOp,
+            'has_wip_batch' => $hasWipBatch,
+        ];
     }
 
     public function endOrderContext(ProductionOrder $order): void
@@ -311,67 +412,92 @@ class ProductionReadinessService
     private function evaluateMaterialDimension(ProductionOrderOperation $op, int $tenantId, float $orderQty): array
     {
         $order = $op->order;
-        $reservations = ProductionOrderReservation::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('production_order_id', $order->id)
-            ->with(['product'])
-            ->get();
-
-        if ($order && $order->relationLoaded('operations')) {
-            $sfgProductIds = $order->operations->pluck('source_product_id')->filter()->all();
-        } else {
-            $sfgProductIds = ProductionOrderOperation::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->where('production_order_id', $order->id)
-                ->whereNotNull('source_product_id')
-                ->pluck('source_product_id')
-                ->filter()
-                ->all();
-        }
-
-        $bomItems = collect();
-        if ($op->source_bom_id) {
-            // PO-IMPL-02: production_bom_items.is_alternative was dropped (master rows = one per material)
-            $bomItems = ProductionBomItem::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->where('bom_id', $op->source_bom_id)
-                ->get();
-        }
-
-        $routingOpMaterials = collect();
-        if ($op->routing_operation_id) {
-            // PO-IMPL-02 (PO-12): this BOM's allocations only, limited to the materials chosen on the order
-            $routingOpMaterials = \App\Domains\Production\Models\RoutingOperationMaterial::withoutGlobalScopes()
-                ->where('routing_operation_id', $op->routing_operation_id)
-                ->when($op->source_bom_id, fn ($q) => $q->where('bom_id', $op->source_bom_id))
-                ->when(
-                    is_array($op->selected_routing_material_ids),
-                    fn ($q) => $q->whereIn('id', $op->selected_routing_material_ids ?: [0]),
-                    fn ($q) => $q->where('is_alternative', false)
-                )
-                ->get();
-        }
+        $ctx = $order ? ($this->orderCtx[$order->id] ?? null) : null;
 
         // Check if the routing defines operation material assignments
-        $hasRoutingAllocations = false;
-        if ($op->source_routing_id) {
-            $hasRoutingAllocations = \App\Domains\Production\Models\RoutingOperationMaterial::withoutGlobalScopes()
-                ->when($op->source_bom_id, fn ($q) => $q->where('bom_id', $op->source_bom_id))
-                ->whereHas('routingOperation', function ($q) use ($op) {
-                    $q->where('routing_id', $op->source_routing_id);
-                })->exists();
+        if ($ctx !== null) {
+            $hasRoutingAllocations = $op->source_routing_id
+                ? !empty($ctx['has_allocations_by_key'][$op->source_routing_id . ':' . ($op->source_bom_id ?: 0)])
+                : false;
+        } else {
+            $hasRoutingAllocations = false;
+            if ($op->source_routing_id) {
+                $hasRoutingAllocations = \App\Domains\Production\Models\RoutingOperationMaterial::withoutGlobalScopes()
+                    ->when($op->source_bom_id, fn ($q) => $q->where('bom_id', $op->source_bom_id))
+                    ->whereHas('routingOperation', function ($q) use ($op) {
+                        $q->where('routing_id', $op->source_routing_id);
+                    })->exists();
+            }
         }
 
         if ($hasRoutingAllocations) {
             // PX-01..06 / D-02: BOM-linked orders use the pooled, issued-material check (see evaluateMaterialDimensionPooled).
             return $this->evaluateMaterialDimensionPooled($op, $tenantId, $orderQty);
+        }
+
+        if ($ctx !== null) {
+            $reservations = $ctx['reservations'];
+            $sfgProductIds = $ctx['sfg_product_ids'];
+            $bomItems = $op->source_bom_id ? $ctx['bom_items_by_bom']->get($op->source_bom_id, collect()) : collect();
+            $routingOpMaterials = $op->routing_operation_id
+                ? $ctx['routing_op_materials_by_op']->get($op->routing_operation_id, collect())
+                    ->when($op->source_bom_id, fn ($c) => $c->where('bom_id', $op->source_bom_id))
+                    ->filter(function ($item) use ($op) {
+                        if (is_array($op->selected_routing_material_ids)) {
+                            return in_array($item->id, $op->selected_routing_material_ids, true);
+                        }
+                        return !$item->is_alternative;
+                    })
+                    ->values()
+                : collect();
         } else {
-            if ($op->source_bom_id) {
-                $bomMaterialIds = $bomItems->pluck('material_id')->all();
-                $reservations = $reservations->filter(fn($r) => in_array($r->product_id, $bomMaterialIds, true) && !in_array($r->product_id, $sfgProductIds, true));
+            $reservations = ProductionOrderReservation::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('production_order_id', $order->id)
+                ->with(['product'])
+                ->get();
+
+            if ($order && $order->relationLoaded('operations')) {
+                $sfgProductIds = $order->operations->pluck('source_product_id')->filter()->all();
             } else {
-                $reservations = $reservations->filter(fn($r) => !in_array($r->product_id, $sfgProductIds, true));
+                $sfgProductIds = ProductionOrderOperation::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('production_order_id', $order->id)
+                    ->whereNotNull('source_product_id')
+                    ->pluck('source_product_id')
+                    ->filter()
+                    ->all();
             }
+
+            $bomItems = collect();
+            if ($op->source_bom_id) {
+                // PO-IMPL-02: production_bom_items.is_alternative was dropped (master rows = one per material)
+                $bomItems = ProductionBomItem::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('bom_id', $op->source_bom_id)
+                    ->get();
+            }
+
+            $routingOpMaterials = collect();
+            if ($op->routing_operation_id) {
+                // PO-IMPL-02 (PO-12): this BOM's allocations only, limited to the materials chosen on the order
+                $routingOpMaterials = \App\Domains\Production\Models\RoutingOperationMaterial::withoutGlobalScopes()
+                    ->where('routing_operation_id', $op->routing_operation_id)
+                    ->when($op->source_bom_id, fn ($q) => $q->where('bom_id', $op->source_bom_id))
+                    ->when(
+                        is_array($op->selected_routing_material_ids),
+                        fn ($q) => $q->whereIn('id', $op->selected_routing_material_ids ?: [0]),
+                        fn ($q) => $q->where('is_alternative', false)
+                    )
+                    ->get();
+            }
+        }
+
+        if ($op->source_bom_id) {
+            $bomMaterialIds = $bomItems->pluck('material_id')->all();
+            $reservations = $reservations->filter(fn($r) => in_array($r->product_id, $bomMaterialIds, true) && !in_array($r->product_id, $sfgProductIds, true));
+        } else {
+            $reservations = $reservations->filter(fn($r) => !in_array($r->product_id, $sfgProductIds, true));
         }
 
         if ($reservations->isEmpty()) {
@@ -399,8 +525,9 @@ class ProductionReadinessService
 
         foreach ($reservations as $res) {
             $rom = $routingOpMaterials->firstWhere('material_id', $res->product_id);
+            $cachedBom = ($ctx !== null && $op->source_bom_id) ? $ctx['boms_by_id']->get($op->source_bom_id) : null;
             if ($rom && (float) $rom->quantity > 0) {
-                $bom = $op->source_bom_id ? \App\Domains\Production\Models\ProductionBom::find($op->source_bom_id) : null;
+                $bom = $cachedBom ?? ($op->source_bom_id ? \App\Domains\Production\Models\ProductionBom::find($op->source_bom_id) : null);
                 $baseQty = ($bom && (float) $bom->base_quantity > 0) ? (float) $bom->base_quantity : 1.0;
 
                 $grossRomQty = (float) ($rom->gross_quantity ?? $rom->calculateGrossQuantity());
@@ -412,7 +539,7 @@ class ProductionReadinessService
                 if ($bomItem && (float) $bomItem->quantity > 0) {
                     $baseQty = 1.0;
                     if ($op->source_bom_id) {
-                        $bom = \App\Domains\Production\Models\ProductionBom::find($op->source_bom_id);
+                        $bom = $cachedBom ?? \App\Domains\Production\Models\ProductionBom::find($op->source_bom_id);
                         if ($bom && (float) $bom->base_quantity > 0) {
                             $baseQty = (float) $bom->base_quantity;
                         }
@@ -1619,11 +1746,15 @@ class ProductionReadinessService
             ];
         }
 
-        $inspections = ProductionQualityInspection::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('production_order_id', $op->production_order_id)
-            ->where('production_order_operation_id', $op->id) // QF-01: the operation's own inspections only
-            ->get();
+        $order = $op->order;
+        $ctx = $order ? ($this->orderCtx[$order->id] ?? null) : null;
+        $inspections = ($ctx !== null && isset($ctx['inspections_by_op']))
+            ? $ctx['inspections_by_op']->get($op->id, collect())
+            : ProductionQualityInspection::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('production_order_id', $op->production_order_id)
+                ->where('production_order_operation_id', $op->id) // QF-01: the operation's own inspections only
+                ->get();
 
         if ($inspections->isEmpty()) {
             return [
@@ -1687,12 +1818,15 @@ class ProductionReadinessService
     private function evaluateTrackingDimension(ProductionOrderOperation $op, int $tenantId): array
     {
         $order = $op->order;
+        $ctx = $order ? ($this->orderCtx[$order->id] ?? null) : null;
 
         if ($order && ($order->track_batch || $order->track_serial_number)) {
-            $hasWipBatch = ProductionWip::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->where('production_order_id', $order->id)
-                ->exists();
+            $hasWipBatch = $ctx !== null
+                ? (bool) $ctx['has_wip_batch']
+                : ProductionWip::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('production_order_id', $order->id)
+                    ->exists();
 
             if (!$hasWipBatch && $op->sequence > 1) {
                 return [

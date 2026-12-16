@@ -137,4 +137,11 @@ return [
     'currency_rate_missing_ui' => 'This currency does not have a conversion rate configured. Please select another currency or contact the admin.',
     'currency_rate_missing_validation' => 'This currency (:code) does not have a conversion rate configured. Please select another currency or contact the admin.',
     'currency_invalid_or_inactive' => 'The selected currency is invalid or inactive.',
+    'enterprise_modules' => 'Enterprise Modules',
+    'manufacturing' => 'Manufacturing',
+    'hr_payroll' => 'HR & Payroll',
+    'people' => 'People',
+    'core_financials' => 'Core Financials',
+    'visitor_management' => 'Visitor Management',
+    'collapse_sidebar' => 'Collapse sidebar',
 ];

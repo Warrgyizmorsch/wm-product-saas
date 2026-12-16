@@ -27,7 +27,6 @@ class BomExport implements FromCollection, WithHeadings, WithMapping
                 'operationMaterials.routingOperation' => fn ($q) => $q->withTrashed(),
                 'items.material',
                 'items.uom',
-                'items.childBom',
             ]);
 
         if (!empty($this->filters['product_id'])) {
@@ -187,7 +186,7 @@ class BomExport implements FromCollection, WithHeadings, WithMapping
             'is_alternative'            => $item ? (($item->is_alternative ?? false) ? '1' : '0') : '',
             'alternative_of'            => $primarySku,
             'priority'                  => $item ? ($item->priority ?? 1) : '',
-            'child_bom_number'          => $item ? ($item->childBom?->bom_number ?? '') : '',
+            'child_bom_number'          => ($item && method_exists($item, 'childBom')) ? ($item->childBom?->bom_number ?? '') : '',
             'notes'                     => $item ? ($item->notes ?? '') : '',
         ];
 

@@ -37,7 +37,7 @@ class MachineApiController extends ApiBaseController
         $tenantId = $this->getTenantId();
 
         $query = Machine::where('tenant_id', $tenantId)
-            ->with(['section:id,name,code,work_center_id', 'workCenter:id,name,code']);
+            ->with(['section:id,name,code,work_center_id', 'workCenter']);
 
         if ($request->filled('section_id')) {
             $query->where('section_id', (int) $request->query('section_id'));
@@ -79,7 +79,7 @@ class MachineApiController extends ApiBaseController
         $tenantId = $this->getTenantId();
 
         $machine = Machine::where('tenant_id', $tenantId)
-            ->with('workCenter:id,name,code')
+            ->with('workCenter')
             ->findOrFail($id);
 
         Gate::authorize('view', $machine);

@@ -9,12 +9,13 @@ class ProductionSchedulePolicy
 {
     public function viewAny(User $user): bool
     {
-        return true;
+        return $user->hasProductionPermission('production.schedule.manage');
     }
 
     public function view(User $user, ProductionSchedule $schedule): bool
     {
-        return $schedule->tenant_id === $user->tenant_id;
+        return (int) $schedule->tenant_id === (int) $user->tenant_id
+            && $user->hasProductionPermission('production.schedule.manage', (int) $schedule->tenant_id);
     }
 
     public function create(User $user): bool

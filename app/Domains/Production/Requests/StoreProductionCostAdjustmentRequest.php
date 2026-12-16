@@ -29,8 +29,7 @@ class StoreProductionCostAdjustmentRequest extends FormRequest
             return false;
         }
 
-        return $user->role === 'admin'
-            || $user->hasProductionPermission('production.cost_adjustment.create', $order->tenant_id)
+        return $user->hasProductionPermission('production.cost_adjustment.create', $order->tenant_id)
             || $user->hasProductionPermission('production.order.update', $order->tenant_id);
     }
 
