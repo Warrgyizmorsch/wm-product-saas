@@ -391,10 +391,23 @@ class MesController extends Controller
         abort_unless(auth()->user()->hasProductionPermission('production.mes.execute'), 403);
 
         $data = $request->validated();
+        $tenantId = require_tenant_id();
+        $operatorId = auth()->id();
+        if (!empty($data['operator_id'])) {
+            $validOperator = \App\Models\User::where('tenant_id', $tenantId)
+                ->where('id', (int) $data['operator_id'])
+                ->value('id');
+            if ($validOperator) {
+                $operatorId = (int) $validOperator;
+            }
+        }
 
         try {
-            $this->mesService->completeOperation($op, $data, auth()->id());
-            $redirect = redirect()->back()->with('success', 'Operation completed and progress logged.');
+            $completed = $this->mesService->completeOperation($op, $data, $operatorId);
+            $redirect = redirect()->back()->with(
+                'success',
+                $completed ? 'Operation completed and progress logged.' : 'Production progress logged successfully.'
+            );
             // QR-05: a semi made inside the order must pass its QC before the next operation can use it
             if ($semiQc = $this->mesService->pendingSemiQcMessage($op)) {
                 $redirect->with('warning', $semiQc);
@@ -1178,9 +1191,14 @@ class MesController extends Controller
         abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.adjust_time'), 403);
 
         $validated = $request->validate([
-            'occurred_at' => 'required|date',
-            'remarks'     => 'nullable|string|max:1000',
+            'occurred_at'       => 'required|date',
+            'quantity_produced' => 'nullable|numeric|min:0',
+            'remarks'           => 'nullable|string|max:1000',
         ]);
+
+        $newQty = (array_key_exists('quantity_produced', $validated) && $validated['quantity_produced'] !== null && $validated['quantity_produced'] !== '')
+            ? (float) $validated['quantity_produced']
+            : null;
 
         try {
             $tenantId = require_tenant_id();
@@ -1189,10 +1207,11 @@ class MesController extends Controller
                 $log,
                 Carbon::parse($validated['occurred_at']),
                 $validated['remarks'] ?? null,
-                (int) auth()->id()
+                (int) auth()->id(),
+                $newQty
             );
 
-            return $this->timerActionResponse($request, 'Event timestamp corrected and operation time recalculated.', [
+            return $this->timerActionResponse($request, 'Time log updated and operation recalculated.', [
                 'time_log_id'   => $log->id,
                 'recalculation' => $result['recalculation'],
             ]);

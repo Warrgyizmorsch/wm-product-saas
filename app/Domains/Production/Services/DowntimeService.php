@@ -58,7 +58,7 @@ class DowntimeService
                 'production_order_operation_id'  => $params['production_order_operation_id'] ?? null,
                 'reason'                         => $reason,
                 'category'                       => $category,
-                'start_time'                     => now(),
+                'start_time'                     => !empty($params['start_time']) ? \Illuminate\Support\Carbon::parse($params['start_time']) : now(),
                 'end_time'                       => null,
                 'duration_minutes'               => null,
                 'created_by'                     => $userId,

@@ -2,6 +2,7 @@
 
 namespace App\Domains\Production\Services;
 
+use App\Domains\Production\Models\ProductionMachineDowntime;
 use App\Domains\Production\Models\ProductionOperationTimeLog;
 use App\Domains\Production\Models\ProductionOrder;
 use App\Domains\Production\Models\ProductionOrderOperation;
@@ -9,6 +10,7 @@ use App\Domains\Production\Models\ProductionOrderProgressLog;
 use App\Domains\Production\Models\ProductionSchedule;
 use App\Domains\Production\Models\ProductionScheduleOperation;
 use App\Domains\Production\Models\ProductionWip;
+use App\Domains\Production\Models\ProductionWipTransaction;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -265,8 +267,8 @@ class OperationTimeLogService
     }
 
     /**
-     * Adjust occurred_at on an existing lifecycle time log (e.g., delayed Resume or late Pause),
-     * re-tag it as manual_entry with audit trail, recompute pair duration, and recalculate totals.
+     * Adjust occurred_at (and optional quantity_produced on output logs) on an existing time log,
+     * append an immutable revision tagged as manual_entry, sync progress/downtime/WIP, and recalculate totals.
      *
      * @return array<string, mixed>
      */
@@ -274,9 +276,10 @@ class OperationTimeLogService
         ProductionOperationTimeLog $log,
         Carbon $newOccurredAt,
         ?string $remarks,
-        int $userId
+        int $userId,
+        ?float $newQuantityProduced = null
     ): array {
-        $adjustableTypes = [
+        $lifecycleTypes = [
             ProductionOperationTimeLog::EVENT_STARTED,
             ProductionOperationTimeLog::EVENT_PAUSED,
             ProductionOperationTimeLog::EVENT_AUTO_PAUSED,
@@ -285,6 +288,9 @@ class OperationTimeLogService
             ProductionOperationTimeLog::EVENT_MANUAL_RESUME,
             ProductionOperationTimeLog::EVENT_COMPLETED,
         ];
+        $adjustableTypes = array_merge($lifecycleTypes, [
+            ProductionOperationTimeLog::EVENT_PROGRESS_LOGGED,
+        ]);
 
         if (!in_array($log->event_type, $adjustableTypes, true)) {
             throw new InvalidArgumentException("Timestamps cannot be adjusted for event type [{$log->event_type}].");
@@ -294,7 +300,20 @@ class OperationTimeLogService
             throw new InvalidArgumentException('Adjusted timestamp cannot be in the future.');
         }
 
-        return DB::transaction(function () use ($log, $newOccurredAt, $remarks, $userId, $adjustableTypes): array {
+        $isOutputEvent = in_array($log->event_type, [
+            ProductionOperationTimeLog::EVENT_PROGRESS_LOGGED,
+            ProductionOperationTimeLog::EVENT_COMPLETED,
+        ], true);
+
+        if ($newQuantityProduced !== null && !$isOutputEvent) {
+            throw new InvalidArgumentException('Output quantity can only be edited on Progress Logged or Completed entries.');
+        }
+
+        if ($newQuantityProduced !== null && $newQuantityProduced < 0) {
+            throw new InvalidArgumentException('Produced quantity cannot be negative.');
+        }
+
+        return DB::transaction(function () use ($log, $newOccurredAt, $remarks, $userId, $lifecycleTypes, $isOutputEvent, $newQuantityProduced): array {
             $lockedLog = ProductionOperationTimeLog::withoutGlobalScopes()
                 ->lockForUpdate()
                 ->findOrFail($log->id);
@@ -312,41 +331,104 @@ class OperationTimeLogService
                 ->lockForUpdate()
                 ->first();
 
-            $order = ProductionOrder::withoutGlobalScopes()->findOrFail($orderOp->production_order_id);
+            $order = ProductionOrder::withoutGlobalScopes()->with('tenant')->findOrFail($orderOp->production_order_id);
             if (!$this->canAdjustOrder($order)) {
                 throw new InvalidArgumentException('Cannot adjust time logs for a closed or cancelled production order.');
             }
 
-            $timelineLogs = ProductionOperationTimeLog::withoutGlobalScopes()
-                ->where('tenant_id', $lockedLog->tenant_id)
-                ->where('production_order_operation_id', $orderOp->id)
-                ->where('is_active', true)
-                ->whereIn('event_type', $adjustableTypes)
-                ->orderBy('occurred_at')
-                ->orderBy('id')
-                ->get()
-                ->values();
+            $prevLog = null;
+            $nextLog = null;
 
-            $pos = $timelineLogs->search(fn (ProductionOperationTimeLog $item) => (int) $item->id === (int) $lockedLog->id);
-            $prevLog = ($pos !== false && $pos > 0) ? $timelineLogs->get($pos - 1) : null;
-            $nextLog = ($pos !== false && $pos + 1 < $timelineLogs->count()) ? $timelineLogs->get($pos + 1) : null;
+            if ($lockedLog->event_type === ProductionOperationTimeLog::EVENT_PROGRESS_LOGGED) {
+                $activeAll = ProductionOperationTimeLog::withoutGlobalScopes()
+                    ->where('tenant_id', $lockedLog->tenant_id)
+                    ->where('production_order_operation_id', $orderOp->id)
+                    ->where('is_active', true)
+                    ->orderBy('occurred_at')
+                    ->orderBy('id')
+                    ->get();
 
-            if ($prevLog && $newOccurredAt->lt($prevLog->occurred_at)) {
-                throw new InvalidArgumentException(
-                    "Timestamp ({$newOccurredAt->format('d/m/Y H:i:s')}) cannot be earlier than the preceding {$prevLog->event_type} event ({$prevLog->occurred_at->format('d/m/Y H:i:s')})."
-                );
-            }
-            if ($nextLog && $newOccurredAt->gt($nextLog->occurred_at)) {
-                throw new InvalidArgumentException(
-                    "Timestamp ({$newOccurredAt->format('d/m/Y H:i:s')}) cannot be later than the following {$nextLog->event_type} event ({$nextLog->occurred_at->format('d/m/Y H:i:s')})."
-                );
+                [$opStart, $opEnd] = $this->resolveOperationBoundaries($orderOp, $schedOp, $activeAll);
+                if ($opStart && $newOccurredAt->lt($opStart)) {
+                    throw new InvalidArgumentException(
+                        "Timestamp ({$newOccurredAt->format('d/m/Y H:i:s')}) cannot be earlier than operation start ({$opStart->format('d/m/Y H:i:s')})."
+                    );
+                }
+                if (($orderOp->isCompleted() || ($schedOp?->isCompleted() ?? false)) && $newOccurredAt->gt($opEnd)) {
+                    throw new InvalidArgumentException(
+                        "Timestamp ({$newOccurredAt->format('d/m/Y H:i:s')}) cannot be later than operation completion ({$opEnd->format('d/m/Y H:i:s')})."
+                    );
+                }
+
+                $progressTimeline = $activeAll
+                    ->whereIn('event_type', [
+                        ProductionOperationTimeLog::EVENT_PROGRESS_LOGGED,
+                        ProductionOperationTimeLog::EVENT_COMPLETED,
+                    ])
+                    ->values();
+                $pos = $progressTimeline->search(fn (ProductionOperationTimeLog $item) => (int) $item->id === (int) $lockedLog->id);
+                $prevProgress = ($pos !== false && $pos > 0) ? $progressTimeline->get($pos - 1) : null;
+                $nextProgress = ($pos !== false && $pos + 1 < $progressTimeline->count()) ? $progressTimeline->get($pos + 1) : null;
+
+                if ($prevProgress && $newOccurredAt->lt($prevProgress->occurred_at)) {
+                    throw new InvalidArgumentException(
+                        "Timestamp ({$newOccurredAt->format('d/m/Y H:i:s')}) cannot be earlier than the preceding output entry ({$prevProgress->occurred_at->format('d/m/Y H:i:s')})."
+                    );
+                }
+                if ($nextProgress && $newOccurredAt->gt($nextProgress->occurred_at)) {
+                    throw new InvalidArgumentException(
+                        "Timestamp ({$newOccurredAt->format('d/m/Y H:i:s')}) cannot be later than the following output entry ({$nextProgress->occurred_at->format('d/m/Y H:i:s')})."
+                    );
+                }
+            } else {
+                $timelineLogs = ProductionOperationTimeLog::withoutGlobalScopes()
+                    ->where('tenant_id', $lockedLog->tenant_id)
+                    ->where('production_order_operation_id', $orderOp->id)
+                    ->where('is_active', true)
+                    ->whereIn('event_type', $lifecycleTypes)
+                    ->orderBy('occurred_at')
+                    ->orderBy('id')
+                    ->get()
+                    ->values();
+
+                $pos = $timelineLogs->search(fn (ProductionOperationTimeLog $item) => (int) $item->id === (int) $lockedLog->id);
+                $prevLog = ($pos !== false && $pos > 0) ? $timelineLogs->get($pos - 1) : null;
+                $nextLog = ($pos !== false && $pos + 1 < $timelineLogs->count()) ? $timelineLogs->get($pos + 1) : null;
+
+                if ($prevLog && $newOccurredAt->lt($prevLog->occurred_at)) {
+                    throw new InvalidArgumentException(
+                        "Timestamp ({$newOccurredAt->format('d/m/Y H:i:s')}) cannot be earlier than the preceding {$prevLog->event_type} event ({$prevLog->occurred_at->format('d/m/Y H:i:s')})."
+                    );
+                }
+                if ($nextLog && $newOccurredAt->gt($nextLog->occurred_at)) {
+                    throw new InvalidArgumentException(
+                        "Timestamp ({$newOccurredAt->format('d/m/Y H:i:s')}) cannot be later than the following {$nextLog->event_type} event ({$nextLog->occurred_at->format('d/m/Y H:i:s')})."
+                    );
+                }
             }
 
             $now = now();
-            $oldStr = $lockedLog->occurred_at ? $lockedLog->occurred_at->format('d/m/Y H:i:s') : '—';
-            $newStr = $newOccurredAt->format('d/m/Y H:i:s');
+            $oldOccAt = $lockedLog->occurred_at;
+            $oldQty = (float) $lockedLog->quantity_produced;
+            $effectiveQty = ($isOutputEvent && $newQuantityProduced !== null) ? $newQuantityProduced : $oldQty;
+            $qtyChanged = $isOutputEvent && abs($effectiveQty - $oldQty) > 0.0001;
+            $timeChanged = !$oldOccAt || $oldOccAt->timestamp !== $newOccurredAt->timestamp;
+
+            $auditParts = [];
+            if ($timeChanged) {
+                $oldStr = $oldOccAt ? $oldOccAt->format('d/m/Y H:i:s') : '—';
+                $auditParts[] = "Updated from {$oldStr} → {$newOccurredAt->format('d/m/Y H:i:s')}";
+            }
+            if ($qtyChanged) {
+                $fmt = fn (float $v): string => rtrim(rtrim(number_format($v, 4, '.', ''), '0'), '.') ?: '0';
+                $auditParts[] = "Qty {$fmt($oldQty)} → {$fmt($effectiveQty)}";
+            }
+            if (empty($auditParts)) {
+                $auditParts[] = "Verified at {$newOccurredAt->format('d/m/Y H:i:s')}";
+            }
+
             $cleanRemarks = trim((string) $remarks);
-            $auditSummary = "Updated from {$oldStr} → {$newStr}";
+            $auditSummary = implode('; ', $auditParts);
             $combinedRemarks = $cleanRemarks !== '' ? "{$cleanRemarks} ({$auditSummary})" : $auditSummary;
 
             // Compute new pause interval duration if this is a resume after a pause
@@ -355,6 +437,21 @@ class OperationTimeLogService
                 && $prevLog
                 && in_array($prevLog->event_type, [ProductionOperationTimeLog::EVENT_PAUSED, ProductionOperationTimeLog::EVENT_AUTO_PAUSED, ProductionOperationTimeLog::EVENT_MANUAL_PAUSE], true)) {
                 $newDurationSeconds = max(0, $newOccurredAt->timestamp - $prevLog->occurred_at->timestamp);
+            }
+
+            // Validate & apply linked ProductionOrderProgressLog changes when editing an output event
+            if ($isOutputEvent) {
+                $this->syncProgressLogFromAdjustment(
+                    $order,
+                    $orderOp,
+                    $schedOp,
+                    $oldOccAt,
+                    $newOccurredAt,
+                    $oldQty,
+                    $effectiveQty,
+                    $qtyChanged,
+                    $userId
+                );
             }
 
             $rootId = $lockedLog->root_log_id ?? $lockedLog->id;
@@ -377,10 +474,10 @@ class OperationTimeLogService
                 'event_type'                       => $lockedLog->event_type,
                 'source_category'                  => ProductionOperationTimeLog::SOURCE_MANUAL_ENTRY,
                 'occurred_at'                      => $newOccurredAt,
-                'previous_occurred_at'             => $lockedLog->occurred_at,
+                'previous_occurred_at'             => $oldOccAt,
                 'logged_at'                        => $now,
                 'duration_seconds'                 => $newDurationSeconds,
-                'quantity_produced'                => $lockedLog->quantity_produced,
+                'quantity_produced'                => $effectiveQty,
                 'is_overtime'                      => $lockedLog->is_overtime,
                 'remarks'                          => $combinedRemarks,
                 'created_by'                       => $userId,
@@ -419,6 +516,16 @@ class OperationTimeLogService
                 && in_array($newLog->event_type, [ProductionOperationTimeLog::EVENT_PAUSED, ProductionOperationTimeLog::EVENT_AUTO_PAUSED], true)) {
                 $schedOp->last_paused_at = $newOccurredAt;
                 $schedOp->save();
+            }
+
+            // Sync machine downtime start/end times when lifecycle pause/resume logs move
+            if ($timeChanged && $oldOccAt) {
+                $this->syncDowntimeTimestampsForAdjustment($orderOp, $newLog->event_type, $oldOccAt, $newOccurredAt);
+            }
+
+            // Auto-complete operation if edited quantity reaches target and no QC blocks it
+            if ($isOutputEvent && $qtyChanged && !$orderOp->isCompleted()) {
+                $this->autoCompleteIfTargetReached($order, $orderOp, $schedOp, $newLog, $userId);
             }
 
             $recalculation = $this->recalculateFromLogs($orderOp);
@@ -471,6 +578,7 @@ class OperationTimeLogService
                 'previous_occurred_at' => $row->previous_occurred_at?->format('d/m/Y H:i:s'),
                 'logged_at'            => ($row->logged_at ?? $row->created_at)?->format('d/m/Y H:i:s'),
                 'duration_seconds'     => $row->duration_seconds,
+                'quantity_produced'    => (float) $row->quantity_produced,
                 'by_name'              => $row->creator?->name ?? $row->operator?->name ?? 'System',
                 'remarks'              => $row->remarks,
             ];
@@ -548,8 +656,71 @@ class OperationTimeLogService
 
             $isCompleted = $lockedOrderOp->isCompleted() || ($schedOp?->isCompleted() ?? false);
             $oldProcessingMinutes = (float) $lockedOrderOp->processing_time_actual;
+            $hasStartedTimeLog = $logs->contains('event_type', ProductionOperationTimeLog::EVENT_STARTED);
 
-            if ($oldProcessingMinutes > 0) {
+            $progressLogs = ProductionOrderProgressLog::withoutGlobalScopes()
+                ->where('operation_id', $lockedOrderOp->id)
+                ->orderBy('recorded_at')
+                ->orderBy('id')
+                ->get();
+
+            if ($progressLogs->isNotEmpty() && ($hasStartedTimeLog || $schedOp?->actual_start)) {
+                // Recompute exact active minutes per progress log window directly from timeline intervals
+                $outputLogs = $logs
+                    ->whereIn('event_type', [
+                        ProductionOperationTimeLog::EVENT_PROGRESS_LOGGED,
+                        ProductionOperationTimeLog::EVENT_COMPLETED,
+                    ])
+                    ->sortBy('occurred_at')
+                    ->values();
+
+                $prevCheckpoint = $opStart;
+                $newTotalMinutes = 0.0;
+                $pCount = $progressLogs->count();
+                $usedOutputLogIds = [];
+
+                foreach ($progressLogs as $idx => $pLog) {
+                    $logEnd = Carbon::parse($pLog->recorded_at);
+                    if ($isCompleted && $idx === $pCount - 1 && $opEnd->gt($logEnd)) {
+                        $logEnd = $opEnd;
+                    }
+
+                    $activeInWin = 0;
+                    if ($logEnd->gt($prevCheckpoint)) {
+                        $pausedInWin = $this->sumIntervalsSeconds($allIntervals, $prevCheckpoint, $logEnd);
+                        $activeInWin = max(0, $logEnd->timestamp - $prevCheckpoint->timestamp - $pausedInWin);
+                        $prevCheckpoint = $logEnd;
+                    }
+
+                    $exactMinutes = round($activeInWin / 60, 2);
+                    $newTotalMinutes += $exactMinutes;
+
+                    if (abs((float) $pLog->run_minutes_logged - $exactMinutes) >= 0.005) {
+                        $pLog->run_minutes_logged = $exactMinutes;
+                        $pLog->save();
+                    }
+
+                    // Sync duration_seconds on matching active output time log row
+                    $matchedOut = $outputLogs
+                        ->reject(fn (ProductionOperationTimeLog $ol) => in_array((int) $ol->id, $usedOutputLogIds, true))
+                        ->sortBy(fn (ProductionOperationTimeLog $ol) => abs($ol->occurred_at->timestamp - Carbon::parse($pLog->recorded_at)->timestamp))
+                        ->first();
+                    if ($matchedOut) {
+                        $usedOutputLogIds[] = (int) $matchedOut->id;
+                        if ((int) ($matchedOut->duration_seconds ?? -1) !== $activeInWin) {
+                            $matchedOut->duration_seconds = $activeInWin;
+                            $matchedOut->save();
+                        }
+                    }
+                }
+
+                $newTotalMinutes = round($newTotalMinutes, 2);
+                if (abs($oldProcessingMinutes - $newTotalMinutes) >= 0.005) {
+                    $lockedOrderOp->processing_time_actual = $newTotalMinutes;
+                    $lockedOrderOp->save();
+                    $this->syncWipCostsForOperationDelta($lockedOrderOp, $oldProcessingMinutes, $newTotalMinutes, $schedOp);
+                }
+            } elseif ($oldProcessingMinutes > 0) {
                 $scaleRatio = null;
 
                 if ($isCompleted) {
@@ -560,20 +731,20 @@ class OperationTimeLogService
                         if ($oldActiveSeconds > 0) {
                             $scaleRatio = $newActiveSeconds / $oldActiveSeconds;
                         } else {
-                            $lockedOrderOp->processing_time_actual = round($newActiveSeconds / 60, 2);
+                            $newProcessingMinutes = round($newActiveSeconds / 60, 2);
+                            $lockedOrderOp->processing_time_actual = $newProcessingMinutes;
                             $lockedOrderOp->save();
+                            $this->syncWipCostsForOperationDelta($lockedOrderOp, $oldProcessingMinutes, $newProcessingMinutes, $schedOp);
                         }
                     }
                 } else {
-                    $lastRecordedAt = ProductionOrderProgressLog::withoutGlobalScopes()
-                        ->where('operation_id', $lockedOrderOp->id)
-                        ->max('recorded_at');
+                    $lastRecordedAt = $progressLogs->max('recorded_at');
 
                     if ($lastRecordedAt) {
                         $refEnd = Carbon::parse($lastRecordedAt);
                         if ($refEnd->gt($opStart)) {
                             $spanToRef = max(0, $refEnd->timestamp - $opStart->timestamp);
-                            $newPausedBeforeRef = $this->sumIntervalsSeconds($closedIntervals, $opStart, $refEnd);
+                            $newPausedBeforeRef = $this->sumIntervalsSeconds($allIntervals, $opStart, $refEnd);
                             $oldPausedBeforeRef = $previousPausedBeforeProgressLog ?? min($oldAccumulatedPaused, $newPausedBeforeRef);
 
                             if ($newPausedBeforeRef !== $oldPausedBeforeRef) {
@@ -583,8 +754,10 @@ class OperationTimeLogService
                                 if ($oldActiveRef > 0) {
                                     $scaleRatio = $newActiveRef / $oldActiveRef;
                                 } else {
-                                    $lockedOrderOp->processing_time_actual = round($newActiveRef / 60, 2);
+                                    $newProcessingMinutes = round($newActiveRef / 60, 2);
+                                    $lockedOrderOp->processing_time_actual = $newProcessingMinutes;
                                     $lockedOrderOp->save();
+                                    $this->syncWipCostsForOperationDelta($lockedOrderOp, $oldProcessingMinutes, $newProcessingMinutes, $schedOp);
                                 }
                             }
                         }
@@ -597,6 +770,7 @@ class OperationTimeLogService
                     $lockedOrderOp->save();
 
                     $this->scaleProgressLogRunMinutes($lockedOrderOp->id, $scaleRatio, $newProcessingMinutes);
+                    $this->syncWipCostsForOperationDelta($lockedOrderOp, $oldProcessingMinutes, $newProcessingMinutes, $schedOp);
                 }
             }
 
@@ -1048,6 +1222,333 @@ class OperationTimeLogService
                 $pLog->run_minutes_logged = $scaled;
                 $pLog->save();
             }
+        }
+    }
+
+    private function syncProgressLogFromAdjustment(
+        ProductionOrder $order,
+        ProductionOrderOperation $orderOp,
+        ?ProductionScheduleOperation $schedOp,
+        ?Carbon $oldOccurredAt,
+        Carbon $newOccurredAt,
+        float $oldQty,
+        float $newQty,
+        bool $qtyChanged,
+        int $userId
+    ): void {
+        $progressLogs = ProductionOrderProgressLog::withoutGlobalScopes()
+            ->where('operation_id', $orderOp->id)
+            ->orderBy('recorded_at')
+            ->orderBy('id')
+            ->get();
+
+        if ($progressLogs->isEmpty()) {
+            return;
+        }
+
+        // Match the progress log closest in time (tie-breaking on matching quantity)
+        $targetTs = $oldOccurredAt?->timestamp ?? $newOccurredAt->timestamp;
+        $matched = $progressLogs
+            ->sortBy(function (ProductionOrderProgressLog $pLog) use ($targetTs, $oldQty): array {
+                $dtDiff = abs(($pLog->recorded_at ? Carbon::parse($pLog->recorded_at)->timestamp : $targetTs) - $targetTs);
+                $qtyExactPenalty = abs((float) $pLog->quantity_produced - $oldQty) < 0.0001 ? 0 : 1;
+                return [$dtDiff, $qtyExactPenalty, (int) $pLog->id];
+            })
+            ->first();
+
+        if (!$matched) {
+            return;
+        }
+
+        $isQcRequired = (bool) ($orderOp->quality_required || ($orderOp->routingOperation?->quality_required ?? false));
+
+        if ($qtyChanged) {
+            $qtyDelta = $newQty - (float) $matched->quantity_produced;
+
+            if ($qtyDelta > 0.0001) {
+                $plannedQty = (float) ($orderOp->target_produced_qty > 0 ? $orderOp->target_produced_qty : ($order->quantity_ordered ?? 1.0));
+                $limitPercent = (float) ($order->tenant?->settings['overproduction_limit_percentage'] ?? 20.0);
+                $maxAllowed = $plannedQty * (1 + $limitPercent / 100);
+                $totalLoggedAfter = (float) $progressLogs->sum('quantity_produced') + $qtyDelta;
+
+                if ($totalLoggedAfter > ($maxAllowed + 0.0001)) {
+                    throw new InvalidArgumentException("Updated quantity exceeds the allowed overproduction limit of {$limitPercent}% (Max allowed: {$maxAllowed} units).");
+                }
+
+                $availableWip = app(ProductionWipService::class)->getAvailableInputWip($orderOp, $matched->production_batch_id);
+                if ($qtyDelta > ($availableWip + 0.0001)) {
+                    throw new InvalidArgumentException("Cannot increase quantity by {$qtyDelta}: exceeds available input WIP of {$availableWip} units.");
+                }
+            }
+
+            $matched->quantity_produced = $newQty;
+            $matched->recorded_at = $newOccurredAt;
+            $matched->stop_time = $newOccurredAt;
+            $matched->save();
+
+            $newSumLogged = (float) ProductionOrderProgressLog::withoutGlobalScopes()
+                ->where('operation_id', $orderOp->id)
+                ->sum('quantity_produced');
+
+            if (!$isQcRequired) {
+                $orderOp->quantity_produced = $newSumLogged;
+                $orderOp->save();
+                app(ProductionOrderService::class)->syncProducedQuantity($order->fresh());
+
+                // Sync final FG WIP quantity if applicable
+                $wipId = $this->resolveWipId($orderOp, $schedOp);
+                if ($wipId) {
+                    $wip = ProductionWip::withoutGlobalScopes()->lockForUpdate()->find($wipId);
+                    $finalFgOp = ProductionOrderOperation::withoutGlobalScopes()
+                        ->where('tenant_id', $orderOp->tenant_id)
+                        ->where('production_order_id', $orderOp->production_order_id)
+                        ->where(function ($q) use ($order) {
+                            $q->where('source_product_id', $order->product_id)->orWhereNull('source_product_id');
+                        })
+                        ->where('is_intermediate', false)
+                        ->orderBy('sequence', 'desc')
+                        ->first();
+                    if ($wip && $finalFgOp && (int) $finalFgOp->id === (int) $orderOp->id) {
+                        $wip->completed_quantity = max(0.0, (float) $wip->completed_quantity + $qtyDelta);
+                        $wip->available_quantity = $wip->completed_quantity;
+                        $wip->updated_by = $userId;
+                        $wip->save();
+                    }
+                }
+            } else {
+                // Pending QC ops track cumulative logged total on order header for final FG op
+                app(ProductionOrderService::class)->syncProducedQuantity($order->fresh());
+            }
+
+            app(ProductionWipService::class)->evaluateAndExecuteWipTransfers($orderOp->id, $userId);
+        } elseif ($oldOccurredAt && $oldOccurredAt->timestamp !== $newOccurredAt->timestamp) {
+            $matched->recorded_at = $newOccurredAt;
+            $matched->stop_time = $newOccurredAt;
+            $matched->save();
+        }
+    }
+
+    private function syncDowntimeTimestampsForAdjustment(
+        ProductionOrderOperation $orderOp,
+        string $eventType,
+        Carbon $oldOccurredAt,
+        Carbon $newOccurredAt
+    ): void {
+        $isPauseEvent = in_array($eventType, [
+            ProductionOperationTimeLog::EVENT_PAUSED,
+            ProductionOperationTimeLog::EVENT_AUTO_PAUSED,
+        ], true);
+        $isResumeEvent = $eventType === ProductionOperationTimeLog::EVENT_RESUMED;
+
+        if (!$isPauseEvent && !$isResumeEvent) {
+            return;
+        }
+
+        $downtimes = ProductionMachineDowntime::withoutGlobalScopes()
+            ->where('tenant_id', $orderOp->tenant_id)
+            ->where('production_order_operation_id', $orderOp->id)
+            ->where('category', 'Operator Pause')
+            ->get();
+
+        if ($downtimes->isEmpty()) {
+            return;
+        }
+
+        $targetColumn = $isPauseEvent ? 'start_time' : 'end_time';
+        $matched = $downtimes
+            ->filter(fn (ProductionMachineDowntime $dt) => $dt->{$targetColumn} !== null)
+            ->sortBy(fn (ProductionMachineDowntime $dt) => abs(Carbon::parse($dt->{$targetColumn})->timestamp - $oldOccurredAt->timestamp))
+            ->first();
+
+        if (!$matched) {
+            return;
+        }
+
+        if (abs(Carbon::parse($matched->{$targetColumn})->timestamp - $oldOccurredAt->timestamp) > 300) {
+            return;
+        }
+
+        $matched->{$targetColumn} = $newOccurredAt;
+        if ($matched->start_time && $matched->end_time) {
+            $matched->duration_minutes = max(0.0, round(
+                Carbon::parse($matched->start_time)->diffInSeconds(Carbon::parse($matched->end_time)) / 60.0,
+                2
+            ));
+        }
+        $matched->save();
+    }
+
+    private function autoCompleteIfTargetReached(
+        ProductionOrder $order,
+        ProductionOrderOperation $orderOp,
+        ?ProductionScheduleOperation $schedOp,
+        ProductionOperationTimeLog $triggerLog,
+        int $userId
+    ): void {
+        $targetQty = (float) ($orderOp->target_produced_qty > 0 ? $orderOp->target_produced_qty : ($order->quantity_ordered ?? 0));
+        if ($targetQty <= 0) {
+            return;
+        }
+
+        $isQcRequired = (bool) ($orderOp->quality_required || ($orderOp->routingOperation?->quality_required ?? false));
+        $goodTotal = (float) $orderOp->quantity_produced;
+        if ($goodTotal < ($targetQty - 0.0001)) {
+            return;
+        }
+
+        if ($isQcRequired) {
+            $pendingQc = app(MesExecutionService::class)->getPendingQcQuantity($orderOp->id);
+            $passedInspections = \App\Domains\Production\Models\ProductionQualityInspection::withoutGlobalScopes()
+                ->where('tenant_id', $orderOp->tenant_id)
+                ->where('production_order_id', $orderOp->production_order_id)
+                ->where('production_order_operation_id', $orderOp->id)
+                ->where('status', 'approved')
+                ->whereIn('result', ['passed', 'partially_passed'])
+                ->exists();
+            if ($pendingQc > 0.0001 || !$passedInspections) {
+                return;
+            }
+        }
+
+        $completeAt = $triggerLog->occurred_at ?? now();
+        $orderOp->status = ProductionOrderOperation::STATUS_COMPLETED;
+        $orderOp->actual_end_time = $completeAt;
+        $orderOp->save();
+
+        if ($schedOp) {
+            $openPaused = ($schedOp->isPaused() && $schedOp->last_paused_at && $completeAt->gt($schedOp->last_paused_at))
+                ? ($completeAt->timestamp - $schedOp->last_paused_at->timestamp)
+                : 0;
+
+            $schedOp->update([
+                'status'                      => ProductionScheduleOperation::STATUS_COMPLETED,
+                'actual_finish'               => $completeAt,
+                'accumulated_paused_seconds'  => ($schedOp->accumulated_paused_seconds ?? 0) + $openPaused,
+                'last_paused_at'              => null,
+                'auto_pause_at'               => null,
+                'shift_warning_snoozed_until' => null,
+            ]);
+
+            if ($triggerLog->event_type !== ProductionOperationTimeLog::EVENT_COMPLETED) {
+                $this->recordEvent($orderOp, ProductionOperationTimeLog::EVENT_COMPLETED, [
+                    'schedule_operation' => $schedOp,
+                    'operator_id'        => $triggerLog->operator_id ?? $userId,
+                    'shift_id'           => $triggerLog->shift_id,
+                    'source_category'    => ProductionOperationTimeLog::SOURCE_MANUAL_ENTRY,
+                    'occurred_at'        => $completeAt,
+                    'logged_at'          => now(),
+                    'duration_seconds'   => 0,
+                    'quantity_produced'  => 0,
+                    'remarks'            => 'Auto-completed after target quantity reached via log adjustment',
+                    'created_by'         => $userId,
+                ]);
+            }
+
+            $machineId = $schedOp->machine_id;
+            if ($machineId) {
+                $activeDowntime = ProductionMachineDowntime::withoutGlobalScopes()
+                    ->where('tenant_id', $orderOp->tenant_id)
+                    ->where('machine_id', $machineId)
+                    ->where('production_order_operation_id', $orderOp->id)
+                    ->where('status', ProductionMachineDowntime::STATUS_OPEN)
+                    ->first();
+                if ($activeDowntime) {
+                    app(DowntimeService::class)->endDowntime(
+                        (int) $orderOp->tenant_id,
+                        $activeDowntime->id,
+                        $userId,
+                        'Operation Completed',
+                        'Idle',
+                        $completeAt
+                    );
+                } else {
+                    app(MachineStateService::class)->transitionState(
+                        (int) $orderOp->tenant_id,
+                        $machineId,
+                        'Idle',
+                        'Operation Completed',
+                        $userId
+                    );
+                }
+            }
+
+            $allDone = !ProductionScheduleOperation::withoutGlobalScopes()
+                ->where('production_schedule_id', $schedOp->production_schedule_id)
+                ->whereNotIn('status', [
+                    ProductionScheduleOperation::STATUS_COMPLETED,
+                    ProductionScheduleOperation::STATUS_SKIPPED,
+                    ProductionScheduleOperation::STATUS_CANCELLED,
+                ])
+                ->exists();
+            if ($allDone && $schedOp->schedule) {
+                $schedOp->schedule->update([
+                    'status'       => ProductionSchedule::STATUS_COMPLETED,
+                    'completed_at' => $completeAt,
+                    'completed_by' => $userId,
+                ]);
+                if ($order->isInProgress()) {
+                    $order->status = ProductionOrder::STATUS_COMPLETED;
+                    $order->actual_end_date = $completeAt;
+                    $order->completed_by = $userId;
+                    $order->completed_at = $completeAt;
+                    $order->save();
+                }
+            }
+        }
+
+        app(ProductionOrderService::class)->reconcileOperationReadiness($orderOp->production_order_id);
+    }
+
+    private function syncWipCostsForOperationDelta(
+        ProductionOrderOperation $orderOp,
+        float $oldMinutes,
+        float $newMinutes,
+        ?ProductionScheduleOperation $schedOp
+    ): void {
+        $minuteDelta = $newMinutes - $oldMinutes;
+        if (abs($minuteDelta) < 0.005) {
+            return;
+        }
+
+        $wipId = $this->resolveWipId($orderOp, $schedOp);
+        if (!$wipId) {
+            return;
+        }
+
+        $wip = ProductionWip::withoutGlobalScopes()->lockForUpdate()->find($wipId);
+        if (!$wip || ($wip->order && ($wip->order->isClosed() || $wip->order->isCancelled()))) {
+            return;
+        }
+
+        $orderOp->loadMissing(['workCenter', 'routingOperation']);
+        $routingLaborRate = (float) ($orderOp->routingOperation?->labor_cost_rate ?? 0.0);
+        $wcLaborRate = $orderOp->workCenter ? ($orderOp->workCenter->calculatedLaborCostPerHour() / 60.0) : 0.0;
+        $laborRate = $routingLaborRate > 0.0 ? $routingLaborRate : $wcLaborRate;
+        $machineRate = (float) ($orderOp->routingOperation?->machine_cost_rate ?? 0.0);
+        $overheadRate = (float) ($orderOp->workCenter?->calculatedOverheadCostPerHour() ?? 0.0);
+
+        $laborDelta = $minuteDelta * $laborRate;
+        $machineDelta = $minuteDelta * $machineRate;
+        $overheadDelta = $minuteDelta * ($overheadRate / 60.0);
+
+        $wip->labor_cost = max(0.0, round((float) $wip->labor_cost + $laborDelta, 4));
+        $wip->machine_cost = max(0.0, round((float) $wip->machine_cost + $machineDelta, 4));
+        $wip->overhead_cost = max(0.0, round((float) $wip->overhead_cost + $overheadDelta, 4));
+        $wip->total_value = round((float) $wip->labor_cost + (float) $wip->machine_cost + (float) $wip->overhead_cost + (float) $wip->material_cost, 4);
+        $wip->save();
+
+        // Update latest WIP progress transaction cost_added / cost_after for consistency
+        $latestTx = ProductionWipTransaction::withoutGlobalScopes()
+            ->where('wip_id', $wip->id)
+            ->where('from_operation_id', $orderOp->routing_operation_id)
+            ->whereIn('transaction_type', ['progress_logged', 'operation_completed'])
+            ->orderByDesc('id')
+            ->first();
+        if ($latestTx) {
+            $txDelta = $laborDelta + $machineDelta + $overheadDelta;
+            $latestTx->cost_added = max(0.0, round((float) $latestTx->cost_added + $txDelta, 4));
+            $latestTx->cost_after = max(0.0, round((float) $latestTx->cost_before + (float) $latestTx->cost_added, 4));
+            $latestTx->save();
         }
     }
 }

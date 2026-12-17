@@ -1231,11 +1231,28 @@
                                     </div>
 
                                     <div class="row g-3">
-                                        <div class="col-md-4">
-                                            <x-ui.odoo-form-ui type="input" label="Date" name="log_date" inputType="date"
-                                                value="{{ date('Y-m-d') }}" :required="true" />
+                                        @php
+                                            $modalShiftCtx = $shiftContextsBySchedOp[$activeOp->id] ?? [];
+                                            $modalShiftLabel = !empty($modalShiftCtx['has_shift'])
+                                                ? ($modalShiftCtx['shift_name'] . ' (' . ($modalShiftCtx['start_time'] ?? '') . '–' . ($modalShiftCtx['end_time'] ?? '') . ')')
+                                                : 'Auto-detected on save';
+                                        @endphp
+                                        <div class="col-md-12">
+                                            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 bg-light border rounded px-3 py-2 fs-12">
+                                                <div>
+                                                    <span class="text-muted">Log Date:</span>
+                                                    <strong class="text-dark font-monospace ms-1">{{ date('d/m/Y') }}</strong>
+                                                    <span class="text-muted ms-3">Shift:</span>
+                                                    <span class="badge bg-soft-info text-info border ms-1">{{ $modalShiftLabel }}</span>
+                                                </div>
+                                                <span class="text-muted fs-11" data-bs-toggle="tooltip" data-bs-placement="top"
+                                                    title="Include machine setup as part of the active process — start the operation when setup begins so setup time and cost are tracked automatically.">
+                                                    <i class="feather-info text-primary me-1"></i>Timing tracked from stopwatch &amp; logs
+                                                </span>
+                                            </div>
                                         </div>
-                                        <div class="col-md-4">
+
+                                        <div class="col-md-6">
                                             <x-ui.odoo-form-ui type="select" label="Employee" name="operator_id">
                                                 <option value="">{{ __('production.none_selected') }}</option>
                                                 @foreach($operators as $opUser)
@@ -1243,28 +1260,12 @@
                                                 @endforeach
                                             </x-ui.odoo-form-ui>
                                         </div>
-                                        <div class="col-md-4">
-                                            <x-ui.odoo-form-ui type="select" label="Shift" name="shift_name">
-                                                <option value="Day Shift" selected>{{ __('production.day_shift_standard') }}</option>
-                                                <option value="Night Shift">{{ __('production.night_shift') }}</option>
-                                                <option value="Morning Shift">{{ __('production.morning_shift_a') }}</option>
-                                            </x-ui.odoo-form-ui>
-                                        </div>
-
-                                        <div class="col-md-6">
-                                            <x-ui.odoo-form-ui type="input" label="Start Time" name="start_time" inputType="time"
-                                                value="{{ $activeOp->actual_start ? $activeOp->actual_start->format('H:i') : '09:00' }}" />
-                                        </div>
-                                        <div class="col-md-6">
-                                            <x-ui.odoo-form-ui type="input" label="End Time" name="end_time" inputType="time"
-                                                value="{{ date('H:i') }}" />
-                                        </div>
 
                                         @php
                                             $activeIsQcRequired = (bool) ($activeOrderOp->quality_required || ($activeOrderOp->routingOperation?->quality_required ?? false));
                                         @endphp
 
-                                        <div class="col-md-12">
+                                        <div class="col-md-6">
                                             <x-ui.odoo-form-ui type="input"
                                                 label="{{ ($activeOrderOp->is_external && $activeOrderOp->vendor_supplies_materials) ? 'Quantity Received' : ($activeIsQcRequired ? 'Processed Output Qty (Pending QC)' : 'Quantity Done') }}"
                                                 name="quantity_produced" inputType="number" step="any"

@@ -449,6 +449,7 @@ class MesExecutionService
                         [
                             'production_order_id' => $schedOp->production_order_id,
                             'production_order_operation_id' => $schedOp->production_order_operation_id,
+                            'start_time' => $pauseAt,
                             'remarks' => $remarks,
                         ]
                     );
@@ -677,9 +678,9 @@ class MesExecutionService
      *
      * @throws InvalidArgumentException When operation is not in 'running' or 'paused' status.
      */
-    public function completeOperation(int $scheduleOpId, array $data, ?int $operatorId): void
+    public function completeOperation(int $scheduleOpId, array $data, ?int $operatorId): bool
     {
-        DB::transaction(function () use ($scheduleOpId, $data, $operatorId) {
+        return DB::transaction(function () use ($scheduleOpId, $data, $operatorId): bool {
             $schedOp = ProductionScheduleOperation::with(['schedule.order.tenant', 'order'])
                 ->lockForUpdate()
                 ->findOrFail($scheduleOpId);
@@ -697,23 +698,13 @@ class MesExecutionService
 
             $now = now();
             $wasPaused = $schedOp->isPaused();
-            $pausedSeconds = 0;
-            if ($wasPaused && $schedOp->last_paused_at) {
-                $pausedSeconds = max(0, $now->timestamp - $schedOp->last_paused_at->timestamp);
-            }
-
-            // Update schedule operation timing
-            $schedOp->update([
-                'status' => ProductionScheduleOperation::STATUS_COMPLETED,
-                'actual_finish' => $now,
-                'accumulated_paused_seconds' => ($schedOp->accumulated_paused_seconds ?? 0) + $pausedSeconds,
-                'last_paused_at' => null,
-                'auto_pause_at' => null,
-                'shift_warning_snoozed_until' => null,
-            ]);
 
             // Sync ProductionOrderOperation
-            $orderOp = ProductionOrderOperation::find($schedOp->production_order_operation_id);
+            $orderOp = ProductionOrderOperation::lockForUpdate()->find($schedOp->production_order_operation_id);
+            $isTargetReached = false;
+            $activeShiftId = app(OperationShiftContextService::class)->resolveActiveShift($schedOp, $now)?->id
+                ?? $schedOp->active_shift_id;
+
             if ($orderOp) {
                 // UR-07: no completing while the operations that make its sub-assembly are still open (the transaction rolls back)
                 app(ProductionReadinessService::class)->assertSubAssembliesComplete($orderOp);
@@ -725,8 +716,10 @@ class MesExecutionService
                 $runMinutes = (float) ($data['run_minutes'] ?? 0);
 
                 if ($runMinutes === 0.0 && $schedOp->actual_start) {
-                    $pausedSec = $schedOp->accumulated_paused_seconds ?? 0;
-                    $diffSeconds = $now->timestamp - $schedOp->actual_start->timestamp - $pausedSec;
+                    // While paused, active run time ends at last_paused_at so open pause is never double-subtracted
+                    $calcEnd = ($wasPaused && $schedOp->last_paused_at) ? $schedOp->last_paused_at : $now;
+                    $pausedSec = (int) ($schedOp->accumulated_paused_seconds ?? 0);
+                    $diffSeconds = max(0, $calcEnd->timestamp - $schedOp->actual_start->timestamp - $pausedSec);
                     $totalElapsedMinutes = max(0.0, round($diffSeconds / 60, 2));
 
                     // Subtract previously logged minutes to get the increment
@@ -782,9 +775,16 @@ class MesExecutionService
                     $operatorId ? \App\Models\User::find($operatorId) : auth()->user()
                 );
 
+                // Determine if required target GOOD quantity has been reached
+                $targetQty = (float) ($orderOp->target_produced_qty > 0 ? $orderOp->target_produced_qty : ($schedOp->order->quantity_ordered ?? 0));
+                $newGoodTotalOutput = (float) $orderOp->quantity_produced + ($isQcRequired ? 0.0 : $produced);
+                $isTargetReached = ($targetQty <= 0) || ($newGoodTotalOutput >= ($targetQty - 0.0001)) || !empty($data['force_complete']);
+
                 // Create progress log
                 $progressLog = ProductionOrderProgressLog::create([
                     'tenant_id' => $schedOp->order->tenant_id,
+                    'company_id' => $schedOp->order->company_id,
+                    'branch_id' => $schedOp->order->branch_id,
                     'production_order_id' => $schedOp->production_order_id,
                     'production_batch_id' => $batchId,
                     'operation_id' => $orderOp->id,
@@ -812,11 +812,6 @@ class MesExecutionService
                     );
                 }
 
-                // Determine if required target GOOD quantity has been reached
-                $targetQty = (float) ($orderOp->target_produced_qty > 0 ? $orderOp->target_produced_qty : ($schedOp->order->quantity_ordered ?? 0));
-                $newGoodTotalOutput = (float) $orderOp->quantity_produced + ($isQcRequired ? 0.0 : $produced);
-                $isTargetReached = ($targetQty <= 0) || ($newGoodTotalOutput >= ($targetQty - 0.0001)) || !empty($data['force_complete']);
-
                 // QF-02: units still waiting for QC (this log's output included) keep the operation open too
                 $waitingForQc = $isQcRequired ? $this->getPendingQcQuantity($orderOp->id) : 0.0;
                 if ($isTargetReached && $isQcRequired && $waitingForQc > 0.0001 && !empty($data['force_complete'])) {
@@ -834,14 +829,19 @@ class MesExecutionService
                     $isTargetReached = false;
                 }
 
+                $pausedSeconds = 0;
+                if ($isTargetReached && $wasPaused && $schedOp->last_paused_at) {
+                    $pausedSeconds = max(0, $now->timestamp - $schedOp->last_paused_at->timestamp);
+                }
+
                 // Update order operation & parent production order metrics
                 if ($isTargetReached) {
                     $orderOp->status = ProductionOrderOperation::STATUS_COMPLETED;
                     $orderOp->actual_end_time = $now;
-                    $schedOp->status = ProductionScheduleOperation::STATUS_COMPLETED;
-                    $schedOp->actual_finish = $now;
                 } else {
-                    $orderOp->status = ProductionOrderOperation::STATUS_RUNNING;
+                    $orderOp->status = $wasPaused
+                        ? ProductionOrderOperation::STATUS_PAUSED
+                        : ProductionOrderOperation::STATUS_RUNNING;
                 }
                 $orderOp->setup_time_actual += $setupMinutes;
                 $orderOp->processing_time_actual += $runMinutes;
@@ -881,19 +881,22 @@ class MesExecutionService
 
                 // QU-05: a log carries good output only (guard above) — rejected / scrapped units are decided on their NCR
 
-                // Update schedule operation status
+                // Update schedule operation status without double-counting pauses or leaking actual_finish
                 if ($isTargetReached) {
                     $schedOp->update([
-                        'status' => ProductionScheduleOperation::STATUS_COMPLETED,
-                        'actual_finish' => $now,
-                        'accumulated_paused_seconds' => ($schedOp->accumulated_paused_seconds ?? 0) + $pausedSeconds,
-                        'last_paused_at' => null,
+                        'status'                      => ProductionScheduleOperation::STATUS_COMPLETED,
+                        'actual_finish'               => $now,
+                        'accumulated_paused_seconds'  => ($schedOp->accumulated_paused_seconds ?? 0) + $pausedSeconds,
+                        'last_paused_at'              => null,
+                        'auto_pause_at'               => null,
+                        'shift_warning_snoozed_until' => null,
+                        'active_shift_id'             => $activeShiftId,
                     ]);
                 } else {
                     $schedOp->update([
-                        'status' => ProductionScheduleOperation::STATUS_RUNNING,
-                        'accumulated_paused_seconds' => ($schedOp->accumulated_paused_seconds ?? 0) + $pausedSeconds,
-                        'last_paused_at' => null,
+                        'status'          => $wasPaused ? ProductionScheduleOperation::STATUS_PAUSED : ProductionScheduleOperation::STATUS_RUNNING,
+                        'actual_finish'   => null,
+                        'active_shift_id' => $activeShiftId,
                     ]);
                 }
 
@@ -915,7 +918,8 @@ class MesExecutionService
                         $setupMinutes,
                         $runMinutes,
                         $data['remarks'] ?? null,
-                        $operatorId
+                        $operatorId,
+                        $isTargetReached
                     );
                 }
 
@@ -928,7 +932,7 @@ class MesExecutionService
                     'production_wip_id'  => $wip?->id,
                     'machine_id'         => $schedOp->machine_id,
                     'operator_id'        => $operatorId,
-                    'shift_id'           => $schedOp->active_shift_id,
+                    'shift_id'           => $activeShiftId,
                     'source_category'    => ProductionOperationTimeLog::SOURCE_USER_ACTION,
                     'occurred_at'        => $now,
                     'logged_at'          => $now,
@@ -936,29 +940,26 @@ class MesExecutionService
                     'quantity_produced'  => $produced,
                     'is_overtime'        => (bool) $schedOp->is_overtime,
                     'remarks'            => $data['remarks'] ?? null,
-                    'created_by'         => $operatorId ?? auth()->id(),
+                    'created_by'         => auth()->id() ?? $operatorId,
                 ];
 
                 if ($isTargetReached) {
                     $timeLogService->recordEvent($orderOp, ProductionOperationTimeLog::EVENT_COMPLETED, $timeLogAttrs);
                 } else {
-                    if ($wasPaused && $pausedSeconds > 0) {
-                        $timeLogService->recordEvent($orderOp, ProductionOperationTimeLog::EVENT_RESUMED, [
-                            'schedule_operation' => $schedOp,
-                            'production_wip_id'  => $wip?->id,
-                            'machine_id'         => $schedOp->machine_id,
-                            'operator_id'        => $operatorId,
-                            'shift_id'           => $schedOp->active_shift_id,
-                            'source_category'    => ProductionOperationTimeLog::SOURCE_USER_ACTION,
-                            'occurred_at'        => $now,
-                            'logged_at'          => $now,
-                            'duration_seconds'   => $pausedSeconds,
-                            'is_overtime'        => (bool) $schedOp->is_overtime,
-                            'created_by'         => $operatorId ?? auth()->id(),
-                        ]);
-                    }
                     $timeLogService->recordEvent($orderOp, ProductionOperationTimeLog::EVENT_PROGRESS_LOGGED, $timeLogAttrs);
                 }
+            } else {
+                // Edge fallback when orderOp is absent
+                $isTargetReached = true;
+                $pausedSeconds = ($wasPaused && $schedOp->last_paused_at) ? max(0, $now->timestamp - $schedOp->last_paused_at->timestamp) : 0;
+                $schedOp->update([
+                    'status'                      => ProductionScheduleOperation::STATUS_COMPLETED,
+                    'actual_finish'               => $now,
+                    'accumulated_paused_seconds'  => ($schedOp->accumulated_paused_seconds ?? 0) + $pausedSeconds,
+                    'last_paused_at'              => null,
+                    'auto_pause_at'               => null,
+                    'shift_warning_snoozed_until' => null,
+                ]);
             }
 
             // Advance successor operations to READY immediately via readiness reconciliation
@@ -966,57 +967,75 @@ class MesExecutionService
                 app(\App\Domains\Production\Services\ProductionOrderService::class)->reconcileOperationReadiness($schedOp->production_order_id);
             }
 
-            // Check if all schedule operations are terminal — if so, auto-complete schedule
-            $allDone = !ProductionScheduleOperation::where('production_schedule_id', $schedOp->production_schedule_id)
-                ->whereNotIn('status', [
-                    ProductionScheduleOperation::STATUS_COMPLETED,
-                    ProductionScheduleOperation::STATUS_SKIPPED,
-                    ProductionScheduleOperation::STATUS_CANCELLED,
-                ])
-                ->exists();
+            if ($isTargetReached) {
+                // Check if all schedule operations are terminal — if so, auto-complete schedule
+                $allDone = !ProductionScheduleOperation::where('production_schedule_id', $schedOp->production_schedule_id)
+                    ->whereNotIn('status', [
+                        ProductionScheduleOperation::STATUS_COMPLETED,
+                        ProductionScheduleOperation::STATUS_SKIPPED,
+                        ProductionScheduleOperation::STATUS_CANCELLED,
+                    ])
+                    ->exists();
 
-            if ($allDone) {
-                $this->completeSchedule($schedOp->schedule, $operatorId);
-            }
-
-            $machineId = $schedOp->machine_id;
-            if ($machineId) {
-                // If operation was paused, close open downtime first
-                $activeDowntime = ProductionMachineDowntime::where('tenant_id', $schedOp->schedule->order->tenant_id)
-                    ->where('machine_id', $machineId)
-                    ->where('production_order_operation_id', $schedOp->production_order_operation_id)
-                    ->where('status', ProductionMachineDowntime::STATUS_OPEN)
-                    ->first();
-                if ($activeDowntime) {
-                    app(DowntimeService::class)->endDowntime(
-                        $schedOp->schedule->order->tenant_id,
-                        $activeDowntime->id,
-                        $operatorId ?? 0,
-                        'Operation Completed'
-                    );
-                } else {
-                    // Transition machine state back to Idle
-                    app(MachineStateService::class)->transitionState(
-                        $schedOp->schedule->order->tenant_id,
-                        $machineId,
-                        'Idle',
-                        'Operation Completed',
-                        $operatorId
-                    );
+                if ($allDone) {
+                    $this->completeSchedule($schedOp->schedule, $operatorId);
                 }
+
+                $machineId = $schedOp->machine_id;
+                if ($machineId) {
+                    // If operation was paused, close open downtime first
+                    $activeDowntime = ProductionMachineDowntime::where('tenant_id', $schedOp->schedule->order->tenant_id)
+                        ->where('machine_id', $machineId)
+                        ->where('production_order_operation_id', $schedOp->production_order_operation_id)
+                        ->where('status', ProductionMachineDowntime::STATUS_OPEN)
+                        ->first();
+                    if ($activeDowntime) {
+                        app(DowntimeService::class)->endDowntime(
+                            $schedOp->schedule->order->tenant_id,
+                            $activeDowntime->id,
+                            $operatorId ?? 0,
+                            'Operation Completed'
+                        );
+                    } else {
+                        // Transition machine state back to Idle
+                        app(MachineStateService::class)->transitionState(
+                            $schedOp->schedule->order->tenant_id,
+                            $machineId,
+                            'Idle',
+                            'Operation Completed',
+                            $operatorId
+                        );
+                    }
+                }
+
+                app(ProductionEventService::class)->writeEvent($schedOp->schedule->order->tenant_id, [
+                    'production_order_id' => $schedOp->production_order_id,
+                    'production_order_operation_id' => $schedOp->production_order_operation_id,
+                    'machine_id' => $machineId,
+                    'operator_id' => $operatorId,
+                    'event_type' => 'Operation Completed',
+                    'title' => 'Operation Completed',
+                    'description' => 'Operation has been completed successfully.',
+                    'severity' => 'success',
+                    'event_source' => 'MesExecutionService',
+                    'triggered_by' => $operatorId,
+                ]);
+            } else {
+                app(ProductionEventService::class)->writeEvent($schedOp->schedule->order->tenant_id, [
+                    'production_order_id' => $schedOp->production_order_id,
+                    'production_order_operation_id' => $schedOp->production_order_operation_id,
+                    'machine_id' => $schedOp->machine_id,
+                    'operator_id' => $operatorId,
+                    'event_type' => 'Progress Logged',
+                    'title' => 'Production Progress Logged',
+                    'description' => sprintf('Logged %.4f unit(s) on %s.', (float) ($data['quantity_produced'] ?? 0), $orderOp?->name ?? 'operation'),
+                    'severity' => 'info',
+                    'event_source' => 'MesExecutionService',
+                    'triggered_by' => $operatorId,
+                ]);
             }
 
-            app(ProductionEventService::class)->writeEvent($schedOp->schedule->order->tenant_id, [
-                'production_order_id' => $schedOp->production_order_id,
-                'production_order_operation_id' => $schedOp->production_order_operation_id,
-                'machine_id' => $machineId,
-                'event_type' => 'Operation Completed',
-                'title' => 'Operation Completed',
-                'description' => 'Operation has been completed successfully.',
-                'severity' => 'success',
-                'event_source' => 'MesExecutionService',
-                'triggered_by' => $operatorId,
-            ]);
+            return $isTargetReached;
         });
     }
 
@@ -1094,11 +1113,13 @@ class MesExecutionService
             $orderOp->save();
 
             if ($progressLog->wasRecentlyCreated) {
+                $activeShiftId = app(OperationShiftContextService::class)->resolveActiveShift($schedOp, $now)?->id
+                    ?? $schedOp->active_shift_id;
                 app(OperationTimeLogService::class)->recordEvent($orderOp, ProductionOperationTimeLog::EVENT_PROGRESS_LOGGED, [
                     'schedule_operation' => $schedOp,
                     'machine_id'         => $schedOp->machine_id,
                     'operator_id'        => $operatorId,
-                    'shift_id'           => $schedOp->active_shift_id,
+                    'shift_id'           => $activeShiftId,
                     'source_category'    => ProductionOperationTimeLog::SOURCE_USER_ACTION,
                     'occurred_at'        => $now,
                     'logged_at'          => $now,
@@ -1106,7 +1127,7 @@ class MesExecutionService
                     'quantity_produced'  => $produced,
                     'is_overtime'        => (bool) $schedOp->is_overtime,
                     'remarks'            => $data['remarks'] ?? null,
-                    'created_by'         => $operatorId ?? auth()->id(),
+                    'created_by'         => auth()->id() ?? $operatorId,
                 ]);
             }
 

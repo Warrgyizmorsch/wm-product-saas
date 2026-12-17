@@ -8,7 +8,7 @@
     $modalId = $modalId ?? 'manualTimeGapModal';
     $fixModalId = $modalId . 'FixEvent';
     $revModalId = $modalId . 'RevisionHistory';
-    $adjustableEvents = ['started', 'paused', 'auto_paused', 'manual_pause', 'resumed', 'manual_resume', 'completed'];
+    $adjustableEvents = ['started', 'paused', 'auto_paused', 'manual_pause', 'resumed', 'manual_resume', 'progress_logged', 'completed'];
     $hasAnyRevisions = !empty($revisionHistories);
 @endphp
 
@@ -18,7 +18,13 @@
             <h5 class="fw-bold mb-0">
                 <i class="feather-clock text-primary me-2"></i>Shop-Floor Time &amp; Event Logs
             </h5>
-            <small class="text-muted fs-12">Chronological record of Play, Pause, Auto-Pause, Progress Outputs, Overtime, and Manual Corrections (original records preserved)</small>
+            <small class="text-muted fs-12">
+                Chronological record of Play, Pause, Auto-Pause, Progress Outputs, Overtime, and Manual Corrections (original records preserved)
+                <span class="ms-1 d-inline-block" data-bs-toggle="tooltip" data-bs-placement="top"
+                    title="Include machine setup as part of the active process — start the operation when setup begins so setup time and cost are tracked automatically.">
+                    <i class="feather-info text-primary"></i>
+                </span>
+            </small>
         </div>
         @if($canAdjustTime)
             @if($operationsForAdjustment->isNotEmpty())
@@ -43,7 +49,8 @@
                         <th>Operation / Stage</th>
                         <th>Event</th>
                         <th>Source</th>
-                        <th class="text-end">Output / Interval</th>
+                        <th class="text-end">Output Qty</th>
+                        <th class="text-end">Duration</th>
                         <th>Shift / Resource</th>
                         <th>Operator &amp; Remarks</th>
                         @if($canAdjustTime || $hasAnyRevisions)
@@ -74,6 +81,7 @@
                             $historyChain = $revisionHistories[$log->id] ?? null;
                             $revisionCount = $historyChain ? max(0, count($historyChain) - 1) : 0;
                             $canFixThisRow = $canAdjustTime && in_array($log->event_type, $adjustableEvents, true) && $log->occurred_at;
+                            $supportsQtyEdit = in_array($log->event_type, ['progress_logged', 'completed'], true);
                         @endphp
                         <tr>
                             <td class="font-monospace fs-12 text-dark">
@@ -105,19 +113,27 @@
                             </td>
                             <td class="text-end font-monospace fs-12">
                                 @if((float) $log->quantity_produced > 0)
-                                    <div class="fw-bold text-success">+{{ number_format((float) $log->quantity_produced, 2) }} units</div>
+                                    <span class="fw-bold text-success">+{{ number_format((float) $log->quantity_produced, 2) }} units</span>
+                                @else
+                                    <span class="text-muted">—</span>
                                 @endif
+                            </td>
+                            <td class="text-end font-monospace fs-12 text-nowrap">
                                 @if($log->duration_seconds !== null && $log->duration_seconds > 0)
                                     @php
                                         $dur = (int) $log->duration_seconds;
                                         $dh = intdiv($dur, 3600);
                                         $dm = intdiv($dur % 3600, 60);
                                         $ds = $dur % 60;
+                                        $durLabel = in_array($log->event_type, ['resumed', 'manual_resume'], true)
+                                            ? 'Paused'
+                                            : 'Run';
+                                        $durClass = $durLabel === 'Paused' ? 'text-warning-emphasis' : 'text-dark';
                                     @endphp
-                                    <small class="text-muted">
-                                        {{ sprintf('%02dh %02dm %02ds', $dh, $dm, $ds) }}
-                                    </small>
-                                @elseif((float) $log->quantity_produced <= 0)
+                                    <span class="{{ $durClass }}">
+                                        <small class="text-muted me-1">{{ $durLabel }}:</small>{{ sprintf('%02dh %02dm %02ds', $dh, $dm, $ds) }}
+                                    </span>
+                                @else
                                     <span class="text-muted">—</span>
                                 @endif
                             </td>
@@ -164,10 +180,12 @@
                                                 data-op-label="{{ $log->orderOperation ? ('OP' . $log->orderOperation->sequence . ' · ' . $log->orderOperation->name) : '' }}"
                                                 data-occurred-at="{{ $log->occurred_at->format('Y-m-d\TH:i:s') }}"
                                                 data-occurred-display="{{ $log->occurred_at->format('d/m/Y H:i:s') }}"
+                                                data-supports-qty="{{ $supportsQtyEdit ? '1' : '0' }}"
+                                                data-qty="{{ (float) $log->quantity_produced }}"
                                                 data-bs-toggle="modal"
                                                 data-bs-target="#{{ $fixModalId }}"
-                                                title="Append a new revision adjusting this timestamp (original stays preserved)">
-                                                <i class="feather-edit-3 me-0.5"></i>Fix Time
+                                                title="{{ $supportsQtyEdit ? 'Append a new revision adjusting timestamp and/or produced qty' : 'Append a new revision adjusting this timestamp (original stays preserved)' }}">
+                                                <i class="feather-edit-3 me-0.5"></i>{{ $supportsQtyEdit ? 'Fix Log' : 'Fix Time' }}
                                             </button>
                                         @elseif(!$historyChain)
                                             <span class="text-muted fs-11">—</span>
@@ -178,7 +196,7 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="{{ ($canAdjustTime || $hasAnyRevisions) ? 8 : 7 }}" class="text-center py-4 text-muted">
+                            <td colspan="{{ ($canAdjustTime || $hasAnyRevisions) ? 9 : 8 }}" class="text-center py-4 text-muted">
                                 No shop-floor time logs recorded yet for this operation.
                             </td>
                         </tr>
@@ -267,7 +285,7 @@
             <div class="modal-content border-0 shadow">
                 <div class="modal-header border-bottom py-3">
                     <h5 class="modal-title fw-bold mb-0" id="{{ $fixModalId }}Label">
-                        <i class="feather-edit-3 text-primary me-2"></i>Correct Event Timestamp (New Revision)
+                        <i class="feather-edit-3 text-primary me-2"></i>Correct Event Timestamp / Qty (New Revision)
                     </h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
@@ -290,6 +308,11 @@
                         <div class="mb-3">
                             <label class="form-label fw-semibold">Actual Occurred At <span class="text-danger">*</span></label>
                             <input type="datetime-local" step="1" name="occurred_at" id="{{ $fixModalId }}Input" class="form-control form-control-sm font-monospace" required>
+                        </div>
+                        <div class="mb-3 d-none" id="{{ $fixModalId }}QtyGroup">
+                            <label class="form-label fw-semibold">Produced Output Qty</label>
+                            <input type="number" step="any" min="0" name="quantity_produced" id="{{ $fixModalId }}QtyInput" class="form-control form-control-sm font-monospace">
+                            <div class="form-text fs-11">Reaching the full target quantity auto-completes the operation (unless QC is pending).</div>
                         </div>
                         <div class="mb-0">
                             <label class="form-label fw-semibold">Reason for Revision <span class="text-danger">*</span></label>
@@ -328,6 +351,7 @@
                             <tr>
                                 <th class="ps-3 py-2">Revision</th>
                                 <th>Occurred At</th>
+                                <th>Qty</th>
                                 <th>Source</th>
                                 <th>Recorded / Updated At</th>
                                 <th>By</th>
@@ -369,6 +393,8 @@
             const fixMeta = document.getElementById(@js($fixModalId . 'Meta'));
             const fixOldTime = document.getElementById(@js($fixModalId . 'OldTime'));
             const fixInput = document.getElementById(@js($fixModalId . 'Input'));
+            const fixQtyGroup = document.getElementById(@js($fixModalId . 'QtyGroup'));
+            const fixQtyInput = document.getElementById(@js($fixModalId . 'QtyInput'));
 
             const revSubtitle = document.getElementById(@js($revModalId . 'Subtitle'));
             const revBody = document.getElementById(@js($revModalId . 'Body'));
@@ -386,6 +412,12 @@
                     if (fixMeta) fixMeta.textContent = (fixBtn.dataset.opLabel ? fixBtn.dataset.opLabel + ' · ' : '') + (fixBtn.dataset.eventLabel || '');
                     if (fixOldTime) fixOldTime.textContent = fixBtn.dataset.occurredDisplay || '';
                     if (fixInput) fixInput.value = fixBtn.dataset.occurredAt || '';
+                    if (fixQtyGroup && fixQtyInput) {
+                        const supportsQty = fixBtn.dataset.supportsQty === '1';
+                        fixQtyGroup.classList.toggle('d-none', !supportsQty);
+                        fixQtyInput.disabled = !supportsQty;
+                        fixQtyInput.value = supportsQty ? (fixBtn.dataset.qty ?? '') : '';
+                    }
                     return;
                 }
 
@@ -410,9 +442,14 @@
                                 ? '<span class="badge bg-soft-danger text-danger fs-10">Manual Entry</span>'
                                 : '<span class="badge bg-soft-primary text-primary fs-10">User Action</span>');
 
+                        const qtyCell = (item.quantity_produced && Number(item.quantity_produced) > 0)
+                            ? '<span class="fw-semibold text-success">' + Number(item.quantity_produced) + '</span>'
+                            : '<span class="text-muted">—</span>';
+
                         return '<tr class="' + (item.is_active ? 'bg-light-subtle fw-semibold' : 'text-muted') + '">'
                             + '<td class="ps-3 py-2">' + verBadge + '</td>'
                             + '<td class="font-monospace">' + escHtml(item.occurred_at) + (item.previous_occurred_at ? '<div class="fs-10 text-muted">From: ' + escHtml(item.previous_occurred_at) + '</div>' : '') + '</td>'
+                            + '<td class="font-monospace">' + qtyCell + '</td>'
                             + '<td>' + srcBadge + '</td>'
                             + '<td class="font-monospace fs-11">' + escHtml(item.logged_at) + '</td>'
                             + '<td class="fs-11">' + escHtml(item.by_name) + '</td>'

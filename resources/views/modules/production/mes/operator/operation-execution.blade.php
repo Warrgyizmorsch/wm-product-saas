@@ -381,6 +381,10 @@
                                                 <i class="feather-clock me-1"></i>{{ $execShiftCtx['shift_name'] }} ({{ $execShiftCtx['start_time'] ?? '' }}–{{ $execShiftCtx['end_time'] ?? '' }})
                                             </span>
                                         @endif
+                                        <span class="text-muted fs-11 ms-1" data-bs-toggle="tooltip" data-bs-placement="top"
+                                            title="Include machine setup as part of the active process — start the operation when setup begins so setup time and cost are tracked automatically.">
+                                            <i class="feather-info text-primary"></i>
+                                        </span>
                                         <span class="badge bg-warning text-dark font-monospace fs-11 mes-overtime-badge {{ !empty($execShiftCtx['is_overtime']) ? '' : 'd-none' }}" data-op-id="{{ $scheduleOp->id }}">
                                             <i class="feather-zap me-1"></i>OVERTIME
                                         </span>
@@ -718,16 +722,7 @@
                                 {{ number_format($item['remaining_to_process'], 2) }})
                             </option>
                         @endforeach
-                        @include('modules.production.mes.partials.time-logs-table', [
-                'timeLogs' => $timeLogs ?? collect(),
-                'revisionHistories' => $revisionHistories ?? [],
-                'operationsForAdjustment' => collect([$op])->filter(fn ($o) => $o->actual_start_time || in_array($o->status, ['running', 'paused', 'completed'], true)),
-                'defaultOperationId' => $op->id,
-                'canAdjustTime' => $canAdjustTime ?? false,
-                'modalId' => 'opManualTimeGapModal',
-            ])
-
-        </x-ui.odoo-form-ui>
+                    </x-ui.odoo-form-ui>
                 @endif
                 <x-ui.odoo-form-ui type="input"
                     label="{{ $isQcRequired ? 'Processed Output Qty (Pending QC)' : 'Quantity Produced / Output' }}"
@@ -757,15 +752,6 @@
                     {{ $operator->name }} ({{ ucfirst($operator->role) }})
                 </option>
             @endforeach
-            @include('modules.production.mes.partials.time-logs-table', [
-                'timeLogs' => $timeLogs ?? collect(),
-                'revisionHistories' => $revisionHistories ?? [],
-                'operationsForAdjustment' => collect([$op])->filter(fn ($o) => $o->actual_start_time || in_array($o->status, ['running', 'paused', 'completed'], true)),
-                'defaultOperationId' => $op->id,
-                'canAdjustTime' => $canAdjustTime ?? false,
-                'modalId' => 'opManualTimeGapModal',
-            ])
-
         </x-ui.odoo-form-ui>
 
         <x-ui.odoo-form-ui type="textarea" label="Remarks / Instructions" name="remarks"
