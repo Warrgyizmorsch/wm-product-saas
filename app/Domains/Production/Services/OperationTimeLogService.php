@@ -703,6 +703,8 @@ class OperationTimeLogService
                 }
             }
 
+            $this->assertChronologicalQcConsistency($orderOp);
+
             $now = now();
             $rootId = $lockedLog->root_log_id ?? $lockedLog->id;
             $createdLogs = [];
@@ -1482,12 +1484,14 @@ class OperationTimeLogService
 
         if ($qtyChanged) {
             $qtyDelta = $newQty - (float) $matched->quantity_produced;
+            $totalLoggedAfter = (float) $progressLogs->sum('quantity_produced') + $qtyDelta;
+
+            $this->assertQuantityEditableForOperation($order, $orderOp, $totalLoggedAfter);
 
             if ($qtyDelta > 0.0001) {
                 $plannedQty = (float) ($orderOp->target_produced_qty > 0 ? $orderOp->target_produced_qty : ($order->quantity_ordered ?? 1.0));
                 $limitPercent = (float) ($order->tenant?->settings['overproduction_limit_percentage'] ?? 20.0);
                 $maxAllowed = $plannedQty * (1 + $limitPercent / 100);
-                $totalLoggedAfter = (float) $progressLogs->sum('quantity_produced') + $qtyDelta;
 
                 if ($totalLoggedAfter > ($maxAllowed + 0.0001)) {
                     throw new InvalidArgumentException("Updated quantity exceeds the allowed overproduction limit of {$limitPercent}% (Max allowed: {$maxAllowed} units).");
@@ -1503,6 +1507,8 @@ class OperationTimeLogService
             $matched->recorded_at = $newOccurredAt;
             $matched->stop_time = $newOccurredAt;
             $matched->save();
+
+            $this->assertChronologicalQcConsistency($orderOp);
 
             $newSumLogged = (float) ProductionOrderProgressLog::withoutGlobalScopes()
                 ->where('operation_id', $orderOp->id)
@@ -1543,6 +1549,125 @@ class OperationTimeLogService
             $matched->recorded_at = $newOccurredAt;
             $matched->stop_time = $newOccurredAt;
             $matched->save();
+
+            $this->assertChronologicalQcConsistency($orderOp);
+        }
+    }
+
+    /**
+     * Lock quantity edits once a dependent downstream operation has started or FG has been received below the new total.
+     */
+    private function assertQuantityEditableForOperation(
+        ProductionOrder $order,
+        ProductionOrderOperation $orderOp,
+        float $newTotalLogged
+    ): void {
+        $orderOp->loadMissing('successorDependencies.scheduleOperation');
+        $successorIds = $orderOp->successorDependencies->pluck('id')->map(fn ($id) => (int) $id)->all();
+
+        $directSuccessors = ProductionOrderOperation::withoutGlobalScopes()
+            ->with('scheduleOperation')
+            ->where('tenant_id', $orderOp->tenant_id)
+            ->where('production_order_id', $orderOp->production_order_id)
+            ->where('id', '!=', $orderOp->id)
+            ->where(function ($q) use ($orderOp, $successorIds) {
+                $q->where('previous_operation_id', $orderOp->id);
+                if (!empty($successorIds)) {
+                    $q->orWhereIn('id', $successorIds);
+                }
+                if (!$orderOp->is_parallel) {
+                    $q->orWhere(function ($seqQ) use ($orderOp) {
+                        $seqQ->where('sequence', '>', $orderOp->sequence)
+                            ->where('is_parallel', false);
+                        if ($orderOp->source_product_id) {
+                            $seqQ->where('source_product_id', $orderOp->source_product_id);
+                        } else {
+                            $seqQ->whereNull('source_product_id');
+                        }
+                    });
+                }
+            })
+            ->get();
+
+        $startedDependent = $directSuccessors->first(function (ProductionOrderOperation $dep): bool {
+            $schedStatus = $dep->scheduleOperation?->status;
+            return $dep->actual_start_time !== null
+                || (float) $dep->quantity_produced > 0
+                || in_array($dep->status, [
+                    ProductionOrderOperation::STATUS_RUNNING,
+                    ProductionOrderOperation::STATUS_PAUSED,
+                    ProductionOrderOperation::STATUS_COMPLETED,
+                ], true)
+                || in_array($schedStatus, [
+                    ProductionScheduleOperation::STATUS_RUNNING,
+                    ProductionScheduleOperation::STATUS_PAUSED,
+                    ProductionScheduleOperation::STATUS_COMPLETED,
+                ], true);
+        });
+
+        if ($startedDependent) {
+            throw new InvalidArgumentException(
+                "Produced quantity cannot be modified after dependent operation [{$startedDependent->operation_number} · {$startedDependent->name}] has started. You may still split entries or adjust timestamps."
+            );
+        }
+
+        if ($directSuccessors->isEmpty()) {
+            $receivedQty = (float) \App\Domains\Production\Models\ProductionOrderReceipt::withoutGlobalScopes()
+                ->where('tenant_id', $order->tenant_id)
+                ->where('production_order_id', $order->id)
+                ->sum('quantity_received');
+
+            if ($receivedQty > 0.0001 && $newTotalLogged + 0.0001 < $receivedQty) {
+                throw new InvalidArgumentException(
+                    "Produced quantity ({$newTotalLogged}) cannot be less than already-received Finished Goods ({$receivedQty})."
+                );
+            }
+        }
+    }
+
+    /**
+     * Ensure at every QC inspection timestamp t_qc, cumulative produced output up to t_qc >= cumulative QC inspected up to t_qc.
+     */
+    private function assertChronologicalQcConsistency(ProductionOrderOperation $orderOp): void
+    {
+        $inspections = \App\Domains\Production\Models\ProductionQualityInspection::withoutGlobalScopes()
+            ->where('tenant_id', $orderOp->tenant_id)
+            ->where('production_order_operation_id', $orderOp->id)
+            ->whereRaw('COALESCE(inspected_quantity, passed_qty + failed_qty, 0) > 0')
+            ->get();
+
+        if ($inspections->isEmpty()) {
+            return;
+        }
+
+        $timelineInspections = $inspections
+            ->map(function ($insp): array {
+                $ts = $insp->inspected_at ?? $insp->audited_at ?? $insp->updated_at ?? $insp->created_at;
+                $qty = (float) ($insp->inspected_quantity ?? ((float) $insp->passed_qty + (float) $insp->failed_qty));
+                return ['ts' => Carbon::parse($ts), 'qty' => $qty];
+            })
+            ->sortBy(fn (array $item) => $item['ts']->timestamp)
+            ->values();
+
+        $progressLogs = ProductionOrderProgressLog::withoutGlobalScopes()
+            ->where('operation_id', $orderOp->id)
+            ->get(['quantity_produced', 'recorded_at']);
+
+        $cumInspected = 0.0;
+        foreach ($timelineInspections as $insp) {
+            $cumInspected += $insp['qty'];
+            $tQc = $insp['ts'];
+
+            $cumProduced = (float) $progressLogs
+                ->filter(fn ($pLog) => $pLog->recorded_at && Carbon::parse($pLog->recorded_at)->lte($tQc))
+                ->sum('quantity_produced');
+
+            if ($cumProduced + 0.0001 < $cumInspected) {
+                $fmt = fn (float $v): string => rtrim(rtrim(number_format($v, 4, '.', ''), '0'), '.') ?: '0';
+                throw new InvalidArgumentException(
+                    "At {$tQc->format('d/m/Y H:i:s')}, {$fmt($cumInspected)} unit(s) were already QC-inspected, so cumulative produced output up to that time ({$fmt($cumProduced)}) cannot be less than {$fmt($cumInspected)}."
+                );
+            }
         }
     }
 
