@@ -7,9 +7,25 @@
     $defaultOperationId = $defaultOperationId ?? null;
     $modalId = $modalId ?? 'manualTimeGapModal';
     $fixModalId = $modalId . 'FixEvent';
+    $splitModalId = $modalId . 'SplitLog';
     $revModalId = $modalId . 'RevisionHistory';
     $adjustableEvents = ['started', 'paused', 'auto_paused', 'manual_pause', 'resumed', 'manual_resume', 'progress_logged', 'completed'];
     $hasAnyRevisions = !empty($revisionHistories);
+
+    // Precompute [windowStart] for each active output log so Split Log knows exact bounds
+    $outputWindowStartById = [];
+    foreach ($timeLogs->groupBy('production_order_operation_id') as $opLogs) {
+        $asc = $opLogs->sortBy(fn ($l) => [$l->occurred_at?->timestamp ?? 0, (int) $l->id])->values();
+        $startedAt = $asc->firstWhere('event_type', 'started')?->occurred_at
+            ?? $asc->first()?->orderOperation?->actual_start_time;
+        $prevOutAt = null;
+        foreach ($asc as $l) {
+            if (in_array($l->event_type, ['progress_logged', 'completed'], true)) {
+                $outputWindowStartById[(int) $l->id] = $prevOutAt ?? $startedAt;
+                $prevOutAt = $l->occurred_at;
+            }
+        }
+    }
 @endphp
 
 <div class="card border-0 shadow-sm mt-4" id="shopfloor-time-logs-card">
@@ -173,6 +189,26 @@
                                             </button>
                                         @endif
                                         @if($canFixThisRow)
+                                            @php
+                                                $splitWinStart = $supportsQtyEdit ? ($outputWindowStartById[(int) $log->id] ?? null) : null;
+                                                $canSplitThisRow = $supportsQtyEdit && $splitWinStart && $log->occurred_at && $log->occurred_at->gt($splitWinStart);
+                                            @endphp
+                                            @if($canSplitThisRow)
+                                                <button type="button"
+                                                    class="btn btn-xs btn-soft-primary split-time-log-btn fs-11 py-0.5 px-2"
+                                                    data-action="{{ route('production.mes.time-logs.split', $log->id) }}"
+                                                    data-op-label="{{ $log->orderOperation ? ('OP' . $log->orderOperation->sequence . ' · ' . $log->orderOperation->name) : '' }}"
+                                                    data-window-start="{{ $splitWinStart->format('Y-m-d\TH:i:s') }}"
+                                                    data-window-start-display="{{ $splitWinStart->format('d/m/Y H:i:s') }}"
+                                                    data-window-end="{{ $log->occurred_at->format('Y-m-d\TH:i:s') }}"
+                                                    data-window-end-display="{{ $log->occurred_at->format('d/m/Y H:i:s') }}"
+                                                    data-total-qty="{{ (float) $log->quantity_produced }}"
+                                                    data-bs-toggle="modal"
+                                                    data-bs-target="#{{ $splitModalId }}"
+                                                    title="Split this entry chronologically into multiple time/quantity entries">
+                                                    <i class="feather-scissors me-0.5"></i>Split
+                                                </button>
+                                            @endif
                                             <button type="button"
                                                 class="btn btn-xs btn-outline-secondary fix-time-log-btn fs-11 py-0.5 px-2"
                                                 data-action="{{ route('production.mes.time-logs.adjust-timestamp', $log->id) }}"
@@ -331,6 +367,62 @@
     </div>
 @endif
 
+@if($canAdjustTime)
+    {{-- Modal 2B: Split Output Log Chronologically --}}
+    <div class="modal fade" id="{{ $splitModalId }}" tabindex="-1" aria-labelledby="{{ $splitModalId }}Label" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered modal-lg">
+            <div class="modal-content border-0 shadow">
+                <div class="modal-header border-bottom py-3">
+                    <h5 class="modal-title fw-bold mb-0" id="{{ $splitModalId }}Label">
+                        <i class="feather-scissors text-primary me-2"></i>Split Production Log Entry
+                    </h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <form id="{{ $splitModalId }}Form" method="POST" action="">
+                    @csrf
+                    <div class="modal-body p-4 fs-13">
+                        <div class="row g-2 mb-3 bg-light rounded p-2.5 border fs-12">
+                            <div class="col-md-5">
+                                <span class="text-muted d-block fs-11">Operation</span>
+                                <strong id="{{ $splitModalId }}Op" class="text-dark"></strong>
+                            </div>
+                            <div class="col-md-5">
+                                <span class="text-muted d-block fs-11">Available Window</span>
+                                <strong id="{{ $splitModalId }}Window" class="text-dark font-monospace"></strong>
+                            </div>
+                            <div class="col-md-2 text-md-end">
+                                <span class="text-muted d-block fs-11">Total Qty</span>
+                                <strong id="{{ $splitModalId }}TotalQty" class="text-success font-monospace"></strong>
+                            </div>
+                        </div>
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <span class="fw-semibold fs-12 text-dark">Chronological Split Parts (last part stays at window end)</span>
+                            <button type="button" class="btn btn-xs btn-soft-primary fw-semibold" id="{{ $splitModalId }}AddBtn">
+                                <i class="feather-plus me-1"></i>Add Split Part
+                            </button>
+                        </div>
+                        <div id="{{ $splitModalId }}Rows" class="vstack gap-2 mb-2"></div>
+                        <div class="d-flex justify-content-between align-items-center fs-12 mb-3 px-1">
+                            <span class="text-muted">Split Qty Sum: <strong id="{{ $splitModalId }}QtySum" class="font-monospace">0</strong></span>
+                            <span id="{{ $splitModalId }}QtyWarn" class="text-danger fw-semibold d-none">Split quantities must equal Total Qty.</span>
+                        </div>
+                        <div class="mb-0">
+                            <label class="form-label fw-semibold">Remarks (Optional)</label>
+                            <textarea name="remarks" rows="2" class="form-control form-control-sm" placeholder="e.g., First 7 units finished in 50s, last 3 units in 10s"></textarea>
+                        </div>
+                    </div>
+                    <div class="modal-footer border-top py-2">
+                        <button type="button" class="btn btn-sm btn-light border" data-bs-dismiss="modal">Cancel</button>
+                        <button type="submit" class="btn btn-sm btn-primary fw-semibold" id="{{ $splitModalId }}SubmitBtn">
+                            <i class="feather-check me-1"></i>Split &amp; Recalculate
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+@endif
+
 {{-- Modal 3: Audit Revision History (Immutable Original + All Timestamp Updates) --}}
 <div class="modal fade" id="{{ $revModalId }}" tabindex="-1" aria-labelledby="{{ $revModalId }}Label" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-lg">
@@ -396,6 +488,98 @@
             const fixQtyGroup = document.getElementById(@js($fixModalId . 'QtyGroup'));
             const fixQtyInput = document.getElementById(@js($fixModalId . 'QtyInput'));
 
+            const splitForm = document.getElementById(@js($splitModalId . 'Form'));
+            const splitOpEl = document.getElementById(@js($splitModalId . 'Op'));
+            const splitWindowEl = document.getElementById(@js($splitModalId . 'Window'));
+            const splitTotalQtyEl = document.getElementById(@js($splitModalId . 'TotalQty'));
+            const splitRowsEl = document.getElementById(@js($splitModalId . 'Rows'));
+            const splitAddBtn = document.getElementById(@js($splitModalId . 'AddBtn'));
+            const splitQtySumEl = document.getElementById(@js($splitModalId . 'QtySum'));
+            const splitQtyWarnEl = document.getElementById(@js($splitModalId . 'QtyWarn'));
+            const splitSubmitBtn = document.getElementById(@js($splitModalId . 'SubmitBtn'));
+            let splitState = { start: '', end: '', totalQty: 0 };
+
+            function toLocalInputVal(ms) {
+                const d = new Date(ms);
+                const pad = n => String(n).padStart(2, '0');
+                return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
+                    + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+            }
+
+            function renderSplitRows(parts) {
+                if (!splitRowsEl) return;
+                const lastIdx = parts.length - 1;
+                splitRowsEl.innerHTML = parts.map((p, idx) => {
+                    const isLast = idx === lastIdx;
+                    const canRemove = parts.length > 2 && !isLast;
+                    return '<div class="row g-2 align-items-center split-part-row">'
+                        + '<div class="col-auto"><span class="badge bg-soft-secondary text-secondary font-monospace">#' + (idx + 1) + '</span></div>'
+                        + '<div class="col-md-5">'
+                        + '<input type="datetime-local" step="1" name="splits[' + idx + '][occurred_at]" class="form-control form-control-sm font-monospace split-ts-input" value="' + escHtml(p.ts) + '" ' + (isLast ? 'readonly' : 'required') + '>'
+                        + '</div>'
+                        + '<div class="col-md-4">'
+                        + '<input type="number" step="any" min="0" name="splits[' + idx + '][quantity_produced]" class="form-control form-control-sm font-monospace split-qty-input" value="' + escHtml(String(p.qty)) + '" placeholder="Qty" required>'
+                        + '</div>'
+                        + '<div class="col-auto">'
+                        + (canRemove ? '<button type="button" class="btn btn-xs btn-soft-danger remove-split-part-btn"><i class="feather-x"></i></button>' : (isLast ? '<span class="fs-10 text-muted">End</span>' : ''))
+                        + '</div>'
+                        + '</div>';
+                }).join('');
+                updateSplitQtySum();
+            }
+
+            function readSplitRows() {
+                if (!splitRowsEl) return [];
+                return Array.from(splitRowsEl.querySelectorAll('.split-part-row')).map(row => ({
+                    ts: row.querySelector('.split-ts-input')?.value || '',
+                    qty: row.querySelector('.split-qty-input')?.value || '0',
+                }));
+            }
+
+            function updateSplitQtySum() {
+                if (!splitRowsEl) return;
+                const sum = Array.from(splitRowsEl.querySelectorAll('.split-qty-input'))
+                    .reduce((acc, el) => acc + (parseFloat(el.value) || 0), 0);
+                const matches = Math.abs(sum - splitState.totalQty) <= 0.0001;
+                if (splitQtySumEl) {
+                    splitQtySumEl.textContent = Number(sum.toFixed(4)) + ' / ' + Number(splitState.totalQty.toFixed(4));
+                    splitQtySumEl.className = 'font-monospace ' + (matches ? 'text-success' : 'text-danger');
+                }
+                if (splitQtyWarnEl) splitQtyWarnEl.classList.toggle('d-none', matches);
+                if (splitSubmitBtn) splitSubmitBtn.disabled = !matches;
+            }
+
+            if (splitRowsEl) {
+                splitRowsEl.addEventListener('input', updateSplitQtySum);
+                splitRowsEl.addEventListener('click', function (e) {
+                    if (e.target.closest('.remove-split-part-btn')) {
+                        const row = e.target.closest('.split-part-row');
+                        const all = readSplitRows();
+                        const idx = Array.from(splitRowsEl.querySelectorAll('.split-part-row')).indexOf(row);
+                        if (idx >= 0 && all.length > 2) {
+                            all.splice(idx, 1);
+                            renderSplitRows(all);
+                        }
+                    }
+                });
+            }
+
+            if (splitAddBtn) {
+                splitAddBtn.addEventListener('click', function () {
+                    const parts = readSplitRows();
+                    if (parts.length < 2) return;
+                    const last = parts[parts.length - 1];
+                    const prev = parts[parts.length - 2];
+                    const prevMs = new Date(prev.ts).getTime();
+                    const lastMs = new Date(last.ts).getTime();
+                    const midMs = (!isNaN(prevMs) && !isNaN(lastMs) && lastMs > prevMs)
+                        ? Math.floor((prevMs + lastMs) / 2)
+                        : lastMs - 1000;
+                    parts.splice(parts.length - 1, 0, { ts: toLocalInputVal(midMs), qty: 0 });
+                    renderSplitRows(parts);
+                });
+            }
+
             const revSubtitle = document.getElementById(@js($revModalId . 'Subtitle'));
             const revBody = document.getElementById(@js($revModalId . 'Body'));
 
@@ -406,6 +590,27 @@
             }
 
             document.addEventListener('click', function (e) {
+                const splitBtn = e.target.closest('.split-time-log-btn');
+                if (splitBtn && splitForm) {
+                    splitForm.action = splitBtn.dataset.action || '';
+                    splitState.start = splitBtn.dataset.windowStart || '';
+                    splitState.end = splitBtn.dataset.windowEnd || '';
+                    splitState.totalQty = parseFloat(splitBtn.dataset.totalQty || '0') || 0;
+                    if (splitOpEl) splitOpEl.textContent = splitBtn.dataset.opLabel || '';
+                    if (splitWindowEl) splitWindowEl.textContent = (splitBtn.dataset.windowStartDisplay || '') + ' → ' + (splitBtn.dataset.windowEndDisplay || '');
+                    if (splitTotalQtyEl) splitTotalQtyEl.textContent = Number(splitState.totalQty.toFixed(4));
+                    const sMs = new Date(splitState.start).getTime();
+                    const eMs = new Date(splitState.end).getTime();
+                    const midMs = (!isNaN(sMs) && !isNaN(eMs) && eMs > sMs) ? Math.floor((sMs + eMs) / 2) : eMs - 1000;
+                    const half1 = Number((splitState.totalQty / 2).toFixed(4));
+                    const half2 = Number((splitState.totalQty - half1).toFixed(4));
+                    renderSplitRows([
+                        { ts: toLocalInputVal(midMs), qty: half1 },
+                        { ts: splitState.end, qty: half2 },
+                    ]);
+                    return;
+                }
+
                 const fixBtn = e.target.closest('.fix-time-log-btn');
                 if (fixBtn && fixForm) {
                     fixForm.action = fixBtn.dataset.action || '';

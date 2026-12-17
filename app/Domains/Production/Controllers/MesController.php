@@ -1220,6 +1220,36 @@ class MesController extends Controller
         }
     }
 
+    public function splitTimeLog(Request $request, int $timeLog)
+    {
+        abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.adjust_time'), 403);
+
+        $validated = $request->validate([
+            'splits'                     => 'required|array|min:2',
+            'splits.*.occurred_at'       => 'required|date',
+            'splits.*.quantity_produced' => 'required|numeric|min:0',
+            'remarks'                    => 'nullable|string|max:1000',
+        ]);
+
+        try {
+            $tenantId = require_tenant_id();
+            $log = ProductionOperationTimeLog::where('tenant_id', $tenantId)->findOrFail($timeLog);
+            $result = $this->resolveTimeLogService()->splitOutputLog(
+                $log,
+                $validated['splits'],
+                $validated['remarks'] ?? null,
+                (int) auth()->id()
+            );
+
+            return $this->timerActionResponse($request, 'Production log split into chronological entries.', [
+                'time_log_id'   => $log->id,
+                'recalculation' => $result['recalculation'],
+            ]);
+        } catch (InvalidArgumentException $e) {
+            return $this->timerErrorResponse($request, $e->getMessage());
+        }
+    }
+
     private function resolveTimeLogService(): OperationTimeLogService
     {
         return $this->timeLogService ?? app(OperationTimeLogService::class);

@@ -539,6 +539,224 @@ class OperationTimeLogService
     }
 
     /**
+     * Split an active output time log (progress_logged or completed) into 2+ chronological entries
+     * within its exact [windowStart, occurred_at] span without changing total time or total quantity.
+     *
+     * @param  array<int, array{occurred_at: string|Carbon, quantity_produced: float|int|string}>  $splits
+     * @return array<string, mixed>
+     */
+    public function splitOutputLog(
+        ProductionOperationTimeLog $log,
+        array $splits,
+        ?string $remarks,
+        int $userId
+    ): array {
+        if (!in_array($log->event_type, [
+            ProductionOperationTimeLog::EVENT_PROGRESS_LOGGED,
+            ProductionOperationTimeLog::EVENT_COMPLETED,
+        ], true)) {
+            throw new InvalidArgumentException('Only Progress Logged or Completed entries can be split.');
+        }
+
+        if (count($splits) < 2) {
+            throw new InvalidArgumentException('At least 2 split parts are required.');
+        }
+
+        return DB::transaction(function () use ($log, $splits, $remarks, $userId): array {
+            $lockedLog = ProductionOperationTimeLog::withoutGlobalScopes()
+                ->lockForUpdate()
+                ->findOrFail($log->id);
+
+            if (!$lockedLog->is_active) {
+                throw new InvalidArgumentException('This time log entry has already been superseded.');
+            }
+
+            $orderOp = ProductionOrderOperation::withoutGlobalScopes()
+                ->lockForUpdate()
+                ->findOrFail($lockedLog->production_order_operation_id);
+
+            $schedOp = ProductionScheduleOperation::withoutGlobalScopes()
+                ->where('production_order_operation_id', $orderOp->id)
+                ->lockForUpdate()
+                ->first();
+
+            $order = ProductionOrder::withoutGlobalScopes()->findOrFail($orderOp->production_order_id);
+            if (!$this->canAdjustOrder($order)) {
+                throw new InvalidArgumentException('Cannot split time logs for a closed or cancelled production order.');
+            }
+
+            $activeLogs = ProductionOperationTimeLog::withoutGlobalScopes()
+                ->where('tenant_id', $lockedLog->tenant_id)
+                ->where('production_order_operation_id', $orderOp->id)
+                ->where('is_active', true)
+                ->orderBy('occurred_at')
+                ->orderBy('id')
+                ->get();
+
+            [$opStart] = $this->resolveOperationBoundaries($orderOp, $schedOp, $activeLogs);
+            if ($opStart === null || !$lockedLog->occurred_at) {
+                throw new InvalidArgumentException('Cannot determine operation window for splitting.');
+            }
+
+            $outputLogs = $activeLogs
+                ->whereIn('event_type', [
+                    ProductionOperationTimeLog::EVENT_PROGRESS_LOGGED,
+                    ProductionOperationTimeLog::EVENT_COMPLETED,
+                ])
+                ->values();
+            $pos = $outputLogs->search(fn (ProductionOperationTimeLog $item) => (int) $item->id === (int) $lockedLog->id);
+            $prevOutput = ($pos !== false && $pos > 0) ? $outputLogs->get($pos - 1) : null;
+
+            $windowStart = $prevOutput?->occurred_at ? Carbon::parse($prevOutput->occurred_at) : $opStart;
+            $windowEnd = Carbon::parse($lockedLog->occurred_at);
+            if ($windowEnd->lte($windowStart)) {
+                throw new InvalidArgumentException('This entry has no positive time span to split.');
+            }
+
+            $normalized = [];
+            $prevTs = $windowStart;
+            $qtySum = 0.0;
+            $lastIndex = count($splits) - 1;
+
+            foreach (array_values($splits) as $idx => $part) {
+                $ts = Carbon::parse($part['occurred_at']);
+                $qty = (float) ($part['quantity_produced'] ?? 0);
+
+                if ($qty < 0) {
+                    throw new InvalidArgumentException('Split quantities cannot be negative.');
+                }
+                if ($ts->lte($prevTs)) {
+                    throw new InvalidArgumentException(
+                        "Split #" . ($idx + 1) . " timestamp ({$ts->format('d/m/Y H:i:s')}) must be strictly after {$prevTs->format('d/m/Y H:i:s')}."
+                    );
+                }
+                if ($idx < $lastIndex && $ts->gte($windowEnd)) {
+                    throw new InvalidArgumentException(
+                        "Split #" . ($idx + 1) . " timestamp must be earlier than {$windowEnd->format('d/m/Y H:i:s')}."
+                    );
+                }
+                if ($idx === $lastIndex && $ts->timestamp !== $windowEnd->timestamp) {
+                    $ts = $windowEnd->copy();
+                }
+
+                $normalized[] = ['ts' => $ts, 'qty' => $qty];
+                $prevTs = $ts;
+                $qtySum += $qty;
+            }
+
+            $origQty = (float) $lockedLog->quantity_produced;
+            if (abs($qtySum - $origQty) > 0.0001) {
+                throw new InvalidArgumentException(
+                    "Split quantities ({$qtySum}) must equal the original entry quantity ({$origQty})."
+                );
+            }
+
+            // Locate linked ProductionOrderProgressLog and split it in place (part 0 keeps original ID)
+            $progressLogs = ProductionOrderProgressLog::withoutGlobalScopes()
+                ->where('operation_id', $orderOp->id)
+                ->orderBy('recorded_at')
+                ->orderBy('id')
+                ->get();
+
+            $matchedPLog = $progressLogs
+                ->sortBy(function (ProductionOrderProgressLog $pLog) use ($windowEnd, $origQty): array {
+                    $dtDiff = abs(($pLog->recorded_at ? Carbon::parse($pLog->recorded_at)->timestamp : $windowEnd->timestamp) - $windowEnd->timestamp);
+                    $qtyPenalty = abs((float) $pLog->quantity_produced - $origQty) < 0.0001 ? 0 : 1;
+                    return [$dtDiff, $qtyPenalty, (int) $pLog->id];
+                })
+                ->first();
+
+            $cleanRemarks = trim((string) $remarks);
+            $splitCount = count($normalized);
+
+            if ($matchedPLog) {
+                $firstPart = $normalized[0];
+                $matchedPLog->quantity_produced = $firstPart['qty'];
+                $matchedPLog->recorded_at = $firstPart['ts'];
+                $matchedPLog->stop_time = $firstPart['ts'];
+                if ($cleanRemarks !== '') {
+                    $matchedPLog->remarks = $cleanRemarks;
+                }
+                $matchedPLog->save();
+
+                for ($i = 1; $i < $splitCount; $i++) {
+                    $p = $normalized[$i];
+                    ProductionOrderProgressLog::create([
+                        'tenant_id'            => $matchedPLog->tenant_id,
+                        'company_id'           => $matchedPLog->company_id,
+                        'branch_id'            => $matchedPLog->branch_id,
+                        'production_order_id'  => $matchedPLog->production_order_id,
+                        'production_batch_id'  => $matchedPLog->production_batch_id,
+                        'operation_id'         => $matchedPLog->operation_id,
+                        'quantity_produced'    => $p['qty'],
+                        'quantity_rejected'    => 0,
+                        'quantity_scrapped'    => 0,
+                        'setup_minutes_logged' => 0,
+                        'run_minutes_logged'   => 0,
+                        'recorded_by'          => $matchedPLog->recorded_by,
+                        'recorded_at'          => $p['ts'],
+                        'machine_id'           => $matchedPLog->machine_id,
+                        'start_time'           => $matchedPLog->start_time,
+                        'stop_time'            => $p['ts'],
+                        'remarks'              => $cleanRemarks !== '' ? $cleanRemarks : $matchedPLog->remarks,
+                    ]);
+                }
+            }
+
+            $now = now();
+            $rootId = $lockedLog->root_log_id ?? $lockedLog->id;
+            $createdLogs = [];
+
+            foreach ($normalized as $i => $p) {
+                $isLast = ($i === $lastIndex);
+                $partEventType = $isLast ? $lockedLog->event_type : ProductionOperationTimeLog::EVENT_PROGRESS_LOGGED;
+                $resolvedShiftId = ($schedOp ? $this->shiftContextService->resolveActiveShift($schedOp, $p['ts'])?->id : null)
+                    ?? $lockedLog->shift_id;
+
+                $partNote = "Split " . ($i + 1) . "/{$splitCount} from {$windowEnd->format('d/m/Y H:i:s')}";
+                $partRemarks = $cleanRemarks !== '' ? "{$cleanRemarks} ({$partNote})" : $partNote;
+
+                $createdLogs[] = ProductionOperationTimeLog::create([
+                    'root_log_id'                      => $rootId,
+                    'parent_log_id'                    => $lockedLog->id,
+                    'superseded_by_log_id'             => null,
+                    'tenant_id'                        => $lockedLog->tenant_id,
+                    'production_order_id'              => $lockedLog->production_order_id,
+                    'production_order_operation_id'    => $lockedLog->production_order_operation_id,
+                    'production_schedule_operation_id' => $lockedLog->production_schedule_operation_id,
+                    'production_wip_id'                => $lockedLog->production_wip_id,
+                    'machine_id'                       => $lockedLog->machine_id,
+                    'operator_id'                      => $lockedLog->operator_id,
+                    'shift_id'                         => $resolvedShiftId,
+                    'event_type'                       => $partEventType,
+                    'source_category'                  => ProductionOperationTimeLog::SOURCE_MANUAL_ENTRY,
+                    'occurred_at'                      => $p['ts'],
+                    'previous_occurred_at'             => $lockedLog->occurred_at,
+                    'logged_at'                        => $now,
+                    'duration_seconds'                 => null,
+                    'quantity_produced'                => $p['qty'],
+                    'is_overtime'                      => $lockedLog->is_overtime,
+                    'remarks'                          => $partRemarks,
+                    'created_by'                       => $userId,
+                    'is_active'                        => true,
+                ]);
+            }
+
+            $lockedLog->is_active = false;
+            $lockedLog->superseded_by_log_id = $createdLogs[0]->id;
+            $lockedLog->save();
+
+            $recalculation = $this->recalculateFromLogs($orderOp);
+
+            return [
+                'original_log'  => $lockedLog->fresh(),
+                'split_logs'    => $createdLogs,
+                'recalculation' => $recalculation,
+            ];
+        });
+    }
+
+    /**
      * Build a map of full revision history chains keyed by active log ID.
      *
      * @param  Collection<int, ProductionOperationTimeLog>  $activeLogs
