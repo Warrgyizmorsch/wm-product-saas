@@ -823,51 +823,9 @@ class ProductionOrderController extends Controller
         $order = ProductionOrder::findOrFail($id);
         Gate::authorize('logProgress', $order);
 
-        $request->validate([
-            'operation_id' => 'required|exists:production_order_operations,id',
-            'batch_id' => 'nullable|exists:production_batches,id',
-            'production_batch_id' => 'nullable|exists:production_batches,id',
-            'quantity_produced' => 'required|numeric|min:0',
-            'quantity_rejected' => 'required|numeric|min:0',
-            'quantity_scrapped' => 'required|numeric|min:0',
-            'setup_minutes_logged' => 'required|numeric|min:0',
-            'run_minutes_logged' => 'required|numeric|min:0',
-            'remarks' => 'nullable|string|max:255',
-            'machine_id' => 'nullable|exists:production_machines,id',
-            'complete_operation' => 'nullable|boolean',
-            'consumed_materials' => 'nullable|array',
-            'consumed_materials.*.product_id' => 'nullable|exists:products,id',
-            'consumed_materials.*.quantity' => 'nullable|numeric|min:0',
-            'consumed_materials.*.warehouse_id' => 'nullable|exists:warehouses,id',
-        ]);
-
-        ProductionOrderOperation::where('tenant_id', $order->tenant_id)
-            ->where('production_order_id', $order->id)
-            ->findOrFail($request->input('operation_id'));
-
-        $resolvedBatchId = $request->input('batch_id') ?? $request->input('production_batch_id');
-
-        try {
-            $this->executionService->logProgress(
-                $request->input('operation_id'),
-                (float) $request->input('quantity_produced'),
-                (float) $request->input('quantity_rejected'),
-                (float) $request->input('quantity_scrapped'),
-                (float) $request->input('setup_minutes_logged'),
-                (float) $request->input('run_minutes_logged'),
-                $request->input('remarks'),
-                $request->input('machine_id'),
-                Auth::id(),
-                (bool) $request->input('complete_operation', false),
-                null,
-                $resolvedBatchId ? (int) $resolvedBatchId : null,
-                config('production.temp_flow') ? (array) $request->input('consumed_materials', []) : []
-            );
-
-            return redirect()->back()->with('success', 'Execution progress logged successfully.');
-        } catch (\Exception $e) {
-            return redirect()->back()->with('error', $e->getMessage());
-        }
+        return redirect()
+            ->route('production.mes.dashboard', ['order_id' => $order->id])
+            ->with('info', 'Execution progress is logged directly on Shop Floor (MES) so stopwatch and time logs stay in sync.');
     }
 
     public function receiveFg(Request $request, int $id)
