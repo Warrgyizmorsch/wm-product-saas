@@ -17,7 +17,22 @@
             $subOp = $inspection->productionOrderOperation;
             $subMo = $inspection->productionOrder ?? $subOp?->order;
             $vendor = $subOp?->vendor;
+            $inspUpgrades = ($subOp && $inspection->status !== 'draft')
+                ? array_values(array_filter(
+                    app(\App\Domains\Production\Services\OrderOperationQualityService::class)->planUpgradesForOperation($subOp),
+                    fn ($u) => (int) $u['inspection_id'] === (int) $inspection->id
+                ))
+                : [];
         @endphp
+        @if(!empty($inspUpgrades))
+            <div class="alert alert-soft-info border border-info fs-12 mb-4" role="alert">
+                <i class="feather-git-branch me-1"></i>
+                <strong>QC Plan Version Override:</strong>
+                @foreach($inspUpgrades as $up)
+                    This inspection @if($up['batch_id'])(Batch #{{ $up['batch_id'] }})@endif used <strong>{{ $up['used_plan']->name }} v{{ $up['used_plan']->version }}</strong> instead of the routing/order snapshot <strong>v{{ $up['original_plan']->version }}</strong>.
+                @endforeach
+            </div>
+        @endif
         @if($subOp && $subOp->is_external)
             <div class="card border border-info bg-soft-info p-3 mb-4 rounded-3">
                 <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">

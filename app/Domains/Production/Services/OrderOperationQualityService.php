@@ -4,9 +4,12 @@ namespace App\Domains\Production\Services;
 
 use App\Domains\Production\Models\ProductionOrderOperation;
 use App\Domains\Production\Models\ProductionOrderOperationQualityPlan;
+use App\Domains\Production\Models\ProductionQualityInspection;
+use App\Domains\Production\Models\ProductionQualityInspectionPlan;
 use App\Domains\Production\Models\ProductionQualityPlan;
 use App\Domains\Production\Models\RoutingOperationQualityPlan;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Order-level Quality Plan snapshot (docs/production_quality_rules.md QR-14 / QR-17):
@@ -134,6 +137,222 @@ class OrderOperationQualityService
         }
 
         return $links;
+    }
+
+    /**
+     * Checklist for a specific inspection record: uses the inspection's own planLinks when present (allowing
+     * per-inspection upgrade from a historical snapshot v1 to the latest approved vN), falling back to the snapshot.
+     *
+     * @return Collection<int, object>
+     */
+    public function checklistForInspection(ProductionOrderOperation $op, ?ProductionQualityInspection $inspection): Collection
+    {
+        $snapshot = $this->checklistFor($op);
+        if (!$inspection) {
+            return $snapshot;
+        }
+
+        $inspLinks = ProductionQualityInspectionPlan::where('quality_inspection_id', $inspection->id)
+            ->with('plan.parameters')
+            ->orderBy('id')
+            ->get()
+            ->filter(fn ($l) => $l->plan !== null)
+            ->values();
+
+        if ($inspLinks->isEmpty()) {
+            return $snapshot;
+        }
+
+        $sourceByRoot = $snapshot->mapWithKeys(fn ($s) => [($s->plan->root_plan_id ?: $s->plan->id) => $s->source]);
+
+        return $inspLinks->map(function (ProductionQualityInspectionPlan $link) use ($sourceByRoot) {
+            $rootId = $link->plan->root_plan_id ?: $link->plan->id;
+            $link->source = $sourceByRoot[$rootId] ?? ProductionOrderOperationQualityPlan::SOURCE_ROUTING;
+
+            return $link;
+        });
+    }
+
+    /**
+     * For an open (draft) inspection, find snapshot plans that are now historical and have a currently approved newer
+     * version (skipping intermediate historical versions).
+     *
+     * @return array<int, array{snapshot_plan: ProductionQualityPlan, latest_plan: ProductionQualityPlan, current_plan: ?ProductionQualityPlan, is_upgraded: bool}>
+     */
+    public function historicalUpgradeOptions(ProductionQualityInspection $inspection, ProductionOrderOperation $op): array
+    {
+        if ($inspection->status !== 'draft') {
+            return [];
+        }
+
+        $snapshot = $this->checklistFor($op);
+        $inspLinks = ProductionQualityInspectionPlan::where('quality_inspection_id', $inspection->id)
+            ->with('plan')
+            ->get();
+
+        $options = [];
+        foreach ($snapshot as $snapLink) {
+            $snapPlan = $snapLink->plan;
+            if (!$snapPlan || $snapPlan->isApproved()) {
+                continue;
+            }
+            $latest = $snapPlan->latestApprovedVersion();
+            if (!$latest || $latest->id === $snapPlan->id) {
+                continue;
+            }
+
+            $rootId = $snapPlan->root_plan_id ?: $snapPlan->id;
+            $currentLink = $inspLinks->first(fn ($l) => $l->plan && ($l->plan->root_plan_id ?: $l->plan->id) === $rootId);
+            $currentPlan = $currentLink?->plan;
+
+            $options[] = [
+                'snapshot_plan' => $snapPlan,
+                'latest_plan'   => $latest,
+                'current_plan'  => $currentPlan,
+                'is_upgraded'   => $currentPlan !== null && $currentPlan->id === $latest->id,
+            ];
+        }
+
+        return $options;
+    }
+
+    /**
+     * Switch a draft inspection's plan link between the original snapshot plan and its latest approved version.
+     * The operation snapshot itself is never overwritten.
+     */
+    public function switchInspectionPlan(ProductionQualityInspection $inspection, ProductionOrderOperation $op, int $targetPlanId): ProductionQualityPlan
+    {
+        if ($inspection->status !== 'draft' || (int) $inspection->production_order_operation_id !== (int) $op->id) {
+            throw new \InvalidArgumentException('Only open draft inspections for this operation can switch plan versions.');
+        }
+
+        $snapshot = $this->checklistFor($op);
+        $matchedSnap = null;
+        $targetPlan = null;
+
+        foreach ($snapshot as $snapLink) {
+            $snapPlan = $snapLink->plan;
+            if (!$snapPlan) {
+                continue;
+            }
+            if ($snapPlan->id === $targetPlanId) {
+                $matchedSnap = $snapPlan;
+                $targetPlan = $snapPlan;
+                break;
+            }
+            $latest = !$snapPlan->isApproved() ? $snapPlan->latestApprovedVersion() : null;
+            if ($latest && $latest->id === $targetPlanId) {
+                $matchedSnap = $snapPlan;
+                $targetPlan = $latest;
+                break;
+            }
+        }
+
+        if (!$matchedSnap || !$targetPlan) {
+            throw new \InvalidArgumentException('The selected quality plan version is not available for this operation.');
+        }
+
+        $rootId = $matchedSnap->root_plan_id ?: $matchedSnap->id;
+
+        DB::transaction(function () use ($inspection, $rootId, $targetPlan, $snapshot) {
+            $inspLinks = ProductionQualityInspectionPlan::where('quality_inspection_id', $inspection->id)
+                ->with('plan')
+                ->get();
+
+            if ($inspLinks->isEmpty()) {
+                foreach ($snapshot as $snapLink) {
+                    $pId = (($snapLink->plan->root_plan_id ?: $snapLink->plan->id) === $rootId) ? $targetPlan->id : $snapLink->quality_plan_id;
+                    ProductionQualityInspectionPlan::create([
+                        'tenant_id'             => $inspection->tenant_id,
+                        'quality_inspection_id' => $inspection->id,
+                        'quality_plan_id'       => $pId,
+                        'is_mandatory'          => (bool) $snapLink->is_mandatory,
+                    ]);
+                }
+            } else {
+                foreach ($inspLinks as $link) {
+                    if ($link->plan && ($link->plan->root_plan_id ?: $link->plan->id) === $rootId) {
+                        $link->update(['quality_plan_id' => $targetPlan->id]);
+                    }
+                }
+            }
+
+            $firstPlanId = ProductionQualityInspectionPlan::where('quality_inspection_id', $inspection->id)
+                ->orderBy('id')
+                ->value('quality_plan_id');
+            if ($firstPlanId) {
+                $inspection->update(['quality_plan_id' => $firstPlanId]);
+            }
+        });
+
+        return $targetPlan;
+    }
+
+    /**
+     * Detect inspections on an operation (or entire order) where a newer plan version was used instead of the
+     * operation's original snapshot, for persistent audit banners.
+     *
+     * @return array<int, array{inspection_id: int, inspection_number: string, batch_id: ?int, operation_number: ?string, operation_name: ?string, original_plan: ProductionQualityPlan, used_plan: ProductionQualityPlan}>
+     */
+    public function planUpgradesForOperation(ProductionOrderOperation $op): array
+    {
+        $snapshot = $this->plansFor($op);
+        if ($snapshot->isEmpty()) {
+            return [];
+        }
+
+        $snapByRoot = $snapshot->mapWithKeys(fn ($s) => [($s->plan->root_plan_id ?: $s->plan->id) => $s->plan]);
+        $inspections = ProductionQualityInspection::where('tenant_id', $op->tenant_id)
+            ->where('production_order_operation_id', $op->id)
+            ->with('planLinks.plan')
+            ->orderBy('id')
+            ->get();
+
+        $upgrades = [];
+        foreach ($inspections as $insp) {
+            $usedPlans = $insp->planLinks->isNotEmpty()
+                ? $insp->planLinks->pluck('plan')->filter()
+                : collect([$insp->plan])->filter();
+
+            foreach ($usedPlans as $used) {
+                $rootId = $used->root_plan_id ?: $used->id;
+                $orig = $snapByRoot[$rootId] ?? null;
+                if ($orig && $orig->id !== $used->id) {
+                    $upgrades[] = [
+                        'inspection_id'     => $insp->id,
+                        'inspection_number' => $insp->inspection_number ?: ('#' . $insp->id),
+                        'batch_id'          => $insp->batch_id,
+                        'status'            => $insp->status,
+                        'operation_number'  => $op->operation_number,
+                        'operation_name'    => $op->name,
+                        'original_plan'     => $orig,
+                        'used_plan'         => $used,
+                    ];
+                }
+            }
+        }
+
+        return $upgrades;
+    }
+
+    /**
+     * @return array<int, array{inspection_id: int, inspection_number: string, batch_id: ?int, operation_number: ?string, operation_name: ?string, original_plan: ProductionQualityPlan, used_plan: ProductionQualityPlan}>
+     */
+    public function planUpgradesForOrder(int $orderId, int $tenantId): array
+    {
+        $ops = ProductionOrderOperation::where('tenant_id', $tenantId)
+            ->where('production_order_id', $orderId)
+            ->orderBy('sequence')
+            ->get();
+
+        $all = [];
+        foreach ($ops as $op) {
+            foreach ($this->planUpgradesForOperation($op) as $item) {
+                $all[] = $item;
+            }
+        }
+
+        return $all;
     }
 
     /** A4: every approved product-scope plan of a product. */

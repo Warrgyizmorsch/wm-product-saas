@@ -45,10 +45,16 @@ class OperationInspectionController extends Controller
         $done = $records->where('status', '!=', 'draft')->values();
         $active = $open->firstWhere('id', (int) $request->query('inspection')) ?? $open->first();
 
-        $checklistPlans = app(OrderOperationQualityService::class)->checklistFor($orderOp)
+        $qualityService = app(OrderOperationQualityService::class);
+        $checklistPlans = $qualityService->checklistForInspection($orderOp, $active)
             ->map(fn ($link) => ['plan' => $link->plan, 'is_mandatory' => (bool) $link->is_mandatory, 'source' => $link->source])
             ->filter(fn ($entry) => $entry['plan'] !== null)
             ->values();
+        $upgradeOptions = $active ? $qualityService->historicalUpgradeOptions($active, $orderOp) : [];
+        $planUpgrades = array_values(array_filter(
+            $qualityService->planUpgradesForOperation($orderOp),
+            fn ($u) => $u['status'] !== 'draft'
+        ));
 
         $waiting = app(MesExecutionService::class)->getPendingQcQuantity($orderOp->id);
         $target = (float) ($orderOp->target_produced_qty > 0 ? $orderOp->target_produced_qty : ($orderOp->order->quantity_ordered ?? 0));
@@ -60,6 +66,8 @@ class OperationInspectionController extends Controller
             'openRecords' => $open,
             'active' => $active,
             'checklistPlans' => $checklistPlans,
+            'upgradeOptions' => $upgradeOptions,
+            'planUpgrades' => $planUpgrades,
             'waiting' => $waiting,
             'target' => $target,
             'passedQty' => (float) $done->where('result', 'passed')->sum('inspected_quantity'),
@@ -77,6 +85,33 @@ class OperationInspectionController extends Controller
 
         return redirect()->route('production.quality.operation-inspection.show', ['op' => $orderOp->id, 'inspection' => $inspection?->id, 'source' => $request->input('source')])
             ->with('success', $inspection ? "Inspection {$inspection->inspection_number} added." : 'This operation does not need QC.');
+    }
+
+    /** Switch an open draft inspection between the original snapshot plan and its latest approved version. */
+    public function switchPlan(Request $request, int $inspection): RedirectResponse
+    {
+        $this->authorizeQc();
+        $record = ProductionQualityInspection::where('tenant_id', require_tenant_id())->findOrFail($inspection);
+        abort_unless($record->production_order_operation_id, 404);
+
+        $request->validate(['quality_plan_id' => 'required|integer']);
+        $orderOp = ProductionOrderOperation::where('tenant_id', $record->tenant_id)
+            ->findOrFail($record->production_order_operation_id);
+
+        $back = ['op' => $orderOp->id, 'inspection' => $record->id, 'source' => $request->input('source')];
+        try {
+            $chosen = app(OrderOperationQualityService::class)->switchInspectionPlan(
+                $record,
+                $orderOp,
+                (int) $request->input('quality_plan_id')
+            );
+        } catch (InvalidArgumentException $e) {
+            return redirect()->route('production.quality.operation-inspection.show', $back)
+                ->with('error', $e->getMessage());
+        }
+
+        return redirect()->route('production.quality.operation-inspection.show', $back)
+            ->with('success', "Inspection {$record->inspection_number} switched to {$chosen->name} v{$chosen->version}.");
     }
 
     public function perform(Request $request, int $inspection): RedirectResponse

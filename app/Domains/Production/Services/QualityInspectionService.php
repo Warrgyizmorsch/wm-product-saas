@@ -386,7 +386,7 @@ class QualityInspectionService
             }
 
             // every check of the operation's plans, judged by the plan rules; mandatory checks must be filled
-            $checklist = app(OrderOperationQualityService::class)->checklistFor($orderOp)
+            $checklist = app(OrderOperationQualityService::class)->checklistForInspection($orderOp, $inspection)
                 ->map(fn ($link) => ['plan' => $link->plan, 'is_mandatory' => (bool) $link->is_mandatory])
                 ->values();
             $evaluation = $this->evaluateChecklist(

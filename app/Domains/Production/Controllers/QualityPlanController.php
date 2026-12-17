@@ -220,6 +220,7 @@ class QualityPlanController extends Controller
             ->get(['id', 'sku', 'name', 'type']);
 
         $sections = WorkCenterSection::where('tenant_id', $tenantId)
+            ->where('status', WorkCenterSection::STATUS_ACTIVE)
             ->with('workCenter:id,name')
             ->orderBy('name')
             ->get();

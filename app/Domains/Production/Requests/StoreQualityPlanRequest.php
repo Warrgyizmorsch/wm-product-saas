@@ -29,12 +29,23 @@ class StoreQualityPlanRequest extends FormRequest
             'product_id' => [
                 'nullable',
                 'required_if:type,product',
-                Rule::exists('products', 'id')->where(fn ($q) => $tenantId ? $q->where('tenant_id', $tenantId) : $q),
+                Rule::exists('products', 'id')->where(function ($q) use ($tenantId) {
+                    if ($tenantId) {
+                        $q->where('tenant_id', $tenantId);
+                    }
+                    $q->whereNull('deleted_at')
+                        ->where(fn ($t) => $t->whereNull('item_type')->orWhereRaw('LOWER(item_type) != ?', ['service']));
+                }),
             ],
             'section_id' => [
                 'nullable',
                 'required_if:type,section',
-                Rule::exists('production_work_center_sections', 'id')->where(fn ($q) => $tenantId ? $q->where('tenant_id', $tenantId) : $q),
+                Rule::exists('production_work_center_sections', 'id')->where(function ($q) use ($tenantId) {
+                    if ($tenantId) {
+                        $q->where('tenant_id', $tenantId);
+                    }
+                    $q->whereNull('deleted_at')->where('status', 'active');
+                }),
             ],
             'parameters'                   => 'required|array|min:1',
             'parameters.*.name'            => 'required|string|max:255',
@@ -71,8 +82,12 @@ class StoreQualityPlanRequest extends FormRequest
                 }
                 $min = $param['min_value'] ?? null;
                 $max = $param['max_value'] ?? null;
-                if ($min !== null && $min !== '' && $max !== null && $max !== '' && is_numeric($min) && is_numeric($max) && (float) $max < (float) $min) {
-                    $row = (int) $i + 1;
+                $hasMin = $min !== null && $min !== '';
+                $hasMax = $max !== null && $max !== '';
+                $row = (int) $i + 1;
+                if (!$hasMin && !$hasMax) {
+                    $v->errors()->add("parameters.{$i}.min_value", "Row {$row}: Enter at least a Min or Max value for numeric parameters.");
+                } elseif ($hasMin && $hasMax && is_numeric($min) && is_numeric($max) && (float) $max < (float) $min) {
                     $v->errors()->add("parameters.{$i}.max_value", "Row {$row}: Max value must be greater than or equal to Min value.");
                 }
             }

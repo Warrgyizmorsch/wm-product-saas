@@ -26,10 +26,11 @@ class QualityPlanService
     public function create(int $tenantId, array $data, int $userId): ProductionQualityPlan
     {
         $header = $this->normalizeHeader($data);
-        $this->assertUniqueNameVersion($tenantId, $header['name'], '1');
-        $this->assertProductFree($tenantId, $header);
 
         return DB::transaction(function () use ($tenantId, $header, $data, $userId) {
+            $this->assertUniqueNameVersion($tenantId, $header['name'], '1');
+            $this->assertProductFree($tenantId, $header);
+
             $plan = ProductionQualityPlan::create($header + [
                 'tenant_id'   => $tenantId,
                 'plan_number' => $this->nextPlanNumber($tenantId),
@@ -53,16 +54,22 @@ class QualityPlanService
     {
         if ($plan->isDraft()) {
             $header = $this->normalizeHeader($data);
-            $this->assertUniqueNameVersion($plan->tenant_id, $header['name'], (string) $plan->version, $plan->id);
-            $this->assertProductFree($plan->tenant_id, $header, $plan->root_plan_id ?: $plan->id);
 
             return DB::transaction(function () use ($plan, $header, $data, $userId) {
-                $plan->update($header);
-                ProductionQualityPlanParameter::where('quality_plan_id', $plan->id)->get()->each->delete(); // soft delete
-                $this->writeParameters($plan, $data['parameters'] ?? []);
-                $this->log($plan, $userId, ProductionQualityPlanApproval::ACTION_UPDATED, null);
+                $locked = ProductionQualityPlan::where('id', $plan->id)->lockForUpdate()->firstOrFail();
+                if (!$locked->isDraft()) {
+                    throw new InvalidArgumentException('Only draft plans can be updated in place.');
+                }
 
-                return $plan->fresh(['parameters']);
+                $this->assertUniqueNameVersion($locked->tenant_id, $header['name'], (string) $locked->version, $locked->id);
+                $this->assertProductFree($locked->tenant_id, $header, $locked->root_plan_id ?: $locked->id);
+
+                $locked->update($header);
+                ProductionQualityPlanParameter::where('quality_plan_id', $locked->id)->get()->each->delete(); // soft delete
+                $this->writeParameters($locked, $data['parameters'] ?? []);
+                $this->log($locked, $userId, ProductionQualityPlanApproval::ACTION_UPDATED, null);
+
+                return $locked->fresh(['parameters']);
             });
         }
 
@@ -82,20 +89,26 @@ class QualityPlanService
      */
     public function createNextVersion(ProductionQualityPlan $plan, array $data, int $userId): ProductionQualityPlan
     {
-        $open = $this->openNewerVersion($plan);
-        if ($open) {
-            throw new InvalidArgumentException(
-                "Version {$open->version} of this plan is already open ({$open->statusLabel()}). Finish or delete it before creating another version."
-            );
-        }
-
         $header = $this->normalizeHeader($data);
         $rootId = $plan->root_plan_id ?: $plan->id;
-        $nextVersion = (string) ($this->maxFamilyVersion($plan->tenant_id, $rootId) + 1);
-        $this->assertUniqueNameVersion($plan->tenant_id, $header['name'], $nextVersion);
-        $this->assertProductFree($plan->tenant_id, $header, $rootId);
 
-        return DB::transaction(function () use ($plan, $header, $data, $userId, $rootId, $nextVersion) {
+        return DB::transaction(function () use ($plan, $header, $data, $userId, $rootId) {
+            ProductionQualityPlan::where('tenant_id', $plan->tenant_id)
+                ->where('root_plan_id', $rootId)
+                ->lockForUpdate()
+                ->get(['id']);
+
+            $open = $this->openNewerVersion($plan);
+            if ($open) {
+                throw new InvalidArgumentException(
+                    "Version {$open->version} of this plan is already open ({$open->statusLabel()}). Finish or delete it before creating another version."
+                );
+            }
+
+            $nextVersion = (string) ($this->maxFamilyVersion($plan->tenant_id, $rootId) + 1);
+            $this->assertUniqueNameVersion($plan->tenant_id, $header['name'], $nextVersion);
+            $this->assertProductFree($plan->tenant_id, $header, $rootId);
+
             $new = ProductionQualityPlan::create($header + [
                 'tenant_id'      => $plan->tenant_id,
                 'plan_number'    => $plan->plan_number,
@@ -253,6 +266,7 @@ class QualityPlanService
             ])
             ->when($ignoreRootId, fn ($q) => $q->where(fn ($r) => $r->where('root_plan_id', '!=', $ignoreRootId)->orWhereNull('root_plan_id')))
             ->orderByRaw("CASE status WHEN 'approved' THEN 0 WHEN 'pending_approval' THEN 1 ELSE 2 END")
+            ->lockForUpdate()
             ->first();
     }
 
@@ -300,6 +314,7 @@ class QualityPlanService
             ->where('name', $name)
             ->where('version', $version)
             ->when($ignoreId, fn ($q) => $q->where('id', '!=', $ignoreId))
+            ->lockForUpdate()
             ->exists();
 
         if ($exists) {

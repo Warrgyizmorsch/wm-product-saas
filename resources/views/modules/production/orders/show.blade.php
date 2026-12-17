@@ -370,6 +370,27 @@
     </x-ui.workflow-guide>
 
     @php
+        $qcPlanUpgrades = array_values(array_filter(
+            app(\App\Domains\Production\Services\OrderOperationQualityService::class)->planUpgradesForOrder($order->id, $order->tenant_id),
+            fn ($u) => $u['status'] !== 'draft'
+        ));
+    @endphp
+    @if(!empty($qcPlanUpgrades))
+        <div class="alert alert-soft-info border border-info fs-12 mb-3" role="alert">
+            <div class="fw-bold mb-1"><i class="feather-git-branch me-1"></i>QC Plan Version Override Notice</div>
+            @foreach($qcPlanUpgrades as $up)
+                <div>
+                    Op #{{ $up['operation_number'] }} ({{ $up['operation_name'] }}) · Inspection
+                    <a href="{{ route('production.inspections.show', $up['inspection_id']) }}" class="fw-semibold font-monospace text-primary">{{ $up['inspection_number'] }}</a>
+                    @if($up['batch_id'])(Batch #{{ $up['batch_id'] }})@endif
+                    used <strong>{{ $up['used_plan']->name }} v{{ $up['used_plan']->version }}</strong>
+                    instead of routing/order snapshot <strong>v{{ $up['original_plan']->version }}</strong>.
+                </div>
+            @endforeach
+        </div>
+    @endif
+
+    @php
         $latestSlip = $order->requisitionSlips->last();
         $slipStatusLower = strtolower($latestSlip?->status ?? '');
         $isPartiallyIssued = in_array($slipStatusLower, ['partially issued', 'partial']);

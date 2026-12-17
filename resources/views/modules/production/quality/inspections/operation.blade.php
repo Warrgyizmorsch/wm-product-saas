@@ -62,6 +62,21 @@
             </div>
         </div>
 
+        {{-- Persistent audit banner when completed inspections on this operation used a newer QC plan version --}}
+        @if(!empty($planUpgrades))
+            <div class="alert alert-soft-info border border-info fs-12 mb-4" role="alert">
+                <div class="fw-bold mb-1"><i class="feather-git-branch me-1"></i>QC Plan Version Override Notice</div>
+                @foreach($planUpgrades as $up)
+                    <div>
+                        Inspection <strong class="font-monospace">{{ $up['inspection_number'] }}</strong>
+                        @if($up['batch_id'])(Batch #{{ $up['batch_id'] }})@endif
+                        used <strong>{{ $up['used_plan']->name }} v{{ $up['used_plan']->version }}</strong>
+                        instead of the order's original snapshot <strong>v{{ $up['original_plan']->version }}</strong>.
+                    </div>
+                @endforeach
+            </div>
+        @endif
+
         {{-- Open record(s) --}}
         @if($openRecords->count() > 1)
             <div class="d-flex flex-wrap gap-2 mb-2 fs-12">
@@ -74,6 +89,34 @@
         @endif
 
         @if($active)
+            @if(!empty($upgradeOptions))
+                @foreach($upgradeOptions as $opt)
+                    <div class="alert {{ $opt['is_upgraded'] ? 'alert-soft-info border-info' : 'alert-soft-warning border-warning' }} border d-flex flex-wrap align-items-center justify-content-between gap-2 fs-12 mb-3" role="alert">
+                        <div>
+                            @if($opt['is_upgraded'])
+                                <i class="feather-git-branch me-1"></i>
+                                This inspection is using <strong>{{ $opt['latest_plan']->name }} v{{ $opt['latest_plan']->version }}</strong> (Approved) instead of the order's original snapshot <strong>v{{ $opt['snapshot_plan']->version }}</strong> (Historical).
+                            @else
+                                <i class="feather-alert-triangle me-1"></i>
+                                <strong>{{ $opt['snapshot_plan']->name }} v{{ $opt['snapshot_plan']->version }}</strong> (from the order's original snapshot) is now <strong>Historical</strong>.
+                                <strong>v{{ $opt['latest_plan']->version }}</strong> is currently Approved. Continue with v{{ $opt['snapshot_plan']->version }} below, or upgrade this inspection to v{{ $opt['latest_plan']->version }}.
+                            @endif
+                        </div>
+                        <form method="POST" action="{{ route('production.quality.operation-inspection.switch-plan', $active->id) }}" class="d-inline">
+                            @csrf
+                            <input type="hidden" name="source" value="{{ $source }}">
+                            @if($opt['is_upgraded'])
+                                <input type="hidden" name="quality_plan_id" value="{{ $opt['snapshot_plan']->id }}">
+                                <button type="submit" class="btn btn-sm btn-outline-secondary">Revert to v{{ $opt['snapshot_plan']->version }} (Original)</button>
+                            @else
+                                <input type="hidden" name="quality_plan_id" value="{{ $opt['latest_plan']->id }}">
+                                <button type="submit" class="btn btn-sm btn-warning text-dark fw-semibold">Upgrade to v{{ $opt['latest_plan']->version }} (Latest)</button>
+                            @endif
+                        </form>
+                    </div>
+                @endforeach
+            @endif
+
             <div class="border rounded p-3 mb-4">
                 <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
                     <h6 class="fw-bold mb-0 fs-13">Perform <span class="font-monospace">{{ $active->inspection_number }}</span></h6>
