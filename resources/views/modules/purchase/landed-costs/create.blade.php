@@ -60,10 +60,10 @@
 
                     <x-ui.odoo-form-ui type="input" :label="__('purchase.voucher_date')" name="voucher_date" inputType="date" value="{{ old('voucher_date', date('Y-m-d')) }}" required="true" />
 
-                    <x-ui.odoo-form-ui type="select" :label="__('purchase.select_grns')" name="grn_ids[]" id="grnSelect" multiple="true" required="true">
-                        @foreach($grns as $grn)
-                            <option value="{{ $grn->id }}">
-                                {{ $grn->grn_number }} — {{ $grn->vendor->name ?? 'Vendor' }} ({{ date('d-M-Y', strtotime($grn->received_date)) }})
+                    <x-ui.odoo-form-ui type="select" label="Select Purchase Invoice(s)" name="bill_ids[]" id="billSelect" multiple="true" required="true">
+                        @foreach($bills as $bill)
+                            <option value="{{ $bill->id }}" @selected(collect(old('bill_ids', []))->contains($bill->id))>
+                                {{ $bill->bill_number }}{{ $bill->vendor_invoice_number ? ' (' . $bill->vendor_invoice_number . ')' : '' }} — {{ $bill->vendor->name ?? 'Vendor' }} ({{ date('d-M-Y', strtotime($bill->bill_date)) }})
                             </option>
                         @endforeach
                     </x-ui.odoo-form-ui>
@@ -177,7 +177,7 @@
                 <div class="d-flex align-items-center justify-content-between mb-3">
                     <div>
                         <h6 class="fw-bold text-primary mb-0"><i class="feather-box me-2"></i>2. {{ __('purchase.item_cost_allocation_live_preview') }}</h6>
-                        <small class="text-muted fs-12">{{ __('purchase.item_cost_allocation_help') }}</small>
+                        <small class="text-muted fs-12">Real-time breakdown of how extra expenses will be added to each Purchase Invoice item's cost price.</small>
                     </div>
                 </div>
 
@@ -185,9 +185,9 @@
                     <x-ui.odoo-form-ui type="table" id="allocationPreviewTable">
                         <thead>
                             <tr>
-                                <th style="width: 15%">{{ __('purchase.grn_no') }}</th>
+                                <th style="width: 15%">Purchase Invoice #</th>
                                 <th style="width: 25%">{{ __('purchase.product_name') }}</th>
-                                <th style="width: 12%" class="text-center">{{ __('purchase.received_qty') }}</th>
+                                <th style="width: 12%" class="text-center">Billed Qty</th>
                                 <th style="width: 13%" class="text-end">{{ __('purchase.base_unit_rate') }} ({{ active_currency_symbol() }})</th>
                                 <th style="width: 15%" class="text-end">{{ __('purchase.allocated_extra_cost') }} ({{ active_currency_symbol() }})</th>
                                 <th style="width: 20%" class="text-end">{{ __('purchase.new_landed_unit_cost') }} ({{ active_currency_symbol() }})</th>
@@ -196,7 +196,7 @@
                         <tbody id="previewTbody">
                             <tr>
                                 <td colspan="6" class="text-center py-4 text-muted fs-13">
-                                    <i class="feather-info me-1"></i>{{ __('purchase.select_grns_to_allocate') }}
+                                    <i class="feather-info me-1"></i>Select Purchase Invoice(s) above to calculate and allocate landed costs.
                                 </td>
                             </tr>
                         </tbody>
@@ -226,10 +226,10 @@
     <script src="{{ asset('assets/vendors/js/select2.min.js') }}"></script>
     <script>
         $(document).ready(function () {
-            $('#grnSelect').select2({
+            $('#billSelect').select2({
                 theme: 'bootstrap-5',
                 width: '100%',
-                placeholder: @json(__('purchase.select_grns_placeholder'))
+                placeholder: 'Select Purchase Invoice(s)...'
             });
 
             let expenseRowIndex = 1;
@@ -333,30 +333,34 @@
                 recalculateAllocations();
             });
 
-            let loadedGrnItems = [];
+            let loadedBillItems = [];
 
-            $('#grnSelect').on('change', function () {
-                const grnIds = $(this).val();
-                if (!grnIds || grnIds.length === 0) {
-                    loadedGrnItems = [];
+            $('#billSelect').on('change', function () {
+                const billIds = $(this).val();
+                if (!billIds || billIds.length === 0) {
+                    loadedBillItems = [];
                     renderPreviewTable();
                     return;
                 }
 
                 $.ajax({
-                    url: "{{ route('purchase.landed-costs.get-grn-items') }}",
+                    url: "{{ route('purchase.landed-costs.get-bill-items') }}",
                     method: "GET",
-                    data: { grn_ids: grnIds },
+                    data: { bill_ids: billIds },
                     success: function (res) {
-                        loadedGrnItems = res.items || [];
+                        loadedBillItems = res.items || [];
                         recalculateAllocations();
                     },
                     error: function () {
-                        loadedGrnItems = [];
+                        loadedBillItems = [];
                         renderPreviewTable();
                     }
                 });
             });
+
+            if ($('#billSelect').val() && $('#billSelect').val().length > 0) {
+                $('#billSelect').trigger('change');
+            }
 
             function recalculateAllocations() {
                 let totalExpenses = 0.0;
@@ -391,11 +395,11 @@
                 const $tbody = $('#previewTbody');
                 $tbody.empty();
 
-                if (loadedGrnItems.length === 0) {
+                if (loadedBillItems.length === 0) {
                     $tbody.append(`
                         <tr>
                             <td colspan="6" class="text-center py-4 text-muted fs-13">
-                                <i class="feather-info me-1"></i>Select GRN(s) above to view live item cost allocations.
+                                <i class="feather-info me-1"></i>Select Purchase Invoice(s) above to view live item cost allocations.
                             </td>
                         </tr>
                     `);
@@ -403,8 +407,8 @@
                 }
 
                 const currSym = @json(active_currency_symbol());
-                const totalQty = loadedGrnItems.reduce((acc, item) => acc + item.received_qty, 0);
-                const totalAmount = loadedGrnItems.reduce((acc, item) => acc + item.total_amount, 0);
+                const totalQty = loadedBillItems.reduce((acc, item) => acc + item.received_qty, 0);
+                const totalAmount = loadedBillItems.reduce((acc, item) => acc + item.total_amount, 0);
 
                 const expenseRules = [];
                 $('#expensesTbody tr.expense-row').each(function () {
@@ -415,14 +419,14 @@
                     }
                 });
 
-                loadedGrnItems.forEach(function (item) {
+                loadedBillItems.forEach(function (item) {
                     let allocated = 0.0;
 
                     expenseRules.forEach(function (rule) {
                         if (rule.basis === 'by_amount' && totalAmount > 0) {
                             allocated += (item.total_amount / totalAmount) * rule.amount;
-                        } else if (rule.basis === 'equal' && loadedGrnItems.length > 0) {
-                            allocated += rule.amount / loadedGrnItems.length;
+                        } else if (rule.basis === 'equal' && loadedBillItems.length > 0) {
+                            allocated += rule.amount / loadedBillItems.length;
                         } else {
                             if (totalQty > 0) {
                                 allocated += (item.received_qty / totalQty) * rule.amount;
@@ -435,7 +439,7 @@
 
                     const rowHtml = `
                         <tr>
-                            <td><span class="font-monospace fw-bold text-primary">${item.grn_number}</span></td>
+                            <td><span class="font-monospace fw-bold text-primary">${item.bill_number || item.grn_number || '—'}</span></td>
                             <td>
                                 <div class="fw-bold text-dark">${item.product_name}</div>
                                 <small class="text-muted font-monospace">SKU: ${item.sku}</small>

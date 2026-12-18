@@ -368,6 +368,9 @@ class BasicSetupFlowTest extends TestCase
                         'labor_type' => 'count',
                         'labor_value' => 4,
                         'produced_qty_mt' => 1.0,
+                        'raw_materials' => [
+                            ['product_id' => $rawOre->id, 'quantity_mt' => 1.0],
+                        ],
                     ],
                 ],
             ])
@@ -1444,5 +1447,308 @@ class BasicSetupFlowTest extends TestCase
             ->assertRedirect();
 
         $this->assertEquals(18.85, round((float) StockService::getAvailableStock($rmA->id, $this->warehouse->id), 4));
+    }
+
+    public function test_landed_cost_voucher_selects_purchase_invoices_and_updates_stock_valuation_on_post(): void
+    {
+        app(TenantContext::class)->set($this->tenant);
+
+        $co = Company::create(['tenant_id' => $this->tenant->id, 'company_name' => 'RCM', 'company_code' => 'RCM', 'is_active' => true]);
+        $br = Branch::create(['tenant_id' => $this->tenant->id, 'company_id' => $co->id, 'name' => 'Default Branch', 'code' => 'RCM-DEF', 'is_default' => true]);
+        $wh = Warehouse::create(['tenant_id' => $this->tenant->id, 'company_id' => $co->id, 'branch_id' => $br->id, 'name' => 'Main Warehouse', 'code' => 'WH-RCM-LC', 'is_active' => true]);
+        $this->seedBasicCoaForCompany($this->tenant->id, $co->id, $br->id);
+
+        $rm = Product::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenant->id,
+            'company_id' => $co->id,
+            'branch_id' => $br->id,
+            'name' => 'Dolomite Lumps LC',
+            'sku' => 'RM-DOL-LC',
+            'type' => 'raw_material',
+            'uom_id' => $this->mtUom->id,
+            'cost_price' => 1500,
+            'is_active' => true,
+        ]);
+
+        $vendor = Vendor::withoutGlobalScopes()->create([
+            'tenant_id' => $this->tenant->id,
+            'company_id' => $co->id,
+            'branch_id' => $br->id,
+            'name' => 'Udaipur Mines',
+            'status' => 'active',
+        ]);
+
+        app(CompanyContext::class)->set($co);
+        app(BranchContext::class)->set($br);
+
+        $bill = app(VendorBillService::class)->storeBill([
+            'vendor_id' => $vendor->id,
+            'warehouse_id' => $wh->id,
+            'vendor_invoice_number' => 'UM-INV-501',
+            'bill_date' => now()->toDateString(),
+            'due_date' => now()->addDays(15)->toDateString(),
+            'discount_type' => 'without_discount',
+            'tax_type' => 'without_tax',
+            'items' => [
+                [
+                    'product_id' => $rm->id,
+                    'warehouse_id' => $wh->id,
+                    'description' => 'Dolomite Lumps LC',
+                    'quantity' => 10,
+                    'unit_price' => 1500,
+                ],
+            ],
+        ], $this->tenant->id);
+
+        $session = [
+            'active_company_id' => $co->id,
+            'active_company_name' => $co->company_name,
+            'active_branch_id' => $br->id,
+            'active_branch_name' => $br->name,
+        ];
+
+        // 1. Create screen offers Purchase Invoices (not GRNs)
+        $this->actingAs($this->admin)
+            ->withHeader('X-Tenant', $this->tenant->slug)
+            ->withSession($session)
+            ->get(route('purchase.landed-costs.create'))
+            ->assertOk()
+            ->assertSee('Select Purchase Invoice(s)')
+            ->assertSee($bill->bill_number)
+            ->assertDontSee('Select GRN(s)');
+
+        // 2. Preview bill items endpoint returns the Purchase Invoice's item
+        $this->actingAs($this->admin)
+            ->withHeader('X-Tenant', $this->tenant->slug)
+            ->withSession($session)
+            ->getJson(route('purchase.landed-costs.get-bill-items', ['bill_ids' => [$bill->id]]))
+            ->assertOk()
+            ->assertJsonPath('items.0.bill_number', $bill->bill_number)
+            ->assertJsonPath('items.0.received_qty', 10)
+            ->assertJsonPath('items.0.unit_rate', 1500);
+
+        // 3. Create & Post Landed Cost Voucher with ₹2,000 freight -> unit cost increases from 1500 to 1700
+        $this->actingAs($this->admin)
+            ->withHeader('X-Tenant', $this->tenant->slug)
+            ->withSession($session)
+            ->post(route('purchase.landed-costs.store'), [
+                'voucher_date' => now()->toDateString(),
+                'bill_ids' => [$bill->id],
+                'expenses' => [
+                    [
+                        'cost_head' => 'Freight & Transport',
+                        'amount' => 2000,
+                        'tax_rate' => 0,
+                        'gst_type' => 'cgst_sgst',
+                        'allocation_basis' => 'by_qty',
+                    ],
+                ],
+            ])
+            ->assertRedirect();
+
+        $voucher = \App\Domains\Purchase\Models\LandedCostVoucher::latest('id')->firstOrFail();
+
+        $this->actingAs($this->admin)
+            ->withHeader('X-Tenant', $this->tenant->slug)
+            ->withSession($session)
+            ->post(route('purchase.landed-costs.post', $voucher->id))
+            ->assertRedirect();
+
+        $voucher->refresh();
+        $this->assertEquals('Posted', $voucher->status);
+
+        $txn = \App\Domains\Inventory\Models\StockTransaction::where('reference_type', 'VendorBill')
+            ->where('reference_id', $bill->id)
+            ->where('product_id', $rm->id)
+            ->firstOrFail();
+        $this->assertEquals(1700.0, round((float) $txn->unit_cost, 2));
+
+        $whStock = \App\Domains\Inventory\Models\ProductWarehouseStock::where('product_id', $rm->id)
+            ->where('warehouse_id', $wh->id)
+            ->firstOrFail();
+        $this->assertEquals(1700.0, round((float) $whStock->unit_cost, 2));
+    }
+
+    public function test_production_log_requires_at_least_one_input_and_can_consume_master_finished_good_with_explicit_or_auto_pack_selection(): void
+    {
+        $emptyBag50 = Product::create([
+            'tenant_id' => $this->tenant->id,
+            'name' => 'Empty 50 kg Bag',
+            'sku' => 'PB-50-REPACK',
+            'family' => 'PB',
+            'type' => 'raw_material',
+            'item_type' => 'Goods',
+            'bag_size_kg' => 50,
+            'uom_id' => $this->bagUom->id,
+            'cost_price' => 18,
+            'status' => 'active',
+        ]);
+
+        // Master FG 1 (input finished good with 50 kg and 500 kg pack variants)
+        $fgInputHead = Product::create([
+            'tenant_id' => $this->tenant->id,
+            'name' => 'Input Grade Head',
+            'sku' => 'FG-IN-HEAD',
+            'type' => 'finished_good',
+            'item_type' => 'Goods',
+            'variation_type' => 'Variant',
+            'is_family_head' => true,
+            'uom_id' => $this->mtUom->id,
+            'status' => 'active',
+        ]);
+        $fgIn50 = Product::create([
+            'tenant_id' => $this->tenant->id,
+            'parent_id' => $fgInputHead->id,
+            'name' => 'Input Grade (50 kg)',
+            'sku' => 'FG-IN-50',
+            'type' => 'finished_good',
+            'item_type' => 'Goods',
+            'weight' => 50,
+            'bag_size_kg' => 50,
+            'uom_id' => $this->mtUom->id,
+            'cost_price' => 3000,
+            'status' => 'active',
+        ]);
+        $fgIn500 = Product::create([
+            'tenant_id' => $this->tenant->id,
+            'parent_id' => $fgInputHead->id,
+            'name' => 'Input Grade (500 kg)',
+            'sku' => 'FG-IN-500',
+            'type' => 'finished_good',
+            'item_type' => 'Goods',
+            'weight' => 500,
+            'bag_size_kg' => 500,
+            'uom_id' => $this->mtUom->id,
+            'cost_price' => 2900,
+            'status' => 'active',
+        ]);
+
+        // Master FG 2 (output product)
+        $fgOutHead = Product::create([
+            'tenant_id' => $this->tenant->id,
+            'name' => 'Output Blend Head',
+            'sku' => 'FG-OUT-HEAD',
+            'type' => 'finished_good',
+            'item_type' => 'Goods',
+            'variation_type' => 'Variant',
+            'is_family_head' => true,
+            'uom_id' => $this->mtUom->id,
+            'status' => 'active',
+        ]);
+        $fgOut50 = Product::create([
+            'tenant_id' => $this->tenant->id,
+            'parent_id' => $fgOutHead->id,
+            'name' => 'Output Blend (50 kg)',
+            'sku' => 'FG-OUT-50',
+            'type' => 'finished_good',
+            'item_type' => 'Goods',
+            'weight' => 50,
+            'bag_size_kg' => 50,
+            'bag_product_id' => $emptyBag50->id,
+            'uom_id' => $this->mtUom->id,
+            'cost_price' => 3500,
+            'status' => 'active',
+        ]);
+
+        StockService::recordInflow($this->tenant->id, $fgIn50->id, $this->warehouse->id, 2.0, 3000, 'Opening');
+        StockService::recordInflow($this->tenant->id, $fgIn500->id, $this->warehouse->id, 3.0, 2900, 'Opening');
+        StockService::recordInflow($this->tenant->id, $emptyBag50->id, $this->warehouse->id, 200.0, 18, 'Opening');
+
+        $plant = Machine::create([
+            'tenant_id' => $this->tenant->id,
+            'default_warehouse_id' => $this->warehouse->id,
+            'name' => 'Blender 1',
+            'code' => 'PLT-BLD-1',
+            'status' => 'active',
+        ]);
+
+        // 1. Missing raw_materials must be rejected
+        $this->actingAs($this->admin)
+            ->withHeader('X-Tenant', $this->tenant->slug)
+            ->post(route('production.logs.store'), [
+                'plant_id' => $plant->id,
+                'log_date' => now()->toDateString(),
+                'log_mode' => 'daily',
+                'warehouse_id' => $this->warehouse->id,
+                'entries' => [
+                    [
+                        'product_id' => $fgOutHead->id,
+                        'supervisor_name' => 'Karan',
+                        'running_hours' => 4,
+                        'units_consumed' => 50,
+                        'labor_type' => 'count',
+                        'labor_value' => 2,
+                        'produced_qty_mt' => 1.0,
+                        'packing_type' => 'Manual',
+                        'bag_size_kg' => 50,
+                        'raw_materials' => [],
+                    ],
+                ],
+            ])
+            ->assertSessionHasErrors('entries.0.raw_materials');
+
+        // 2. Consume Master FG explicitly selecting 50 kg pack (1.0 MT)
+        $this->actingAs($this->admin)
+            ->withHeader('X-Tenant', $this->tenant->slug)
+            ->post(route('production.logs.store'), [
+                'plant_id' => $plant->id,
+                'log_date' => now()->toDateString(),
+                'log_mode' => 'daily',
+                'warehouse_id' => $this->warehouse->id,
+                'entries' => [
+                    [
+                        'product_id' => $fgOutHead->id,
+                        'supervisor_name' => 'Karan',
+                        'running_hours' => 4,
+                        'units_consumed' => 50,
+                        'labor_type' => 'count',
+                        'labor_value' => 2,
+                        'produced_qty_mt' => 1.0,
+                        'packing_type' => 'Manual',
+                        'bag_size_kg' => 50,
+                        'bag_product_id' => $emptyBag50->id,
+                        'rm_input_mode' => 'fixed_kg',
+                        'raw_materials' => [
+                            ['product_id' => $fgInputHead->id, 'consume_variant_id' => $fgIn50->id, 'input_value' => 1000],
+                        ],
+                    ],
+                ],
+            ])
+            ->assertRedirect();
+
+        $this->assertEquals(1.0, round(StockService::getAvailableStock($fgIn50->id, $this->warehouse->id), 4));
+        $this->assertEquals(3.0, round(StockService::getAvailableStock($fgIn500->id, $this->warehouse->id), 4));
+
+        // 3. Consume Master FG with auto-selection (1500 kg = 1.5 MT, fits 500 kg pack cleanly and only 500 kg pack has >= 1.5 MT)
+        $this->actingAs($this->admin)
+            ->withHeader('X-Tenant', $this->tenant->slug)
+            ->post(route('production.logs.store'), [
+                'plant_id' => $plant->id,
+                'log_date' => now()->toDateString(),
+                'log_mode' => 'daily',
+                'warehouse_id' => $this->warehouse->id,
+                'entries' => [
+                    [
+                        'product_id' => $fgOutHead->id,
+                        'supervisor_name' => 'Karan',
+                        'running_hours' => 5,
+                        'units_consumed' => 60,
+                        'labor_type' => 'count',
+                        'labor_value' => 2,
+                        'produced_qty_mt' => 1.5,
+                        'packing_type' => 'Manual',
+                        'bag_size_kg' => 50,
+                        'bag_product_id' => $emptyBag50->id,
+                        'rm_input_mode' => 'percentage',
+                        'raw_materials' => [
+                            ['product_id' => $fgInputHead->id, 'input_value' => 100],
+                        ],
+                    ],
+                ],
+            ])
+            ->assertRedirect();
+
+        $this->assertEquals(1.5, round(StockService::getAvailableStock($fgIn500->id, $this->warehouse->id), 4));
+        $this->assertEquals(2.5, round(StockService::getAvailableStock($fgOut50->id, $this->warehouse->id), 4));
     }
 }

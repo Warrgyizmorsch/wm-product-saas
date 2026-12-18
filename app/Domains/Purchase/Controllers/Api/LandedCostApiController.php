@@ -61,7 +61,9 @@ class LandedCostApiController extends Controller
 
         $validator = Validator::make($request->all(), [
             'voucher_date'                 => ['required', 'date'],
-            'grn_ids'                      => ['required', 'array', 'min:1'],
+            'bill_ids'                     => ['required_without:grn_ids', 'array', 'min:1'],
+            'bill_ids.*'                   => ['integer'],
+            'grn_ids'                      => ['required_without:bill_ids', 'array', 'min:1'],
             'grn_ids.*'                    => ['integer'],
             'expenses'                     => ['required', 'array', 'min:1'],
             'expenses.*.cost_head'         => ['required', 'string'],
@@ -167,24 +169,32 @@ class LandedCostApiController extends Controller
     }
 
     /**
-     * GET /api/purchase/landed-costs/get-grn-items
+     * GET /api/purchase/landed-costs/get-bill-items
      */
-    public function getGrnItems(Request $request): JsonResponse
+    public function getBillItems(Request $request): JsonResponse
     {
         $this->authorize('viewAny', \App\Domains\Purchase\Models\LandedCostVoucher::class);
 
         [$tenantId] = $this->resolveTenantContext();
-        $grnIds     = $request->input('grn_ids', []);
+        $billIds    = $request->input('bill_ids', $request->input('grn_ids', []));
 
-        if (empty($grnIds)) {
+        if (empty($billIds)) {
             return response()->json(['success' => true, 'data' => []]);
         }
 
-        $items = $this->landedCostService->previewGrnItems($tenantId, array_map('intval', (array)$grnIds));
+        $items = $this->landedCostService->previewBillItems($tenantId, array_map('intval', (array) $billIds));
 
         return response()->json([
             'success' => true,
             'data'    => $items,
         ]);
+    }
+
+    /**
+     * GET /api/purchase/landed-costs/get-grn-items (legacy alias)
+     */
+    public function getGrnItems(Request $request): JsonResponse
+    {
+        return $this->getBillItems($request);
     }
 }

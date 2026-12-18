@@ -51,7 +51,7 @@
                     <h6 class="fw-bold text-dark fs-12 mb-3"><i class="feather-sliders me-1 text-primary"></i> {{ __('purchase.filter_options') }}</h6>
 
                     <div class="mb-3">
-                        <x-ui.odoo-form-ui type="input" :label="__('purchase.search')" name="search" :placeholder="__('purchase.search_voucher_grn_placeholder')" value="{{ request('search') }}" />
+                        <x-ui.odoo-form-ui type="input" :label="__('purchase.search')" name="search" placeholder="Search Voucher # or Invoice #..." value="{{ request('search') }}" />
                     </div>
 
                     <div class="mb-3">
@@ -86,7 +86,7 @@
                     <tr>
                         <th style="width: 15%">{{ __('purchase.voucher_no') }}</th>
                         <th style="width: 12%">{{ __('purchase.voucher_date') }}</th>
-                        <th style="width: 25%">{{ __('purchase.linked_grns') }}</th>
+                        <th style="width: 25%">Linked Purchase Invoices</th>
                         <th style="width: 15%" class="text-end">{{ __('purchase.total_expenses') }} ({{ active_currency_symbol() }})</th>
                         <th style="width: 12%" class="text-center">{{ __('purchase.status') }}</th>
                         <th style="width: 11%" class="text-end">{{ __('purchase.actions') }}</th>
@@ -103,9 +103,12 @@
                             <td>{{ date('d-M-Y', strtotime($voucher->voucher_date)) }}</td>
                             <td>
                                 @php
-                                    $grnNumbers = $voucher->receipts->pluck('goodsReceiptNote.grn_number')->filter()->implode(', ');
+                                    $refNumbers = $voucher->receipts
+                                        ->map(fn ($r) => $r->vendorBill?->bill_number ?: $r->goodsReceiptNote?->grn_number)
+                                        ->filter()
+                                        ->implode(', ');
                                 @endphp
-                                <span class="font-monospace fs-12 text-dark">{{ $grnNumbers ?: '—' }}</span>
+                                <span class="font-monospace fs-12 text-dark">{{ $refNumbers ?: '—' }}</span>
                             </td>
                             <td class="text-end fw-bold font-monospace text-dark">
                                 {{ active_currency_symbol() }} {{ number_format($voucher->total_expenses, 2) }}

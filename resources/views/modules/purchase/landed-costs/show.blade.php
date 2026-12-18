@@ -58,11 +58,15 @@
                 <x-ui.odoo-form-ui type="input" :label="__('purchase.voucher_date')" name="voucher_date_dummy" value="{{ date('d-M-Y', strtotime($voucher->voucher_date)) }}" readonly="true" />
 
                 <div class="odoo-form-group">
-                    <label class="odoo-form-label">{{ __('purchase.linked_grns') }}</label>
+                    <label class="odoo-form-label">Linked Purchase Invoices</label>
                     <div class="flex-grow-1">
                         <div class="d-flex flex-wrap gap-1 pt-1">
                             @foreach($voucher->receipts as $receipt)
-                                @if($receipt->goodsReceiptNote)
+                                @if($receipt->vendorBill)
+                                    <a href="{{ route('purchase.bills.show', $receipt->vendor_bill_id) }}" class="badge bg-light text-primary border px-2.5 py-1.5 font-monospace text-decoration-none">
+                                        <i class="feather-file-text me-1"></i>{{ $receipt->vendorBill->bill_number }}
+                                    </a>
+                                @elseif($receipt->goodsReceiptNote)
                                     <span class="badge bg-light text-dark border px-2.5 py-1.5 font-monospace">
                                         <i class="feather-truck me-1"></i>{{ $receipt->goodsReceiptNote->grn_number }}
                                     </span>
@@ -154,7 +158,7 @@
                 <x-ui.odoo-form-ui type="table">
                     <thead>
                         <tr>
-                            <th style="width: 15%">{{ __('purchase.grn_no') }}</th>
+                            <th style="width: 15%">Purchase Invoice #</th>
                             <th style="width: 25%">{{ __('purchase.product_details') }}</th>
                             <th style="width: 12%" class="text-center">{{ __('purchase.quantity') }}</th>
                             <th style="width: 13%" class="text-end">{{ __('purchase.base_unit_rate') }} ({{ active_currency_symbol() }})</th>
@@ -167,7 +171,7 @@
                             <tr>
                                 <td>
                                     <span class="font-monospace fw-bold text-primary">
-                                        {{ $item->goodsReceiptNote->grn_number ?? '—' }}
+                                        {{ $item->vendorBill->bill_number ?? $item->goodsReceiptNote->grn_number ?? '—' }}
                                     </span>
                                 </td>
                                 <td>

@@ -5,6 +5,7 @@ namespace App\Domains\Production\Services;
 use App\Core\Branch\BranchContext;
 use App\Core\Company\CompanyContext;
 use App\Domains\Inventory\Models\Product;
+use App\Domains\Inventory\Models\ProductWarehouseStock;
 use App\Domains\Inventory\Models\Warehouse;
 use App\Domains\Inventory\Services\StockService;
 use App\Domains\Production\Models\Machine;
@@ -122,11 +123,11 @@ class PlantProductionLogService
 
         $salesOrderId = ! empty($entryData['sales_order_id']) ? (int) $entryData['sales_order_id'] : null;
         $salesOrderItem = null;
-        if (! empty($entryData['sales_order_item_id'])) {
+        if ($salesOrderId && ! empty($entryData['sales_order_item_id'])) {
             $salesOrderItem = SalesOrderItem::query()
+                ->where('sales_order_id', $salesOrderId)
                 ->whereHas('salesOrder', fn ($q) => $q->where('tenant_id', $tenantId))
-                ->findOrFail((int) $entryData['sales_order_item_id']);
-            $salesOrderId = (int) $salesOrderItem->sales_order_id;
+                ->find($entryData['sales_order_item_id']);
         } elseif ($salesOrderId) {
             SalesOrder::where('tenant_id', $tenantId)->findOrFail($salesOrderId);
         }
@@ -170,42 +171,44 @@ class PlantProductionLogService
             'remarks' => $entryData['remarks'] ?? null,
         ]);
 
-        // 1. Resolve & deduct manual raw materials used (supports percentage = 100%, fixed_kg, or legacy quantity_mt)
+        // 1. Resolve & deduct input materials used (at least 1 required; supports percentage = 100%, fixed_kg, or legacy quantity_mt)
         $rmInputMode = $entryData['rm_input_mode'] ?? null;
         $rawRows = collect($entryData['raw_materials'] ?? [])
             ->filter(fn ($row) => ! empty($row['product_id']) || (float) ($row['input_value'] ?? 0) > 0 || (float) ($row['quantity_mt'] ?? 0) > 0)
             ->values();
 
-        if ($rmInputMode === 'percentage' && $rawRows->isNotEmpty()) {
-            $pctSum = 0.0;
-            foreach ($rawRows as $rmRow) {
-                $pct = (float) ($rmRow['input_value'] ?? 0);
-                if (empty($rmRow['product_id']) || $pct <= 0) {
-                    throw ValidationException::withMessages([
-                        "entries.{$index}.raw_materials" => 'Select a raw material and enter a percentage greater than 0 for every row.',
-                    ]);
-                }
-                $pctSum += $pct;
-            }
-            if (abs($pctSum - 100.0) > 0.01) {
-                $formattedSum = rtrim(rtrim(number_format($pctSum, 2, '.', ''), '0'), '.');
+        if ($rawRows->isEmpty()) {
+            throw ValidationException::withMessages([
+                "entries.{$index}.raw_materials" => 'Product Entry #' . ($index + 1) . ' requires at least one raw material or input finished good.',
+            ]);
+        }
+
+        $pctSum = 0.0;
+        foreach ($rawRows as $rmRow) {
+            $val = $rmInputMode === 'percentage' || $rmInputMode === 'fixed_kg'
+                ? (float) ($rmRow['input_value'] ?? 0)
+                : (float) ($rmRow['quantity_mt'] ?? ($rmRow['input_value'] ?? 0));
+
+            if (empty($rmRow['product_id']) || $val <= 0) {
                 throw ValidationException::withMessages([
-                    "entries.{$index}.raw_materials" => "Raw material percentages for Product Entry #" . ($index + 1) . " must total 100% (currently {$formattedSum}%).",
+                    "entries.{$index}.raw_materials" => 'Product Entry #' . ($index + 1) . ': Select a raw material / input finished good and enter a value greater than 0 for every row.',
                 ]);
             }
+            $pctSum += $val;
+        }
+
+        if ($rmInputMode === 'percentage' && abs($pctSum - 100.0) > 0.01) {
+            $formattedSum = rtrim(rtrim(number_format($pctSum, 2, '.', ''), '0'), '.');
+            throw ValidationException::withMessages([
+                "entries.{$index}.raw_materials" => "Raw material percentages for Product Entry #" . ($index + 1) . " must total 100% (currently {$formattedSum}%).",
+            ]);
         }
 
         foreach ($rawRows as $rmRow) {
-            if (empty($rmRow['product_id'])) {
-                continue;
-            }
-
             if ($rmInputMode === 'percentage') {
-                $pct = (float) ($rmRow['input_value'] ?? 0);
-                $qtyMt = round($producedQtyMt * ($pct / 100.0), 4);
+                $qtyMt = round($producedQtyMt * ((float) $rmRow['input_value'] / 100.0), 4);
             } elseif ($rmInputMode === 'fixed_kg') {
-                $kg = (float) ($rmRow['input_value'] ?? 0);
-                $qtyMt = round($kg / 1000.0, 4);
+                $qtyMt = round((float) $rmRow['input_value'] / 1000.0, 4);
             } else {
                 $qtyMt = round((float) ($rmRow['quantity_mt'] ?? 0), 4);
             }
@@ -214,8 +217,25 @@ class PlantProductionLogService
                 continue;
             }
 
-            $rmProduct = Product::where('tenant_id', $tenantId)->with('uom')->findOrFail((int) $rmRow['product_id']);
+            $rmProduct = Product::where('tenant_id', $tenantId)
+                ->with(['uom', 'variants.uom'])
+                ->findOrFail((int) $rmRow['product_id']);
             $rmWarehouseId = ! empty($rmRow['warehouse_id']) ? (int) $rmRow['warehouse_id'] : $warehouseId;
+
+            if ($rmProduct->isHeadProduct()) {
+                $this->deductHeadFinishedGoodInput(
+                    $log,
+                    $entry,
+                    $rmProduct,
+                    $rmWarehouseId,
+                    $qtyMt,
+                    ! empty($rmRow['consume_variant_id']) ? (int) $rmRow['consume_variant_id'] : null,
+                    $tenantId,
+                    $index
+                );
+                continue;
+            }
+
             $stockOutQty = $rmProduct->isKgUom() ? round($qtyMt * 1000.0, 4) : $qtyMt;
 
             StockService::recordOutflow(
@@ -276,6 +296,162 @@ class PlantProductionLogService
         }
 
         return $entry;
+    }
+
+    private function deductHeadFinishedGoodInput(
+        PlantProductionLog $log,
+        PlantProductionEntry $entry,
+        Product $headProduct,
+        int $warehouseId,
+        float $qtyMt,
+        ?int $consumeVariantId,
+        int $tenantId,
+        int $index
+    ): void {
+        $variants = $headProduct->variants ?? collect();
+        if ($variants->isEmpty()) {
+            throw ValidationException::withMessages([
+                "entries.{$index}.raw_materials" => "Finished good '{$headProduct->name}' has no pack variations to deduct stock from.",
+            ]);
+        }
+
+        if ($consumeVariantId !== null) {
+            $variant = $variants->firstWhere('id', $consumeVariantId);
+            if (! $variant) {
+                throw ValidationException::withMessages([
+                    "entries.{$index}.raw_materials" => "Selected pack variation does not belong to '{$headProduct->name}'.",
+                ]);
+            }
+
+            $stockOutQty = $variant->isKgUom() ? round($qtyMt * 1000.0, 4) : $qtyMt;
+            StockService::recordOutflow(
+                $tenantId,
+                $variant->id,
+                $warehouseId,
+                $stockOutQty,
+                'PlantProductionLog',
+                $log->id,
+                [],
+                null,
+                $entry->id
+            );
+
+            PlantProductionRawMaterial::create([
+                'tenant_id' => $tenantId,
+                'plant_production_entry_id' => $entry->id,
+                'product_id' => $variant->id,
+                'warehouse_id' => $warehouseId,
+                'quantity_mt' => $qtyMt,
+            ]);
+
+            return;
+        }
+
+        // Auto-select child variation(s) based on consumed quantity and available warehouse stock
+        $stocksByVariant = ProductWarehouseStock::query()
+            ->where('tenant_id', $tenantId)
+            ->where('warehouse_id', $warehouseId)
+            ->whereIn('product_id', $variants->pluck('id'))
+            ->pluck('quantity', 'product_id');
+
+        $consumedKg = $qtyMt * 1000.0;
+        $candidates = $variants->map(function (Product $v) use ($stocksByVariant, $consumedKg) {
+            $rawQty = max(0.0, (float) ($stocksByVariant[$v->id] ?? 0.0));
+            $availMt = $v->isKgUom() ? round($rawQty / 1000.0, 4) : round($rawQty, 4);
+            $bagKg = (float) ($v->effectiveBagSizeKg() ?? 0.0);
+            $isExactBagFit = $bagKg > 0
+                && $consumedKg > 0
+                && (abs(fmod($consumedKg, $bagKg)) < 0.01 || abs($bagKg - fmod($consumedKg, $bagKg)) < 0.01);
+
+            return [
+                'variant' => $v,
+                'avail_mt' => $availMt,
+                'bag_kg' => $bagKg,
+                'exact_fit' => $isExactBagFit,
+            ];
+        });
+
+        $singleCandidates = $candidates
+            ->filter(fn ($c) => $c['avail_mt'] + 0.0001 >= $qtyMt)
+            ->sort(function ($a, $b) {
+                if ($a['exact_fit'] !== $b['exact_fit']) {
+                    return $b['exact_fit'] <=> $a['exact_fit'];
+                }
+                if ($a['exact_fit'] && $a['bag_kg'] !== $b['bag_kg']) {
+                    return $b['bag_kg'] <=> $a['bag_kg'];
+                }
+
+                return $b['avail_mt'] <=> $a['avail_mt'];
+            })
+            ->values();
+
+        if ($singleCandidates->isNotEmpty()) {
+            $chosen = $singleCandidates->first()['variant'];
+            $stockOutQty = $chosen->isKgUom() ? round($qtyMt * 1000.0, 4) : $qtyMt;
+
+            StockService::recordOutflow(
+                $tenantId,
+                $chosen->id,
+                $warehouseId,
+                $stockOutQty,
+                'PlantProductionLog',
+                $log->id,
+                [],
+                null,
+                $entry->id
+            );
+
+            PlantProductionRawMaterial::create([
+                'tenant_id' => $tenantId,
+                'plant_production_entry_id' => $entry->id,
+                'product_id' => $chosen->id,
+                'warehouse_id' => $warehouseId,
+                'quantity_mt' => $qtyMt,
+            ]);
+
+            return;
+        }
+
+        $totalAvailMt = round((float) $candidates->sum('avail_mt'), 4);
+        if ($totalAvailMt + 0.0001 < $qtyMt) {
+            throw ValidationException::withMessages([
+                "entries.{$index}.raw_materials" => "Insufficient stock across pack variations of '{$headProduct->name}'. Requested: {$qtyMt} MT, Available total: {$totalAvailMt} MT.",
+            ]);
+        }
+
+        // Split across multiple pack variations when no single pack holds the full consumed quantity
+        $remainingMt = $qtyMt;
+        $ordered = $candidates->filter(fn ($c) => $c['avail_mt'] > 0.0001)->sortByDesc('avail_mt');
+        foreach ($ordered as $cand) {
+            if ($remainingMt <= 0.0001) {
+                break;
+            }
+            $takeMt = round(min($remainingMt, $cand['avail_mt']), 4);
+            $variant = $cand['variant'];
+            $stockOutQty = $variant->isKgUom() ? round($takeMt * 1000.0, 4) : $takeMt;
+
+            StockService::recordOutflow(
+                $tenantId,
+                $variant->id,
+                $warehouseId,
+                $stockOutQty,
+                'PlantProductionLog',
+                $log->id,
+                [],
+                null,
+                $entry->id
+            );
+
+            PlantProductionRawMaterial::create([
+                'tenant_id' => $tenantId,
+                'plant_production_entry_id' => $entry->id,
+                'product_id' => $variant->id,
+                'warehouse_id' => $warehouseId,
+                'quantity_mt' => $takeMt,
+            ]);
+
+            $remainingMt = round($remainingMt - $takeMt, 4);
+        }
     }
 
     public function deleteLog(PlantProductionLog $log): void

@@ -34,6 +34,7 @@ Route::prefix('api/purchase')->name('api.purchase.')->group(function () {
 
     // Landed Cost Voucher APIs
     Route::prefix('landed-costs')->name('landed-costs.')->group(function () {
+        Route::get('/get-bill-items', [LandedCostApiController::class, 'getBillItems'])->name('get-bill-items');
         Route::get('/get-grn-items', [LandedCostApiController::class, 'getGrnItems'])->name('get-grn-items');
         Route::get('/', [LandedCostApiController::class, 'index'])->name('index');
         Route::post('/', [LandedCostApiController::class, 'store'])->name('store');

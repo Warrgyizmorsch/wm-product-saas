@@ -11,6 +11,7 @@ use App\Domains\Purchase\Controllers\LandedCostController;
 Route::prefix('purchase')
     ->as('purchase.')
     ->group(function (): void {
+        Route::get('landed-costs/get-bill-items', [LandedCostController::class, 'getBillItems'])->name('landed-costs.get-bill-items');
         Route::get('landed-costs/get-grn-items', [LandedCostController::class, 'getGrnItems'])->name('landed-costs.get-grn-items');
         Route::post('landed-costs/{landed_cost}/post', [LandedCostController::class, 'post'])->name('landed-costs.post');
         Route::resource('landed-costs', LandedCostController::class)->except(['edit', 'update']);

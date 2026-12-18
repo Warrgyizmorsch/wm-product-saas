@@ -11,6 +11,8 @@ use App\Domains\Purchase\Models\LandedCostVoucher;
 use App\Domains\Purchase\Models\LandedCostReceipt;
 use App\Domains\Purchase\Models\LandedCostExpense;
 use App\Domains\Purchase\Models\LandedCostItem;
+use App\Domains\Purchase\Models\VendorBill;
+use App\Domains\Purchase\Models\VendorBillItem;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
@@ -19,9 +21,11 @@ class LandedCostService
     public function createVoucher(int $tenantId, array $data): LandedCostVoucher
     {
         return DB::transaction(function () use ($tenantId, $data) {
-            $grnIds = $data['grn_ids'] ?? [];
-            if (empty($grnIds)) {
-                throw new InvalidArgumentException('Please select at least one Goods Receipt Note (GRN).');
+            $billIds = array_values(array_filter(array_map('intval', (array) ($data['bill_ids'] ?? []))));
+            $grnIds = array_values(array_filter(array_map('intval', (array) ($data['grn_ids'] ?? []))));
+
+            if (empty($billIds) && empty($grnIds)) {
+                throw new InvalidArgumentException('Please select at least one Purchase Invoice.');
             }
 
             $expensesData = $data['expenses'] ?? [];
@@ -65,13 +69,23 @@ class LandedCostService
                 'created_by'      => auth()->id() ?: 1,
             ]);
 
-            // Save Receipt links
-            foreach ($grnIds as $grnId) {
-                LandedCostReceipt::create([
-                    'tenant_id'              => $tenantId,
-                    'landed_cost_voucher_id' => $voucher->id,
-                    'goods_receipt_note_id'  => (int) $grnId,
-                ]);
+            // Save Invoice / Receipt links
+            if (! empty($billIds)) {
+                foreach ($billIds as $billId) {
+                    LandedCostReceipt::create([
+                        'tenant_id'              => $tenantId,
+                        'landed_cost_voucher_id' => $voucher->id,
+                        'vendor_bill_id'         => $billId,
+                    ]);
+                }
+            } else {
+                foreach ($grnIds as $grnId) {
+                    LandedCostReceipt::create([
+                        'tenant_id'              => $tenantId,
+                        'landed_cost_voucher_id' => $voucher->id,
+                        'goods_receipt_note_id'  => $grnId,
+                    ]);
+                }
             }
 
             // Save Expense lines & sum total
@@ -118,7 +132,11 @@ class LandedCostService
             $voucher->save();
 
             // Calculate and create allocated items
-            $this->calculateAndCreateItems($voucher, $tenantId, $grnIds);
+            if (! empty($billIds)) {
+                $this->calculateAndCreateItemsForBills($voucher, $tenantId, $billIds);
+            } else {
+                $this->calculateAndCreateItems($voucher, $tenantId, $grnIds);
+            }
 
             return $voucher;
         });
@@ -128,7 +146,7 @@ class LandedCostService
     {
         return DB::transaction(function () use ($tenantId, $voucherId) {
             $voucher = LandedCostVoucher::where('tenant_id', $tenantId)
-                ->with(['items.goodsReceiptNote', 'items.product', 'expenses'])
+                ->with(['items.vendorBill', 'items.goodsReceiptNote', 'items.product', 'expenses'])
                 ->findOrFail($voucherId);
 
             if ($voucher->status !== 'Draft') {
@@ -139,35 +157,27 @@ class LandedCostService
             $affectedProductWarehouse = [];
 
             foreach ($voucher->items as $item) {
-                $grn = $item->goodsReceiptNote;
-                if (!$grn) continue;
-
-                $warehouseId        = $grn->warehouse_id;
-                $productId          = $item->product_id;
-                $grnId              = $item->goods_receipt_note_id;
-                $allocatedCostTotal = (float) $item->allocated_cost; // total extra cost for this GRN item
-
-                if ($allocatedCostTotal <= 0 || !$warehouseId) continue;
-
-                // ── Step 1: Update ONLY the specific GRN's stock_transaction entry ──
-                $stockTxn = StockTransaction::where('tenant_id', $tenantId)
-                    ->where('product_id', $productId)
-                    ->where('warehouse_id', $warehouseId)
-                    ->where('type', 'IN')
-                    ->where('reference_type', 'Purchase Receipt')
-                    ->where('reference_id', $grnId)
-                    ->first();
-
-                if ($stockTxn) {
-                    $batchQty      = (float) $stockTxn->quantity;
-                    $perUnitExtra  = $batchQty > 0 ? ($allocatedCostTotal / $batchQty) : 0.0;
-                    $newUnitCost   = (float) $stockTxn->unit_cost + $perUnitExtra;
-                    $newTotalValue = $newUnitCost * $batchQty;
-
-                    $stockTxn->unit_cost   = $newUnitCost;
-                    $stockTxn->total_value = $newTotalValue;
-                    $stockTxn->save();
+                $allocatedCostTotal = (float) $item->allocated_cost;
+                if ($allocatedCostTotal <= 0) {
+                    continue;
                 }
+
+                $stockTxn = $this->resolveItemStockTransaction($tenantId, $item);
+                if (! $stockTxn) {
+                    continue;
+                }
+
+                $warehouseId = (int) $stockTxn->warehouse_id;
+                $productId   = (int) $item->product_id;
+
+                $batchQty      = (float) $stockTxn->quantity;
+                $perUnitExtra  = $batchQty > 0 ? ($allocatedCostTotal / $batchQty) : 0.0;
+                $newUnitCost   = (float) $stockTxn->unit_cost + $perUnitExtra;
+                $newTotalValue = $newUnitCost * $batchQty;
+
+                $stockTxn->unit_cost   = $newUnitCost;
+                $stockTxn->total_value = $newTotalValue;
+                $stockTxn->save();
 
                 // Track unique product+warehouse combinations for step 2
                 $key = "{$productId}_{$warehouseId}";
@@ -454,7 +464,7 @@ class LandedCostService
     {
         return DB::transaction(function () use ($tenantId, $voucherId) {
             $voucher = LandedCostVoucher::where('tenant_id', $tenantId)
-                ->with(['items.goodsReceiptNote', 'items.product'])
+                ->with(['items.vendorBill', 'items.goodsReceiptNote', 'items.product'])
                 ->findOrFail($voucherId);
 
             if ($voucher->status === 'Cancelled') {
@@ -466,34 +476,26 @@ class LandedCostService
                 $affectedProductWarehouse = [];
 
                 foreach ($voucher->items as $item) {
-                    $grn = $item->goodsReceiptNote;
-                    if (!$grn) continue;
-
-                    $warehouseId        = $grn->warehouse_id;
-                    $productId          = $item->product_id;
-                    $grnId              = $item->goods_receipt_note_id;
                     $allocatedCostTotal = (float) $item->allocated_cost;
-
-                    if ($allocatedCostTotal <= 0 || !$warehouseId) continue;
-
-                    // ── Revert: Remove landed cost from the specific GRN stock_transaction entry ──
-                    $stockTxn = StockTransaction::where('tenant_id', $tenantId)
-                        ->where('product_id', $productId)
-                        ->where('warehouse_id', $warehouseId)
-                        ->where('type', 'IN')
-                        ->where('reference_type', 'Purchase Receipt')
-                        ->where('reference_id', $grnId)
-                        ->first();
-
-                    if ($stockTxn) {
-                        $batchQty     = (float) $stockTxn->quantity;
-                        $perUnitExtra = $batchQty > 0 ? ($allocatedCostTotal / $batchQty) : 0.0;
-                        $revertedCost = max(0.0, (float) $stockTxn->unit_cost - $perUnitExtra);
-
-                        $stockTxn->unit_cost   = $revertedCost;
-                        $stockTxn->total_value = $revertedCost * $batchQty;
-                        $stockTxn->save();
+                    if ($allocatedCostTotal <= 0) {
+                        continue;
                     }
+
+                    $stockTxn = $this->resolveItemStockTransaction($tenantId, $item);
+                    if (! $stockTxn) {
+                        continue;
+                    }
+
+                    $warehouseId = (int) $stockTxn->warehouse_id;
+                    $productId   = (int) $item->product_id;
+
+                    $batchQty     = (float) $stockTxn->quantity;
+                    $perUnitExtra = $batchQty > 0 ? ($allocatedCostTotal / $batchQty) : 0.0;
+                    $revertedCost = max(0.0, (float) $stockTxn->unit_cost - $perUnitExtra);
+
+                    $stockTxn->unit_cost   = $revertedCost;
+                    $stockTxn->total_value = $revertedCost * $batchQty;
+                    $stockTxn->save();
 
                     $key = "{$productId}_{$warehouseId}";
                     $affectedProductWarehouse[$key] = [
@@ -542,6 +544,116 @@ class LandedCostService
 
             return $voucher;
         });
+    }
+
+    private function resolveItemStockTransaction(int $tenantId, LandedCostItem $item): ?StockTransaction
+    {
+        if (! empty($item->vendor_bill_id)) {
+            $billTxn = StockTransaction::where('tenant_id', $tenantId)
+                ->where('product_id', $item->product_id)
+                ->where('type', 'IN')
+                ->where('reference_type', 'VendorBill')
+                ->where('reference_id', (int) $item->vendor_bill_id)
+                ->first();
+            if ($billTxn) {
+                return $billTxn;
+            }
+        }
+
+        if (! empty($item->goods_receipt_note_id)) {
+            return StockTransaction::where('tenant_id', $tenantId)
+                ->where('product_id', $item->product_id)
+                ->where('type', 'IN')
+                ->where('reference_type', 'Purchase Receipt')
+                ->where('reference_id', (int) $item->goods_receipt_note_id)
+                ->first();
+        }
+
+        return null;
+    }
+
+    private function calculateAndCreateItemsForBills(LandedCostVoucher $voucher, int $tenantId, array $billIds): void
+    {
+        $billItems = VendorBillItem::whereIn('vendor_bill_id', $billIds)
+            ->where('tenant_id', $tenantId)
+            ->whereNotNull('product_id')
+            ->with(['bill', 'product'])
+            ->get();
+
+        if ($billItems->isEmpty()) {
+            return;
+        }
+
+        $totalQty    = (float) $billItems->sum('quantity');
+        $totalAmount = (float) $billItems->sum(fn ($i) => (float) $i->quantity * (float) $i->unit_rate);
+        $expenses    = $voucher->expenses;
+        $itemCount   = $billItems->count();
+
+        foreach ($billItems as $item) {
+            $qty       = (float) $item->quantity;
+            $unitRate  = (float) $item->unit_rate;
+            $baseTotal = round($qty * $unitRate, 4);
+
+            $allocatedCost = 0.0;
+            foreach ($expenses as $exp) {
+                $expAmount = (float) $exp->amount;
+                $basis     = $exp->allocation_basis;
+
+                if ($basis === 'by_amount' && $totalAmount > 0) {
+                    $allocatedCost += ($baseTotal / $totalAmount) * $expAmount;
+                } elseif ($basis === 'equal' && $itemCount > 0) {
+                    $allocatedCost += $expAmount / $itemCount;
+                } elseif ($totalQty > 0) {
+                    $allocatedCost += ($qty / $totalQty) * $expAmount;
+                }
+            }
+
+            $newTotalAmount    = $baseTotal + $allocatedCost;
+            $newLandedUnitCost = $qty > 0 ? ($newTotalAmount / $qty) : $unitRate;
+
+            LandedCostItem::create([
+                'tenant_id'              => $tenantId,
+                'landed_cost_voucher_id' => $voucher->id,
+                'vendor_bill_id'         => $item->vendor_bill_id,
+                'vendor_bill_item_id'    => $item->id,
+                'product_id'             => $item->product_id,
+                'quantity'               => $qty,
+                'base_unit_rate'         => $unitRate,
+                'base_total_amount'      => $baseTotal,
+                'allocated_cost'         => $allocatedCost,
+                'new_landed_unit_cost'   => $newLandedUnitCost,
+                'new_total_amount'       => $newTotalAmount,
+            ]);
+        }
+    }
+
+    public function previewBillItems(int $tenantId, array $billIds): array
+    {
+        $billItems = VendorBillItem::whereIn('vendor_bill_id', $billIds)
+            ->where('tenant_id', $tenantId)
+            ->whereNotNull('product_id')
+            ->with(['bill', 'product.uom'])
+            ->get();
+
+        $items = [];
+        foreach ($billItems as $item) {
+            $qty = (float) $item->quantity;
+            $rate = (float) $item->unit_rate;
+            $items[] = [
+                'bill_id'               => $item->vendor_bill_id,
+                'bill_number'           => $item->bill?->bill_number ?? '—',
+                'vendor_invoice_number' => $item->bill?->vendor_invoice_number,
+                'product_id'            => $item->product_id,
+                'product_name'          => $item->product?->name ?? ('Product #' . $item->product_id),
+                'sku'                   => $item->product?->sku ?: 'No SKU',
+                'uom'                   => $item->product?->uom?->code ?? 'MT',
+                'received_qty'          => $qty,
+                'unit_rate'             => $rate,
+                'total_amount'          => round($qty * $rate, 4),
+            ];
+        }
+
+        return $items;
     }
 
     private function calculateAndCreateItems(LandedCostVoucher $voucher, int $tenantId, array $grnIds): void

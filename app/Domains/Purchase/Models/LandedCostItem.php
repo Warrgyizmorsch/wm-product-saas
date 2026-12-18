@@ -22,6 +22,8 @@ class LandedCostItem extends BaseModel
         'landed_cost_voucher_id',
         'goods_receipt_note_id',
         'goods_receipt_note_item_id',
+        'vendor_bill_id',
+        'vendor_bill_item_id',
         'product_id',
         'quantity',
         'base_unit_rate',
@@ -53,6 +55,16 @@ class LandedCostItem extends BaseModel
     public function goodsReceiptNoteItem(): BelongsTo
     {
         return $this->belongsTo(GoodsReceiptNoteItem::class, 'goods_receipt_note_item_id');
+    }
+
+    public function vendorBill(): BelongsTo
+    {
+        return $this->belongsTo(VendorBill::class, 'vendor_bill_id');
+    }
+
+    public function vendorBillItem(): BelongsTo
+    {
+        return $this->belongsTo(VendorBillItem::class, 'vendor_bill_item_id');
     }
 
     public function product(): BelongsTo

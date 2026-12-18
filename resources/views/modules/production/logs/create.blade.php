@@ -17,13 +17,41 @@
                     'name' => $p->name,
                     'bag_size_kg' => $p->effectiveBagSizeKg(),
                     'bag_product_id' => $p->bag_product_id ?? $p->resolveEmptyBagProduct()?->id,
-                    'variant_bag_sizes' => $p->variants?->map(fn ($v) => [
-                        'bag_size_kg' => $v->effectiveBagSizeKg(),
-                        'bag_product_id' => $v->bag_product_id ?? $v->resolveEmptyBagProduct()?->id,
-                    ])->values()->all() ?? [],
+                    'variants' => $p->variants?->map(function ($v) {
+                        $stockQty = (float) ($v->warehouseStocks?->sum('quantity') ?? 0);
+                        $stockMt = $v->isKgUom() ? round($stockQty / 1000.0, 4) : round($stockQty, 4);
+                        $bagKg = $v->effectiveBagSizeKg();
+                        $sizeText = $bagKg ? (fmod((float) $bagKg, 1.0) === 0.0 ? (int) $bagKg : $bagKg) . ' kg' : $v->name;
+
+                        return [
+                            'id' => $v->id,
+                            'name' => $v->name,
+                            'bag_size_kg' => $bagKg,
+                            'label' => "{$sizeText} pack (Avail: " . rtrim(rtrim(number_format($stockMt, 3, '.', ''), '0'), '.') . " MT)",
+                        ];
+                    })->values()->all() ?? [],
                 ],
             ]);
             $emptyBagsList = $emptyBags ?? collect();
+            $soProductLookupJson = $salesOrders->mapWithKeys(function ($so) {
+                return [
+                    $so->id => $so->items->map(function ($it) {
+                        $p = $it->product;
+                        $headId = $p ? ($p->parent_id ?: ($p->isHeadProduct() ? $p->id : $p->id)) : $it->product_id;
+                        $orderedMt = $p ? $p->toMetricTons((float) $it->quantity) : (float) $it->quantity;
+                        $remainingMt = max(0.0, round($orderedMt - (float) ($it->produced_qty ?? 0), 4));
+
+                        return [
+                            'sales_order_item_id' => $it->id,
+                            'product_id' => $it->product_id,
+                            'head_product_id' => $headId,
+                            'name' => $p?->name ?? $it->item_name,
+                            'remaining_qty_mt' => $remainingMt,
+                            'bag_size_kg' => $p?->effectiveBagSizeKg(),
+                        ];
+                    })->values()->all(),
+                ];
+            });
         @endphp
 
         <form method="POST" action="{{ route('production.logs.store') }}" id="plantLogForm">
@@ -96,7 +124,7 @@
                             <div class="row g-3 mb-3">
                                 <div class="col-md-3">
                                     <label class="form-label fw-semibold fs-12">Sales Order (Optional)</label>
-                                    <select name="entries[0][sales_order_id]" class="form-select form-select-sm entry-so-select">
+                                    <select name="entries[0][sales_order_id]" class="form-select form-select-sm entry-so-select" data-searchable="true" data-no-ajax="true">
                                         <option value="">Direct Stock Production (No SO)</option>
                                         @foreach($salesOrders as $so)
                                             <option value="{{ $so->id }}" @selected(old('entries.0.sales_order_id', $preselectedSoId) == $so->id)>
@@ -108,7 +136,7 @@
                                 </div>
                                 <div class="col-md-3">
                                     <label class="form-label fw-semibold fs-12">Produced / Packed Product <span class="text-danger">*</span></label>
-                                    <select name="entries[0][product_id]" class="form-select form-select-sm entry-product-select" data-no-ajax="true" required>
+                                    <select name="entries[0][product_id]" class="form-select form-select-sm entry-product-select" data-searchable="true" data-no-ajax="true" required>
                                         <option value="">Select Product...</option>
                                         @foreach($finishedProducts as $fp)
                                             <option value="{{ $fp->id }}" data-bag-kg="{{ $fp->effectiveBagSizeKg() }}" data-bag-rm="{{ $fp->bag_product_id ?? $fp->resolveEmptyBagProduct()?->id }}" @selected(old('entries.0.product_id') == $fp->id)>
@@ -140,14 +168,14 @@
                                 </div>
                                 <div class="col-md-2">
                                     <label class="form-label fw-semibold fs-12">Labor Mode</label>
-                                    <select name="entries[0][labor_type]" class="form-select form-select-sm">
+                                    <select name="entries[0][labor_type]" class="form-select form-select-sm entry-labor-type" data-searchable="true" data-no-ajax="true">
                                         <option value="count" @selected(old('entries.0.labor_type', 'count') === 'count')>No. of Laborers</option>
                                         <option value="cost" @selected(old('entries.0.labor_type') === 'cost')>Labor Cost</option>
                                     </select>
                                 </div>
                                 <div class="col-md-2">
                                     <label class="form-label fw-semibold fs-12">Labor Count / Cost <span class="text-danger">*</span></label>
-                                    <input type="number" step="0.01" min="0" name="entries[0][labor_value]" class="form-control form-control-sm" value="{{ old('entries.0.labor_value', '0') }}" required>
+                                    <input type="number" step="0.01" min="0" name="entries[0][labor_value]" class="form-control form-control-sm entry-labor-value" value="{{ old('entries.0.labor_value', '0') }}" required>
                                 </div>
                                 <div class="col-md-2">
                                     <label class="form-label fw-semibold fs-12">How It Is Packed</label>
@@ -162,7 +190,7 @@
                             <div class="row g-3 mb-3">
                                 <div class="col-md-4">
                                     <label class="form-label fw-semibold fs-12">Empty Bag Raw Material (Auto-Consumed)</label>
-                                    <select name="entries[0][bag_product_id]" class="form-select form-select-sm entry-bag-product-select" data-no-ajax="true">
+                                    <select name="entries[0][bag_product_id]" class="form-select form-select-sm entry-bag-product-select" data-searchable="true" data-no-ajax="true">
                                         <option value="">Auto-resolve from bag size / none</option>
                                         @foreach($emptyBagsList as $bag)
                                             <option value="{{ $bag->id }}" data-bag-kg="{{ $bag->effectiveBagSizeKg() }}" @selected(old('entries.0.bag_product_id') == $bag->id)>
@@ -177,37 +205,55 @@
                                 </div>
                             </div>
 
-                            {{-- Raw Materials / Items Used --}}
+                            {{-- Raw Materials / Input Finished Goods Used --}}
                             <div class="border-top pt-3">
                                 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
                                     <div class="d-flex flex-wrap align-items-center gap-2">
-                                        <span class="fw-bold fs-12 text-dark">Items Used (Raw Materials)</span>
-                                        <select name="entries[0][rm_input_mode]" class="form-select form-select-sm w-auto entry-rm-mode" data-no-search="true">
-                                            <option value="percentage" @selected(old('entries.0.rm_input_mode', 'percentage') === 'percentage')>Percentage (%)</option>
-                                            <option value="fixed_kg" @selected(old('entries.0.rm_input_mode') === 'fixed_kg')>Fixed Quantity (kg)</option>
-                                        </select>
-                                        <span class="badge bg-light text-dark border fs-11 entry-rm-total-badge">Total: 0%</span>
+                                        <span class="fw-bold fs-12 text-dark">Items Used (Raw Materials / Master Finished Goods) <span class="text-danger">*</span></span>
+                                        <div style="min-width: 175px;">
+                                            <select name="entries[0][rm_input_mode]" class="form-select form-select-sm entry-rm-mode" data-searchable="true" data-no-ajax="true">
+                                                <option value="percentage" @selected(old('entries.0.rm_input_mode', 'percentage') === 'percentage')>Percentage (%)</option>
+                                                <option value="fixed_kg" @selected(old('entries.0.rm_input_mode') === 'fixed_kg')>Fixed Quantity (kg)</option>
+                                            </select>
+                                        </div>
+                                        <span class="badge bg-light text-dark border fs-11 text-nowrap entry-rm-total-badge">Total: 0%</span>
                                     </div>
-                                    <button type="button" class="btn btn-xs btn-light border add-rm-btn">+ Add Item Used</button>
+                                    <button type="button" class="btn btn-xs btn-light border text-nowrap add-rm-btn">+ Add Item Used</button>
                                 </div>
                                 <div class="alert alert-danger py-1.5 px-2.5 fs-12 mb-2 d-none entry-rm-error"></div>
                                 <div class="rm-rows d-flex flex-column gap-2">
                                     <div class="row g-2 align-items-center rm-row">
-                                        <div class="col-md-5">
-                                            <select name="entries[0][raw_materials][0][product_id]" class="form-select form-select-sm entry-rm-product" data-no-ajax="true">
-                                                <option value="">Select Raw Material (optional)...</option>
-                                                @foreach($rawMaterials as $rm)
-                                                    <option value="{{ $rm->id }}">{{ $rm->name }} ({{ $rm->sku }})</option>
-                                                @endforeach
+                                        <div class="col-md-4">
+                                            <select name="entries[0][raw_materials][0][product_id]" class="form-select form-select-sm entry-rm-product" data-searchable="true" data-no-ajax="true" required>
+                                                <option value="">Select Raw Material / Finished Good...</option>
+                                                @if($rawMaterials->isNotEmpty())
+                                                    <optgroup label="Raw Materials">
+                                                        @foreach($rawMaterials as $rm)
+                                                            <option value="{{ $rm->id }}">{{ $rm->name }} ({{ $rm->sku }})</option>
+                                                        @endforeach
+                                                    </optgroup>
+                                                @endif
+                                                @if($finishedProducts->isNotEmpty())
+                                                    <optgroup label="Finished Goods (Master / Header)">
+                                                        @foreach($finishedProducts as $fp)
+                                                            <option value="{{ $fp->id }}">{{ $fp->name }} ({{ $fp->sku }})</option>
+                                                        @endforeach
+                                                    </optgroup>
+                                                @endif
                                             </select>
                                         </div>
-                                        <div class="col-md-3">
-                                            <input type="number" step="0.01" min="0.01" name="entries[0][raw_materials][0][input_value]" class="form-control form-control-sm entry-rm-value" placeholder="Percentage (%)">
+                                        <div class="col-md-3 entry-rm-variant-wrap d-none">
+                                            <select name="entries[0][raw_materials][0][consume_variant_id]" class="form-select form-select-sm entry-rm-variant" data-searchable="true" data-no-ajax="true">
+                                                <option value="">Auto-select Pack (by qty/stock)</option>
+                                            </select>
+                                        </div>
+                                        <div class="col-md-2">
+                                            <input type="number" step="0.01" min="0.01" name="entries[0][raw_materials][0][input_value]" class="form-control form-control-sm entry-rm-value" placeholder="Percentage (%)" required>
                                         </div>
                                         <div class="col-md-2">
                                             <span class="fs-11 text-muted entry-rm-calc-preview"></span>
                                         </div>
-                                        <div class="col-md-2">
+                                        <div class="col-md-1 text-end">
                                             <button type="button" class="btn btn-xs btn-light border text-danger remove-rm-btn d-none">Remove</button>
                                         </div>
                                     </div>
@@ -234,6 +280,7 @@
 <script>
 document.addEventListener('DOMContentLoaded', function () {
     const productMeta = @json($productCatalogJson);
+    const soProductLookup = @json($soProductLookupJson);
     const plantLogForm = document.getElementById('plantLogForm');
     const logModeSelect = document.getElementById('logModeSelect');
     const shiftWrapper = document.getElementById('shiftWrapper');
@@ -349,12 +396,42 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     }
 
+    function syncRmRowVariantOptions(row) {
+        const prodSel = row.querySelector('.entry-rm-product');
+        const varWrap = row.querySelector('.entry-rm-variant-wrap');
+        const varSel = row.querySelector('.entry-rm-variant');
+        if (!prodSel || !varWrap || !varSel) return;
+
+        const meta = productMeta[String(prodSel.value || '')];
+        if (meta && Array.isArray(meta.variants) && meta.variants.length > 0) {
+            const currentVal = varSel.value;
+            let opts = '<option value="">Auto-select Pack (by qty/stock)</option>';
+            meta.variants.forEach(v => {
+                const sel = String(currentVal) === String(v.id) ? 'selected' : '';
+                opts += `<option value="${v.id}" ${sel}>${v.label}</option>`;
+            });
+            varSel.innerHTML = opts;
+            varWrap.classList.remove('d-none');
+            if (window.erpSearchableSelect) window.erpSearchableSelect.enhance(varSel);
+            if (window.jQuery && window.jQuery(varSel).hasClass('select2-hidden-accessible')) {
+                window.jQuery(varSel).trigger('change.select2');
+            }
+        } else {
+            varSel.innerHTML = '<option value="">Auto-select Pack (by qty/stock)</option>';
+            varSel.value = '';
+            varWrap.classList.add('d-none');
+        }
+    }
+
     function bindRmRowEvents(card, row) {
         const prodSel = row.querySelector('.entry-rm-product');
         const valInput = row.querySelector('.entry-rm-value');
         if (prodSel) {
-            prodSel.addEventListener('change', () => updateRawMaterialSummary(card));
-            if (window.jQuery) window.jQuery(prodSel).on('change', () => updateRawMaterialSummary(card));
+            prodSel.addEventListener('change', () => {
+                syncRmRowVariantOptions(row);
+                updateRawMaterialSummary(card);
+            });
+            syncRmRowVariantOptions(row);
         }
         if (valInput) {
             valInput.addEventListener('input', () => updateRawMaterialSummary(card));
@@ -363,11 +440,12 @@ document.addEventListener('DOMContentLoaded', function () {
 
     function stripSelect2Clones(root) {
         root.querySelectorAll('.select2-container').forEach(el => el.remove());
-        root.querySelectorAll('select.select2-hidden-accessible').forEach(sel => {
+        root.querySelectorAll('select').forEach(sel => {
             sel.classList.remove('select2-hidden-accessible');
             sel.removeAttribute('data-select2-id');
             sel.removeAttribute('tabindex');
             sel.removeAttribute('aria-hidden');
+            delete sel.dataset.erpSearch;
             sel.style.display = '';
         });
     }
@@ -384,7 +462,33 @@ document.addEventListener('DOMContentLoaded', function () {
         const rmModeSelect = card.querySelector('.entry-rm-mode');
 
         function handleProductChange() {
-            const meta = productMeta[prodSelect.value];
+            const selectedProdId = String(prodSelect.value || '');
+            const activeSoId = String(soSelect.value || '');
+
+            if (activeSoId && selectedProdId) {
+                const soItems = soProductLookup[activeSoId] || card._activeSoItems || [];
+                const matchedItem = soItems.find(it =>
+                    String(it.head_product_id || '') === selectedProdId || String(it.product_id || '') === selectedProdId
+                );
+
+                if (!matchedItem) {
+                    soSelect.value = '';
+                    soItemInput.value = '';
+                    soHint.textContent = '';
+                    card._activeSoItems = [];
+                    if (window.jQuery && window.jQuery(soSelect).hasClass('select2-hidden-accessible')) {
+                        window.jQuery(soSelect).trigger('change.select2');
+                    }
+                } else {
+                    soItemInput.value = matchedItem.sales_order_item_id;
+                    soHint.textContent = `Target: ${matchedItem.name} — Remaining ${matchedItem.remaining_qty_mt} MT`;
+                }
+            } else if (!selectedProdId && !activeSoId) {
+                soItemInput.value = '';
+                soHint.textContent = '';
+            }
+
+            const meta = productMeta[selectedProdId];
             if (meta) {
                 if (meta.bag_size_kg && !bagInput.value) {
                     bagInput.value = meta.bag_size_kg;
@@ -401,7 +505,6 @@ document.addEventListener('DOMContentLoaded', function () {
         }
 
         prodSelect.addEventListener('change', handleProductChange);
-        if (window.jQuery) window.jQuery(prodSelect).on('change', handleProductChange);
 
         bagInput.addEventListener('input', () => {
             autoSelectBagForSize(card);
@@ -415,16 +518,18 @@ document.addEventListener('DOMContentLoaded', function () {
 
         card.querySelectorAll('.rm-row').forEach(row => bindRmRowEvents(card, row));
 
-        soSelect.addEventListener('change', function () {
-            const soId = this.value;
+        function handleSoChange() {
+            const soId = soSelect.value;
             soItemInput.value = '';
             soHint.textContent = '';
+            card._activeSoItems = [];
             if (!soId) return;
 
             fetch(`{{ route('production.logs.so-items') }}?sales_order_id=${soId}`)
                 .then(r => r.json())
                 .then(data => {
                     const items = data.items || [];
+                    card._activeSoItems = items;
                     if (!items.length) return;
                     const first = items[0];
                     soItemInput.value = first.sales_order_item_id;
@@ -442,7 +547,21 @@ document.addEventListener('DOMContentLoaded', function () {
                     }
                     updateBagPreview(card);
                 });
-        });
+        }
+        soSelect.addEventListener('change', handleSoChange);
+
+        const laborTypeSelect = card.querySelector('.entry-labor-type');
+        const laborValInput = card.querySelector('.entry-labor-value');
+        if (laborTypeSelect && laborValInput) {
+            const syncLaborMode = () => {
+                laborValInput.placeholder = laborTypeSelect.value === 'cost' ? 'Labor Cost' : 'No. of Workers';
+            };
+            syncLaborMode();
+            laborTypeSelect.addEventListener('change', function () {
+                laborValInput.value = '0';
+                syncLaborMode();
+            });
+        }
 
         card.querySelector('.add-rm-btn').addEventListener('click', function () {
             const rowsWrap = card.querySelector('.rm-rows');
@@ -451,8 +570,11 @@ document.addEventListener('DOMContentLoaded', function () {
             stripSelect2Clones(clone);
             clone.querySelectorAll('select, input').forEach(el => {
                 el.name = el.name.replace(/raw_materials\]\[\d+\]/, `raw_materials][${rowCount}]`);
+                el.required = false;
                 el.value = '';
             });
+            const varWrap = clone.querySelector('.entry-rm-variant-wrap');
+            if (varWrap) varWrap.classList.add('d-none');
             const calcEl = clone.querySelector('.entry-rm-calc-preview');
             if (calcEl) calcEl.textContent = '';
             const rmBtn = clone.querySelector('.remove-rm-btn');
@@ -463,6 +585,7 @@ document.addEventListener('DOMContentLoaded', function () {
             });
             bindRmRowEvents(card, clone);
             rowsWrap.appendChild(clone);
+            if (window.erpSearchableSelect) window.erpSearchableSelect.enhance(clone);
             updateRawMaterialSummary(card);
         });
     }
@@ -483,7 +606,13 @@ document.addEventListener('DOMContentLoaded', function () {
         clone.querySelectorAll('select, input, textarea').forEach(el => {
             if (el.name) el.name = el.name.replace(/entries\[\d+\]/, `entries[${idx}]`);
             if (el.tagName === 'INPUT' && el.type !== 'hidden') {
-                el.value = el.classList.contains('entry-packing-type') ? 'Manual' : '';
+                if (el.classList.contains('entry-packing-type')) {
+                    el.value = 'Manual';
+                } else if (el.classList.contains('entry-labor-value')) {
+                    el.value = '0';
+                } else {
+                    el.value = '';
+                }
             } else if (el.tagName === 'SELECT') {
                 el.selectedIndex = 0;
             }
@@ -499,6 +628,8 @@ document.addEventListener('DOMContentLoaded', function () {
         while (rmRows.children.length > 1) rmRows.lastElementChild.remove();
         const firstCalc = rmRows.querySelector('.entry-rm-calc-preview');
         if (firstCalc) firstCalc.textContent = '';
+        const firstVarWrap = rmRows.querySelector('.entry-rm-variant-wrap');
+        if (firstVarWrap) firstVarWrap.classList.add('d-none');
 
         const removeBtn = clone.querySelector('.remove-entry-btn');
         removeBtn.classList.remove('d-none');
@@ -507,6 +638,7 @@ document.addEventListener('DOMContentLoaded', function () {
         bindCardEvents(clone);
         updateRawMaterialSummary(clone);
         entriesContainer.appendChild(clone);
+        if (window.erpSearchableSelect) window.erpSearchableSelect.enhance(clone);
     });
 
     plantLogForm.addEventListener('submit', function (e) {
@@ -514,35 +646,38 @@ document.addEventListener('DOMContentLoaded', function () {
         entriesContainer.querySelectorAll('.entry-card').forEach((card, cardIdx) => {
             const mode = card.querySelector('.entry-rm-mode')?.value || 'percentage';
             const errBox = card.querySelector('.entry-rm-error');
-            if (mode !== 'percentage') {
-                if (errBox) errBox.classList.add('d-none');
-                return;
-            }
 
             let pctSum = 0;
-            let hasAnyRow = false;
+            let validCount = 0;
             let hasIncompleteRow = false;
 
             card.querySelectorAll('.rm-row').forEach(row => {
                 const prodId = row.querySelector('.entry-rm-product')?.value || '';
                 const val = parseFloat(row.querySelector('.entry-rm-value')?.value || '0');
                 if (prodId !== '' || val > 0) {
-                    hasAnyRow = true;
                     if (prodId === '' || !(val > 0)) {
                         hasIncompleteRow = true;
                     } else {
+                        validCount++;
                         pctSum += val;
                     }
                 }
             });
 
-            if (hasAnyRow && (hasIncompleteRow || Math.abs(pctSum - 100) > 0.01)) {
+            let errorText = '';
+            if (validCount === 0 && !hasIncompleteRow) {
+                errorText = `Product Entry #${cardIdx + 1}: Please enter at least one raw material or input finished good.`;
+            } else if (hasIncompleteRow) {
+                errorText = `Product Entry #${cardIdx + 1}: Select an input item and enter a quantity/percentage greater than 0 for every row.`;
+            } else if (mode === 'percentage' && Math.abs(pctSum - 100) > 0.01) {
+                const formatted = pctSum.toFixed(2).replace(/\.?0+$/, '');
+                errorText = `Product Entry #${cardIdx + 1}: Raw material percentages must total 100% (currently ${formatted}%).`;
+            }
+
+            if (errorText) {
                 e.preventDefault();
                 if (errBox) {
-                    const formatted = pctSum.toFixed(2).replace(/\.?0+$/, '');
-                    errBox.textContent = hasIncompleteRow
-                        ? `Product Entry #${cardIdx + 1}: Select a raw material and enter a percentage greater than 0 for every row.`
-                        : `Product Entry #${cardIdx + 1}: Raw material percentages must total 100% (currently ${formatted}%).`;
+                    errBox.textContent = errorText;
                     errBox.classList.remove('d-none');
                 }
                 if (!firstInvalidCard) firstInvalidCard = card;

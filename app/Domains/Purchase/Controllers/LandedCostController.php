@@ -3,7 +3,7 @@
 namespace App\Domains\Purchase\Controllers;
 
 use App\Domains\Inventory\Models\Vendor;
-use App\Domains\Purchase\Models\GoodsReceiptNote;
+use App\Domains\Purchase\Models\VendorBill;
 use App\Domains\Purchase\Repositories\LandedCostRepository;
 use App\Domains\Purchase\Services\LandedCostService;
 use App\Http\Controllers\Controller;
@@ -33,9 +33,11 @@ class LandedCostController extends Controller
         $this->authorizePurchase('purchase.landed_costs.create');
 
         $tenantId = require_tenant_id();
-        $grns = GoodsReceiptNote::where('tenant_id', $tenantId)
-            ->where('status', 'Approved')
-            ->orderBy('id', 'desc')
+        $bills = VendorBill::where('tenant_id', $tenantId)
+            ->whereNotIn('status', ['Cancelled', 'Draft', VendorBill::STATUS_ON_HOLD])
+            ->whereHas('items', fn ($q) => $q->whereNotNull('product_id'))
+            ->with('vendor:id,name')
+            ->orderByDesc('id')
             ->get();
 
         $vendors = Vendor::where('tenant_id', $tenantId)->get();
@@ -57,7 +59,7 @@ class LandedCostController extends Controller
             $v->type_label = $v->is_transporter ? 'Transporter / Logistics' : 'Supplier / Vendor';
         });
 
-        return view('modules.purchase.landed-costs.create', compact('grns', 'vendors'));
+        return view('modules.purchase.landed-costs.create', compact('bills', 'vendors'));
     }
 
     public function store(Request $request)
@@ -66,8 +68,8 @@ class LandedCostController extends Controller
 
         $request->validate([
             'voucher_date' => 'required|date',
-            'grn_ids' => 'required|array|min:1',
-            'grn_ids.*' => 'integer|exists:goods_receipt_notes,id',
+            'bill_ids' => 'required|array|min:1',
+            'bill_ids.*' => 'integer|exists:vendor_bills,id',
             'expenses' => 'required|array|min:1',
             'expenses.*.cost_head' => 'required|string',
             'expenses.*.vendor_id' => 'nullable|integer',
@@ -137,17 +139,22 @@ class LandedCostController extends Controller
         }
     }
 
-    public function getGrnItems(Request $request)
+    public function getBillItems(Request $request)
     {
         $tenantId = require_tenant_id();
-        $grnIds = $request->input('grn_ids', []);
+        $billIds = $request->input('bill_ids', []);
 
-        if (empty($grnIds)) {
+        if (empty($billIds)) {
             return response()->json(['items' => []]);
         }
 
-        $items = $this->landedCostService->previewGrnItems($tenantId, array_map('intval', (array) $grnIds));
+        $items = $this->landedCostService->previewBillItems($tenantId, array_map('intval', (array) $billIds));
         return response()->json(['items' => $items]);
+    }
+
+    public function getGrnItems(Request $request)
+    {
+        return $this->getBillItems($request);
     }
 
     private function authorizePurchase(string $permission): void

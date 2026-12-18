@@ -65,6 +65,8 @@
                         <a href="{{ route('production.orders.show', $entry->salesOrder->id) }}" class="badge bg-soft-info text-info text-decoration-none font-monospace">
                             SO: {{ $entry->salesOrder->sales_order_number }}
                         </a>
+                    @else
+                        <span class="badge bg-soft-secondary text-secondary">Direct Stock (No SO)</span>
                     @endif
                 </div>
                 <div class="card-body">

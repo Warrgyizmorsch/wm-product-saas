@@ -58,11 +58,15 @@ class PlantProductionLogController extends Controller
         $shifts = ProductionShift::where('tenant_id', $tenantId)->where('active', true)->orderBy('name')->get();
         $warehouses = Warehouse::where('tenant_id', $tenantId)->where('status', 'active')->orderByDesc('is_default')->orderBy('name')->get();
 
-        // Blind SO options: select ONLY non-financial columns
+        // Blind SO options: select ONLY non-financial columns + product IDs for mismatch auto-clear
         $salesOrders = SalesOrder::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->whereNull('deleted_at')
             ->whereIn('status', ['Confirmed', 'Processing', 'Partially Dispatched'])
+            ->with(['items' => function ($q) {
+                $q->select(['id', 'sales_order_id', 'product_id', 'item_name', 'quantity', 'produced_qty'])
+                    ->with(['product:id,name,parent_id,is_family_head,bag_size_kg,weight,uom_id', 'product.uom:id,code']);
+            }])
             ->orderByDesc('order_date')
             ->orderByDesc('id')
             ->get(['id', 'sales_order_number', 'order_date', 'shipment_date']);
@@ -72,7 +76,7 @@ class PlantProductionLogController extends Controller
             ->where('item_type', 'Goods')
             ->whereNull('parent_id')
             ->whereIn('type', ['finished_good', 'semi_finished'])
-            ->with(['uom', 'variants.uom', 'variants.bagProduct'])
+            ->with(['uom', 'variants.uom', 'variants.bagProduct', 'variants.warehouseStocks:id,product_id,warehouse_id,quantity'])
             ->orderBy('name')
             ->get(['id', 'name', 'sku', 'parent_id', 'is_family_head', 'variation_type', 'uom_id', 'bag_size_kg', 'weight', 'weight_unit', 'bag_product_id']);
 
@@ -146,10 +150,14 @@ class PlantProductionLogController extends Controller
             'entries.*.bag_product_id' => ['nullable', Rule::exists('products', 'id')->where('tenant_id', $tenantId)],
             'entries.*.remarks' => 'nullable|string|max:500',
             'entries.*.rm_input_mode' => 'nullable|in:percentage,fixed_kg',
-            'entries.*.raw_materials' => 'nullable|array',
+            'entries.*.raw_materials' => 'required|array|min:1',
             'entries.*.raw_materials.*.product_id' => ['nullable', Rule::exists('products', 'id')->where('tenant_id', $tenantId)],
+            'entries.*.raw_materials.*.consume_variant_id' => ['nullable', Rule::exists('products', 'id')->where('tenant_id', $tenantId)],
             'entries.*.raw_materials.*.quantity_mt' => 'nullable|numeric|min:0.0001',
             'entries.*.raw_materials.*.input_value' => 'nullable|numeric|min:0.0001',
+        ], [
+            'entries.*.raw_materials.required' => 'At least one raw material or input finished good is required.',
+            'entries.*.raw_materials.min' => 'At least one raw material or input finished good is required.',
         ]);
 
         try {

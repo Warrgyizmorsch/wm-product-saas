@@ -42,10 +42,6 @@
 
     <main class="nxl-container">
         <div class="nxl-content">
-            @if(request()->routeIs('production.*') || request()->is('production*'))
-                @include('partials.duralux.production-workflow-strip')
-            @endif
-
             {{-- Context bar: page title + status chips on the left, page actions on the right (ui-reference "SecondaryActionBar"). --}}
             <div class="page-header ax-context-bar">
                 <div class="page-header-left d-flex align-items-center gap-2 min-w-0">
