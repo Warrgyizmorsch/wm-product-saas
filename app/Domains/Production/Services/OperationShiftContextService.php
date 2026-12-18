@@ -80,28 +80,6 @@ class OperationShiftContextService
         $tenantId = $this->resolveTenantId($schedOp);
         $opStart = $schedOp->actual_start ?? $schedOp->orderOperation?->actual_start_time;
 
-        $shift = null;
-        $source = 'none';
-
-        if ($schedOp->active_shift_id) {
-            $pinned = ProductionShift::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->find($schedOp->active_shift_id);
-
-            if ($pinned instanceof ProductionShift) {
-                $shift = $pinned;
-                $source = 'pinned';
-            }
-        }
-
-        if (!$shift) {
-            ['shifts' => $pool, 'source' => $poolSource] = $this->resolveShiftPool($schedOp);
-            if ($pool->isNotEmpty()) {
-                $shift = $this->resolveActiveShiftFromPool($pool, $schedOp, $now, $opStart);
-                $source = $poolSource;
-            }
-        }
-
         $isSnoozed = $schedOp->shift_warning_snoozed_until !== null
             && $schedOp->shift_warning_snoozed_until->gt($now);
 
@@ -113,39 +91,50 @@ class OperationShiftContextService
 
         $isOvertime = (bool) $schedOp->is_overtime;
 
-        if (!$shift) {
-            return [
-                'has_shift'                     => false,
-                'shift_id'                      => null,
-                'shift_name'                    => null,
-                'shift_code'                    => null,
-                'start_time'                    => null,
-                'end_time'                      => null,
-                'is_overnight'                  => false,
-                'overtime_allowed'              => false,
-                'shift_start_at'                => null,
-                'shift_end_at'                  => null,
-                'seconds_remaining'             => null,
-                'seconds_until_end'             => null,
-                'minutes_remaining'             => null,
-                'is_in_shift'                   => false,
-                'is_nearing_end'                => false,
-                'has_ended'                     => false,
-                'is_snoozed'                    => $isSnoozed,
-                'shift_warning_snoozed_until'   => $schedOp->shift_warning_snoozed_until?->toIso8601String(),
-                'auto_pause_at'                 => $schedOp->auto_pause_at?->toIso8601String(),
-                'has_auto_pause_scheduled'      => $hasAutoPauseScheduled,
-                'auto_pause_pending'            => $autoPausePending,
-                'is_overtime'                   => $isOvertime,
-                'overtime_started_at'           => $schedOp->overtime_started_at?->toIso8601String(),
-                'exact_close_warned_at'         => $schedOp->exact_close_warned_at?->toIso8601String(),
-                'should_show_nearing_warning'   => false,
-                'should_show_exact_close_prompt'=> false,
-                'source'                        => 'none',
-            ];
+        // Subcontracted / external operations are run at the vendor — no shop-floor shift clock or ending warnings.
+        $orderOp = $schedOp->orderOperation;
+        if ($orderOp && ($orderOp->is_external || $orderOp->isOutsourced())) {
+            return $this->emptyShiftContext($schedOp, $isSnoozed, $hasAutoPauseScheduled, $autoPausePending, $isOvertime, 'external');
         }
 
-        $window = $this->findApplicableWindow($shift, $now, $opStart);
+        ['shifts' => $pool, 'source' => $poolSource] = $this->resolveShiftPool($schedOp);
+
+        if ($pool->isEmpty() && $schedOp->active_shift_id) {
+            $pinned = ProductionShift::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->find($schedOp->active_shift_id);
+            if ($pinned instanceof ProductionShift) {
+                $pool = collect([$pinned]);
+                $poolSource = 'pinned';
+            }
+        }
+
+        if ($pool->isEmpty()) {
+            return $this->emptyShiftContext($schedOp, $isSnoozed, $hasAutoPauseScheduled, $autoPausePending, $isOvertime, 'none');
+        }
+
+        // Manual batches use their own dedicated shift; machines use the section/resource effective operating window (union of active shifts).
+        if ($poolSource === 'manual_batch' || $pool->count() === 1) {
+            $shift = $pool->first();
+            $window = $this->findApplicableWindow($shift, $now, $opStart);
+            $shiftName = $shift->name;
+            $shiftCode = $shift->code;
+            $shiftId = (int) $shift->id;
+            $overtimeAllowed = (bool) $shift->overtime_allowed;
+            $source = $poolSource;
+        } else {
+            $effective = $this->findEffectivePoolWindow($pool, $now, $opStart);
+            $window = $effective['window'];
+            $endShift = $effective['end_shift'];
+            $shiftName = $effective['merged_count'] > 1
+                ? 'Effective Shift Window (' . $window['start']->format('H:i') . ' – ' . $window['end']->format('H:i') . ')'
+                : $endShift->name;
+            $shiftCode = $effective['merged_count'] > 1 ? 'EFFECTIVE' : $endShift->code;
+            $shiftId = (int) $endShift->id;
+            $overtimeAllowed = (bool) $endShift->overtime_allowed;
+            $source = $poolSource . '_effective';
+        }
+
         $shiftStart = $window['start'];
         $shiftEnd = $window['end'];
         $isInShift = (bool) $window['is_active'];
@@ -162,13 +151,13 @@ class OperationShiftContextService
 
         return [
             'has_shift'                     => true,
-            'shift_id'                      => (int) $shift->id,
-            'shift_name'                    => $shift->name,
-            'shift_code'                    => $shift->code,
-            'start_time'                    => substr((string) $shift->start_time, 0, 5),
-            'end_time'                      => substr((string) $shift->end_time, 0, 5),
+            'shift_id'                      => $shiftId,
+            'shift_name'                    => $shiftName,
+            'shift_code'                    => $shiftCode,
+            'start_time'                    => $shiftStart->format('H:i'),
+            'end_time'                      => $shiftEnd->format('H:i'),
             'is_overnight'                  => (bool) $window['is_overnight'],
-            'overtime_allowed'              => (bool) $shift->overtime_allowed,
+            'overtime_allowed'              => $overtimeAllowed,
             'shift_start_at'                => $shiftStart->toIso8601String(),
             'shift_end_at'                  => $shiftEnd->toIso8601String(),
             'seconds_remaining'             => $secondsRemaining,
@@ -435,6 +424,131 @@ class OperationShiftContextService
                 abs($now->timestamp - $window['end']->timestamp)
             );
         })->first();
+    }
+
+    private function emptyShiftContext(
+        ProductionScheduleOperation $schedOp,
+        bool $isSnoozed,
+        bool $hasAutoPauseScheduled,
+        bool $autoPausePending,
+        bool $isOvertime,
+        string $source
+    ): array {
+        return [
+            'has_shift'                     => false,
+            'shift_id'                      => null,
+            'shift_name'                    => null,
+            'shift_code'                    => null,
+            'start_time'                    => null,
+            'end_time'                      => null,
+            'is_overnight'                  => false,
+            'overtime_allowed'              => false,
+            'shift_start_at'                => null,
+            'shift_end_at'                  => null,
+            'seconds_remaining'             => null,
+            'seconds_until_end'             => null,
+            'minutes_remaining'             => null,
+            'is_in_shift'                   => false,
+            'is_nearing_end'                => false,
+            'has_ended'                     => false,
+            'is_snoozed'                    => $isSnoozed,
+            'shift_warning_snoozed_until'   => $schedOp->shift_warning_snoozed_until?->toIso8601String(),
+            'auto_pause_at'                 => $schedOp->auto_pause_at?->toIso8601String(),
+            'has_auto_pause_scheduled'      => $hasAutoPauseScheduled,
+            'auto_pause_pending'            => $autoPausePending,
+            'is_overtime'                   => $isOvertime,
+            'overtime_started_at'           => $schedOp->overtime_started_at?->toIso8601String(),
+            'exact_close_warned_at'         => $schedOp->exact_close_warned_at?->toIso8601String(),
+            'should_show_nearing_warning'   => false,
+            'should_show_exact_close_prompt'=> false,
+            'source'                        => $source,
+        ];
+    }
+
+    /**
+     * Merge overlapping/adjacent shift windows across the pool into effective operating blocks (union of shifts).
+     *
+     * @return array{window: array{start: Carbon, end: Carbon, is_active: bool, has_ended: bool, is_overnight: bool}, end_shift: ProductionShift, merged_count: int}
+     */
+    private function findEffectivePoolWindow(
+        Collection $pool,
+        Carbon $at,
+        ?Carbon $operationStart = null
+    ): array {
+        $instances = [];
+        foreach ($pool as $shift) {
+            foreach ($this->buildCandidateWindows($shift, $at) as $w) {
+                $instances[] = $w + ['shift' => $shift];
+            }
+        }
+
+        usort($instances, fn (array $a, array $b): int => $a['start']->timestamp <=> $b['start']->timestamp);
+
+        $merged = [];
+        foreach ($instances as $inst) {
+            if (empty($merged)) {
+                $merged[] = [
+                    'start'        => $inst['start'],
+                    'end'          => $inst['end'],
+                    'is_overnight' => $inst['is_overnight'],
+                    'end_shift'    => $inst['shift'],
+                    'merged_count' => 1,
+                ];
+                continue;
+            }
+
+            $lastIdx = count($merged) - 1;
+            if ($inst['start']->lte($merged[$lastIdx]['end'])) {
+                if ($inst['end']->gt($merged[$lastIdx]['end'])) {
+                    $merged[$lastIdx]['end'] = $inst['end'];
+                    $merged[$lastIdx]['end_shift'] = $inst['shift'];
+                    $merged[$lastIdx]['is_overnight'] = $merged[$lastIdx]['start']->day !== $inst['end']->day;
+                }
+                $merged[$lastIdx]['merged_count']++;
+            } else {
+                $merged[] = [
+                    'start'        => $inst['start'],
+                    'end'          => $inst['end'],
+                    'is_overnight' => $inst['is_overnight'],
+                    'end_shift'    => $inst['shift'],
+                    'merged_count' => 1,
+                ];
+            }
+        }
+
+        foreach ($merged as $block) {
+            if ($at->gte($block['start']) && $at->lt($block['end'])) {
+                return [
+                    'window'       => $block + ['is_active' => true, 'has_ended' => false],
+                    'end_shift'    => $block['end_shift'],
+                    'merged_count' => $block['merged_count'],
+                ];
+            }
+        }
+
+        $ended = collect($merged)
+            ->filter(fn (array $b): bool => $b['end']->lte($at) && ($operationStart === null || $b['end']->gt($operationStart)))
+            ->sortByDesc(fn (array $b): int => $b['end']->timestamp)
+            ->first();
+
+        if ($ended !== null) {
+            return [
+                'window'       => $ended + ['is_active' => false, 'has_ended' => true],
+                'end_shift'    => $ended['end_shift'],
+                'merged_count' => $ended['merged_count'],
+            ];
+        }
+
+        $upcoming = collect($merged)
+            ->filter(fn (array $b): bool => $b['start']->gt($at))
+            ->sortBy(fn (array $b): int => $b['start']->timestamp)
+            ->first() ?? $merged[0];
+
+        return [
+            'window'       => $upcoming + ['is_active' => false, 'has_ended' => false],
+            'end_shift'    => $upcoming['end_shift'],
+            'merged_count' => $upcoming['merged_count'],
+        ];
     }
 
     private function resolveTenantId(ProductionScheduleOperation $schedOp): int
