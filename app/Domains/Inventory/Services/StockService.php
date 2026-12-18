@@ -383,18 +383,10 @@ class StockService
                 ->first();
 
             $currentQty = $stock ? (float)$stock->quantity : 0.0;
-            $reservedQty = $stock ? (float)($stock->reserved_qty ?? 0.0) : 0.0;
-            $unreserved = max(0.0, $currentQty - $reservedQty);
 
             if (round($quantity, 4) > round($currentQty, 4)) {
                 throw \Illuminate\Validation\ValidationException::withMessages([
                     'quantity' => "Insufficient stock on hand for product '{$product->name}'. Requested: {$quantity}, Available on hand: {$currentQty}."
-                ]);
-            }
-
-            if (round($quantity, 4) > round($unreserved, 4)) {
-                throw \Illuminate\Validation\ValidationException::withMessages([
-                    'quantity' => "Insufficient unreserved stock for product '{$product->name}'. Requested: {$quantity}, Available unreserved: {$unreserved} (Total on hand: {$currentQty}, Reserved: {$reservedQty})."
                 ]);
             }
 

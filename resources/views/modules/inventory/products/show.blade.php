@@ -338,9 +338,6 @@
                                                     <span class="badge {{ $product->track_batch ? 'bg-soft-success text-success' : 'bg-soft-secondary text-muted' }} fs-11">
                                                         {{ __('inventory.batch_tracking') }}: {{ $product->track_batch ? __('inventory.enabled') : __('inventory.disabled') }}
                                                     </span>
-                                                    <span class="badge {{ $product->track_serial_number ? 'bg-soft-success text-success' : 'bg-soft-secondary text-muted' }} fs-11">
-                                                        {{ __('inventory.serial_tracking') }}: {{ $product->track_serial_number ? __('inventory.enabled') : __('inventory.disabled') }}
-                                                    </span>
                                                 </div>
                                             </td>
                                         </tr>
@@ -490,7 +487,6 @@
                                             <th>{{ __('inventory.warehouse_code') }}</th>
                                             <th>{{ __('inventory.warehouse_name') }}</th>
                                             <th class="text-end">{{ __('inventory.stock_on_hand') }}</th>
-                                            <th class="text-end">{{ __('inventory.reserved_stock') }}</th>
                                             <th class="text-end">{{ __('inventory.available_stock') }}</th>
                                             <th class="text-end">{{ __('inventory.valuation_cost') }}</th>
                                             <th class="text-end">{{ __('inventory.total_asset_value') }}</th>
@@ -503,8 +499,7 @@
                                             @foreach($warehouses as $wh)
                                                 @php
                                                     $qty = $product->variants->sum(fn($v) => $v->warehouseStocks->where('warehouse_id', $wh->id)->sum('quantity'));
-                                                    $reserved = $product->variants->sum(fn($v) => $v->warehouseStocks->where('warehouse_id', $wh->id)->sum('reserved_qty'));
-                                                    $available = $product->variants->sum(fn($v) => $v->warehouseStocks->where('warehouse_id', $wh->id)->sum('available_qty'));
+                                                    $available = $qty;
                                                     
                                                     if ($isFifoMethod) {
                                                         $whLots = $product->stockTransactions
@@ -532,7 +527,6 @@
                                                     <td class="fw-semibold">{{ $wh->code }}</td>
                                                     <td>{{ $wh->name }}</td>
                                                     <td class="text-end fw-bold text-dark">{{ fmod($qty, 1) == 0.0 ? number_format($qty, 0) : number_format($qty, 2) }}</td>
-                                                    <td class="text-end text-warning fw-semibold">{{ fmod($reserved, 1) == 0.0 ? number_format($reserved, 0) : number_format($reserved, 2) }}</td>
                                                     <td class="text-end text-success fw-bold">{{ fmod($available, 1) == 0.0 ? number_format($available, 0) : number_format($available, 2) }}</td>
                                                     <td class="text-end">
                                                         @if($isFifoMethod)
@@ -585,8 +579,7 @@
                                                     <td class="fw-semibold">{{ $ws->warehouse?->code ?? 'N/A' }}</td>
                                                     <td>{{ $ws->warehouse?->name ?? 'N/A' }}</td>
                                                     <td class="text-end fw-bold text-dark">{{ fmod($ws->quantity, 1) == 0.0 ? number_format($ws->quantity, 0) : number_format($ws->quantity, 2) }}</td>
-                                                    <td class="text-end text-warning fw-semibold">{{ fmod($ws->reserved_qty, 1) == 0.0 ? number_format($ws->reserved_qty, 0) : number_format($ws->reserved_qty, 2) }}</td>
-                                                    <td class="text-end text-success fw-bold">{{ fmod($ws->available_qty, 1) == 0.0 ? number_format($ws->available_qty, 0) : number_format($ws->available_qty, 2) }}</td>
+                                                    <td class="text-end text-success fw-bold">{{ fmod($ws->quantity, 1) == 0.0 ? number_format($ws->quantity, 0) : number_format($ws->quantity, 2) }}</td>
                                                     <td class="text-end">
                                                         @if($isFifoMethod)
                                                             @if((float)$ws->quantity <= 0)

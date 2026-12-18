@@ -432,10 +432,6 @@
                                     <label class="odoo-form-label">{{ __('inventory.advanced_tracking') }}</label>
                                     <div class="flex-grow-1">
                                         <div class="form-check form-check-inline mt-1">
-                                            <input class="form-check-input" type="checkbox" name="track_serial_number" id="trackSerial" value="1">
-                                            <label class="form-check-label" for="trackSerial">{{ __('inventory.track_serials') }}</label>
-                                        </div>
-                                        <div class="form-check form-check-inline mt-1 ms-3">
                                             <input class="form-check-input" type="checkbox" name="track_batch" id="trackBatch" value="1">
                                             <label class="form-check-label" for="trackBatch">{{ __('inventory.track_batches') }}</label>
                                         </div>

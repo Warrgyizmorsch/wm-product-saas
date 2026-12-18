@@ -842,9 +842,9 @@ class ProductController extends Controller
         return response()->json([
             'success' => true,
             'physical_qty' => $physicalQty,
-            'reserved_qty' => $reservedQty,
-            'item_reserved_qty' => $itemReservedQty,
-            'available_qty' => $availableQty,
+            'reserved_qty' => 0.0,
+            'item_reserved_qty' => 0.0,
+            'available_qty' => $physicalQty,
             'track_serial_number' => (bool)($product?->track_serial_number),
             'track_batch' => (bool)($product?->track_batch),
             'available_batches' => $availableBatches,

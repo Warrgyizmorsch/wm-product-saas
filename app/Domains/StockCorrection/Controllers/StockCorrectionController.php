@@ -12,6 +12,7 @@ use App\Domains\StockCorrection\Services\StockCorrectionService;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Schema;
 
 /** P2-04 — Stock Correction: list, request (create / edit), approval, QC stages, one-time process and completion. */
 class StockCorrectionController extends Controller
@@ -207,14 +208,20 @@ class StockCorrectionController extends Controller
             ->get(['id', 'name', 'sku', 'weight', 'family', 'uom_id'])
             ->map(fn ($p) => ['id' => $p->id, 'name' => $p->name, 'sku' => $p->sku, 'weight' => (float) $p->weight, 'family' => $p->family, 'unit' => $p->uom?->code ?: ($p->uom?->name ?: '')])
             ->values();
-        $productionOrders = ProductionOrder::with('product:id,name')->where('type', ProductionOrder::TYPE_PRODUCTION)
-            ->whereNotIn('status', [ProductionOrder::STATUS_CANCELLED, ProductionOrder::STATUS_COMPOSITION_PENDING])
-            ->orderByDesc('id')->limit(200)->get()
-            ->map(fn ($o) => ['id' => $o->id, 'number' => $o->order_number, 'product_id' => $o->product_id, 'product' => $o->product?->name, 'quantity' => (float) $o->quantity_ordered])->values();
-        $purchaseOrders = PurchaseOrder::with('items.product:id,name')->where('status', '!=', 'Cancelled')->orderByDesc('id')->limit(200)->get()
-            ->map(fn ($o) => ['id' => $o->id, 'number' => $o->purchase_order_number, 'items' => $o->items->filter(fn ($i) => $i->product_id)
-                ->map(fn ($i) => ['product_id' => $i->product_id, 'name' => $i->product?->name, 'quantity' => (float) $i->quantity, 'received' => (float) $i->received_qty])->values()])->values();
-        $plans = ProductionQualityPlan::approved()->orderBy('name')->get(['id', 'name', 'product_id']);
+        $productionOrders = Schema::hasTable('production_orders')
+            ? ProductionOrder::with('product:id,name')->where('type', ProductionOrder::TYPE_PRODUCTION)
+                ->whereNotIn('status', [ProductionOrder::STATUS_CANCELLED, ProductionOrder::STATUS_COMPOSITION_PENDING])
+                ->orderByDesc('id')->limit(200)->get()
+                ->map(fn ($o) => ['id' => $o->id, 'number' => $o->order_number, 'product_id' => $o->product_id, 'product' => $o->product?->name, 'quantity' => (float) $o->quantity_ordered])->values()
+            : collect();
+        $purchaseOrders = Schema::hasTable('purchase_orders')
+            ? PurchaseOrder::with('items.product:id,name')->where('status', '!=', 'Cancelled')->orderByDesc('id')->limit(200)->get()
+                ->map(fn ($o) => ['id' => $o->id, 'number' => $o->purchase_order_number, 'items' => $o->items->filter(fn ($i) => $i->product_id)
+                    ->map(fn ($i) => ['product_id' => $i->product_id, 'name' => $i->product?->name, 'quantity' => (float) $i->quantity, 'received' => (float) $i->received_qty])->values()])->values()
+            : collect();
+        $plans = Schema::hasTable('production_quality_plans')
+            ? ProductionQualityPlan::approved()->orderBy('name')->get(['id', 'name', 'product_id'])
+            : collect();
 
         return [
             'products' => $products,

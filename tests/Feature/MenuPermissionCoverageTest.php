@@ -32,7 +32,6 @@ class MenuPermissionCoverageTest extends TestCase
         'supply-chain.dashboard',
 
         // Inventory — policy classes exist for some of these but are never invoked.
-        'inventory.serial-numbers.index',
         'inventory.batches.index',
         'inventory.transfers.index',
         'inventory.adjustments.index',

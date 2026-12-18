@@ -6,7 +6,6 @@ use App\Domains\Inventory\Controllers\Api\WarehouseApiController;
 use App\Domains\Inventory\Controllers\Api\StockTransferApiController;
 use App\Domains\Inventory\Controllers\Api\StockAdjustmentApiController;
 use App\Domains\Inventory\Controllers\Api\BatchApiController;
-use App\Domains\Inventory\Controllers\Api\SerialNumberApiController;
 use App\Domains\Inventory\Controllers\Api\StockLedgerApiController;
 use App\Domains\Inventory\Controllers\Api\InventoryReportApiController;
 use App\Domains\Inventory\Controllers\Api\BarcodeApiController;
@@ -93,16 +92,6 @@ Route::prefix('api/inventory')->middleware(['throttle:60,1'])->name('api.invento
         Route::get('/{id}', [BatchApiController::class, 'show'])->name('show');
         Route::match(['put', 'patch'], '/{id}', [BatchApiController::class, 'update'])->name('update');
         Route::delete('/{id}', [BatchApiController::class, 'destroy'])->name('destroy');
-    });
-
-    // Serial Number Tracking APIs
-    Route::prefix('serials')->name('serials.')->group(function () {
-        Route::get('/export', [SerialNumberApiController::class, 'export'])->name('export');
-        Route::get('/', [SerialNumberApiController::class, 'index'])->name('index');
-        Route::post('/', [SerialNumberApiController::class, 'store'])->name('store');
-        Route::get('/{id}', [SerialNumberApiController::class, 'show'])->name('show');
-        Route::match(['put', 'patch'], '/{id}', [SerialNumberApiController::class, 'update'])->name('update');
-        Route::delete('/{id}', [SerialNumberApiController::class, 'destroy'])->name('destroy');
     });
 
     // Stock Ledger / Transaction Ledger APIs

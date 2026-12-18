@@ -418,16 +418,14 @@
             success: function(res) {
                 if (res && res.success) {
                     const avail = parseFloat(res.available_qty) || 0;
-                    const resv = parseFloat(res.reserved_qty) || 0;
                     const phys = parseFloat(res.physical_qty) || 0;
 
                     let html = '';
                     if (avail <= 0) {
-                        html += `<span class="badge bg-soft-danger text-danger border border-danger-subtle px-2 py-0.5 rounded-pill fw-bold"><i class="feather-x-circle me-1"></i>Out of Stock (0 Net Avail)</span>`;
+                        html += `<span class="badge bg-soft-danger text-danger border border-danger-subtle px-2 py-0.5 rounded-pill fw-bold"><i class="feather-x-circle me-1"></i>Out of Stock (0 Avail)</span>`;
                     } else {
-                        html += `<span class="badge bg-soft-success text-success border border-success-subtle px-2 py-0.5 rounded-pill fw-bold"><i class="feather-check-circle me-1"></i>Net Avail: ${avail}</span>`;
+                        html += `<span class="badge bg-soft-success text-success border border-success-subtle px-2 py-0.5 rounded-pill fw-bold"><i class="feather-check-circle me-1"></i>Avail: ${avail}</span>`;
                     }
-                    html += `<span class="badge bg-soft-warning text-warning border border-warning-subtle px-2 py-0.5 rounded-pill fw-medium">Reserved: ${resv}</span>`;
                     html += `<span class="badge bg-soft-secondary text-muted border border-secondary-subtle px-2 py-0.5 rounded-pill fw-medium">Physical: ${phys}</span>`;
 
                     $badgeContainer.html(html);

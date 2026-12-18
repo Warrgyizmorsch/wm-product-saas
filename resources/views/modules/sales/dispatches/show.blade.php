@@ -130,7 +130,7 @@
                             <h3 class="fw-bold text-dark mb-0 fs-22 tracking-tight">{{ $dispatch->dispatch_number }}</h3>
                             @php
                                 $badgeDetails = match($dispatch->status) {
-                                    'Confirmed' => ['cls' => 'bg-soft-warning text-warning border border-warning-subtle', 'icon' => 'feather-box', 'label' => 'Confirmed • Stock Allocated / Reserved'],
+                                    'Confirmed' => ['cls' => 'bg-soft-warning text-warning border border-warning-subtle', 'icon' => 'feather-box', 'label' => 'Confirmed • Ready to Ship'],
                                     'Shipped', 'Dispatched' => ['cls' => 'bg-soft-info text-info border border-info-subtle', 'icon' => 'feather-truck', 'label' => 'In Transit • Dispatched'],
                                     'Delivered' => ['cls' => 'bg-soft-success text-success border border-success-subtle', 'icon' => 'feather-check-circle', 'label' => 'Delivered • POD Verified'],
                                     'Cancelled' => ['cls' => 'bg-soft-danger text-danger border border-danger-subtle', 'icon' => 'feather-x-circle', 'label' => 'Cancelled'],
@@ -362,7 +362,7 @@
                                     <td class="text-center">
                                         @if ($dispatch->status === 'Confirmed')
                                             <span class="badge bg-soft-warning text-warning border border-warning-subtle fs-11 px-2 py-0.5">
-                                                <i class="feather-box me-1"></i>Allocated (Stock Reserved)
+                                                <i class="feather-box me-1"></i>Ready to Ship
                                             </span>
                                         @elseif (in_array($dispatch->status, ['Shipped', 'Dispatched']))
                                             <span class="badge bg-soft-info text-info border border-info-subtle fs-11 px-2 py-0.5">
@@ -549,7 +549,7 @@
                 <div class="alert alert-danger py-2.5 px-3 fs-13 mb-3 d-flex align-items-start">
                     <i class="feather-alert-circle me-2 fs-16 text-danger mt-0.5 flex-shrink-0"></i>
                     <div>
-                        <strong>Are you sure?</strong> You are about to cancel Dispatch Order <strong>{{ $dispatch->dispatch_number }}</strong>. All reserved inventory for this dispatch order will be automatically unallocated and restored to available warehouse stock.
+                        <strong>Are you sure?</strong> You are about to cancel Dispatch Order <strong>{{ $dispatch->dispatch_number }}</strong>.
                     </div>
                 </div>
                 <label for="dispatchCancelReason" class="form-label fw-semibold fs-13">Reason for Cancellation</label>

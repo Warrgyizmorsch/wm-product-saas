@@ -216,18 +216,17 @@
                                 <tr>
                                     <th style="width: 26%;" class="ps-3">Product Details</th>
                                     <th style="width: 20%;">Warehouse Location</th>
-                                    <th class="text-end mr-col" style="width: 7%;">Ordered</th>
-                                    <th class="text-end mr-col" style="width: 7%;">Available</th>
-                                    <th class="text-end mr-col" style="width: 7%;">Reserved</th>
-                                    <th class="text-end mr-col" style="width: 7%;">Dispatched</th>
-                                    <th class="text-end mr-col" style="width: 7%;">Remaining</th>
-                                    <th class="text-end pe-2" style="width: 14%;">Dispatch Qty</th>
-                                    <th class="text-center" style="width: 5%;">Action</th>
+                                    <th class="text-end mr-col" style="width: 8%;">Ordered</th>
+                                    <th class="text-end mr-col" style="width: 8%;">Available</th>
+                                    <th class="text-end mr-col" style="width: 8%;">Dispatched</th>
+                                    <th class="text-end mr-col" style="width: 8%;">Remaining</th>
+                                    <th class="text-end pe-2" style="width: 16%;">Dispatch Qty</th>
+                                    <th class="text-center" style="width: 6%;">Action</th>
                                 </tr>
                             </thead>
                             <tbody id="dispatchItemsBody" class="fs-13">
                                 <tr id="emptyItemsRow">
-                                    <td colspan="9" class="text-center py-4 text-muted fs-12">
+                                    <td colspan="8" class="text-center py-4 text-muted fs-12">
                                         <i class="feather-info me-1"></i>No items selected.
                                     </td>
                                 </tr>
@@ -814,7 +813,6 @@
                             <td class="align-top"><span class="text-muted fs-12">—</span></td>
                             <td class="text-end align-top">${item.quantity_ordered}</td>
                             <td class="text-end fw-semibold text-success align-top">${(Number(item.available_qty) || 0) % 1 === 0 ? (Number(item.available_qty) || 0) : parseFloat(Number(item.available_qty).toFixed(2))}</td>
-                            <td class="text-end align-top">${(Number(item.quantity_reserved) || 0) % 1 === 0 ? (Number(item.quantity_reserved) || 0) : parseFloat(Number(item.quantity_reserved).toFixed(2))}</td>
                             <td class="text-end fw-bold text-success align-top">${item.already_dispatched}</td>
                             <td class="text-end fw-bold text-muted align-top">0</td>
                             <td class="text-end align-top">
@@ -839,7 +837,6 @@
                             <td class="align-middle"><select name="items[${index}][warehouse_id]" class="form-select odoo-table-select odoo-select2 item-warehouse-select" data-index="${index}">${options}</select></td>
                             <td class="text-end fw-semibold mr-col align-middle">${item.quantity_ordered}</td>
                             <td class="text-end fw-semibold text-success mr-col align-middle avail-qty-cell">${(Number(item.available_qty) || 0) % 1 === 0 ? (Number(item.available_qty) || 0) : parseFloat(Number(item.available_qty).toFixed(2))}</td>
-                            <td class="text-end fw-semibold text-info mr-col align-middle reserved-qty-cell">${(Number(item.quantity_reserved) || 0) % 1 === 0 ? (Number(item.quantity_reserved) || 0) : parseFloat(Number(item.quantity_reserved).toFixed(2))}</td>
                             <td class="text-end fw-bold mr-col align-middle ${item.already_dispatched > 0 ? 'text-warning' : 'text-muted'}">${item.already_dispatched}</td>
                             <td class="text-end fw-bold text-primary mr-col align-middle">${item.remaining_qty}</td>
                             <td class="text-end pe-2 align-middle qty-cell">
@@ -1031,12 +1028,7 @@
                 avail = parseFloat($tr.attr('data-available-qty')) || 0;
             }
 
-            let reserved = 0;
-            if ($reservedCell.length) {
-                reserved = parseFloat($reservedCell.text().trim()) || 0;
-            }
-
-            const totalUsableStock = reserved + avail;
+            const totalUsableStock = avail;
 
             const $qtyCell = $tr.find('.qty-cell');
             let $error = $qtyCell.length ? $qtyCell.find('.qty-error-msg') : $tr.find('.qty-error-msg');
@@ -1055,7 +1047,7 @@
             if (isNaN(val) || val <= 0) {
                 errorMsg = 'Dispatch Qty must be greater than 0.';
             } else if ($availCell.length && totalUsableStock <= 0) {
-                errorMsg = 'No stock available in selected warehouse (Reserved: ' + reserved + ', Available: ' + avail + ').';
+                errorMsg = 'No stock available in selected warehouse (Available: ' + avail + ').';
             } else if ($availCell.length && val > totalUsableStock) {
                 errorMsg = 'Exceeded available stock (' + val + ' requested > ' + totalUsableStock + ' available).';
             } else if (remainingMax !== Infinity && val > remainingMax) {
