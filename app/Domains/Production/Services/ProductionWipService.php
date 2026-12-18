@@ -906,12 +906,13 @@ class ProductionWipService
 
                 $isAllQcPassed = $isQcRequired
                     && $goodOutput > 0
+                    && ($plannedQty <= 0 || $goodOutput >= ($plannedQty - 0.0001))
                     && app(\App\Domains\Production\Services\MesExecutionService::class)->getPendingQcQuantity($sourceOp->id, $batchId) <= 0.0001;
 
-                $batchCompletedAtOp = ($expectedInput > 0 && $processedAtCurrentOp >= $expectedInput)
+                $batchCompletedAtOp = ($expectedInput > 0 && $processedAtCurrentOp >= $expectedInput && (!$isQcRequired || $goodOutput >= ($plannedQty - 0.0001)))
                     || ($goodOutput >= $plannedQty && $plannedQty > 0)
                     || ($sourceOp->status === ProductionOrderOperation::STATUS_COMPLETED)
-                    || ($sourceOp->is_external && $sourceOp->status !== 'subcontract_qc_pending' && $readyToTransfer > 0)
+                    || ($sourceOp->is_external && $sourceOp->status !== 'subcontract_qc_pending' && $readyToTransfer > 0 && ($plannedQty <= 0 || $goodOutput >= ($plannedQty - 0.0001)))
                     || ($isAllQcPassed && $readyToTransfer > 0);
 
                 // Transfer Chunk Determination

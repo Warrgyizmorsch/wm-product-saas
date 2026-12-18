@@ -1062,7 +1062,7 @@ class ProductionReadinessService
 
             if ($prevOp->status === ProductionOrderOperation::STATUS_COMPLETED) {
                 $availableWip = max($produced, $transferred);
-            } elseif ($isOverlap || $transferred > 0) {
+            } elseif ($isOverlap) {
                 $availableWip = $transferred;
             } else {
                 $availableWip = 0.0;

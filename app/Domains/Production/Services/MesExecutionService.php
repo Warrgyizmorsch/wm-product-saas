@@ -163,10 +163,8 @@ class MesExecutionService
                                 ? (float) ($predOrderOp->quantity_produced ?? 0)
                                 : max((float) ($predOrderOp->quantity_claimed ?? 0), (float) ($predOrderOp->quantity_produced ?? 0));
                             if (
-                                ($orderOp && (float) $orderOp->quantity_transferred_in > 0)
-                                || ((float) $predOrderOp->quantity_transferred_out > 0)
-                                || ($schedOp->status === ProductionScheduleOperation::STATUS_READY)
-                                || ($transferBatch > 0 && $passedOrClaimed >= $transferBatch)
+                                ($transferBatch > 0 && $passedOrClaimed >= $transferBatch)
+                                || ($transferBatch <= 0 && !$predQcRequired && ($orderOp && (float) $orderOp->quantity_transferred_in > 0 || (float) $predOrderOp->quantity_transferred_out > 0))
                             ) {
                                 return false;
                             }
