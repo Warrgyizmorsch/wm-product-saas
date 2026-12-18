@@ -1103,75 +1103,15 @@
         const $pane = $(`#serial_pane_${idx}`);
         const $spinner = $pane.find('.serial-loading-spinner');
 
-        state.isLoading = true;
-        $spinner.removeClass('d-none');
-
-        $.ajax({
-            url: "{{ route('inventory.products.availableSerials') }}",
-            data: {
-                warehouse_id: whId,
-                product_id: prodId,
-                batch_id: batchId,
-                search: state.search,
-                page: state.page,
-                per_page: 20
-            },
-            success: function(res) {
-                state.isLoading = false;
-                $spinner.addClass('d-none');
-
-                if (res && res.success) {
-                    if (append) {
-                        state.serials = state.serials.concat(res.serials || []);
-                    } else {
-                        state.serials = res.serials || [];
-                    }
-                    state.totalSerials = res.total;
-                    state.hasMore = !!res.has_more;
-                    populateSerialOptions($row, idx, append);
-                }
-            },
-            error: function() {
-                state.isLoading = false;
-                $spinner.addClass('d-none');
-            }
-        });
+        state.isLoading = false;
+        state.serials = [];
+        state.hasMore = false;
+        $spinner.addClass('d-none');
     }
 
-    // ================= AUTO-GENERATE SERIALS MODAL =================
+    // ================= AUTO-GENERATE SERIALS MODAL (Disabled — Batch-only tracking) =================
     $(document).on('click', '.btn-open-auto-serial', function() {
-        const idx = $(this).data('idx');
-        const prodId = $(this).data('product-id');
-        const prodName = $(this).data('product-name');
-        const prefix = $(this).data('prefix') || 'SN-';
-        const count = parseInt($(this).attr('data-count')) || parseInt($(this).data('count')) || 1;
-
-        $('#auto_serial_target_idx').val(idx);
-        $('#auto_serial_prod_id').val(prodId);
-        $('#auto_serial_product_name').text(prodName);
-        $('#auto_serial_prefix').val(prefix);
-        $('#auto_serial_count').val(count);
-        $('#auto_serial_start').val(1001);
-
-        updateAutoSerialPreview();
-
-        // Fetch sequence from API
-        if (prodId) {
-            $.ajax({
-                url: "{{ route('inventory.products.nextSerialSequence') }}",
-                data: { product_id: prodId, prefix: prefix },
-                success: function(res) {
-                    if (res && res.success && res.next_number) {
-                        $('#auto_serial_start').val(res.next_number);
-                        if (res.prefix) $('#auto_serial_prefix').val(res.prefix);
-                        updateAutoSerialPreview();
-                    }
-                }
-            });
-        }
-
-        const modal = new bootstrap.Modal(document.getElementById('autoSerialModal'));
-        modal.show();
+        return;
     });
 
     $('#auto_serial_prefix, #auto_serial_start, #auto_serial_count').on('input change', function() {

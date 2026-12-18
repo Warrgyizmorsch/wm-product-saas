@@ -768,91 +768,17 @@
 
         if (!fromWhId || !prodId || !state.hasMore || state.isLoading) return;
 
-        state.isLoading = true;
-        $spinner.removeClass('d-none');
-        state.page = (state.page || 1) + 1;
-
-        $.ajax({
-            url: "{{ route('inventory.products.availableSerials') }}",
-            data: {
-                warehouse_id: fromWhId,
-                product_id: prodId,
-                batch_id: state.selectedBatchId,
-                search: state.search,
-                page: state.page,
-                per_page: 20
-            },
-            success: function(res) {
-                state.isLoading = false;
-                $spinner.addClass('d-none');
-
-                if (res && res.success && res.serials && res.serials.length > 0) {
-                    state.lastLoadedChunk = res.serials;
-                    state.serials = state.serials.concat(res.serials);
-                    state.hasMore = !!res.has_more;
-                    state.totalSerials = res.total;
-
-                    populateSerialOptions($row, rowIndex, true);
-                } else {
-                    state.hasMore = false;
-                }
-            },
-            error: function() {
-                state.isLoading = false;
-                $spinner.addClass('d-none');
-                state.hasMore = false;
-            }
-        });
+        state.isLoading = false;
+        state.hasMore = false;
+        $spinner.addClass('d-none');
     }
 
-    // Search input inside serials dropdown (debounced 250ms)
-    let searchDebounceTimer = null;
+    // Search input inside serials dropdown (no-op — batch-only tracking)
     $(document).on('input', '.serial-search-input', function() {
-        const $input = $(this);
-        const $row = $input.closest('tr');
-        const rowIndex = $row.data('row-index') !== undefined ? $row.data('row-index') : $row.index();
-        const state = rowTrackingState[rowIndex];
-        const searchVal = $input.val().trim();
-
-        clearTimeout(searchDebounceTimer);
-        searchDebounceTimer = setTimeout(function() {
-            state.search = searchVal;
-            state.page = 1;
-            state.isLoading = false;
-
-            const fromWhId = $('#fromWarehouseSelect').val();
-            const prodId = $row.find('.product-select').val();
-            const $loading = $row.find('.serial-loading-indicator');
-
-            $loading.removeClass('d-none');
-
-            $.ajax({
-                url: "{{ route('inventory.products.availableSerials') }}",
-                data: {
-                    warehouse_id: fromWhId,
-                    product_id: prodId,
-                    batch_id: state.selectedBatchId,
-                    search: state.search,
-                    page: 1,
-                    per_page: 20
-                },
-                success: function(res) {
-                    $loading.addClass('d-none');
-                    if (res && res.success) {
-                        state.serials = res.serials || [];
-                        state.hasMore = !!res.has_more;
-                        state.totalSerials = res.total;
-                        populateSerialOptions($row, rowIndex, false);
-                    }
-                },
-                error: function() {
-                    $loading.addClass('d-none');
-                }
-            });
-        }, 250);
+        return;
     });
 
-    // Batch Select change: filter serials if batch_and_serial
+    // Batch Select change
     $(document).on('change', '.batch-select', function() {
         const $row = $(this).closest('tr');
         const rowIndex = $row.data('row-index') !== undefined ? $row.data('row-index') : $row.index();
@@ -860,32 +786,6 @@
         const batchId = $(this).val();
 
         state.selectedBatchId = batchId || null;
-
-        if (state.trackingType === 'batch_and_serial') {
-            state.page = 1;
-            state.search = '';
-            const fromWhId = $('#fromWarehouseSelect').val();
-            const prodId = $row.find('.product-select').val();
-
-            $.ajax({
-                url: "{{ route('inventory.products.availableSerials') }}",
-                data: {
-                    warehouse_id: fromWhId,
-                    product_id: prodId,
-                    batch_id: state.selectedBatchId,
-                    page: 1,
-                    per_page: 20
-                },
-                success: function(res) {
-                    if (res && res.success) {
-                        state.serials = res.serials || [];
-                        state.hasMore = !!res.has_more;
-                        state.totalSerials = res.total;
-                        populateSerialOptions($row, rowIndex, false);
-                    }
-                }
-            });
-        }
     });
 
     function validateQty($row) {
