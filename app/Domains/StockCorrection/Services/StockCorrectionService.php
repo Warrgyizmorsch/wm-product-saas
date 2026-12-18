@@ -4,27 +4,29 @@ namespace App\Domains\StockCorrection\Services;
 
 use App\Domains\Inventory\Models\Product;
 use App\Domains\Inventory\Services\StockService;
+use App\Domains\Production\Models\PlantProductionLog;
 use App\Domains\Production\Models\ProductionOrder;
-use App\Domains\Production\Services\ProductionEventService;
 use App\Domains\Purchase\Models\PurchaseOrder;
+use App\Domains\Purchase\Models\VendorBill;
+use App\Domains\Sales\Models\SalesOrder;
 use App\Domains\StockCorrection\Models\StockCorrection;
 use App\Domains\StockCorrection\Models\StockCorrectionProcessLog;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
 
 /**
- * P2-04 — Stock Correction.
+ * Stock Correction Service:
  *
- *   draft -> submitted -> approved -> (one-time process, QC after) -> completed   (stock moves on completed)
- *            |-> rejected (editable, send again)        |-> blocked when a QC failed (scrap it, or cancel)
+ *   draft -> submitted -> approved -> (optional process) -> completed (moves stock)
+ *            |-> rejected (editable, send again)
  *
- * Product correction: stock of A becomes stock of B (linked to a production order or a purchase order, limited to that order's quantity).
- * Repack: the same kg in another pack size of the SAME product family.
+ * Unified single-flow conversion between Raw Materials and Finished Good pack variants
+ * with strict warehouse inventory validation (never allows quantity > available stock).
  */
 class StockCorrectionService
 {
-    /** Create (or, for a draft / rejected request, change) a correction. */
     public function save(?StockCorrection $c, array $data, int $tenantId, ?int $userId): StockCorrection
     {
         if ($c && ! $c->isEditable()) {
@@ -32,20 +34,22 @@ class StockCorrectionService
         }
 
         return DB::transaction(function () use ($c, $data, $tenantId, $userId) {
-            $type = StockCorrection::TYPE_PRODUCT;
-            $fields = $this->unifiedFields($data, $tenantId);
+            $fields = $this->validateAndPrepareFields($data, $tenantId);
 
             $cost = $data['extra_cost'] ?? null;
             $fields += [
-                'type' => $type,
+                'type' => StockCorrection::TYPE_PRODUCT,
                 'warehouse_id' => (int) $data['warehouse_id'],
                 'extra_cost' => ($cost === null || $cost === '') ? null : max(0.0, (float) $cost),
                 'reason' => trim((string) ($data['reason'] ?? '')) ?: null,
                 'process_required' => ! empty($data['process_required']),
                 'process_description' => ! empty($data['process_required']) ? (trim((string) ($data['process_description'] ?? '')) ?: null) : null,
             ];
+
             if (! empty($fields['process_required']) && empty($fields['process_description'])) {
-                throw new InvalidArgumentException('Describe the process that is needed.');
+                throw ValidationException::withMessages([
+                    'process_description' => 'Please describe the process required.',
+                ]);
             }
 
             if ($c) {
@@ -69,6 +73,7 @@ class StockCorrectionService
         if (! $c->isEditable()) {
             throw new InvalidArgumentException('Only a draft or rejected correction can be sent for approval.');
         }
+        $this->assertInventoryAvailable($c);
         $c->update(['status' => StockCorrection::STATUS_SUBMITTED, 'submitted_at' => now()]);
 
         return $c->fresh();
@@ -79,7 +84,7 @@ class StockCorrectionService
         if ($c->status !== StockCorrection::STATUS_SUBMITTED) {
             throw new InvalidArgumentException('Only a correction waiting for approval can be approved.');
         }
-
+        $this->assertInventoryAvailable($c);
         $c->update(['status' => StockCorrection::STATUS_APPROVED, 'decided_by' => $userId, 'decided_at' => now(), 'decision_note' => $note ?: null]);
 
         return $c->fresh();
@@ -145,8 +150,13 @@ class StockCorrectionService
     private function log(StockCorrection $c, string $event, ?string $entry, ?float $qty, ?int $userId): void
     {
         StockCorrectionProcessLog::create([
-            'tenant_id' => $c->tenant_id, 'stock_correction_id' => $c->id, 'event' => $event,
-            'entry' => $entry, 'quantity' => $qty, 'user_id' => $userId, 'logged_at' => now(),
+            'tenant_id' => $c->tenant_id,
+            'stock_correction_id' => $c->id,
+            'event' => $event,
+            'entry' => $entry,
+            'quantity' => $qty,
+            'user_id' => $userId,
+            'logged_at' => now(),
         ]);
     }
 
@@ -163,120 +173,82 @@ class StockCorrectionService
                 throw new InvalidArgumentException('Finish the process first.');
             }
 
+            $this->assertInventoryAvailable($c);
+
             [$outId, $inId] = $this->moveStock($c);
             $c->update([
-                'status' => StockCorrection::STATUS_COMPLETED, 'completed_by' => $userId, 'completed_at' => now(),
-                'stock_out_transaction_id' => $outId, 'stock_in_transaction_id' => $inId,
+                'status' => StockCorrection::STATUS_COMPLETED,
+                'completed_by' => $userId,
+                'completed_at' => now(),
+                'stock_out_transaction_id' => $outId,
+                'stock_in_transaction_id' => $inId,
             ]);
 
             return $c->fresh();
         });
     }
 
-    /** Blocked by a failed QC: the stock of the from product is written off. */
-    public function scrap(StockCorrection $c, ?int $userId): StockCorrection
-    {
-        return DB::transaction(function () use ($c, $userId) {
-            $c = StockCorrection::where('tenant_id', $c->tenant_id)->lockForUpdate()->findOrFail($c->id);
-            if ($c->status !== StockCorrection::STATUS_BLOCKED) {
-                throw new InvalidArgumentException('Only a blocked correction can be scrapped.');
-            }
-            $out = StockService::recordOutflow($c->tenant_id, (int) $c->from_product_id, (int) $c->warehouse_id, (float) $c->from_quantity, 'Stock Correction Scrap', $c->id);
-            $c->update(['status' => StockCorrection::STATUS_SCRAPPED, 'completed_by' => $userId, 'completed_at' => now(), 'stock_out_transaction_id' => $out->id]);
-
-            return $c->fresh();
-        });
-    }
-
-    /** @return array{0: int|null, 1: int|null} stock out / stock in transaction ids */
+    /** @return array{0: int|null, 1: int|null} */
     private function moveStock(StockCorrection $c): array
     {
-        $moveFrom = (float) $c->from_quantity;
-        $moveTo = (float) $c->to_quantity;
-        $redirect = 0.0;
+        $moveFrom = round((float) $c->from_quantity, 4);
+        $moveTo = round((float) $c->to_quantity, 4);
 
-        if ($c->source_type === StockCorrection::SOURCE_PRODUCTION_ORDER) {
-            // what the order already received is in stock and is moved; what it has not received yet is received as the other product
-            $order = ProductionOrder::where('tenant_id', $c->tenant_id)->lockForUpdate()->findOrFail($c->source_id);
-            $movable = min($moveFrom, $order->receivedFgQuantity());
-            $redirect = $moveFrom - $movable;
-            $moveTo = $moveFrom > 0 ? round($moveTo * $movable / $moveFrom, 4) : 0.0;
-            $moveFrom = round($movable, 4);
+        if ($moveFrom <= 0) {
+            throw new InvalidArgumentException('Nothing to transfer.');
         }
 
-        $outId = $inId = null;
-        if ($moveFrom > 0) {
-            $out = StockService::recordOutflow($c->tenant_id, (int) $c->from_product_id, (int) $c->warehouse_id, $moveFrom, 'Stock Correction', $c->id);
-            $value = (float) ($out->total_value ?? 0) + (float) ($c->extra_cost ?? 0);
-            $in = StockService::recordInflow($c->tenant_id, (int) $c->to_product_id, (int) $c->warehouse_id, $moveTo, $moveTo > 0 ? $value / $moveTo : 0.0, 'Stock Correction', $c->id);
-            $outId = $out->id;
-            $inId = $in->id;
-        } elseif ((float) ($c->extra_cost ?? 0) > 0) {
-            throw new InvalidArgumentException('Nothing is in stock to move yet, so the cost has nowhere to go. Receive the finished goods first, or leave the cost empty.');
-        }
+        $out = StockService::recordOutflow($c->tenant_id, (int) $c->from_product_id, (int) $c->warehouse_id, $moveFrom, 'Stock Correction', $c->id);
+        $value = (float) ($out->total_value ?? 0) + (float) ($c->extra_cost ?? 0);
+        $in = StockService::recordInflow($c->tenant_id, (int) $c->to_product_id, (int) $c->warehouse_id, $moveTo, $moveTo > 0 ? $value / $moveTo : 0.0, 'Stock Correction', $c->id);
 
-        if ($redirect > 0.00005) {
-            ProductionOrder::where('id', $c->source_id)->update(['output_product_id' => (int) $c->to_product_id]);
-            app(ProductionEventService::class)->writeEvent($c->tenant_id, [
-                'production_order_id' => (int) $c->source_id,
-                'event_type' => 'Product Corrected',
-                'title' => 'Product Corrected',
-                'description' => "Stock correction {$c->correction_number}: the finished goods not received yet will be received as another product.",
-                'severity' => 'info',
-                'event_source' => 'StockCorrectionService',
-                'triggered_by' => $c->completed_by ?? $c->requested_by,
-            ]);
-        }
-
-        return [$outId, $inId];
+        return [$out->id, $in->id];
     }
 
     /** @return array<string, mixed> */
-    private function unifiedFields(array $d, int $tenantId): array
+    private function validateAndPrepareFields(array $d, int $tenantId): array
     {
-        $sourceType = ! empty($d['source_type']) ? $d['source_type'] : null;
-        $sourceId = ! empty($d['source_id']) ? (int) $d['source_id'] : null;
-        $qty = (float) ($d['from_quantity'] ?? 0);
-        if ($qty <= 0) {
-            throw new InvalidArgumentException('The quantity must be more than zero.');
-        }
-
+        $warehouseId = (int) ($d['warehouse_id'] ?? 0);
         $fromId = (int) ($d['from_product_id'] ?? 0);
         $toId = (int) ($d['to_product_id'] ?? 0);
+        $qty = (float) ($d['from_quantity'] ?? 0);
 
-        if ($sourceType === StockCorrection::SOURCE_PRODUCTION_ORDER && $sourceId && Schema::hasTable('production_orders')) {
-            $order = ProductionOrder::where('tenant_id', $tenantId)->where('type', ProductionOrder::TYPE_PRODUCTION)->find($sourceId);
-            if (! $order || $order->isCancelled() || $order->isCompositionPending()) {
-                throw new InvalidArgumentException('Pick a valid production order.');
-            }
-            $fromId = $fromId ?: (int) $order->product_id;
-        } elseif ($sourceType === StockCorrection::SOURCE_PURCHASE_ORDER && $sourceId && Schema::hasTable('purchase_orders')) {
-            $po = PurchaseOrder::where('tenant_id', $tenantId)->with('items')->find($sourceId);
-            if (! $po) {
-                throw new InvalidArgumentException('Pick a valid purchase order.');
-            }
-        } else {
-            $sourceType = null;
-            $sourceId = null;
+        if ($qty <= 0) {
+            throw ValidationException::withMessages(['from_quantity' => 'Quantity must be greater than zero.']);
         }
 
-        $from = $this->product($fromId, $tenantId);
-        $to = $this->product($toId, $tenantId);
+        $from = $this->product($fromId, $tenantId, 'from_product_id');
+        $to = $this->product($toId, $tenantId, 'to_product_id');
 
         if ($from->id === $to->id) {
-            throw new InvalidArgumentException('Pick another product to convert/transfer into.');
+            throw ValidationException::withMessages(['to_product_id' => 'Target product must be different from the source product.']);
         }
 
-        $stock = StockService::getAvailableStock($from->id, (int) $d['warehouse_id'], $tenantId);
-        if ($qty > $stock + 0.00005) {
-            throw new InvalidArgumentException('Only ' . $this->n($stock) . ' of ' . $from->name . ' is in stock in this warehouse.');
+        // Strict warehouse inventory validation
+        $available = StockService::getAvailableStock($from->id, $warehouseId, $tenantId);
+        $unitLabel = $from->uom?->code ?: 'MT';
+
+        if ($available <= 0.00005) {
+            throw ValidationException::withMessages([
+                'from_quantity' => "No stock available for '{$from->name}' in the selected warehouse (Available: 0 {$unitLabel}).",
+            ]);
         }
+        if ($qty > $available + 0.00005) {
+            throw ValidationException::withMessages([
+                'from_quantity' => "Quantity exceeds available warehouse inventory. Available for '{$from->name}': {$this->n($available)} {$unitLabel} (Entered: {$this->n($qty)} {$unitLabel}).",
+            ]);
+        }
+
+        // Optional reference check
+        [$sourceType, $sourceId] = $this->resolveOptionalReference($d['source_type'] ?? null, $d['source_id'] ?? null, $tenantId);
+
+        $fromUnitKg = $from->isKgUom() ? 1.0 : 1000.0;
+        $toUnitKg = $to->isKgUom() ? 1.0 : 1000.0;
+        $kg = $qty * $fromUnitKg;
 
         $toQty = (isset($d['to_quantity']) && (float) $d['to_quantity'] > 0)
             ? (float) $d['to_quantity']
-            : $qty;
-
-        $kg = $from->isKgUom() ? $qty : ($qty * 1000.0);
+            : ($kg / $toUnitKg);
 
         return [
             'source_type' => $sourceType,
@@ -289,14 +261,56 @@ class StockCorrectionService
         ];
     }
 
-    private function product(int $id, int $tenantId): Product
+    /** @return array{0: string|null, 1: int|null} */
+    private function resolveOptionalReference(?string $sourceType, $sourceId, int $tenantId): array
     {
-        $p = Product::query()->where('tenant_id', $tenantId)->find($id);
+        $sourceType = trim((string) $sourceType);
+        $sourceId = (int) $sourceId;
+        if ($sourceType === '' || $sourceId <= 0) {
+            return [null, null];
+        }
+
+        $exists = match ($sourceType) {
+            StockCorrection::SOURCE_SALES_ORDER => SalesOrder::where('tenant_id', $tenantId)->whereKey($sourceId)->exists(),
+            StockCorrection::SOURCE_PLANT_LOG => PlantProductionLog::where('tenant_id', $tenantId)->whereKey($sourceId)->exists(),
+            StockCorrection::SOURCE_VENDOR_BILL => VendorBill::where('tenant_id', $tenantId)->whereKey($sourceId)->exists(),
+            StockCorrection::SOURCE_PRODUCTION_ORDER => Schema::hasTable('production_orders')
+                && ProductionOrder::where('tenant_id', $tenantId)->whereKey($sourceId)->exists(),
+            StockCorrection::SOURCE_PURCHASE_ORDER => Schema::hasTable('purchase_orders')
+                && PurchaseOrder::where('tenant_id', $tenantId)->whereKey($sourceId)->exists(),
+            default => false,
+        };
+
+        if (! $exists) {
+            throw ValidationException::withMessages(['source_id' => 'Selected optional reference was not found.']);
+        }
+
+        return [$sourceType, $sourceId];
+    }
+
+    private function assertInventoryAvailable(StockCorrection $c): void
+    {
+        $from = $c->fromProduct ?? Product::withoutGlobalScopes()->with('uom')->find($c->from_product_id);
+        $available = StockService::getAvailableStock((int) $c->from_product_id, (int) $c->warehouse_id, (int) $c->tenant_id);
+        $unitLabel = $from?->uom?->code ?: 'MT';
+
+        if ($available <= 0.00005 || (float) $c->from_quantity > $available + 0.00005) {
+            throw ValidationException::withMessages([
+                'from_quantity' => "Insufficient warehouse inventory for '{$from?->name}'. Available: {$this->n($available)} {$unitLabel}, Requested: {$this->n((float) $c->from_quantity)} {$unitLabel}.",
+            ]);
+        }
+    }
+
+    private function product(int $id, int $tenantId, string $field): Product
+    {
+        $p = Product::query()->with('uom')->where('tenant_id', $tenantId)->find($id);
         if (! $p) {
-            throw new InvalidArgumentException('Product not found in this branch.');
+            throw ValidationException::withMessages([$field => 'Product not found in this branch.']);
         }
         if ($p->isHeadProduct()) {
-            throw new InvalidArgumentException("Master/Head finished good '{$p->name}' cannot be transferred directly; select a pack variant or raw material.");
+            throw ValidationException::withMessages([
+                $field => "Master/Head finished good '{$p->name}' cannot be selected directly; select a pack variant or raw material.",
+            ]);
         }
 
         return $p;

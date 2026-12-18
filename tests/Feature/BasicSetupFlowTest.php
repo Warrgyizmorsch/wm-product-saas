@@ -2032,4 +2032,139 @@ class BasicSetupFlowTest extends TestCase
         $report->assertSee('bg-soft-success');
         $report->assertSee('bg-soft-danger');
     }
+
+    public function test_stock_correction_validates_warehouse_inventory_excludes_head_products_and_transfers_cleanly(): void
+    {
+        $rm = Product::create([
+            'tenant_id' => $this->tenant->id,
+            'name' => 'SC Raw Stone',
+            'sku' => 'RM-SC-1',
+            'type' => 'raw_material',
+            'item_type' => 'Goods',
+            'uom_id' => $this->mtUom->id,
+            'cost_price' => 1500,
+            'status' => 'active',
+        ]);
+        $emptyBag = Product::create([
+            'tenant_id' => $this->tenant->id,
+            'name' => 'Empty 25 kg Bag',
+            'sku' => 'PB-25-SC',
+            'family' => 'PB',
+            'type' => 'raw_material',
+            'item_type' => 'Goods',
+            'uom_id' => $this->bagUom->id,
+            'status' => 'active',
+        ]);
+        $fgHead = Product::create([
+            'tenant_id' => $this->tenant->id,
+            'name' => 'SC Finished Head',
+            'sku' => 'FG-SC-HEAD',
+            'type' => 'finished_good',
+            'item_type' => 'Goods',
+            'variation_type' => 'Variant',
+            'is_family_head' => true,
+            'uom_id' => $this->mtUom->id,
+            'status' => 'active',
+        ]);
+        $fg25 = Product::create([
+            'tenant_id' => $this->tenant->id,
+            'parent_id' => $fgHead->id,
+            'name' => 'SC Finished (Weight: 25 kg)',
+            'sku' => 'FG-SC-25KG',
+            'type' => 'finished_good',
+            'item_type' => 'Goods',
+            'bag_size_kg' => 25,
+            'weight' => 25,
+            'uom_id' => $this->mtUom->id,
+            'cost_price' => 3000,
+            'status' => 'active',
+        ]);
+        $fg50 = Product::create([
+            'tenant_id' => $this->tenant->id,
+            'parent_id' => $fgHead->id,
+            'name' => 'SC Finished (Weight: 50 kg)',
+            'sku' => 'FG-SC-50KG',
+            'type' => 'finished_good',
+            'item_type' => 'Goods',
+            'bag_size_kg' => 50,
+            'weight' => 50,
+            'uom_id' => $this->mtUom->id,
+            'cost_price' => 3000,
+            'status' => 'active',
+        ]);
+
+        // Only 5 MT of RM in warehouse; 0 MT of FG25 / FG50
+        StockService::recordInflow($this->tenant->id, $rm->id, $this->warehouse->id, 5.0, 1500, 'Opening Stock', 1);
+
+        // 1. Form excludes Head FGs and Empty Bags, and exposes live warehouse stock map
+        $createRes = $this->actingAs($this->admin)
+            ->withHeader('X-Tenant', $this->tenant->slug)
+            ->get(route('stock-corrections.create'));
+
+        $createRes->assertOk();
+        $productIds = $createRes->viewData('products')->pluck('id')->all();
+        $this->assertContains($rm->id, $productIds);
+        $this->assertContains($fg25->id, $productIds);
+        $this->assertContains($fg50->id, $productIds);
+        $this->assertNotContains($fgHead->id, $productIds);
+        $this->assertNotContains($emptyBag->id, $productIds);
+
+        $whStocks = $createRes->viewData('warehouseStocks');
+        $this->assertEquals(5.0, $whStocks[(string) $this->warehouse->id][(string) $rm->id]);
+
+        // 2. Rejects 25,000 MT when warehouse only has 5 MT
+        $this->actingAs($this->admin)
+            ->withHeader('X-Tenant', $this->tenant->slug)
+            ->post(route('stock-corrections.store'), [
+                'warehouse_id' => $this->warehouse->id,
+                'from_product_id' => $rm->id,
+                'to_product_id' => $fg50->id,
+                'from_quantity' => 25000,
+                'to_quantity' => 25000,
+                'action' => 'submit',
+            ])->assertSessionHasErrors('from_quantity');
+
+        // 3. Rejects source product with 0 inventory
+        $this->actingAs($this->admin)
+            ->withHeader('X-Tenant', $this->tenant->slug)
+            ->post(route('stock-corrections.store'), [
+                'warehouse_id' => $this->warehouse->id,
+                'from_product_id' => $fg25->id,
+                'to_product_id' => $fg50->id,
+                'from_quantity' => 1,
+                'action' => 'submit',
+            ])->assertSessionHasErrors('from_quantity');
+
+        // 4. Valid 2.0 MT conversion without any reference (optional) -> submit -> approve -> complete
+        $storeRes = $this->actingAs($this->admin)
+            ->withHeader('X-Tenant', $this->tenant->slug)
+            ->post(route('stock-corrections.store'), [
+                'warehouse_id' => $this->warehouse->id,
+                'from_product_id' => $rm->id,
+                'to_product_id' => $fg50->id,
+                'from_quantity' => 2.0,
+                'reason' => 'Direct mineral grade transfer',
+                'action' => 'submit',
+            ]);
+        $storeRes->assertRedirect();
+
+        $sc = \App\Domains\StockCorrection\Models\StockCorrection::where('tenant_id', $this->tenant->id)->latest('id')->firstOrFail();
+        $this->assertSame('submitted', $sc->status);
+        $this->assertEquals(2.0, (float) $sc->from_quantity);
+        $this->assertEquals(2.0, (float) $sc->to_quantity);
+        $this->assertEquals(2000.0, (float) $sc->quantity_kg);
+
+        $this->actingAs($this->admin)
+            ->withHeader('X-Tenant', $this->tenant->slug)
+            ->post(route('stock-corrections.approve', $sc->id))
+            ->assertRedirect();
+
+        $this->actingAs($this->admin)
+            ->withHeader('X-Tenant', $this->tenant->slug)
+            ->post(route('stock-corrections.complete', $sc->id))
+            ->assertRedirect();
+
+        $this->assertEquals(3.0, round(StockService::getAvailableStock($rm->id, $this->warehouse->id, $this->tenant->id), 4));
+        $this->assertEquals(2.0, round(StockService::getAvailableStock($fg50->id, $this->warehouse->id, $this->tenant->id), 4));
+    }
 }

@@ -25,6 +25,12 @@ class StockCorrection extends BaseModel
 
     public const SOURCE_PURCHASE_ORDER = 'purchase_order';
 
+    public const SOURCE_SALES_ORDER = 'sales_order';
+
+    public const SOURCE_PLANT_LOG = 'plant_log';
+
+    public const SOURCE_VENDOR_BILL = 'vendor_bill';
+
     public const STATUS_DRAFT = 'draft';
 
     public const STATUS_SUBMITTED = 'submitted';

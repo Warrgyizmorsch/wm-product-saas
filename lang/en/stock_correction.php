@@ -15,6 +15,9 @@ return [
     'repack_hint' => 'Repack only moves stock to another pack size of the SAME product family. If the target is a different product or family, do a product correction first.',
 
     'linked_to' => 'Linked to',
+    'source_sales_order' => 'Sales Order',
+    'source_plant_log' => 'Plant Production Log',
+    'source_vendor_bill' => 'Purchase Invoice',
     'source_production_order' => 'Production order',
     'source_purchase_order' => 'Purchase order (after the goods receipt)',
     'from_product' => 'From product',
