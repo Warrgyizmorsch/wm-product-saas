@@ -92,7 +92,6 @@
                             <label class="form-label fw-bold fs-11 text-uppercase text-muted mb-1">{{ __('crm.status') }}</label>
                             <x-ui.odoo-form-ui type="select" name="status">
                                 <option value="">{{ __('crm.all_statuses') }}</option>
-                                <option value="Draft" {{ request('status') === 'Draft' ? 'selected' : '' }}>{{ __('crm.status_draft') }}</option>
                                 <option value="Confirmed" {{ request('status') === 'Confirmed' ? 'selected' : '' }}>{{ __('crm.status_confirmed') }}</option>
                                 <option value="Partially Shipped" {{ request('status') === 'Partially Shipped' ? 'selected' : '' }}>{{ __('crm.status_partially_shipped') }}</option>
                                 <option value="Shipped" {{ request('status') === 'Shipped' ? 'selected' : '' }}>{{ __('crm.status_shipped') }}</option>
@@ -255,15 +254,6 @@
 
                             <td class="text-end pe-4">
                                 <div class="hstack gap-2 justify-content-end align-items-center">
-                                    @if ($order->status === 'Draft')
-                                        <form action="{{ route('sales.orders.confirm', $order->id) }}" method="POST" class="d-inline">
-                                            @csrf
-                                            <x-ui.button type="submit" variant="soft-success" size="sm" icon="feather-check" class="py-1 px-2.5 fs-11 fw-bold text-uppercase border-0">
-                                                {{ __('crm.confirm') }}
-                                            </x-ui.button>
-                                        </form>
-                                    @endif
-
                                     <x-ui.action-dropdown :viewUrl="route('sales.orders.show', $order->id)" id="soActions-{{ $order->id }}">
                                         <x-ui.dropdown-item href="{{ route('sales.orders.show', $order->id) }}" icon="feather-eye me-2">
                                             {{ __('crm.view_details') }}

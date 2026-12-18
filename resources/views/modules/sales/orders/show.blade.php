@@ -320,14 +320,14 @@
             @php
                 $isServiceOnly = $order->hasOnlyServices();
                 if ($isServiceOnly) {
-                    $statuses = ['Draft', 'Confirmed'];
+                    $statuses = ['Confirmed'];
                     if ($order->status === 'Completed' || $order->isFullyInvoiced()) {
                         $statuses[] = 'Completed';
                     } elseif ($order->invoices->isNotEmpty()) {
                         $statuses[] = 'Invoiced';
                     }
                 } else {
-                    $statuses = ['Draft', 'Confirmed'];
+                    $statuses = ['Confirmed'];
                     if ($order->status === 'In Fulfillment') {
                         $statuses[] = 'In Fulfillment';
                     } elseif ($order->status === 'Partially Shipped') {
@@ -382,21 +382,7 @@
         </div>
 
         <!-- Primary Action Buttons -->
-        @if ($order->status === 'Draft')
-            <form action="{{ route('sales.orders.confirm', $order->id) }}" method="POST" class="d-inline d-print-none"
-                id="confirmSoForm">
-                @csrf
-                <button type="button" class="btn btn-sm btn-success fw-bold px-3 shadow-2xs"
-                    onclick="confirmAction({ title: '{{ __('crm.confirm_order') }}', message: 'Confirm Sales Order {{ $order->sales_order_number }}?', variant: 'success', confirmText: '{{ __('crm.confirm') }}' }, function() { document.getElementById('confirmSoForm').submit(); })">
-                    <i class="feather-check-circle me-1.5"></i>{{ __('crm.confirm_order') ?? 'Confirm Order' }}
-                </button>
-            </form>
-
-            <a href="{{ route('sales.orders.edit', $order->id) }}"
-                class="btn btn-sm btn-light border fw-semibold px-2.5 d-print-none">
-                <i class="feather-edit me-1 text-muted"></i>{{ __('crm.edit') ?? 'Edit' }}
-            </a>
-        @elseif (in_array($order->status, ['Confirmed', 'Partially Shipped', 'Shipped', 'In Fulfillment']))
+        @if (in_array($order->status, ['Confirmed', 'Partially Shipped', 'Shipped', 'In Fulfillment']))
             @if ($hasUnbilledQty)
                 <a href="{{ route('sales.invoices.create', ['sales_order_id' => $order->id, 'mode' => 'sales_order']) }}"
                     class="btn btn-sm btn-primary fw-bold px-3 d-print-none shadow-2xs">
@@ -978,18 +964,6 @@
                                                             @if ($method === 'both')
                                                                 <span
                                                                     class="badge bg-soft-success text-success px-2 py-0.5 fs-10 fw-semibold rounded-pill">Trade</span>
-                                                            @endif
-                                                            @php
-                                                                $linkedMo = $order->productionOrders->firstWhere('sales_order_item_id', $item->id);
-                                                            @endphp
-                                                            @if ($linkedMo)
-                                                                <div class="mt-0.5">
-                                                                    <a href="{{ route('production.orders.show', $linkedMo->id) }}"
-                                                                        class="text-primary fw-bold fs-9 bg-soft-primary px-1.5 py-0.2 rounded border border-primary border-opacity-10">
-                                                                        <i class="feather-cpu" style="font-size: 8px;"></i>
-                                                                        {{ $linkedMo->order_number }}
-                                                                    </a>
-                                                                </div>
                                                             @endif
                                                         @else
                                                             <span

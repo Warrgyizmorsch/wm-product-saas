@@ -165,9 +165,9 @@ class PlantProductionLogService
             'supervisor_name' => trim((string) $entryData['supervisor_name']),
             'running_hours' => round((float) ($entryData['running_hours'] ?? 0), 2),
             'units_consumed' => round((float) ($entryData['units_consumed'] ?? 0), 2),
-            'labor_type' => ($entryData['labor_type'] ?? PlantProductionEntry::LABOR_COUNT) === PlantProductionEntry::LABOR_COST
-                ? PlantProductionEntry::LABOR_COST
-                : PlantProductionEntry::LABOR_COUNT,
+            'labor_type' => ($entryData['labor_type'] ?? PlantProductionEntry::LABOR_COST) === PlantProductionEntry::LABOR_COUNT
+                ? PlantProductionEntry::LABOR_COUNT
+                : PlantProductionEntry::LABOR_COST,
             'labor_value' => round((float) ($entryData['labor_value'] ?? 0), 2),
             'produced_qty_mt' => $producedQtyMt,
             'packing_type' => $packingType,

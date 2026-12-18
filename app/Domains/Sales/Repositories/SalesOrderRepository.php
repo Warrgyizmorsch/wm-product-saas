@@ -30,7 +30,6 @@ class SalesOrderRepository
             'invoices.items', 
             'allocations.payment', 
             'returns.items',
-            'productionOrders.product',
         ])->findOrFail($id);
     }
 

@@ -215,6 +215,7 @@ class SalesOrderService
             $data['tax'] = $totalTax;
             $data['adjustment'] = $adjustment;
             $data['total_amount'] = max(0, $totalAmount);
+            $data['status'] = $data['status'] ?? 'Confirmed';
 
             $salesOrder = $this->salesOrders->create($data);
             $salesOrder->items()->createMany($itemsData);

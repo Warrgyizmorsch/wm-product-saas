@@ -116,23 +116,24 @@ class SalesOrderController extends Controller
 
         // Trigger Notification Master Rules & Pusher Alerts
         \App\Domains\Sales\Services\SalesNotificationService::notifyOrderCreated($order);
+        \App\Domains\Sales\Services\SalesNotificationService::notifyOrderConfirmed($order);
 
         $redirect = redirect()->route('sales.orders.show', $order->id);
 
         if ($order->hasInterCompanyCompanyNotFoundWarning()) {
             return $redirect
-                ->with('success', "Sales Order {$order->sales_order_number} created.")
+                ->with('success', "Sales Order {$order->sales_order_number} created & confirmed.")
                 ->with('error', $order->inter_company_warning);
         }
 
         if ($order->isInterCompanyReplicated()) {
             return $redirect->with(
                 'success',
-                "Sales Order {$order->sales_order_number} created (held for approval) and Purchase Order {$order->inter_company_linked_order_number} auto-generated in {$order->inter_company_target_company_name}!"
+                "Sales Order {$order->sales_order_number} created & confirmed and Purchase Order {$order->inter_company_linked_order_number} auto-generated in {$order->inter_company_target_company_name}!"
             );
         }
 
-        return $redirect->with('success', 'Sales Order successfully created!');
+        return $redirect->with('success', 'Sales Order created & confirmed successfully!');
     }
 
     public function show(int|string $id): View

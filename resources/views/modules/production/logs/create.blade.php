@@ -166,18 +166,12 @@
                                     <label class="form-label fw-semibold fs-12">Units Consumed (kWh)</label>
                                     <input type="number" step="0.01" min="0" name="entries[0][units_consumed]" class="form-control form-control-sm" value="{{ old('entries.0.units_consumed', '0') }}" placeholder="Electricity units">
                                 </div>
-                                <div class="col-md-2">
-                                    <label class="form-label fw-semibold fs-12">Labor Mode</label>
-                                    <select name="entries[0][labor_type]" class="form-select form-select-sm entry-labor-type" data-searchable="true" data-no-ajax="true">
-                                        <option value="count" @selected(old('entries.0.labor_type', 'count') === 'count')>No. of Laborers</option>
-                                        <option value="cost" @selected(old('entries.0.labor_type') === 'cost')>Labor Cost</option>
-                                    </select>
+                                <div class="col-md-3">
+                                    <label class="form-label fw-semibold fs-12">Labor Cost <span class="text-danger">*</span></label>
+                                    <input type="hidden" name="entries[0][labor_type]" value="cost">
+                                    <input type="number" step="0.01" min="0" name="entries[0][labor_value]" class="form-control form-control-sm entry-labor-value" value="{{ old('entries.0.labor_value', '0') }}" placeholder="Enter labor cost" required>
                                 </div>
-                                <div class="col-md-2">
-                                    <label class="form-label fw-semibold fs-12">Labor Count / Cost <span class="text-danger">*</span></label>
-                                    <input type="number" step="0.01" min="0" name="entries[0][labor_value]" class="form-control form-control-sm entry-labor-value" value="{{ old('entries.0.labor_value', '0') }}" required>
-                                </div>
-                                <div class="col-md-2">
+                                <div class="col-md-3">
                                     <label class="form-label fw-semibold fs-12">How It Is Packed</label>
                                     <input type="text" name="entries[0][packing_type]" class="form-control form-control-sm entry-packing-type" value="{{ old('entries.0.packing_type', 'Manual') }}" placeholder="Manual / Machine / Loose">
                                 </div>
@@ -543,19 +537,6 @@ document.addEventListener('DOMContentLoaded', function () {
                 });
         }
         soSelect.addEventListener('change', handleSoChange);
-
-        const laborTypeSelect = card.querySelector('.entry-labor-type');
-        const laborValInput = card.querySelector('.entry-labor-value');
-        if (laborTypeSelect && laborValInput) {
-            const syncLaborMode = () => {
-                laborValInput.placeholder = laborTypeSelect.value === 'cost' ? 'Labor Cost' : 'No. of Workers';
-            };
-            syncLaborMode();
-            laborTypeSelect.addEventListener('change', function () {
-                laborValInput.value = '0';
-                syncLaborMode();
-            });
-        }
 
     }
 

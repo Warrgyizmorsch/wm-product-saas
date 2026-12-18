@@ -143,7 +143,7 @@ class PlantProductionLogController extends Controller
             'entries.*.supervisor_name' => 'required|string|max:255',
             'entries.*.running_hours' => 'required|numeric|min:0|max:24',
             'entries.*.units_consumed' => 'nullable|numeric|min:0',
-            'entries.*.labor_type' => 'required|in:count,cost',
+            'entries.*.labor_type' => 'nullable|in:count,cost',
             'entries.*.labor_value' => 'required|numeric|min:0',
             'entries.*.produced_qty_mt' => 'required|numeric|gt:0',
             'entries.*.packing_type' => 'nullable|string|max:100',
