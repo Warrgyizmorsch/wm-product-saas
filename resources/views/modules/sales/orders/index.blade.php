@@ -202,7 +202,7 @@
                             <td class="text-center py-2">
                                 @if($order->status !== 'Cancelled')
                                     @php
-                                        $invoicingPolicy = tenant()?->settings['invoicing_policy'] ?? 'both';
+                                        $invoicingPolicy = 'dispatch_order';
                                         $unbilledDo = $order->dispatches ? $order->dispatches->first(function($d) {
                                             return !in_array($d->status, ['Invoiced', 'Fully Invoiced', 'Completed', 'Cancelled']) && empty($d->invoice_id);
                                         }) : null;

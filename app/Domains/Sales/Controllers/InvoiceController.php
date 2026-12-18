@@ -66,16 +66,8 @@ class InvoiceController extends Controller
         $salesOrderId = $request->input('sales_order_id') ?: $request->input('amp;sales_order_id') ?: $request->query('sales_order_id') ?: $request->query('amp;sales_order_id');
         $dispatchOrderId = $request->input('dispatch_order_id') ?? $request->input('dispatch_id') ?? $request->input('material_requirement_id') ?? $request->input('amp;dispatch_order_id') ?? $request->query('dispatch_order_id');
 
-        $tenantSettings = tenant()?->settings ?? [];
-        $invoicingPolicy = $tenantSettings['invoicing_policy'] ?? 'both';
-
-        if ($invoicingPolicy === 'sales_order') {
-            $mode = 'sales_order';
-        } elseif ($invoicingPolicy === 'dispatch_order') {
-            $mode = 'dispatch_order';
-        } else {
-            $mode = ($requestedMode === 'dispatch_order') ? 'dispatch_order' : 'sales_order';
-        }
+        $invoicingPolicy = 'dispatch_order';
+        $mode = 'dispatch_order';
 
         // Fetch Sales Orders that have unbilled quantities remaining
         $allSalesOrders = SalesOrder::with([

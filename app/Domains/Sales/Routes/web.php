@@ -83,10 +83,6 @@ Route::prefix('sales')
         Route::get('returns/{return}/download', [\App\Domains\Sales\Controllers\SalesReturnController::class, 'downloadPdf'])->name('returns.download');
         Route::post('returns/{return}/approve', [\App\Domains\Sales\Controllers\SalesReturnController::class, 'approve'])->name('returns.approve');
         Route::post('returns/{return}/complete', [\App\Domains\Sales\Controllers\SalesReturnController::class, 'complete'])->name('returns.complete');
-
-        // Sales Settings Routes
-        Route::get('settings', [\App\Domains\Sales\Controllers\SalesSettingsController::class, 'index'])->name('settings.index');
-        Route::post('settings/invoicing-policy', [\App\Domains\Sales\Controllers\SalesSettingsController::class, 'updateInvoicingPolicy'])->name('settings.update-invoicing-policy');
     });
 
 // Customers & Self-Company Check (hosted under Sales until Company/Clients/Vendors tab is introduced)

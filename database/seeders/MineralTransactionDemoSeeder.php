@@ -43,15 +43,15 @@ class MineralTransactionDemoSeeder extends Seeder
 
         app(TenantContext::class)->set($tenant);
 
-        if (SalesOrder::withoutGlobalScopes()->where('tenant_id', $tenant->id)->exists()
-            || VendorBill::withoutGlobalScopes()->where('tenant_id', $tenant->id)->exists()) {
-            $this->command?->info('Demo transactions already exist — skipping MineralTransactionDemoSeeder.');
+        $rcm = Company::withoutGlobalScopes()->where('tenant_id', $tenant->id)->where('company_name', 'RCM')->firstOrFail();
+        $colorX = Company::withoutGlobalScopes()->where('tenant_id', $tenant->id)->where('company_name', 'ColorX')->firstOrFail();
+
+        if (SalesOrder::withoutGlobalScopes()->where('company_id', $rcm->id)->exists()
+            || VendorBill::withoutGlobalScopes()->where('company_id', $rcm->id)->exists()) {
+            $this->command?->info('RCM & ColorX demo transactions already exist — skipping MineralTransactionDemoSeeder.');
 
             return;
         }
-
-        $rcm = Company::withoutGlobalScopes()->where('tenant_id', $tenant->id)->where('company_name', 'RCM')->firstOrFail();
-        $colorX = Company::withoutGlobalScopes()->where('tenant_id', $tenant->id)->where('company_name', 'ColorX')->firstOrFail();
 
         $rcmDef = Branch::withoutGlobalScopes()->where('company_id', $rcm->id)->where('code', 'RCM-DEF')->firstOrFail();
         $cxB1 = Branch::withoutGlobalScopes()->where('company_id', $colorX->id)->where('code', 'CX-B1')->firstOrFail();

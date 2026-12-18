@@ -7,7 +7,6 @@ use App\Domains\Sales\Controllers\Api\InvoiceApiController;
 use App\Domains\Sales\Controllers\Api\CustomerPaymentApiController;
 use App\Domains\Sales\Controllers\Api\DispatchOrderApiController;
 use App\Domains\Sales\Controllers\Api\SalesReturnApiController;
-use App\Domains\Sales\Controllers\Api\SalesSettingsApiController;
 use App\Domains\Sales\Controllers\Api\EInvoiceApiController;
 
 /*
@@ -20,12 +19,6 @@ use App\Domains\Sales\Controllers\Api\EInvoiceApiController;
 */
 
 Route::prefix('api/sales')->name('api.sales.')->group(function () {
-
-    // Sales Module Settings APIs
-    Route::prefix('settings')->name('settings.')->group(function () {
-        Route::get('/', [SalesSettingsApiController::class, 'index'])->name('index');
-        Route::post('/', [SalesSettingsApiController::class, 'update'])->name('update');
-    });
 
     // Customer APIs
     Route::prefix('customers')->name('customers.')->group(function () {

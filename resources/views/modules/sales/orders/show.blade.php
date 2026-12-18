@@ -23,7 +23,7 @@
             $q->where('sales_order_id', $order->id)->where('status', 'Completed')->whereNull('invoice_id');
         })->sum('quantity');
         $hasUnbilledQty = ($totalOrderedQty - $totalInvoicedQty - $totalReturnedBeforeInvoiceQty) > 0.0001;
-        $invoicingPolicy = tenant()?->settings['invoicing_policy'] ?? 'both';
+        $invoicingPolicy = 'dispatch_order';
         $totalDispatchedQty = $order->dispatches->where('status', '!=', 'Cancelled')->flatMap->items->sum(function ($item) {
             return $item->quantity_dispatched ?? $item->quantity ?? 0;
         });
