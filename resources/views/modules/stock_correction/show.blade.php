@@ -6,10 +6,7 @@
 
 @php
     $q4 = fn ($v) => rtrim(rtrim(number_format((float) $v, 4, '.', ''), '0'), '.') ?: '0';
-    $unitOf = fn ($p) => $p && (float) $p->weight > 0 ? 'bag' : ($p?->uom?->code ?: 'kg');
-    $qcBefore = $c->qcStages->firstWhere('stage', 'before');
-    $qcAfter = $c->qcStages->firstWhere('stage', 'after');
-    $stateBadge = ['pending' => 'warning', 'passed' => 'success', 'failed' => 'danger'];
+    $unitOf = fn ($p) => $p?->uom?->code ?: 'MT';
 @endphp
 
 @section('content')
@@ -20,7 +17,6 @@
     <div class="d-flex align-items-center gap-2 mb-3 flex-wrap">
         <h5 class="fw-bold mb-0">{{ $c->correction_number }}</h5>
         <span class="badge bg-soft-primary text-primary">{{ __('stock_correction.status_' . $c->status) }}</span>
-        <span class="badge bg-light text-dark border">{{ $c->isRepack() ? __('stock_correction.kind_repack') : __('stock_correction.kind_product') }}</span>
         <div class="ms-auto d-flex gap-2 flex-wrap">
             @if($c->isEditable())
                 <a href="{{ route('stock-corrections.edit', $c->id) }}" class="btn btn-sm btn-light border"><i class="feather-edit me-1"></i>{{ __('stock_correction.edit') }}</a>
@@ -71,33 +67,6 @@
         </div>
 
         <div class="col-md-6">
-            {{-- QC stages: the existing QC screens --}}
-            <div class="card border mb-3"><div class="card-header py-2 fw-bold fs-12"><i class="feather-shield me-1"></i>{{ __('stock_correction.qc') }}</div>
-                <div class="card-body py-2 fs-12">
-                    @foreach(['before' => $qcBefore, 'after' => $qcAfter] as $stage => $qc)
-                        <div class="d-flex align-items-center gap-2 mb-1">
-                            <strong style="width:150px">{{ __('stock_correction.qc_' . $stage) }}</strong>
-                            @if($qc)
-                                <span>{{ $qc->plan?->name }}</span>
-                                <span class="badge bg-{{ $stateBadge[$qc->state()] }}">{{ __('stock_correction.qc_state_' . $qc->state()) }}</span>
-                                @php
-                                    $canStart = $stage === 'before' ? in_array($c->status, ['draft', 'submitted', 'rejected']) : $c->status === 'approved';
-                                @endphp
-                                @if($qc->inspection_id)
-                                    <a href="{{ route('production.inspections.show', $qc->inspection_id) }}" class="btn btn-xs btn-light border ms-auto">{{ __('stock_correction.qc_open') }}</a>
-                                @endif
-                                @if($canStart && (! $qc->inspection_id || $qc->state() === 'failed'))
-                                    <form method="POST" action="{{ route('stock-corrections.qc', [$c->id, $stage]) }}" class="ms-auto">@csrf
-                                        <button class="btn btn-xs btn-outline-primary">{{ __('stock_correction.qc_start') }}</button></form>
-                                @endif
-                            @else
-                                <span class="text-muted">{{ __('stock_correction.qc_none') }}</span>
-                            @endif
-                        </div>
-                    @endforeach
-                </div>
-            </div>
-
             {{-- the one-time process and its log --}}
             @if($c->process_required)
                 <div class="card border"><div class="card-header py-2 fw-bold fs-12 d-flex align-items-center"><i class="feather-tool me-1"></i>{{ __('stock_correction.process') }}

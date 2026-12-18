@@ -50,8 +50,11 @@
             :can-import="false" 
             :can-download-template="false" 
             export-route="{{ route('purchase.bills.export') }}" />
-        <a href="{{ route('purchase.bills.create-service') }}" class="btn btn-primary fs-12 px-3 fw-semibold">
-            <i class="feather-plus me-1.5"></i>{{ __('purchase.create_service_bill') }}
+        <a href="{{ route('purchase.bills.create') }}" class="btn btn-primary fs-12 px-3 fw-semibold">
+            <i class="feather-plus me-1.5"></i>New Purchase Invoice
+        </a>
+        <a href="{{ route('purchase.bills.create-service') }}" class="btn btn-light border fs-12 px-3 fw-semibold">
+            <i class="feather-truck me-1.5"></i>{{ __('purchase.create_service_bill') }}
         </a>
     </div>
 @endsection

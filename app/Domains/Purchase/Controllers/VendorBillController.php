@@ -182,8 +182,18 @@ class VendorBillController extends Controller
         }
 
         if (!$selectedGrn) {
-            return redirect()->route('purchase.bills.create-service')
-                ->with('info', 'No Approved Goods Receipt Note found. Creating a direct Vendor Bill.');
+            $vendors = Vendor::where('tenant_id', $tenantId)->where('status', 'active')->orderBy('name')->get();
+            $warehouses = Warehouse::where('tenant_id', $tenantId)->where('status', 'active')->orderByDesc('is_default')->orderBy('name')->get();
+            $products = \App\Domains\Inventory\Models\Product::where('tenant_id', $tenantId)
+                ->where('status', 'active')
+                ->where('item_type', 'Goods')
+                ->where('is_family_head', false)
+                ->with('uom:id,code,name')
+                ->orderBy('name')
+                ->get(['id', 'name', 'sku', 'cost_price', 'gst_rate', 'uom_id']);
+            $selfCompanyBranches = app(\App\Services\InterCompany\InterCompanyService::class)->selfCompanyBranchesForVendors((int) $tenantId);
+
+            return view('modules.purchase.bills.create-direct', compact('vendors', 'warehouses', 'products', 'selfCompanyBranches'));
         }
 
         $vendors = Vendor::where('tenant_id', $tenantId)->where('status', 'active')->get();

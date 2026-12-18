@@ -5,7 +5,6 @@ namespace App\Domains\StockCorrection\Controllers;
 use App\Domains\Inventory\Models\Product;
 use App\Domains\Inventory\Models\Warehouse;
 use App\Domains\Production\Models\ProductionOrder;
-use App\Domains\Production\Models\ProductionQualityPlan;
 use App\Domains\Purchase\Models\PurchaseOrder;
 use App\Domains\StockCorrection\Models\StockCorrection;
 use App\Domains\StockCorrection\Services\StockCorrectionService;
@@ -53,15 +52,13 @@ class StockCorrectionController extends Controller
 
     public function show(int $correction)
     {
-        $c = StockCorrection::with(['fromProduct', 'toProduct', 'warehouse', 'requester', 'decider', 'qcStages.plan', 'qcStages.inspection', 'processLogs.user'])->findOrFail($correction);
-        $this->service->refreshBlock($c);
-        $c->refresh()->load(['qcStages.plan', 'qcStages.inspection']);
+        $c = StockCorrection::with(['fromProduct.uom', 'toProduct.uom', 'warehouse', 'requester', 'decider', 'processLogs.user'])->findOrFail($correction);
 
         $source = null;
-        if ($c->source_type === StockCorrection::SOURCE_PRODUCTION_ORDER) {
+        if ($c->source_type === StockCorrection::SOURCE_PRODUCTION_ORDER && Schema::hasTable('production_orders')) {
             $o = ProductionOrder::find($c->source_id);
             $source = $o ? ['label' => $o->order_number, 'url' => route('production.orders.show', $o->id)] : null;
-        } elseif ($c->source_type === StockCorrection::SOURCE_PURCHASE_ORDER) {
+        } elseif ($c->source_type === StockCorrection::SOURCE_PURCHASE_ORDER && Schema::hasTable('purchase_orders')) {
             $o = PurchaseOrder::find($c->source_id);
             $source = $o ? [
                 'label' => $o->purchase_order_number,
@@ -74,7 +71,7 @@ class StockCorrectionController extends Controller
 
     public function edit(int $correction)
     {
-        $c = StockCorrection::with('qcStages')->findOrFail($correction);
+        $c = StockCorrection::findOrFail($correction);
         if (! $c->isEditable()) {
             return redirect()->route('stock-corrections.show', $c->id)->with('error', __('stock_correction.not_editable'));
         }
@@ -184,30 +181,49 @@ class StockCorrectionController extends Controller
     private function validated(Request $request): array
     {
         return $request->validate([
-            'type' => 'required|in:product,repack',
+            'type' => 'nullable|in:product,repack',
             'source_type' => 'nullable|in:production_order,purchase_order',
             'source_id' => 'nullable|integer',
-            'from_product_id' => 'nullable|integer',
+            'from_product_id' => 'required|integer',
             'to_product_id' => 'required|integer',
             'warehouse_id' => 'required|integer|exists:warehouses,id',
             'from_quantity' => 'required|numeric|min:0.0001',
-            'to_quantity' => 'nullable|numeric|min:0',
+            'to_quantity' => 'nullable|numeric|min:0.0001',
             'extra_cost' => 'nullable|numeric|min:0',
             'reason' => 'nullable|string|max:1000',
             'process_required' => 'nullable|boolean',
             'process_description' => 'nullable|string|max:2000',
-            'qc_before_plan_id' => 'nullable|integer',
-            'qc_after_plan_id' => 'nullable|integer',
         ]);
     }
 
-    /** The lists the form's script works with (products of this branch, open production / purchase orders, warehouses, approved QC plans). */
+    /** Raw materials and finished-good variants only (no master/head FGs, no QC plans). */
     private function formData(): array
     {
-        $products = Product::query()->where('status', 'active')->with('uom:id,name,code')->orderBy('name')
-            ->get(['id', 'name', 'sku', 'weight', 'family', 'uom_id'])
-            ->map(fn ($p) => ['id' => $p->id, 'name' => $p->name, 'sku' => $p->sku, 'weight' => (float) $p->weight, 'family' => $p->family, 'unit' => $p->uom?->code ?: ($p->uom?->name ?: '')])
+        $products = Product::query()
+            ->where('status', 'active')
+            ->where('item_type', 'Goods')
+            ->where('is_family_head', false)
+            ->where(function ($q) {
+                $q->where('type', 'raw_material')
+                    ->orWhere(function ($fg) {
+                        $fg->where('type', 'finished_good')
+                            ->where(fn ($v) => $v->whereNotNull('parent_id')->orWhere('variation_type', '!=', 'Variant'));
+                    });
+            })
+            ->with('uom:id,name,code')
+            ->orderBy('name')
+            ->get(['id', 'name', 'sku', 'type', 'weight', 'bag_size_kg', 'family', 'uom_id'])
+            ->map(fn ($p) => [
+                'id' => $p->id,
+                'name' => $p->name,
+                'sku' => $p->sku,
+                'type' => $p->type,
+                'weight' => (float) ($p->bag_size_kg ?: $p->weight ?: 0),
+                'family' => $p->family,
+                'unit' => $p->uom?->code ?: ($p->uom?->name ?: 'MT'),
+            ])
             ->values();
+
         $productionOrders = Schema::hasTable('production_orders')
             ? ProductionOrder::with('product:id,name')->where('type', ProductionOrder::TYPE_PRODUCTION)
                 ->whereNotIn('status', [ProductionOrder::STATUS_CANCELLED, ProductionOrder::STATUS_COMPOSITION_PENDING])
@@ -219,16 +235,12 @@ class StockCorrectionController extends Controller
                 ->map(fn ($o) => ['id' => $o->id, 'number' => $o->purchase_order_number, 'items' => $o->items->filter(fn ($i) => $i->product_id)
                     ->map(fn ($i) => ['product_id' => $i->product_id, 'name' => $i->product?->name, 'quantity' => (float) $i->quantity, 'received' => (float) $i->received_qty])->values()])->values()
             : collect();
-        $plans = Schema::hasTable('production_quality_plans')
-            ? ProductionQualityPlan::approved()->orderBy('name')->get(['id', 'name', 'product_id'])
-            : collect();
 
         return [
             'products' => $products,
             'productionOrders' => $productionOrders,
             'purchaseOrders' => $purchaseOrders,
             'warehouses' => Warehouse::where('status', 'active')->orderBy('name')->get(['id', 'name']),
-            'plans' => $plans,
         ];
     }
 }
