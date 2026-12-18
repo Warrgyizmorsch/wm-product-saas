@@ -2167,4 +2167,88 @@ class BasicSetupFlowTest extends TestCase
         $this->assertEquals(3.0, round(StockService::getAvailableStock($rm->id, $this->warehouse->id, $this->tenant->id), 4));
         $this->assertEquals(2.0, round(StockService::getAvailableStock($fg50->id, $this->warehouse->id, $this->tenant->id), 4));
     }
+
+    public function test_dispatch_order_can_be_created_for_self_generated_invoice_without_sales_order(): void
+    {
+        $fg = Product::create([
+            'tenant_id' => $this->tenant->id,
+            'name' => 'IC Calcite 50kg',
+            'sku' => 'IC-CALC-50',
+            'type' => 'finished_good',
+            'item_type' => 'Goods',
+            'weight' => 50,
+            'uom_id' => $this->mtUom->id,
+            'cost_price' => 3000,
+            'selling_price' => 5000,
+            'status' => 'active',
+        ]);
+
+        StockService::recordInflow($this->tenant->id, $fg->id, $this->warehouse->id, 10.0, 3000, 'Opening Stock', 1);
+
+        $invoice = \App\Domains\Sales\Models\Invoice::create([
+            'tenant_id' => $this->tenant->id,
+            'customer_id' => $this->customer->id,
+            'sales_order_id' => null,
+            'invoice_number' => 'INV-SELF-DO-001',
+            'invoice_date' => now()->toDateString(),
+            'due_date' => now()->toDateString(),
+            'subtotal' => 25000,
+            'tax_amount' => 0,
+            'total_amount' => 25000,
+            'status' => 'Posted',
+            'inter_company_pending_dispatch' => true,
+        ]);
+
+        $invoiceItem = $invoice->items()->create([
+            'tenant_id' => $this->tenant->id,
+            'product_id' => $fg->id,
+            'warehouse_id' => $this->warehouse->id,
+            'description' => $fg->name,
+            'quantity' => 5.0,
+            'unit_price' => 5000,
+            'total_amount' => 25000,
+        ]);
+
+        // 1. Opening DO create with ?invoice_id=... renders invoice & its items cleanly without requiring SO
+        $createRes = $this->actingAs($this->admin)
+            ->withHeader('X-Tenant', $this->tenant->slug)
+            ->get(route('sales.dispatches.create', ['invoice_id' => $invoice->id]));
+
+        $createRes->assertOk();
+        $createRes->assertSee('INV-SELF-DO-001');
+        $createRes->assertSee('IC Calcite 50kg');
+
+        // 2. Submitting DO with invoice_id and sales_order_id = null succeeds, deducts stock, and completes pending DO
+        $storeRes = $this->actingAs($this->admin)
+            ->withHeader('X-Tenant', $this->tenant->slug)
+            ->post(route('sales.dispatches.store'), [
+                'dispatch_mode' => 'mr',
+                'sales_order_id' => null,
+                'invoice_id' => $invoice->id,
+                'dispatch_date' => now()->toDateString(),
+                'auto_dispatch' => '1',
+                'items' => [
+                    [
+                        'invoice_item_id' => $invoiceItem->id,
+                        'product_id' => $fg->id,
+                        'warehouse_id' => $this->warehouse->id,
+                        'quantity' => 5.0,
+                    ],
+                ],
+            ]);
+
+        $storeRes->assertRedirect();
+        $storeRes->assertSessionHasNoErrors();
+
+        $do = \App\Domains\Sales\Models\DispatchOrder::where('invoice_id', $invoice->id)->first();
+        $this->assertNotNull($do);
+        $this->assertNull($do->sales_order_id);
+        $this->assertEquals($this->customer->id, $do->customer_id);
+        $this->assertSame('Shipped', $do->status);
+
+        $invoice->refresh();
+        $this->assertFalse((bool) $invoice->inter_company_pending_dispatch);
+        $this->assertEquals(5.0, round(StockService::getAvailableStock($fg->id, $this->warehouse->id, $this->tenant->id), 4));
+        $this->assertEquals(1, \App\Domains\Sales\Models\Invoice::where('tenant_id', $this->tenant->id)->count());
+    }
 }

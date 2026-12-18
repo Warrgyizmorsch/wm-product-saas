@@ -83,7 +83,7 @@ class DispatchOrderService
      */
     public function getFormattedInvoicesForSalesOrder(int $salesOrderId): array
     {
-        $invoices = \App\Domains\Sales\Models\Invoice::with(['items.product', 'items.warehouse'])
+        $invoices = \App\Domains\Sales\Models\Invoice::with(['customer', 'items.product', 'items.warehouse'])
             ->where('sales_order_id', $salesOrderId)
             ->whereIn('status', ['Posted', 'Partially Paid', 'Paid'])
             ->get();
@@ -94,64 +94,79 @@ class DispatchOrderService
 
         $mrItems = $mr ? $mr->items : collect();
 
-        return $invoices->map(function ($invoice) use ($mrItems) {
-            $itemsData = $invoice->items->map(function ($item) use ($mrItems) {
-                $alreadyDispatched = $this->dispatchRepo->getDispatchedQtyForInvoiceItem($item->id);
-                $remainingQty = max(0, (float) $item->quantity - $alreadyDispatched);
+        return $invoices->map(fn ($invoice) => $this->formatInvoiceForDispatch($invoice, $mrItems))
+            ->filter(fn ($inv) => count($inv['items']) > 0)
+            ->values()
+            ->toArray();
+    }
 
-                $matchingMrItem = null;
-                if (!empty($item->material_requirement_item_id)) {
-                    $matchingMrItem = $mrItems->firstWhere('id', $item->material_requirement_item_id);
-                }
-                if (!$matchingMrItem && !empty($item->sales_order_item_id)) {
-                    $matchingMrItem = $mrItems->firstWhere('sales_order_item_id', $item->sales_order_item_id);
-                }
-                if (!$matchingMrItem) {
-                    $matchingMrItem = $mrItems->firstWhere('product_id', $item->product_id);
-                }
+    public function formatInvoiceForDispatch(\App\Domains\Sales\Models\Invoice $invoice, ?\Illuminate\Support\Collection $mrItems = null): array
+    {
+        $invoice->loadMissing(['customer', 'items.product', 'items.warehouse']);
+        $mrItems = $mrItems ?? collect();
+        $defaultWarehouseId = \App\Domains\Inventory\Models\Warehouse::where('tenant_id', $invoice->tenant_id)
+            ->orderBy('id')
+            ->value('id') ?? 1;
 
-                $warehouseId = $item->warehouse_id ?: ($matchingMrItem?->warehouse_id ?: 1);
-                $warehouseName = $item->warehouse?->name ?: ($matchingMrItem?->warehouse?->name ?: 'Main Warehouse');
-                $quantityReserved = (float) ($matchingMrItem?->quantity_reserved ?? 0);
-                $unreservedAvail = StockService::getAvailableStock((int) $item->product_id, (int) $warehouseId);
-                $trackSerial = (bool) ($item->product?->track_serial_number);
-                $trackBatch = (bool) ($item->product?->track_batch);
-                $reservedSerials = ($matchingMrItem && $matchingMrItem->serialNumbers) ? $matchingMrItem->serialNumbers->pluck('serial_number')->values()->all() : [];
+        $itemsData = $invoice->items->map(function ($item) use ($mrItems, $defaultWarehouseId) {
+            $alreadyDispatched = $this->dispatchRepo->getDispatchedQtyForInvoiceItem($item->id);
+            $remainingQty = max(0, (float) $item->quantity - $alreadyDispatched);
 
-                return [
-                    'id' => $item->id,
-                    'invoice_item_id' => $item->id,
-                    'material_requirement_item_id' => $matchingMrItem?->id,
-                    'product_id' => $item->product_id,
-                    'product_name' => $item->product?->name ?? 'Unknown',
-                    'product_sku' => $item->product?->sku ?? '',
-                    'sku' => $item->product?->sku ?? '',
-                    'warehouse_id' => $warehouseId,
-                    'warehouse_name' => $warehouseName,
-                    'available_qty' => $unreservedAvail,
-                    'quantity_reserved' => $quantityReserved,
-                    'quantity_ordered' => (float) $item->quantity,
-                    'invoiced_qty' => (float) $item->quantity,
-                    'already_dispatched' => $alreadyDispatched,
-                    'dispatched_qty' => $alreadyDispatched,
-                    'remaining_qty' => $remainingQty,
-                    'dispatch_qty' => $remainingQty,
-                    'fully_dispatched' => $remainingQty <= 0,
-                    'track_serial_number' => $trackSerial,
-                    'track_batch' => $trackBatch,
-                    'reserved_serials' => $reservedSerials,
-                ];
-            })->filter(fn ($i) => $i['remaining_qty'] > 0)->values();
+            $matchingMrItem = null;
+            if (!empty($item->material_requirement_item_id)) {
+                $matchingMrItem = $mrItems->firstWhere('id', $item->material_requirement_item_id);
+            }
+            if (!$matchingMrItem && !empty($item->sales_order_item_id)) {
+                $matchingMrItem = $mrItems->firstWhere('sales_order_item_id', $item->sales_order_item_id);
+            }
+            if (!$matchingMrItem) {
+                $matchingMrItem = $mrItems->firstWhere('product_id', $item->product_id);
+            }
+
+            $warehouseId = $item->warehouse_id ?: ($matchingMrItem?->warehouse_id ?: $defaultWarehouseId);
+            $warehouseName = $item->warehouse?->name ?: ($matchingMrItem?->warehouse?->name ?: 'Main Warehouse');
+            $quantityReserved = (float) ($matchingMrItem?->quantity_reserved ?? 0);
+            $unreservedAvail = StockService::getAvailableStock((int) $item->product_id, (int) $warehouseId);
+            $trackSerial = (bool) ($item->product?->track_serial_number);
+            $trackBatch = (bool) ($item->product?->track_batch);
+            $reservedSerials = ($matchingMrItem && $matchingMrItem->serialNumbers) ? $matchingMrItem->serialNumbers->pluck('serial_number')->values()->all() : [];
 
             return [
-                'id' => $invoice->id,
-                'invoice_number' => $invoice->invoice_number,
-                'invoice_date' => $invoice->invoice_date ? $invoice->invoice_date->format('d-M-Y') : '',
-                'total_amount' => (float) $invoice->total_amount,
-                'status' => $invoice->status,
-                'items' => $itemsData,
+                'id' => $item->id,
+                'invoice_item_id' => $item->id,
+                'sales_order_item_id' => $item->sales_order_item_id,
+                'material_requirement_item_id' => $matchingMrItem?->id,
+                'product_id' => $item->product_id,
+                'product_name' => $item->product?->name ?? 'Unknown',
+                'product_sku' => $item->product?->sku ?? '',
+                'sku' => $item->product?->sku ?? '',
+                'warehouse_id' => $warehouseId,
+                'warehouse_name' => $warehouseName,
+                'available_qty' => $unreservedAvail,
+                'quantity_reserved' => $quantityReserved,
+                'quantity_ordered' => (float) $item->quantity,
+                'invoiced_qty' => (float) $item->quantity,
+                'already_dispatched' => $alreadyDispatched,
+                'dispatched_qty' => $alreadyDispatched,
+                'remaining_qty' => $remainingQty,
+                'dispatch_qty' => $remainingQty,
+                'fully_dispatched' => $remainingQty <= 0,
+                'track_serial_number' => $trackSerial,
+                'track_batch' => $trackBatch,
+                'reserved_serials' => $reservedSerials,
             ];
-        })->filter(fn ($inv) => count($inv['items']) > 0)->values()->toArray();
+        })->filter(fn ($i) => $i['remaining_qty'] > 0)->values();
+
+        return [
+            'id' => $invoice->id,
+            'invoice_number' => $invoice->invoice_number,
+            'invoice_date' => $invoice->invoice_date ? $invoice->invoice_date->format('d-M-Y') : '',
+            'customer_id' => $invoice->customer_id,
+            'customer_name' => $invoice->customer?->name ?? '',
+            'total_amount' => (float) $invoice->total_amount,
+            'status' => $invoice->status,
+            'items' => $itemsData,
+        ];
     }
 
     /**
@@ -335,12 +350,16 @@ class DispatchOrderService
             }
         } while ($checkGpQuery->exists());
 
+        $invoiceObj = !empty($validated['invoice_id'])
+            ? \App\Domains\Sales\Models\Invoice::find((int) $validated['invoice_id'])
+            : null;
+
         // 4. Prepare data & save via repository inside transaction
         $dispatchData = [
             'tenant_id' => $tenantId,
             'company_id' => $companyId,
             'branch_id' => $branchId,
-            'customer_id' => $validated['customer_id'] ?? ($req?->salesOrder?->customer_id),
+            'customer_id' => $validated['customer_id'] ?? $salesOrderObj?->customer_id ?? $req?->salesOrder?->customer_id ?? $invoiceObj?->customer_id,
             'transporter_id' => $validated['transporter_id'] ?? null,
             'material_requirement_id' => $finalMrId,
             'sales_order_id' => $finalSalesOrderId,

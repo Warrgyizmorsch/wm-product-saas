@@ -112,7 +112,7 @@
                         <h6 class="fw-bold text-primary mb-3"><i class="feather-layers me-2"></i>{{ __('crm.fulfillment_source_ref') }}</h6>
                         
                         <div class="mb-3">
-                            <label class="form-label fw-bold fs-12 text-dark">{{ __('crm.sales_order') }}</label>
+                            <label class="form-label fw-bold fs-12 text-dark">{{ __('crm.sales_order') }} <span class="text-muted fw-normal">(Optional)</span></label>
                             <select id="orderSelectPicker" class="form-select odoo-select2 font-monospace fs-12 border-primary">
                                 <option value="">-- {{ __('crm.select_sales_order') ?: 'Select Sales Order' }} --</option>
                                 @foreach($pendingDOs as $pSo)
@@ -125,16 +125,17 @@
 
                         <x-ui.odoo-form-ui type="input" :label="__('crm.customer_name')" id="displayCustomerNameInput" :value="$prefillSalesOrder?->customer?->name ?: ($prefillInvoice?->customer?->name ?: '—')" readonly="true" style="font-weight: bold; background-color: #f8fafc;" />
 
-                        <div id="invoicePickerWrapper" class="mb-3 p-3 rounded border border-primary {{ !empty($prefillInvoice) ? '' : 'd-none' }}" style="background-color: #eff6ff !important;">
+                        <div id="invoicePickerWrapper" class="mb-3 p-3 rounded border border-primary {{ (!empty($prefillInvoice) || !empty($formattedStandaloneInvoices)) ? '' : 'd-none' }}" style="background-color: #eff6ff !important;">
                             <label for="invoiceSelect" class="form-label fw-bold fs-12 text-primary mb-1">
                                 <i class="feather-file-text me-1"></i>Dispatch Against Customer Invoice (Optional):
                             </label>
                             <select name="invoice_id" id="invoiceSelect" class="form-select form-select-sm font-monospace fs-12 border-primary bg-white shadow-sm fw-bold text-dark">
-                                @if (!empty($prefillInvoice))
-                                    <option value="{{ $prefillInvoice->id }}" selected>{{ $prefillInvoice->invoice_number }} (Auto-Created Inter-Company)</option>
-                                @else
-                                    <option value="">-- Dispatch Full Sales Order --</option>
-                                @endif
+                                <option value="">-- Select Invoice / Dispatch Full Order --</option>
+                                @foreach ($formattedStandaloneInvoices ?? [] as $sInv)
+                                    <option value="{{ $sInv['id'] }}" @selected((int) ($invoiceId ?? 0) === (int) $sInv['id'])>
+                                        {{ $sInv['invoice_number'] }} ({{ $sInv['customer_name'] ?: 'Customer' }}) [{{ count($sInv['items']) }} item(s)]
+                                    </option>
+                                @endforeach
                             </select>
                             <span class="fs-11 text-muted d-block mt-1">
                                 @if (!empty($prefillInvoice))
@@ -246,11 +247,8 @@
                     <x-ui.button href="{{ route('sales.dispatches.index') }}" variant="light" class="border px-4">
                         Cancel
                     </x-ui.button>
-                    <button type="submit" name="auto_dispatch" value="0" class="btn btn-outline-secondary px-3 fw-semibold">
-                        <i class="feather-clock me-1"></i> Save as Pending
-                    </button>
                     <button type="submit" id="saveDispatchBtn" name="auto_dispatch" value="1" class="btn btn-primary px-4 fw-bold">
-                        <i class="feather-truck me-1"></i> Dispatch & Auto-Create Invoice
+                        <i class="feather-truck me-1"></i> Create Slip &amp; Mark as Dispatched
                     </button>
                 </div>
             </x-ui.odoo-form-ui>
@@ -677,16 +675,31 @@
             bootstrap.Modal.getOrCreateInstance(pickerElement).hide();
         });
 
+        const standaloneInvoices = @json($formattedStandaloneInvoices ?? []);
         let activeSalesOrderInvoices = [];
         let activeOrderItems = [];
+
+        function renderStandaloneInvoicesOptions(selectedId = '') {
+            const $wrapper = $('#invoicePickerWrapper');
+            const $select = $('#invoiceSelect');
+            $select.empty().append('<option value="">-- Select Invoice / Dispatch Full Order --</option>');
+            if (standaloneInvoices && standaloneInvoices.length > 0) {
+                standaloneInvoices.forEach(function(inv) {
+                    const isSel = String(selectedId) === String(inv.id) ? 'selected' : '';
+                    $select.append(`<option value="${inv.id}" ${isSel}>${escapeHtml(inv.invoice_number)} (${escapeHtml(inv.customer_name || 'Customer')}) [${inv.items.length} item(s)]</option>`);
+                });
+                $wrapper.removeClass('d-none');
+            } else {
+                $wrapper.addClass('d-none');
+            }
+        }
 
         function loadInvoicesForSalesOrder(salesOrderId) {
             const $wrapper = $('#invoicePickerWrapper');
             const $select = $('#invoiceSelect');
             if (!salesOrderId) {
-                $wrapper.addClass('d-none');
-                $select.empty().append('<option value="">-- Dispatch Full Sales Order --</option>');
                 activeSalesOrderInvoices = [];
+                renderStandaloneInvoicesOptions();
                 return;
             }
 
@@ -719,13 +732,20 @@
         $('#invoiceSelect').on('change', function() {
             const selectedInvId = $(this).val();
             if (selectedInvId) {
-                const inv = activeSalesOrderInvoices.find(i => i.id == selectedInvId);
+                const inv = activeSalesOrderInvoices.find(i => i.id == selectedInvId)
+                    || standaloneInvoices.find(i => i.id == selectedInvId);
                 if (inv && inv.items) {
+                    const soInput = document.getElementById('salesOrderId');
+                    if ((!soInput || !soInput.value) && inv.customer_name) {
+                        $('#displayCustomerNameInput').val(inv.customer_name);
+                    }
                     renderDispatchItems(inv.items, true);
                 }
             } else {
                 if (activeOrderItems && activeOrderItems.length > 0) {
                     renderDispatchItems(activeOrderItems, false);
+                } else {
+                    itemsBody.innerHTML = '<tr><td colspan="8" class="text-center text-muted py-4">Select a sales order or invoice to load dispatchable items.</td></tr>';
                 }
             }
         });
@@ -1223,9 +1243,11 @@
             const modeRadio = document.querySelector('input[name="dispatch_mode"]:checked');
             const mode = modeRadio ? modeRadio.value : 'mr';
             const soInput = document.getElementById('salesOrderId');
-            if (mode === 'mr' && (!(soInput && soInput.value) || !itemsBody.querySelector('input[name$="[quantity]"]'))) {
+            const invoiceSelect = document.getElementById('invoiceSelect');
+            const hasSource = Boolean((soInput && soInput.value) || (invoiceSelect && invoiceSelect.value));
+            if (mode === 'mr' && (!hasSource || !itemsBody.querySelector('input[name$="[quantity]"]'))) {
                 event.preventDefault();
-                alert('Please select a sales order with dispatchable items.');
+                alert('Please select a sales order or invoice with dispatchable items.');
                 return false;
             }
             if (!checkAllDispatchRowsValidation()) {
@@ -1236,6 +1258,7 @@
         });
 
         const preselectedSoId = parseInt('{{ $soId ?? $prefillSalesOrder?->id ?? request('sales_order_id') ?? request('so_id') }}') || parseInt(urlParams.get('sales_order_id')) || parseInt(urlParams.get('so_id')) || null;
+        const preselectedInvoiceId = parseInt('{{ $invoiceId ?? $prefillInvoice?->id ?? request('invoice_id') }}') || parseInt(urlParams.get('invoice_id')) || null;
         const targetSelectId = preselectedId || parseInt($('#orderSelectPicker').val()) || null;
 
         if (targetSelectId || preselectedSoId) {
@@ -1250,6 +1273,15 @@
                     }
                 })
                 .catch(err => console.error('Error pre-loading dispatch order:', err));
+        } else if (preselectedInvoiceId) {
+            const preInv = standaloneInvoices.find(i => Number(i.id) === Number(preselectedInvoiceId));
+            if (preInv && preInv.items) {
+                if (preInv.customer_name) {
+                    $('#displayCustomerNameInput').val(preInv.customer_name);
+                }
+                $('#invoiceSelect').val(String(preInv.id));
+                renderDispatchItems(preInv.items, true);
+            }
         }
 
         // Fast Barcode Scan Lookup for Dispatches

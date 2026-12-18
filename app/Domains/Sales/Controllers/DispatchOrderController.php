@@ -121,7 +121,17 @@ class DispatchOrderController extends Controller
         $selfCompanyBranches = $interCompany->selfCompanyBranchesForCustomers((int) $tenantId);
         $pendingInterCompanyInvoices = $interCompany->pendingDispatchInvoices((int) $tenantId, current_company_id());
 
-        return view('modules.sales.dispatches.create', compact('warehouses', 'transporters', 'autoCode', 'pendingDOs', 'customers', 'products', 'formattedWarehouses', 'formattedProducts', 'mrId', 'prefillSalesOrder', 'soId', 'prefillInvoice', 'invoiceId', 'selfCompanyBranches', 'pendingInterCompanyInvoices'));
+        $standaloneInvoicesCollection = $pendingInterCompanyInvoices->keyBy('id');
+        if ($prefillInvoice && !$standaloneInvoicesCollection->has($prefillInvoice->id)) {
+            $standaloneInvoicesCollection->prepend($prefillInvoice, $prefillInvoice->id);
+        }
+        $formattedStandaloneInvoices = $standaloneInvoicesCollection
+            ->map(fn ($inv) => $this->dispatchService->formatInvoiceForDispatch($inv))
+            ->filter(fn ($inv) => count($inv['items']) > 0)
+            ->values()
+            ->toArray();
+
+        return view('modules.sales.dispatches.create', compact('warehouses', 'transporters', 'autoCode', 'pendingDOs', 'customers', 'products', 'formattedWarehouses', 'formattedProducts', 'mrId', 'prefillSalesOrder', 'soId', 'prefillInvoice', 'invoiceId', 'selfCompanyBranches', 'pendingInterCompanyInvoices', 'formattedStandaloneInvoices'));
     }
 
     public function pendingSalesOrders(Request $request): JsonResponse
@@ -307,20 +317,16 @@ class DispatchOrderController extends Controller
             $dispatch = $this->dispatchService->createDispatchOrder($validated, Auth::id() ?? 1);
             \App\Domains\Sales\Services\SalesNotificationService::notifyDispatchCreated($dispatch);
 
-            if ($request->boolean('auto_dispatch')) {
-                $dispatch = $this->dispatchService->shipDispatchOrder($dispatch);
-                $dispatch->loadMissing('invoice');
-                \App\Domains\Sales\Services\SalesNotificationService::notifyDispatchShipped($dispatch);
+            $dispatch = $this->dispatchService->shipDispatchOrder($dispatch);
+            $dispatch->loadMissing('invoice');
+            \App\Domains\Sales\Services\SalesNotificationService::notifyDispatchShipped($dispatch);
 
-                $msg = "Dispatch Order {$dispatch->dispatch_number} dispatched & stock deducted successfully.";
-                if ($dispatch->invoice) {
-                    $msg .= " Auto-created Sales Invoice {$dispatch->invoice->invoice_number}.";
-                }
-
-                return redirect()->route('sales.dispatches.show', $dispatch->id)->with('success', $msg);
+            $msg = "Dispatch Order {$dispatch->dispatch_number} created, marked as Dispatched & stock deducted successfully.";
+            if ($dispatch->invoice && empty($validated['invoice_id'])) {
+                $msg .= " Auto-created Sales Invoice {$dispatch->invoice->invoice_number}.";
             }
 
-            return redirect()->route('sales.dispatches.index')->with('success', "Dispatch Order {$dispatch->dispatch_number} created successfully.");
+            return redirect()->route('sales.dispatches.show', $dispatch->id)->with('success', $msg);
         } catch (Exception $e) {
             return redirect()->back()->withInput()->with('error', $e->getMessage());
         }

@@ -583,12 +583,12 @@
                                     </td>
                                     <td class="text-end pe-4">
                                         <div class="hstack gap-1 justify-content-end align-items-center">
-                                            @if ($dispatch->status === 'Pending')
-                                                <form action="{{ route('sales.dispatches.confirm', $dispatch->id) }}" method="POST" id="confirmDispatchForm_{{ $dispatch->id }}" class="d-inline">
+                                            @if (in_array($dispatch->status, ['Pending', 'Confirmed']))
+                                                <form action="{{ route('sales.dispatches.ship', $dispatch->id) }}" method="POST" id="shipDispatchForm_{{ $dispatch->id }}" class="d-inline">
                                                     @csrf
                                                     <input type="hidden" name="redirect_to" value="{{ request()->fullUrlWithQuery(['tab' => 'all-dispatches']) }}">
-                                                    <x-ui.button type="button" variant="soft-success" size="xs" icon="feather-check-circle" class="fw-bold fs-11 text-nowrap" style="padding: 8px 8px !important;" onclick="confirmAction({ title: '{{ __('crm.confirm_dispatch_order') }}', message: '{{ __('crm.confirm_dispatch') }} {{ $dispatch->dispatch_number }}?', variant: 'success', confirmText: '{{ __('crm.confirm_dispatch') }}' }, function() { document.getElementById('confirmDispatchForm_{{ $dispatch->id }}').submit(); })">
-                                                        {{ __('crm.confirm') }}
+                                                    <x-ui.button type="button" variant="soft-primary" size="xs" icon="feather-truck" class="fw-bold fs-11 text-nowrap" style="padding: 8px 8px !important;" onclick="confirmAction({ title: 'Mark as Dispatched', message: 'Mark {{ $dispatch->dispatch_number }} as Dispatched and deduct stock?', variant: 'primary', confirmText: 'Mark Dispatched' }, function() { document.getElementById('shipDispatchForm_{{ $dispatch->id }}').submit(); })">
+                                                        Dispatch
                                                     </x-ui.button>
                                                 </form>
                                             @endif
@@ -604,14 +604,14 @@
                                                         <i class="feather-printer me-2 text-muted fs-12"></i>{{ __('crm.delivery_challan_pdf') ?? 'Delivery Challan' }}
                                                     </a>
                                                 </li>
-                                                @if ($dispatch->status === 'Pending')
+                                                @if (in_array($dispatch->status, ['Pending', 'Confirmed']))
                                                     <li><hr class="dropdown-divider"></li>
                                                     <li>
-                                                        <form action="{{ route('sales.dispatches.confirm', $dispatch->id) }}" method="POST" id="confirmDispatchFormDropdown_{{ $dispatch->id }}">
+                                                        <form action="{{ route('sales.dispatches.ship', $dispatch->id) }}" method="POST" id="shipDispatchFormDropdown_{{ $dispatch->id }}">
                                                             @csrf
                                                             <input type="hidden" name="redirect_to" value="{{ request()->fullUrlWithQuery(['tab' => 'all-dispatches']) }}">
-                                                            <button type="button" class="dropdown-item text-success fw-semibold" onclick="confirmAction({ title: '{{ __('crm.confirm_dispatch_order') }}', message: '{{ __('crm.confirm_dispatch') }} {{ $dispatch->dispatch_number }}?', variant: 'success', confirmText: '{{ __('crm.confirm_dispatch') }}' }, function() { document.getElementById('confirmDispatchFormDropdown_{{ $dispatch->id }}').submit(); })">
-                                                                <i class="feather-check-circle me-2 text-success fs-12"></i>{{ __('crm.confirm_dispatch') }}
+                                                            <button type="button" class="dropdown-item text-primary fw-semibold" onclick="confirmAction({ title: 'Mark as Dispatched', message: 'Mark {{ $dispatch->dispatch_number }} as Dispatched and deduct stock?', variant: 'primary', confirmText: 'Mark Dispatched' }, function() { document.getElementById('shipDispatchFormDropdown_{{ $dispatch->id }}').submit(); })">
+                                                                <i class="feather-truck me-2 text-primary fs-12"></i>Mark as Dispatched
                                                             </button>
                                                         </form>
                                                     </li>

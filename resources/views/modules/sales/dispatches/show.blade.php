@@ -13,17 +13,15 @@
         <!-- Chevron Status Pipeline for Dispatch Order -->
         <div class="do-status-pipeline d-inline-flex align-items-center d-print-none me-1">
             @php
-                $doStatuses = ['Draft', 'Confirmed', 'Shipped', 'Delivered'];
+                $doStatuses = ['Shipped', 'Delivered'];
                 if ($dispatch->status === 'Cancelled') {
                     $doStatuses[] = 'Cancelled';
                 }
                 $currentDoStatus = match($dispatch->status) {
-                    'Pending', 'Draft' => 'Draft',
-                    'Confirmed' => 'Confirmed',
                     'Dispatched', 'Shipped' => 'Shipped',
                     'Delivered' => 'Delivered',
                     'Cancelled' => 'Cancelled',
-                    default => $dispatch->status
+                    default => 'Shipped'
                 };
                 $doIndex = array_search($currentDoStatus, $doStatuses);
             @endphp
@@ -33,17 +31,14 @@
                     if ($currentDoStatus === $st) {
                         $cls = 'active';
                         if ($st === 'Cancelled') $cls .= ' step-danger';
-                        elseif ($st === 'Confirmed') $cls .= ' step-warning';
                         elseif ($st === 'Delivered') $cls .= ' step-success';
                     } elseif ($doIndex !== false && $idx < $doIndex) {
                         $cls = 'completed';
                     }
                 @endphp
                 <span class="pipeline-step {{ $cls }}">
-                    @if($st === 'Draft') Draft
-                    @elseif($st === 'Confirmed') Confirmed
-                    @elseif($st === 'Shipped') Shipped
-                    @elseif($st === 'Delivered') Delivered
+                    @if($st === 'Shipped') Dispatched
+                    @elseif($st === 'Delivered') Delivered / Received
                     @elseif($st === 'Cancelled') Cancelled
                     @else {{ $st }}
                     @endif
@@ -52,20 +47,12 @@
         </div>
 
         {{-- Primary Action Button --}}
-        @if ($dispatch->status === 'Pending')
-            <form action="{{ route('sales.dispatches.confirm', $dispatch->id) }}" method="POST" id="confirmDispatchForm" class="d-inline">
-                @csrf
-                <input type="hidden" name="redirect_to" value="{{ url()->full() }}">
-                <button type="button" class="btn btn-sm btn-success fw-semibold px-2.5 py-1 fs-12 text-nowrap shadow-2xs" onclick="confirmAction({ title: '{{ __('crm.confirm_dispatch_order') }}', message: '{{ __('crm.confirm_dispatch') }} {{ $dispatch->dispatch_number }}?', variant: 'success', confirmText: '{{ __('crm.confirm') }}' }, function() { document.getElementById('confirmDispatchForm').submit(); })">
-                    <i class="feather-check-circle me-1"></i> {{ __('crm.confirm_do') }}
-                </button>
-            </form>
-        @elseif ($dispatch->status === 'Confirmed')
+        @if (in_array($dispatch->status, ['Pending', 'Confirmed']))
             <form action="{{ route('sales.dispatches.ship', $dispatch->id) }}" method="POST" id="shipDispatchForm" class="d-inline">
                 @csrf
                 <input type="hidden" name="redirect_to" value="{{ url()->full() }}">
-                <button type="button" class="btn btn-sm btn-primary fw-semibold px-2.5 py-1 fs-12 text-nowrap shadow-2xs" onclick="confirmAction({ title: '{{ __('crm.ship_outward') }}', message: '{{ __('crm.ship_outward') }} {{ $dispatch->dispatch_number }}?', variant: 'primary', confirmText: '{{ __('crm.ship_outward') }}' }, function() { document.getElementById('shipDispatchForm').submit(); })">
-                    <i class="feather-truck me-1"></i> {{ __('crm.ship_outward') }}
+                <button type="button" class="btn btn-sm btn-primary fw-semibold px-2.5 py-1 fs-12 text-nowrap shadow-2xs" onclick="confirmAction({ title: 'Mark as Dispatched', message: 'Mark {{ $dispatch->dispatch_number }} as Dispatched and deduct stock?', variant: 'primary', confirmText: 'Mark Dispatched' }, function() { document.getElementById('shipDispatchForm').submit(); })">
+                    <i class="feather-truck me-1"></i> Mark as Dispatched
                 </button>
             </form>
         @elseif (in_array($dispatch->status, ['Shipped', 'Dispatched']))
