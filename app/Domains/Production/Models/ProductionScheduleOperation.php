@@ -16,17 +16,19 @@ class ProductionScheduleOperation extends BaseModel
 
     public const STATUS_WAITING   = 'waiting';
     public const STATUS_READY     = 'ready';
-    public const STATUS_RUNNING   = 'running';
-    public const STATUS_PAUSED    = 'paused';
-    public const STATUS_COMPLETED = 'completed';
-    public const STATUS_SKIPPED   = 'skipped';
-    public const STATUS_CANCELLED = 'cancelled';
+    public const STATUS_RUNNING    = 'running';
+    public const STATUS_PAUSED     = 'paused';
+    public const STATUS_QC_PENDING = 'qc_pending';
+    public const STATUS_COMPLETED  = 'completed';
+    public const STATUS_SKIPPED    = 'skipped';
+    public const STATUS_CANCELLED  = 'cancelled';
 
     public const STATUSES = [
         self::STATUS_WAITING,
         self::STATUS_READY,
         self::STATUS_RUNNING,
         self::STATUS_PAUSED,
+        self::STATUS_QC_PENDING,
         self::STATUS_COMPLETED,
         self::STATUS_SKIPPED,
         self::STATUS_CANCELLED,

@@ -399,7 +399,9 @@ Route::prefix('production')
         Route::post('quality/ncrs/{id}/close', [NcrController::class, 'close'])->name('quality.ncrs.close');
         Route::resource('quality/ncrs', NcrController::class)->only(['index', 'create', 'store', 'show']);
 
-        // QU-04: a CAPA is raised from an NCR with its 5 Whys and actions in one form (no separate RCA step)
+        // QU-04: 3-stage CAPA (open -> filled -> signed/closed)
+        Route::post('quality/capas/raise', [CapaController::class, 'raise'])->name('quality.capas.raise');
+        Route::post('quality/capas/{id}/fill', [CapaController::class, 'fill'])->name('quality.capas.fill');
         Route::post('quality/capas/{id}/close', [CapaController::class, 'close'])->name('quality.capas.close');
         Route::resource('quality/capas', CapaController::class)->only(['index', 'create', 'store', 'show']);
 

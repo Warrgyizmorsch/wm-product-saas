@@ -25,6 +25,7 @@ class NcrDispositionRequest extends FormRequest
             'machine_id'      => 'nullable|integer',
             'instructions'    => 'nullable|string|max:1000',
             'reason'          => 'nullable|required_if:decision,scrap|string|max:500',
+            'stop_order_for_recreation' => 'nullable|boolean',
             'deviation_id'    => 'nullable|required_if:decision,use_as_is|integer',
         ];
     }

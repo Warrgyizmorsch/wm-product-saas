@@ -10,10 +10,14 @@
     {{-- QU-04: a CAPA is raised only from an NCR, one per NCR --}}
     @if($ncr->capa)
         <a href="{{ route('production.capas.show', $ncr->capa->id) }}" class="btn btn-outline-primary">
-            <i class="feather-shield me-2"></i>View CAPA</a>
+            <i class="feather-shield me-2"></i>View CAPA ({{ $ncr->capa->statusLabel() }})</a>
     @else
-        <a href="{{ route('production.capas.create', ['ncr_id' => $ncr->id]) }}" class="btn btn-outline-primary">
-            <i class="feather-shield me-2"></i>Raise CAPA</a>
+        <form method="POST" action="{{ route('production.quality.capas.raise') }}" class="d-inline">
+            @csrf
+            <input type="hidden" name="ncr_id" value="{{ $ncr->id }}">
+            <button type="submit" class="btn btn-outline-primary">
+                <i class="feather-shield me-2"></i>Raise CAPA</button>
+        </form>
     @endif
 @endsection
 
@@ -153,9 +157,12 @@
                     </div>
                     <div class="card-body">
                         @if($ncr->source === 'manual')
-                            {{-- QU-03 P-2: a manual NCR on a completed order is a record only --}}
                             <div class="alert alert-light border py-2 px-3 mb-0 fs-13">
-                                Manual NCR on a completed order: this is a record only — no rework or scrap is started from it. Close it below once reviewed, or raise a CAPA for it (top right).
+                                Manual NCR on a completed order: CAPA is compulsory. Fill and sign the linked CAPA
+                                @if($ncr->capa)
+                                    (<a href="{{ route('production.capas.show', $ncr->capa->id) }}" class="fw-semibold text-primary">{{ $ncr->capa->capa_number }}</a> — {{ $ncr->capa->statusLabel() }})
+                                @endif
+                                where the deciding authority records the outcome, then close this NCR below.
                             </div>
                         @elseif($canDecide)
                             <form method="POST" action="{{ route('production.quality.ncrs.disposition', $ncr->id) }}" id="ncrDecisionForm">
@@ -224,9 +231,16 @@
 
                                 {{-- Scrap --}}
                                 <div id="ncr_scrap_fields" style="display:none;">
-                                    <div class="mb-3">
+                                    <div class="mb-2">
                                         <label class="form-label text-muted fw-semibold fs-12">Scrap reason</label>
                                         <input type="text" name="reason" class="form-control form-control-sm" value="{{ old('reason') }}" maxlength="500" placeholder="Why these units cannot be repaired…">
+                                    </div>
+                                    <div class="form-check mb-3">
+                                        <input type="hidden" name="stop_order_for_recreation" value="0">
+                                        <input type="checkbox" class="form-check-input" id="stop_order_for_recreation" name="stop_order_for_recreation" value="1" @checked(old('stop_order_for_recreation'))>
+                                        <label class="form-check-label fs-12 text-dark" for="stop_order_for_recreation">
+                                            Stop production order &amp; mark for recreation from scratch
+                                        </label>
                                     </div>
                                 </div>
 

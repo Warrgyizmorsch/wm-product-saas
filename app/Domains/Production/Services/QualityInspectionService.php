@@ -28,7 +28,7 @@ class QualityInspectionService
             }
 
             $order = !empty($data['production_order_id'])
-                ? \App\Domains\Production\Models\ProductionOrder::withoutGlobalScopes()->find($data['production_order_id'])
+                ? \App\Domains\Production\Models\ProductionOrder::where('tenant_id', $tenantId)->findOrFail($data['production_order_id'])
                 : null;
 
             $inspection = ProductionQualityInspection::create([
@@ -150,6 +150,7 @@ class QualityInspectionService
             }
 
             $overallPassed = true;
+            $seenParamIds = [];
 
             foreach ($resultsData as $res) {
                 $resultRow = ProductionQualityInspectionResult::where('quality_inspection_id', $inspectionId)
@@ -157,12 +158,17 @@ class QualityInspectionService
                     ->where('quality_plan_parameter_id', $res['parameter_id'])
                     ->firstOrFail();
 
+                $seenParamIds[] = (int) $res['parameter_id'];
                 $param = $resultRow->parameter;
                 $passed = true;
 
-                // Evaluate parameter specific rules
+                // Evaluate parameter specific rules (never default missing numeric to 0 or missing pass_fail to true)
                 if ($param->type === 'numeric') {
-                    $val = isset($res['value_numeric']) ? (float) $res['value_numeric'] : (float) ($res['value'] ?? 0);
+                    $raw = $res['value_numeric'] ?? $res['value'] ?? null;
+                    if ($raw === null || $raw === '' || !is_numeric($raw)) {
+                        throw new \InvalidArgumentException("Parameter '{$param->name}' requires a numeric value.");
+                    }
+                    $val = (float) $raw;
                     if (($param->min_value !== null && $val < $param->min_value) ||
                         ($param->max_value !== null && $val > $param->max_value)) {
                         $passed = false;
@@ -172,7 +178,11 @@ class QualityInspectionService
                         'result' => $passed ? 'passed' : 'failed',
                     ]);
                 } elseif ($param->type === 'pass_fail') {
-                    $passed = isset($res['value_pass']) ? (bool) $res['value_pass'] : (bool) ($res['value'] ?? true);
+                    $raw = $res['value_pass'] ?? $res['value'] ?? null;
+                    if ($raw === null || $raw === '') {
+                        throw new \InvalidArgumentException("Parameter '{$param->name}' requires a Pass/Fail result.");
+                    }
+                    $passed = filter_var($raw, FILTER_VALIDATE_BOOLEAN);
                     $resultRow->update([
                         'recorded_value_pass' => $passed,
                         'result' => $passed ? 'passed' : 'failed',
@@ -187,6 +197,14 @@ class QualityInspectionService
                 if (! $passed) {
                     $overallPassed = false;
                 }
+            }
+
+            $missingMandatory = ProductionQualityInspectionResult::where('quality_inspection_id', $inspectionId)
+                ->whereNotIn('quality_plan_parameter_id', $seenParamIds ?: [0])
+                ->whereHas('parameter', fn ($q) => $q->where('is_mandatory', true))
+                ->exists();
+            if ($missingMandatory) {
+                throw new \InvalidArgumentException('All mandatory inspection parameters must be recorded.');
             }
 
             $inspection->update([
@@ -204,6 +222,7 @@ class QualityInspectionService
         DB::transaction(function () use ($inspectionId, $userId, $tenantId) {
             $inspection = ProductionQualityInspection::query()
                 ->when($tenantId !== null, fn ($query) => $query->where('tenant_id', $tenantId))
+                ->lockForUpdate()
                 ->findOrFail($inspectionId);
 
             if ($inspection->status === 'approved') {
@@ -212,11 +231,6 @@ class QualityInspectionService
 
             if ($inspection->status !== 'submitted') {
                 throw new \InvalidArgumentException('Only submitted inspections can be approved.');
-            }
-
-            $user = \App\Models\User::find($userId);
-            if ($user && !empty($user->role) && !in_array($user->role, ['admin', 'super_admin', 'production_manager', 'quality_inspector', 'quality_manager'], true)) {
-                throw new \InvalidArgumentException("User #{$userId} with role '{$user->role}' is not authorized to approve quality inspections.");
             }
 
             $newResult = ($inspection->result === 'failed') ? 'failed' : 'passed';
@@ -291,8 +305,8 @@ class QualityInspectionService
                 return $open;
             }
             $waiting = app(\App\Domains\Production\Services\MesExecutionService::class)->getPendingQcQuantity($op->id);
-            if ($op->status === \App\Domains\Production\Models\ProductionOrderOperation::STATUS_COMPLETED && $waiting <= 0.0001) {
-                return null; // nothing more will come for QC
+            if ($op->status === \App\Domains\Production\Models\ProductionOrderOperation::STATUS_COMPLETED || $waiting <= 0.0001) {
+                return null; // nothing waiting for QC — avoid creating a phantom draft record
             }
         }
 
@@ -432,7 +446,8 @@ class QualityInspectionService
                 $orderOp->quantity_rejected += $qty;
             }
 
-            // the operation completes when the passed quantity reaches its target
+            // the operation completes when the passed quantity reaches its target; if qc_pending has no units left waiting
+            // and target is not met (due to failed units), reopen the operation to ready so the shortfall can be produced
             $targetQty = (float) ($orderOp->target_produced_qty > 0 ? $orderOp->target_produced_qty : ($orderOp->order->quantity_ordered ?? 0));
             if ($targetQty > 0 && (float) $orderOp->quantity_produced >= ($targetQty - 0.0001)) {
                 $orderOp->status = \App\Domains\Production\Models\ProductionOrderOperation::STATUS_COMPLETED;
@@ -443,6 +458,14 @@ class QualityInspectionService
                         'status' => \App\Domains\Production\Models\ProductionScheduleOperation::STATUS_COMPLETED,
                         'actual_finish' => now(),
                     ]);
+            } elseif ($orderOp->status === \App\Domains\Production\Models\ProductionOrderOperation::STATUS_QC_PENDING) {
+                $remainingWaiting = app(\App\Domains\Production\Services\MesExecutionService::class)->getPendingQcQuantity($orderOp->id);
+                if ($remainingWaiting <= 0.0001) {
+                    $orderOp->status = \App\Domains\Production\Models\ProductionOrderOperation::STATUS_READY;
+                    \App\Domains\Production\Models\ProductionScheduleOperation::where('production_order_operation_id', $orderOp->id)
+                        ->where('status', \App\Domains\Production\Models\ProductionScheduleOperation::STATUS_QC_PENDING)
+                        ->update(['status' => \App\Domains\Production\Models\ProductionScheduleOperation::STATUS_READY]);
+                }
             }
             $orderOp->save();
 
@@ -666,6 +689,7 @@ class QualityInspectionService
     public function recordFinalInspection(\App\Domains\Production\Models\ProductionOrder $order, array $data, ?int $userId = null): ProductionQualityInspection
     {
         return DB::transaction(function () use ($order, $data, $userId) {
+            $order = \App\Domains\Production\Models\ProductionOrder::whereKey($order->id)->lockForUpdate()->firstOrFail();
             $gate = app(FinalQualityGateService::class);
             $plans = $gate->plans($order);
             if ($plans->isEmpty()) {

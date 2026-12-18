@@ -147,6 +147,14 @@ class OperationInspectionController extends Controller
 
         $qty = rtrim(rtrim(number_format((float) $done->inspected_quantity, 4, '.', ''), '0'), '.');
 
+        if ($done->result === 'failed') {
+            $ncr = $done->ncrs()->latest('id')->first();
+            if ($ncr) {
+                return redirect()->route('production.ncrs.show', $ncr->id)
+                    ->with('warning', "Inspection {$done->inspection_number}: {$qty} unit(s) failed. NCR {$ncr->ncr_number} raised — decide rework, scrap, or waiver here.");
+            }
+        }
+
         return redirect()->route('production.quality.operation-inspection.show', $back)
             ->with($done->result === 'passed' ? 'success' : 'warning', $done->result === 'passed'
                 ? "Inspection {$done->inspection_number}: {$qty} unit(s) passed and moved to the next step."

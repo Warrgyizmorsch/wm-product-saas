@@ -40,8 +40,9 @@
                             <label class="form-label fw-bold fs-11 text-uppercase text-muted mb-1">{{ __('production.status') }}</label>
                             <x-ui.select name="status" :options="[
                                 '' => 'All Statuses',
-                                'active' => 'Active',
-                                'closed' => 'Closed'
+                                'open' => 'Open / Raised',
+                                'filled' => 'Filled (Pending Sign-Off)',
+                                'closed' => 'Signed & Completed'
                             ]" selected="{{ request('status') }}" data-select2-selector="default" />
                         </div>
 
@@ -95,12 +96,12 @@
                         </td>
                         <td class="text-dark fw-medium">{{ $capa->raiser?->name ?? '—' }}</td>
                         <td>
-                            @if($capa->status === 'closed')
-                                <span class="erp-badge-active">{{ __('production.closed') }}</span>
-                            @elseif($capa->status === 'active')
-                                <span class="erp-badge-pending">{{ __('production.status_active') }}</span>
+                            @if($capa->isClosed())
+                                <span class="erp-badge-active">{{ $capa->statusLabel() }}</span>
+                            @elseif($capa->isFilled())
+                                <span class="erp-badge-pending">{{ $capa->statusLabel() }}</span>
                             @else
-                                <span class="erp-badge-draft text-uppercase">{{ $capa->status }}</span>
+                                <span class="erp-badge-draft">{{ $capa->statusLabel() }}</span>
                             @endif
                         </td>
                         <td class="text-muted text-nowrap">{{ optional($capa->created_at)->format('d/m/Y H:i') ?? '—' }}</td>

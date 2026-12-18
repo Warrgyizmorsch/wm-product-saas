@@ -26,10 +26,12 @@
                 </div>
             </div>
             <div>
-                @if($capa->status === 'closed')
-                    <span class="badge bg-soft-success text-success px-3 py-1.5 rounded-pill text-uppercase">Closed</span>
+                @if($capa->isClosed())
+                    <span class="badge bg-soft-success text-success px-3 py-1.5 rounded-pill text-uppercase">{{ $capa->statusLabel() }}</span>
+                @elseif($capa->isFilled())
+                    <span class="badge bg-soft-warning text-warning px-3 py-1.5 rounded-pill text-uppercase">{{ $capa->statusLabel() }}</span>
                 @else
-                    <span class="badge bg-soft-primary text-primary px-3 py-1.5 rounded-pill text-uppercase">{{ $capa->status }}</span>
+                    <span class="badge bg-soft-primary text-primary px-3 py-1.5 rounded-pill text-uppercase">{{ $capa->statusLabel() }}</span>
                 @endif
             </div>
         </div>
@@ -76,70 +78,133 @@
                     </div>
                 @endif
 
-                <div class="mt-3 bg-light p-3 rounded border border-dashed mb-3">
-                    <span class="fw-semibold text-muted d-block fs-11 text-uppercase mb-1.5">Corrective Action</span>
-                    <p class="mb-0 text-dark fs-13">{{ $capa->corrective_action ?: 'None specified.' }}</p>
-                </div>
-
-                <div class="bg-light p-3 rounded border border-dashed">
-                    <span class="fw-semibold text-muted d-block fs-11 text-uppercase mb-1.5">Preventive Action</span>
-                    <p class="mb-0 text-dark fs-13">{{ $capa->preventive_action ?: 'None specified.' }}</p>
-                </div>
-            </div>
-
-            {{-- Right Column: 5 Whys & Closure --}}
-            <div class="col-md-6">
-                <h5 class="fw-bold text-dark mb-3">5 Whys</h5>
-
-                <div class="card border border-light shadow-sm mb-4 bg-light">
-                    <div class="card-body py-3">
-                        @php $whys = $capa->fiveWhys(); @endphp
-                        @if(count($whys) > 0)
-                            <ol class="fs-13 text-dark mb-0 ps-3">
-                                @foreach($whys as $why)
-                                    <li class="mb-2">{{ $why }}</li>
-                                @endforeach
-                            </ol>
-                        @else
-                            <p class="text-muted fs-12 mb-0">No 5 Whys recorded.</p>
-                        @endif
-                    </div>
-                </div>
-
-                @if($capa->status !== 'closed')
-                    <div class="border p-3 rounded border-success bg-light">
-                        <h6 class="fw-bold text-success mb-3"><i class="feather-check-circle me-1"></i>Close CAPA</h6>
-                        <form method="POST" action="{{ route('production.quality.capas.close', $capa->id) }}">
-                            @csrf
-                            <div class="mb-3">
-                                <label class="form-label text-muted fs-12 fw-semibold">Closing remarks <span class="fw-normal">(optional)</span></label>
-                                <textarea name="closing_remarks" class="form-control form-control-sm" rows="2" placeholder="Optional closing notes…">{{ old('closing_remarks') }}</textarea>
-                            </div>
-                            <div class="mb-3">
-                                <label class="form-label text-muted fs-12 fw-semibold">
-                                    E-signature (your login password)
-                                    <i class="feather-info text-muted ms-1" data-bs-toggle="tooltip" title="Your e-signature is your login password."></i>
-                                </label>
-                                <input type="password" name="esignature" class="form-control form-control-sm" placeholder="Your login password" autocomplete="current-password" required>
-                            </div>
-                            <button type="submit" class="btn btn-success btn-sm w-100">Close CAPA</button>
-                        </form>
+                @if($capa->isOpen())
+                    <div class="alert alert-soft-warning border border-warning fs-12 mb-3">
+                        <i class="feather-alert-triangle me-1"></i>
+                        <strong>Open / Raised CAPA:</strong> Fill in all 5 Whys and at least one action on the right.
+                        <strong>Warning:</strong> once details are filled and submitted, they cannot be edited — even before authority sign-off.
                     </div>
                 @else
-                    <div class="alert alert-success d-flex align-items-start mb-0 py-3">
-                        <i class="feather-check-circle fs-20 me-3 mt-0.5"></i>
-                        <div>
-                            <strong class="d-block mb-1">Closed</strong>
-                            <span class="fs-12 text-success-800 d-block mb-1">
-                                Closed by <strong>{{ $capa->closer?->name ?? ('User #' . $capa->closed_by) }}</strong>
-                                at {{ optional($capa->closed_at)->format('d M Y, H:i') ?? '—' }}
-                            </span>
-                            @if($capa->effectiveness_review)
-                                <span class="fs-12 text-success-800 d-block mb-1">Closing remarks: <em>{{ $capa->effectiveness_review }}</em></span>
+                    <div class="mt-3 bg-light p-3 rounded border border-dashed mb-3">
+                        <span class="fw-semibold text-muted d-block fs-11 text-uppercase mb-1.5">Corrective Action</span>
+                        <p class="mb-0 text-dark fs-13">{{ $capa->corrective_action ?: 'None specified.' }}</p>
+                    </div>
+
+                    <div class="bg-light p-3 rounded border border-dashed">
+                        <span class="fw-semibold text-muted d-block fs-11 text-uppercase mb-1.5">Preventive Action</span>
+                        <p class="mb-0 text-dark fs-13">{{ $capa->preventive_action ?: 'None specified.' }}</p>
+                    </div>
+                @endif
+            </div>
+
+            {{-- Right Column: Stage 2 (Fill) / Stage 3 (Sign & Authorize) --}}
+            <div class="col-md-6">
+                @if($capa->isOpen())
+                    <h5 class="fw-bold text-dark mb-3">Fill CAPA Details (5 Whys &amp; Actions)</h5>
+                    <div class="alert alert-soft-danger border border-danger fs-12 mb-3">
+                        <i class="feather-lock me-1"></i>
+                        <strong>Warning:</strong> Once details are filled and submitted, they <strong>cannot be edited</strong> (even before the deciding authority signs it).
+                    </div>
+                    <form method="POST" action="{{ route('production.quality.capas.fill', $capa->id) }}"
+                          onsubmit="return confirm('Submit CAPA details? Once filled, they cannot be edited.');">
+                        @csrf
+                        @for($i = 0; $i < 5; $i++)
+                            <div class="mb-2">
+                                <label class="form-label fs-12 fw-semibold mb-1">Why {{ $i + 1 }} <span class="text-danger">*</span></label>
+                                <input type="text" name="five_whys[]" class="form-control form-control-sm" value="{{ old('five_whys.' . $i) }}" required>
+                            </div>
+                        @endfor
+                        <div class="mb-2 mt-3">
+                            <label class="form-label fs-12 fw-semibold mb-1">Corrective Action</label>
+                            <textarea name="corrective_action" rows="2" class="form-control form-control-sm" placeholder="Immediate fix for the root cause…">{{ old('corrective_action') }}</textarea>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label fs-12 fw-semibold mb-1">Preventive Action</label>
+                            <textarea name="preventive_action" rows="2" class="form-control form-control-sm" placeholder="Systemic change to prevent recurrence…">{{ old('preventive_action') }}</textarea>
+                            <div class="form-text fs-11">Provide a corrective action, a preventive action, or both.</div>
+                        </div>
+                        <button type="submit" class="btn btn-primary btn-sm w-100">Submit &amp; Lock CAPA Details</button>
+                    </form>
+                @else
+                    <h5 class="fw-bold text-dark mb-3">5 Whys</h5>
+
+                    <div class="card border border-light shadow-sm mb-4 bg-light">
+                        <div class="card-body py-3">
+                            @php $whys = $capa->fiveWhys(); @endphp
+                            @if(count($whys) > 0)
+                                <ol class="fs-13 text-dark mb-0 ps-3">
+                                    @foreach($whys as $why)
+                                        <li class="mb-2">{{ $why }}</li>
+                                    @endforeach
+                                </ol>
+                            @else
+                                <p class="text-muted fs-12 mb-0">No 5 Whys recorded.</p>
                             @endif
-                            <span class="font-monospace text-muted fs-10">E-signature ref: {{ $capa->esignature_closed }}</span>
                         </div>
                     </div>
+
+                    @if($capa->isFilled())
+                        @php $isManualNcr = $capa->ncr && $capa->ncr->source === \App\Domains\Production\Models\ProductionNcr::SOURCE_MANUAL; @endphp
+                        <div class="border p-3 rounded border-success bg-light">
+                            <h6 class="fw-bold text-success mb-3"><i class="feather-check-circle me-1"></i>Sign &amp; Authorize CAPA</h6>
+                            @if(!$isManualNcr)
+                                <div class="alert alert-soft-info border border-info fs-12 mb-3">
+                                    <i class="feather-info me-1"></i>Rework / Scrap / Waiver for this QC-failed NCR is already decided on the NCR and cannot be decided again here.
+                                </div>
+                            @endif
+                            <form method="POST" action="{{ route('production.quality.capas.close', $capa->id) }}">
+                                @csrf
+                                @if($isManualNcr)
+                                    <div class="mb-3">
+                                        <label class="form-label text-muted fs-12 fw-semibold">Deciding Authority Outcome <span class="text-danger">*</span></label>
+                                        <select name="disposition_outcome" class="form-select form-select-sm" required>
+                                            <option value="">Choose outcome…</option>
+                                            @foreach(\App\Domains\Production\Models\ProductionCapa::OUTCOMES as $key => $label)
+                                                <option value="{{ $key }}" @selected(old('disposition_outcome') === $key)>{{ $label }}</option>
+                                            @endforeach
+                                        </select>
+                                    </div>
+                                    <div class="mb-3">
+                                        <label class="form-label text-muted fs-12 fw-semibold">Decision Notes <span class="fw-normal">(optional)</span></label>
+                                        <textarea name="disposition_notes" class="form-control form-control-sm" rows="2" placeholder="Authority decision notes…">{{ old('disposition_notes') }}</textarea>
+                                    </div>
+                                @endif
+                                <div class="mb-3">
+                                    <label class="form-label text-muted fs-12 fw-semibold">Closing remarks <span class="fw-normal">(optional)</span></label>
+                                    <textarea name="closing_remarks" class="form-control form-control-sm" rows="2" placeholder="Optional closing notes…">{{ old('closing_remarks') }}</textarea>
+                                </div>
+                                <div class="mb-3">
+                                    <label class="form-label text-muted fs-12 fw-semibold">
+                                        E-signature (your login password)
+                                        <i class="feather-info text-muted ms-1" data-bs-toggle="tooltip" title="Your e-signature is your login password."></i>
+                                    </label>
+                                    <input type="password" name="esignature" class="form-control form-control-sm" placeholder="Your login password" autocomplete="current-password" required>
+                                </div>
+                                <button type="submit" class="btn btn-success btn-sm w-100">Sign &amp; Complete CAPA</button>
+                            </form>
+                        </div>
+                    @else
+                        <div class="alert alert-success d-flex align-items-start mb-0 py-3">
+                            <i class="feather-check-circle fs-20 me-3 mt-0.5"></i>
+                            <div>
+                                <strong class="d-block mb-1">Signed &amp; Completed</strong>
+                                <span class="fs-12 text-success-800 d-block mb-1">
+                                    Signed by <strong>{{ $capa->closer?->name ?? ('User #' . $capa->closed_by) }}</strong>
+                                    at {{ optional($capa->closed_at)->format('d M Y, H:i') ?? '—' }}
+                                </span>
+                                @if($capa->outcomeLabel())
+                                    <span class="fs-12 text-success-800 d-block mb-1">Authority Outcome: <strong>{{ $capa->outcomeLabel() }}</strong></span>
+                                @endif
+                                @if($capa->disposition_notes)
+                                    <span class="fs-12 text-success-800 d-block mb-1">Decision notes: <em>{{ $capa->disposition_notes }}</em></span>
+                                @endif
+                                @if($capa->effectiveness_review)
+                                    <span class="fs-12 text-success-800 d-block mb-1">Closing remarks: <em>{{ $capa->effectiveness_review }}</em></span>
+                                @endif
+                                <span class="font-monospace text-muted fs-10">E-signature ref: {{ $capa->esignature_closed }}</span>
+                            </div>
+                        </div>
+                    @endif
                 @endif
             </div>
         </div>

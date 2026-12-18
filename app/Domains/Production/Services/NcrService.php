@@ -45,18 +45,25 @@ class NcrService
 
         $quantity = isset($data['quantity']) && $data['quantity'] !== '' && $data['quantity'] !== null ? round((float) $data['quantity'], 4) : null;
 
-        $ncr = ProductionNcr::create([
-            'tenant_id'                     => $tenantId,
-            'ncr_number'                    => 'NCR-'.strtoupper(uniqid()),
-            'category'                      => $data['category'],
-            'source'                        => ProductionNcr::SOURCE_MANUAL,
-            'quantity'                      => $quantity > 0 ? $quantity : null,
-            'status'                        => 'open',
-            'production_order_id'           => $order->id,
-            'quality_inspection_id'         => $inspection?->id,
-            'production_order_operation_id' => $inspection?->production_order_operation_id,
-            'description'                   => $data['description'],
-        ]);
+        $ncr = DB::transaction(function () use ($tenantId, $data, $order, $inspection, $quantity) {
+            $ncr = ProductionNcr::create([
+                'tenant_id'                     => $tenantId,
+                'ncr_number'                    => 'NCR-'.strtoupper(uniqid()),
+                'category'                      => $data['category'],
+                'source'                        => ProductionNcr::SOURCE_MANUAL,
+                'quantity'                      => $quantity > 0 ? $quantity : null,
+                'status'                        => 'open',
+                'production_order_id'           => $order->id,
+                'quality_inspection_id'         => $inspection?->id,
+                'production_order_operation_id' => $inspection?->production_order_operation_id,
+                'description'                   => $data['description'],
+            ]);
+
+            // Manual NCRs require a CAPA (auto-raised in Open stage)
+            app(CapaService::class)->raiseCapa($tenantId, $ncr->id, auth()->id());
+
+            return $ncr;
+        });
 
         $this->eventService->writeEvent($tenantId, [
             'production_order_id'            => $ncr->production_order_id,
@@ -156,7 +163,12 @@ class NcrService
             return;
         }
 
-        if ($ncr->source !== ProductionNcr::SOURCE_MANUAL) {
+        if ($ncr->source === ProductionNcr::SOURCE_MANUAL) {
+            $capa = $ncr->capa;
+            if ($capa && !$capa->isClosed()) {
+                throw new \InvalidArgumentException("Manual NCR {$ncr->ncr_number} requires its CAPA ({$capa->capa_number}) to be filled and signed before closing.");
+            }
+        } else {
             $decisions = app(NcrDecisionService::class);
             $undecided = $decisions->undecidedQuantity($ncr);
             if ($undecided > 0.0001) {

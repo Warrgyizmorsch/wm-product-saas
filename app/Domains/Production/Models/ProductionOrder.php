@@ -83,6 +83,8 @@ class ProductionOrder extends BaseModel
 
     public const STATUS_COMPLETED = 'completed';
 
+    public const STATUS_STOPPED = 'stopped';
+
     public const STATUS_CLOSED = 'closed';
 
     public const STATUS_CANCELLED = 'cancelled';
@@ -93,6 +95,7 @@ class ProductionOrder extends BaseModel
         self::STATUS_RELEASED,
         self::STATUS_IN_PROGRESS,
         self::STATUS_COMPLETED,
+        self::STATUS_STOPPED,
         self::STATUS_CLOSED,
         self::STATUS_CANCELLED,
     ];
@@ -127,6 +130,8 @@ class ProductionOrder extends BaseModel
         'actual_start_date',
         'actual_end_date',
         'status',
+        'needs_recreation',
+        'stopped_reason',
         'production_model',
         'description',
         'created_by',

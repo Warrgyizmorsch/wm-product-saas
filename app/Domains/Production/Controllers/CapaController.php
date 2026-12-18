@@ -67,13 +67,56 @@ class CapaController extends Controller
             ->with('success', 'CAPA raised.');
     }
 
+    /** Immediately raise an Open CAPA for an NCR (without opening a form first). */
+    public function raise(Request $request)
+    {
+        $this->authorize('manage', ProductionCapa::class);
+        $tenantId = require_tenant_id();
+        $request->validate(['ncr_id' => 'required|integer']);
+
+        try {
+            $capa = $this->capaService->raiseCapa($tenantId, (int) $request->input('ncr_id'), auth()->id());
+        } catch (\InvalidArgumentException $e) {
+            return redirect()->back()->with('error', $e->getMessage());
+        }
+
+        return redirect()->route('production.capas.show', $capa->id)
+            ->with('success', "CAPA {$capa->capa_number} raised in Open stage. Fill in the 5 Whys and actions when ready.");
+    }
+
+    public function fill(Request $request, int $id)
+    {
+        $this->authorize('manage', ProductionCapa::class);
+        $tenantId = require_tenant_id();
+
+        $validated = $request->validate([
+            'five_whys'         => 'required|array|size:5',
+            'five_whys.*'       => 'required|string|max:500',
+            'corrective_action' => 'nullable|required_without:preventive_action|string|max:5000',
+            'preventive_action' => 'nullable|required_without:corrective_action|string|max:5000',
+        ], [
+            'five_whys.*.required'               => 'Answer all 5 Whys.',
+            'corrective_action.required_without' => 'Give a corrective action, a preventive action, or both.',
+            'preventive_action.required_without' => 'Give a corrective action, a preventive action, or both.',
+        ]);
+
+        try {
+            $this->capaService->fillCapa($id, (int) auth()->id(), $validated, $tenantId);
+
+            return redirect()->route('production.capas.show', $id)
+                ->with('success', 'CAPA details filled and locked. Pending deciding authority sign-off.');
+        } catch (\InvalidArgumentException $e) {
+            return redirect()->back()->withInput()->with('error', $e->getMessage());
+        }
+    }
+
     public function show(int $id)
     {
         $this->authorize('view', ProductionCapa::class);
 
         $capa = $this->qualityRepository->findCapa($id);
         abort_if(!$capa, 404, 'CAPA record not found.');
-        $capa->loadMissing(['ncr.order', 'raiser', 'closer']);
+        $capa->loadMissing(['ncr.order', 'raiser', 'filler', 'closer']);
 
         return view('modules.production.quality.capas.show', compact('capa'));
     }
@@ -87,12 +130,19 @@ class CapaController extends Controller
         $signature = 'login-password';
 
         try {
-            // QU-04 C-3: optional closing remarks (no more "Verified effective." filled in by the system)
-            $this->capaService->closeCapa($id, $userId, $request->input('closing_remarks'), $signature, $tenantId);
+            $this->capaService->closeCapa(
+                $id,
+                $userId,
+                $request->input('closing_remarks'),
+                $signature,
+                $tenantId,
+                $request->input('disposition_outcome'),
+                $request->input('disposition_notes')
+            );
 
-            return redirect()->back()->with('success', 'CAPA closed successfully.');
+            return redirect()->back()->with('success', 'CAPA signed and completed.');
         } catch (\InvalidArgumentException $e) {
-            return redirect()->back()->with('error', $e->getMessage());
+            return redirect()->back()->withInput()->with('error', $e->getMessage());
         }
     }
 }

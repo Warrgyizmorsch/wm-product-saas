@@ -167,7 +167,11 @@
                             @if($ncr->capa)
                                 <a href="{{ route('production.capas.show', $ncr->capa->id) }}" class="btn btn-xs btn-light border fs-11 me-1" title="View CAPA {{ $ncr->capa->capa_number }}">View CAPA</a>
                             @else
-                                <a href="{{ route('production.capas.create', ['ncr_id' => $ncr->id]) }}" class="btn btn-xs btn-light border fs-11 me-1" title="Raise a CAPA against this NCR">Raise CAPA</a>
+                                <form method="POST" action="{{ route('production.quality.capas.raise') }}" class="d-inline">
+                                    @csrf
+                                    <input type="hidden" name="ncr_id" value="{{ $ncr->id }}">
+                                    <button type="submit" class="btn btn-xs btn-light border fs-11 me-1" title="Raise an Open CAPA against this NCR">Raise CAPA</button>
+                                </form>
                             @endif
                             <x-ui.action-dropdown :viewUrl="route('production.ncrs.show', $ncr->id)" />
                         </td>

@@ -115,8 +115,16 @@ class QualityInspectionController extends Controller
         );
         $tenantId = require_tenant_id();
         $validated = $request->validate([
-            'production_order_operation_id' => 'nullable|integer',
-            'production_order_id' => 'nullable|integer',
+            'production_order_operation_id' => [
+                'nullable',
+                'integer',
+                \Illuminate\Validation\Rule::exists('production_order_operations', 'id')->where('tenant_id', $tenantId),
+            ],
+            'production_order_id' => [
+                'nullable',
+                'integer',
+                \Illuminate\Validation\Rule::exists('production_orders', 'id')->where('tenant_id', $tenantId),
+            ],
             'batch_id' => 'nullable|integer',
             'result' => 'required|in:passed,hold,failed',
             'remarks' => 'nullable|string|max:500',

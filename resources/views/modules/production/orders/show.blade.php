@@ -368,6 +368,14 @@
         @endif
     </x-ui.workflow-guide>
 
+    @if($order->status === \App\Domains\Production\Models\ProductionOrder::STATUS_STOPPED || $order->needs_recreation)
+        <div class="alert alert-soft-danger border border-danger fs-12 mb-3" role="alert">
+            <i class="feather-octagon me-1"></i>
+            <strong>Order Stopped — Needs Recreation:</strong>
+            {{ $order->stopped_reason ?: 'Production order stopped due to scrapped/trashed units and must be recreated from scratch.' }}
+        </div>
+    @endif
+
     @php
         $qcPlanUpgrades = array_values(array_filter(
             app(\App\Domains\Production\Services\OrderOperationQualityService::class)->planUpgradesForOrder($order->id, $order->tenant_id),

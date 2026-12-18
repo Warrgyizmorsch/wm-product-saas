@@ -15,6 +15,7 @@ class ProductionOrderOperation extends BaseModel
     public const STATUS_READY     = 'ready';
     public const STATUS_RUNNING   = 'running';
     public const STATUS_PAUSED    = 'paused';
+    public const STATUS_QC_PENDING = 'qc_pending';
     public const STATUS_COMPLETED = 'completed';
     public const STATUS_SKIPPED   = 'skipped';
     public const STATUS_CANCELLED = 'cancelled';
@@ -28,6 +29,7 @@ class ProductionOrderOperation extends BaseModel
         self::STATUS_READY,
         self::STATUS_RUNNING,
         self::STATUS_PAUSED,
+        self::STATUS_QC_PENDING,
         self::STATUS_COMPLETED,
         self::STATUS_SKIPPED,
         self::STATUS_CANCELLED,

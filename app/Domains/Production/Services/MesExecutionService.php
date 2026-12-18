@@ -158,12 +158,15 @@ class MesExecutionService
 
                         if ($predOrderOp->queue_threshold_enabled ?? $predOrderOp->overlap_enabled) {
                             $transferBatch = (float) ($predOrderOp->transfer_batch_quantity ?? 0);
-                            $claimedOrProduced = max((float) ($predOrderOp->quantity_claimed ?? 0), (float) ($predOrderOp->quantity_produced ?? 0));
+                            $predQcRequired = (bool) ($predOrderOp->quality_required || ($predOrderOp->routingOperation?->quality_required ?? false));
+                            $passedOrClaimed = $predQcRequired
+                                ? (float) ($predOrderOp->quantity_produced ?? 0)
+                                : max((float) ($predOrderOp->quantity_claimed ?? 0), (float) ($predOrderOp->quantity_produced ?? 0));
                             if (
                                 ($orderOp && (float) $orderOp->quantity_transferred_in > 0)
                                 || ((float) $predOrderOp->quantity_transferred_out > 0)
                                 || ($schedOp->status === ProductionScheduleOperation::STATUS_READY)
-                                || ($transferBatch > 0 && $claimedOrProduced >= $transferBatch)
+                                || ($transferBatch > 0 && $passedOrClaimed >= $transferBatch)
                             ) {
                                 return false;
                             }
@@ -183,13 +186,24 @@ class MesExecutionService
             if (!empty($predOrderOpIds)) {
                 $blockedByQuality = ProductionScheduleOperation::where('production_schedule_id', $schedOp->production_schedule_id)
                     ->whereIn('production_order_operation_id', $predOrderOpIds)
-                    ->where('status', ProductionScheduleOperation::STATUS_COMPLETED)
+                    ->whereIn('status', [
+                        ProductionScheduleOperation::STATUS_COMPLETED,
+                        ProductionScheduleOperation::STATUS_QC_PENDING,
+                    ])
                     ->get()
                     ->contains(function (ProductionScheduleOperation $predecessor): bool {
-                        $orderOp = $predecessor->orderOperation;
+                        $predOrderOp = $predecessor->orderOperation;
+                        if (!$predOrderOp instanceof ProductionOrderOperation) {
+                            return false;
+                        }
+                        if (($predOrderOp->queue_threshold_enabled ?? $predOrderOp->overlap_enabled) && (float) $predOrderOp->quantity_produced > 0) {
+                            $transferBatch = (float) ($predOrderOp->transfer_batch_quantity ?? 0);
+                            if ($transferBatch <= 0 || (float) $predOrderOp->quantity_produced >= $transferBatch) {
+                                return false;
+                            }
+                        }
 
-                        return $orderOp instanceof ProductionOrderOperation
-                            && $this->qualityGateIsPendingOrFailed($orderOp);
+                        return $this->qualityGateIsPendingOrFailed($predOrderOp);
                     });
             }
 
@@ -829,8 +843,16 @@ class MesExecutionService
                     $isTargetReached = false;
                 }
 
+                $isQcPendingRelease = false;
+                if (!$isTargetReached && $isQcRequired && $waitingForQc > 0.0001) {
+                    $producedIncludingQc = (float) $orderOp->quantity_produced + $waitingForQc;
+                    if ($targetQty <= 0 || $producedIncludingQc >= ($targetQty - 0.0001)) {
+                        $isQcPendingRelease = true;
+                    }
+                }
+
                 $pausedSeconds = 0;
-                if ($isTargetReached && $wasPaused && $schedOp->last_paused_at) {
+                if (($isTargetReached || $isQcPendingRelease) && $wasPaused && $schedOp->last_paused_at) {
                     $pausedSeconds = max(0, $now->timestamp - $schedOp->last_paused_at->timestamp);
                 }
 
@@ -838,6 +860,9 @@ class MesExecutionService
                 if ($isTargetReached) {
                     $orderOp->status = ProductionOrderOperation::STATUS_COMPLETED;
                     $orderOp->actual_end_time = $now;
+                } elseif ($isQcPendingRelease) {
+                    // Production is done and waiting on QC: enter qc_pending to free the machine for other jobs
+                    $orderOp->status = ProductionOrderOperation::STATUS_QC_PENDING;
                 } else {
                     $orderOp->status = $wasPaused
                         ? ProductionOrderOperation::STATUS_PAUSED
@@ -892,6 +917,17 @@ class MesExecutionService
                         'shift_warning_snoozed_until' => null,
                         'active_shift_id'             => $activeShiftId,
                     ]);
+                } elseif ($isQcPendingRelease) {
+                    $schedOp->update([
+                        'status'                      => ProductionScheduleOperation::STATUS_QC_PENDING,
+                        'actual_finish'               => $now,
+                        'accumulated_paused_seconds'  => ($schedOp->accumulated_paused_seconds ?? 0) + $pausedSeconds,
+                        'last_paused_at'              => null,
+                        'auto_pause_at'               => null,
+                        'shift_warning_snoozed_until' => null,
+                        'active_shift_id'             => $activeShiftId,
+                    ]);
+                    app(QualityInspectionService::class)->openOperationInspection($orderOp->fresh(), $operatorId);
                 } else {
                     $schedOp->update([
                         'status'          => $wasPaused ? ProductionScheduleOperation::STATUS_PAUSED : ProductionScheduleOperation::STATUS_RUNNING,

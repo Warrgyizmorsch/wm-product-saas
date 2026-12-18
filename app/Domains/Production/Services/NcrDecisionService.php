@@ -171,7 +171,8 @@ class NcrDecisionService
                 if ($row['reason'] === null) {
                     throw new InvalidArgumentException('Give the scrap reason.');
                 }
-                $row['order_scrap_id'] = $this->scrapUnits($ncr, $order, $op, $qty, $row['reason'], $userId)->id;
+                $stopOrder = filter_var($data['stop_order_for_recreation'] ?? false, FILTER_VALIDATE_BOOLEAN);
+                $row['order_scrap_id'] = $this->scrapUnits($ncr, $order, $op, $qty, $row['reason'], $userId, $stopOrder)->id;
             } else {
                 $waiver = $this->validWaivers($ncr)->firstWhere('id', (int) ($data['deviation_id'] ?? 0));
                 if (!$waiver) {
@@ -252,7 +253,7 @@ class NcrDecisionService
         return $rework;
     }
 
-    private function scrapUnits(ProductionNcr $ncr, ProductionOrder $order, ?ProductionOrderOperation $op, float $qty, string $reason, int $userId): ProductionOrderScrap
+    private function scrapUnits(ProductionNcr $ncr, ProductionOrder $order, ?ProductionOrderOperation $op, float $qty, string $reason, int $userId, bool $stopOrder = false): ProductionOrderScrap
     {
         $scrap = ProductionOrderScrap::create([
             'tenant_id' => $ncr->tenant_id,
@@ -297,6 +298,17 @@ class NcrDecisionService
             }
             $order->quantity_scrapped = round((float) $order->quantity_scrapped + $qty, 4);
             $order->save();
+        }
+
+        if ($stopOrder && !in_array($order->status, [ProductionOrder::STATUS_CANCELLED, ProductionOrder::STATUS_CLOSED], true)) {
+            $order->update([
+                'status'           => ProductionOrder::STATUS_STOPPED,
+                'needs_recreation' => true,
+                'stopped_reason'   => mb_substr("Stopped after NCR {$ncr->ncr_number} scrap (" . $this->fmt($qty) . " units): {$reason}", 0, 500),
+            ]);
+            ProductionScheduleOperation::where('production_order_id', $order->id)
+                ->whereNotIn('status', [ProductionScheduleOperation::STATUS_COMPLETED, ProductionScheduleOperation::STATUS_CANCELLED])
+                ->update(['status' => ProductionScheduleOperation::STATUS_CANCELLED]);
         }
 
         return $scrap;

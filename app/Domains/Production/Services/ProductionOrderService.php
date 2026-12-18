@@ -2732,6 +2732,7 @@ class ProductionOrderService
                 ProductionOrderOperation::STATUS_CANCELLED,
                 ProductionOrderOperation::STATUS_RUNNING,
                 ProductionOrderOperation::STATUS_PAUSED,
+                ProductionOrderOperation::STATUS_QC_PENDING,
                 // C-01: the vendor-side states belong to the dispatch slip / subcontract receipt — the page-load, the
                 // 5-minute sweep and every event refresh must leave them alone
                 ProductionOrderOperation::STATUS_VENDOR_DISPATCHED,
@@ -2772,6 +2773,7 @@ class ProductionOrderService
                 ProductionScheduleOperation::STATUS_CANCELLED,
                 ProductionScheduleOperation::STATUS_RUNNING,
                 ProductionScheduleOperation::STATUS_PAUSED,
+                ProductionScheduleOperation::STATUS_QC_PENDING,
             ], true)) {
                 $schedStatus = ($newStatus === ProductionOrderOperation::STATUS_READY)
                     ? ProductionScheduleOperation::STATUS_READY
