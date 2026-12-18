@@ -42,4 +42,15 @@ return [
             ['label' => 'Workflow Rules'],
         ],
     ],
+    [
+        'section' => 'supply_chain',
+        'order' => 4,
+        'app' => 'transporters',
+        'label' => 'inventory.transporters_master',
+        'default' => 'Transporters Master',
+        'icon' => 'feather-truck',
+        'route' => 'transporters.index',
+        'permission' => ['sales.dispatches.view', 'sales.orders.view', 'inventory.dispatches.view', 'inventory.warehouses.manage'],
+        'active_routes' => ['transporters.*', 'sales.transporters.*', 'platform.transporters.*', 'inventory.transporters.*'],
+    ],
 ];

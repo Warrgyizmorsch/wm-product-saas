@@ -6,10 +6,10 @@
 
 @section('page-actions')
     <div class="d-flex align-items-center gap-2 flex-wrap">
-        <a href="{{ route('platform.transporters.index') }}" class="btn btn-light border p-2 d-inline-flex align-items-center justify-content-center" title="{{ __('crm.back_to_transporters') }}">
+        <a href="{{ route('transporters.index') }}" class="btn btn-light border p-2 d-inline-flex align-items-center justify-content-center" title="{{ __('crm.back_to_transporters') }}">
             <i class="feather-arrow-left fs-16"></i>
         </a>
-        <a href="{{ route('platform.transporters.edit', $transporter) }}" class="btn btn-light border" title="{{ __('crm.edit_transporter_master') }}">
+        <a href="{{ route('transporters.edit', $transporter) }}" class="btn btn-light border" title="{{ __('crm.edit_transporter_master') }}">
             <i class="feather-edit-2 me-1"></i>{{ __('crm.edit_profile') }}
         </a>
         @if(Route::has('inventory.dispatches.create'))
@@ -705,7 +705,7 @@
 </div>
 
 <!-- Edit Enterprise Transporter Modal Component -->
-<x-ui.modal id="editTransporterModal" :title="__('crm.edit_transporter_master')" size="lg" :centered="true" :formAction="route('platform.transporters.update', $transporter)" formMethod="PUT" :submitText="__('crm.save_master_changes')" :closeText="__('crm.cancel')">
+<x-ui.modal id="editTransporterModal" :title="__('crm.edit_transporter_master')" size="lg" :centered="true" :formAction="route('transporters.update', $transporter)" formMethod="PUT" :submitText="__('crm.save_master_changes')" :closeText="__('crm.cancel')">
     <div class="row g-3">
         <div class="col-md-6">
             <x-ui.odoo-form-ui type="input" :label="__('crm.transporter_name_field')" name="name" :value="$transporter->name" :required="true" />

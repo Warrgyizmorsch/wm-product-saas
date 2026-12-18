@@ -6,10 +6,10 @@
 
 @section('page-actions')
     <div class="d-flex align-items-center gap-2">
-        <a href="{{ route('platform.transporters.show', $transporter) }}" class="btn btn-light border p-2 d-inline-flex align-items-center justify-content-center" title="{{ __('crm.view_360_profile') }}">
+        <a href="{{ route('transporters.show', $transporter) }}" class="btn btn-light border p-2 d-inline-flex align-items-center justify-content-center" title="{{ __('crm.view_360_profile') }}">
             <i class="feather-eye fs-16"></i>
         </a>
-        <a href="{{ route('platform.transporters.index') }}" class="btn btn-light border p-2 d-inline-flex align-items-center justify-content-center" title="{{ __('crm.back_to_transporters') }}">
+        <a href="{{ route('transporters.index') }}" class="btn btn-light border p-2 d-inline-flex align-items-center justify-content-center" title="{{ __('crm.back_to_transporters') }}">
             <i class="feather-arrow-left fs-16"></i>
         </a>
     </div>
@@ -19,7 +19,7 @@
 <div class="row">
     <div class="col-12">
         <div class="erp-single-panel bg-white p-4 p-md-5 rounded-3 border shadow-sm">
-            <form action="{{ route('platform.transporters.update', $transporter) }}" method="POST" id="transporterForm" class="odoo-sheet">
+            <form action="{{ route('transporters.update', $transporter) }}" method="POST" id="transporterForm" class="odoo-sheet">
                 @csrf
                 @method('PUT')
 
@@ -35,7 +35,7 @@
                         </div>
                     </div>
                     <div class="d-flex align-items-center gap-2">
-                        <a href="{{ route('platform.transporters.index') }}" class="btn btn-light border fw-semibold fs-13 px-3 py-2">{{ __('crm.cancel') }}</a>
+                        <a href="{{ route('transporters.index') }}" class="btn btn-light border fw-semibold fs-13 px-3 py-2">{{ __('crm.cancel') }}</a>
                         <button type="submit" class="btn btn-primary fw-bold fs-13 px-4 py-2 shadow-sm">
                             <i class="feather-check-circle me-1.5"></i>{{ __('crm.save_changes') }}
                         </button>
@@ -168,7 +168,7 @@
 
                 {{-- Bottom Action Bar --}}
                 <div class="d-flex gap-2 justify-content-end border-top pt-3">
-                    <a href="{{ route('platform.transporters.index') }}" class="btn btn-light border px-4 py-2 fs-13">{{ __('crm.cancel') }}</a>
+                    <a href="{{ route('transporters.index') }}" class="btn btn-light border px-4 py-2 fs-13">{{ __('crm.cancel') }}</a>
                     <button type="submit" form="transporterForm" class="btn btn-primary px-4 py-2 fs-13 fw-bold shadow-sm">
                         <i class="feather-check-circle me-1.5"></i>{{ __('crm.save_changes') }}
                     </button>

@@ -102,11 +102,13 @@ class BasicSetupFlowTest extends TestCase
         };
 
         $salesLabels = $flattenLabels($builder->navigation($this->admin, 'sales.orders.index')['items']);
+        $transporterLabels = $flattenLabels($builder->navigation($this->admin, 'transporters.index')['items']);
         $invLabels = $flattenLabels($builder->navigation($this->admin, 'inventory.products.index')['items']);
         $prodLabels = $flattenLabels($builder->navigation($this->admin, 'production.orders.index')['items']);
 
         $this->assertContains('Dispatch Orders', $salesLabels);
-        $this->assertContains('Transporters Master', $salesLabels);
+        $this->assertNotContains('Transporters Master', $salesLabels);
+        $this->assertContains('Transporters Master', $transporterLabels);
         $this->assertNotContains('Dispatch Orders', $invLabels);
         $this->assertNotContains('Transporters Master', $invLabels);
 

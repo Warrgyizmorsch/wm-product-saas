@@ -111,7 +111,7 @@ class AppMenuTest extends TestCase
             'crm.customers.index' => 'sales',
             'sales.orders.index' => 'sales',
             'sales.dispatches.index' => 'sales',
-            'sales.transporters.index' => 'sales',
+            'transporters.index' => 'transporters',
             'supply-chain.dashboard' => 'inventory',
             'inventory.products.index' => 'inventory',
             'purchase.bills.index' => 'purchase',

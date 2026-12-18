@@ -89,7 +89,8 @@ return [
     */
 
     'apps' => [
-        'sales' => ['label' => 'Sales', 'icon' => 'feather-shopping-cart', 'description' => 'Customers, orders, dispatches, transporters, invoices, receipts', 'color' => '#2563EB', 'group' => 'Revenue Cycle'],
+        'sales' => ['label' => 'Sales', 'icon' => 'feather-shopping-cart', 'description' => 'Customers, orders, dispatches, invoices, receipts', 'color' => '#2563EB', 'group' => 'Revenue Cycle'],
+        'transporters' => ['label' => 'Transporters', 'icon' => 'feather-truck', 'description' => 'Transporters master, freight & dispatch tracking', 'color' => '#0284C7', 'group' => 'Supply Chain'],
         'inventory' => ['label' => 'Inventory', 'icon' => 'feather-box', 'description' => 'Products, stock, warehouses', 'color' => '#EA580C', 'group' => 'Supply Chain'],
         'purchase' => ['label' => 'Purchase', 'icon' => 'feather-truck', 'description' => 'Suppliers, POs, bills, goods receipts', 'color' => '#0D9488', 'group' => 'Supply Chain'],
         'production' => ['label' => 'Production', 'icon' => 'feather-cpu', 'description' => 'Plants, daily production logs, shifts', 'color' => '#DB2777', 'group' => 'Manufacturing'],
@@ -111,6 +112,7 @@ return [
     'route_apps' => [
         'crm' => 'sales',
         'sales' => 'sales',
+        'transporters' => 'transporters',
         'inventory' => 'inventory',
         'supply-chain' => 'inventory',
         'purchase' => 'purchase',

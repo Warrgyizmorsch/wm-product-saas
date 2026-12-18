@@ -5,7 +5,7 @@
 @section('breadcrumb', __('crm.logistics_transporters_breadcrumb'))
 
 @section('page-actions')
-    <x-ui.button href="{{ route('platform.transporters.create') }}" variant="primary" icon="feather-plus">
+    <x-ui.button href="{{ route('transporters.create') }}" variant="primary" icon="feather-plus">
         {{ __('crm.new_transporter') }}
     </x-ui.button>
 @endsection
@@ -32,7 +32,7 @@
 
             <div class="d-flex align-items-center flex-wrap gap-2">
                 <!-- Search Box -->
-                <form method="GET" action="{{ route('platform.transporters.index') }}" class="d-flex align-items-center bg-light border rounded px-2.5 py-0.5 me-1" style="height: 34px; min-width: 260px;">
+                <form method="GET" action="{{ route('transporters.index') }}" class="d-flex align-items-center bg-light border rounded px-2.5 py-0.5 me-1" style="height: 34px; min-width: 260px;">
                     @foreach(request()->except(['search', 'page']) as $k => $v)
                         @if(is_scalar($v) && $v !== '')
                             <input type="hidden" name="{{ $k }}" value="{{ $v }}">
@@ -41,7 +41,7 @@
                     <i class="feather-search text-muted me-2" style="font-size: 13px;"></i>
                     <input type="text" name="search" class="form-control border-0 bg-transparent p-0 fs-12 text-dark" placeholder="{{ __('crm.search_transporter_placeholder') }}" value="{{ request('search') }}" style="box-shadow: none; outline: none;">
                     @if(request('search'))
-                        <a href="{{ route('platform.transporters.index', request()->except(['search', 'page'])) }}" class="text-muted text-decoration-none ms-1" title="{{ __('crm.reset') }}">
+                        <a href="{{ route('transporters.index', request()->except(['search', 'page'])) }}" class="text-muted text-decoration-none ms-1" title="{{ __('crm.reset') }}">
                             <i class="feather-x fs-12"></i>
                         </a>
                     @endif
@@ -65,7 +65,7 @@
                 </x-ui.sort-dropdown>
 
                 <!-- Filter Dropdown -->
-                <form method="GET" action="{{ route('platform.transporters.index') }}" class="d-inline">
+                <form method="GET" action="{{ route('transporters.index') }}" class="d-inline">
                     @foreach(request()->except(['status', 'search', 'page']) as $k => $v)
                         @if(is_scalar($v) && $v !== '')
                             <input type="hidden" name="{{ $k }}" value="{{ $v }}">
@@ -87,7 +87,7 @@
                                 </x-ui.odoo-form-ui>
                             </div>
                             <div class="d-flex justify-content-between pt-2 border-top">
-                                <a href="{{ route('platform.transporters.index') }}" class="btn btn-xs btn-light">{{ __('crm.reset') }}</a>
+                                <a href="{{ route('transporters.index') }}" class="btn btn-xs btn-light">{{ __('crm.reset') }}</a>
                                 <x-ui.button type="submit" variant="primary" size="xs">{{ __('crm.apply_filters') }}</x-ui.button>
                             </div>
                         </div>
@@ -121,7 +121,7 @@
                             </td>
                             <td>
                                 <div>
-                                    <a href="{{ route('platform.transporters.show', $transporter) }}" class="fw-bold text-dark hover-primary text-decoration-none d-block">
+                                    <a href="{{ route('transporters.show', $transporter) }}" class="fw-bold text-dark hover-primary text-decoration-none d-block">
                                         {{ $transporter->name }}
                                     </a>
                                     <div class="fs-11 text-muted">
@@ -172,14 +172,14 @@
                                 @endif
                             </td>
                             <td class="text-end pe-3">
-                                <x-ui.action-dropdown :viewUrl="route('platform.transporters.show', $transporter)">
+                                <x-ui.action-dropdown :viewUrl="route('transporters.show', $transporter)">
                                     <li>
-                                        <a href="{{ route('platform.transporters.show', $transporter) }}" class="dropdown-item fs-12 py-1.5">
+                                        <a href="{{ route('transporters.show', $transporter) }}" class="dropdown-item fs-12 py-1.5">
                                             <i class="feather-eye me-2 text-primary"></i>{{ __('crm.view_360_profile') }}
                                         </a>
                                     </li>
                                     <li>
-                                        <a href="{{ route('platform.transporters.edit', $transporter) }}" class="dropdown-item fs-12 py-1.5">
+                                        <a href="{{ route('transporters.edit', $transporter) }}" class="dropdown-item fs-12 py-1.5">
                                             <i class="feather-edit me-2 text-warning"></i>{{ __('crm.edit_transporter_master') }}
                                         </a>
                                     </li>
@@ -190,7 +190,7 @@
                                     </li>
                                     <li><hr class="dropdown-divider my-1"></li>
                                     <li>
-                                        <form method="POST" action="{{ route('platform.transporters.destroy', $transporter) }}" onsubmit="return confirm('{{ __('crm.confirm_delete_transporter') }}');">
+                                        <form method="POST" action="{{ route('transporters.destroy', $transporter) }}" onsubmit="return confirm('{{ __('crm.confirm_delete_transporter') }}');">
                                             @csrf
                                             @method('DELETE')
                                             <button type="submit" class="dropdown-item fs-12 py-1.5 text-danger">
@@ -201,7 +201,7 @@
                                 </x-ui.action-dropdown>
 
                                 <!-- Edit Modal Component for each row -->
-                                <x-ui.modal id="editTransporterModal{{ $transporter->id }}" :title="__('crm.edit_transporter_master')" size="md" :centered="true" :formAction="route('platform.transporters.update', $transporter)" formMethod="PUT" :submitText="__('crm.save_changes')" :closeText="__('crm.cancel')">
+                                <x-ui.modal id="editTransporterModal{{ $transporter->id }}" :title="__('crm.edit_transporter_master')" size="md" :centered="true" :formAction="route('transporters.update', $transporter)" formMethod="PUT" :submitText="__('crm.save_changes')" :closeText="__('crm.cancel')">
                                     <div class="mb-3">
                                         <x-ui.odoo-form-ui type="input" :label="__('crm.transporter_name_field')" name="name" :value="$transporter->name" :required="true" />
                                     </div>
@@ -235,7 +235,7 @@
                                 <i class="feather-truck fs-32 d-block mb-2 text-muted"></i>
                                 {{ __('crm.no_transporters_found') }}
                                 <div class="mt-2">
-                                    <a href="{{ route('platform.transporters.create') }}" class="btn btn-sm btn-primary">
+                                    <a href="{{ route('transporters.create') }}" class="btn btn-sm btn-primary">
                                         <i class="feather-plus me-1"></i>{{ __('crm.new_transporter_master') }}
                                     </a>
                                 </div>

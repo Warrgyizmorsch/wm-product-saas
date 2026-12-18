@@ -424,18 +424,7 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     function bindRmRowEvents(card, row) {
-        const prodSel = row.querySelector('.entry-rm-product');
-        const valInput = row.querySelector('.entry-rm-value');
-        if (prodSel) {
-            prodSel.addEventListener('change', () => {
-                syncRmRowVariantOptions(row);
-                updateRawMaterialSummary(card);
-            });
-            syncRmRowVariantOptions(row);
-        }
-        if (valInput) {
-            valInput.addEventListener('input', () => updateRawMaterialSummary(card));
-        }
+        syncRmRowVariantOptions(row);
     }
 
     function stripSelect2Clones(root) {
@@ -445,6 +434,7 @@ document.addEventListener('DOMContentLoaded', function () {
             sel.removeAttribute('data-select2-id');
             sel.removeAttribute('tabindex');
             sel.removeAttribute('aria-hidden');
+            sel.querySelectorAll('option, optgroup').forEach(o => o.removeAttribute('data-select2-id'));
             delete sel.dataset.erpSearch;
             sel.style.display = '';
         });
@@ -563,31 +553,87 @@ document.addEventListener('DOMContentLoaded', function () {
             });
         }
 
-        card.querySelector('.add-rm-btn').addEventListener('click', function () {
-            const rowsWrap = card.querySelector('.rm-rows');
-            const rowCount = rowsWrap.querySelectorAll('.rm-row').length;
-            const clone = rowsWrap.querySelector('.rm-row').cloneNode(true);
-            stripSelect2Clones(clone);
-            clone.querySelectorAll('select, input').forEach(el => {
-                el.name = el.name.replace(/raw_materials\]\[\d+\]/, `raw_materials][${rowCount}]`);
-                el.required = false;
-                el.value = '';
-            });
-            const varWrap = clone.querySelector('.entry-rm-variant-wrap');
-            if (varWrap) varWrap.classList.add('d-none');
-            const calcEl = clone.querySelector('.entry-rm-calc-preview');
-            if (calcEl) calcEl.textContent = '';
-            const rmBtn = clone.querySelector('.remove-rm-btn');
-            rmBtn.classList.remove('d-none');
-            rmBtn.addEventListener('click', () => {
-                clone.remove();
+    }
+
+    if (entriesContainer && !entriesContainer.dataset.delegatedBound) {
+        entriesContainer.dataset.delegatedBound = '1';
+
+        entriesContainer.addEventListener('change', function (e) {
+            const target = e.target;
+            const card = target.closest('.entry-card');
+            if (!card) return;
+
+            if (target.classList.contains('entry-rm-product')) {
+                const row = target.closest('.rm-row');
+                if (row) syncRmRowVariantOptions(row);
                 updateRawMaterialSummary(card);
-            });
-            bindRmRowEvents(card, clone);
-            rowsWrap.appendChild(clone);
-            if (window.erpSearchableSelect) window.erpSearchableSelect.enhance(clone);
-            updateRawMaterialSummary(card);
+            } else if (target.classList.contains('entry-rm-variant') || target.classList.contains('entry-rm-mode')) {
+                updateRawMaterialSummary(card);
+            }
         });
+
+        entriesContainer.addEventListener('input', function (e) {
+            const target = e.target;
+            const card = target.closest('.entry-card');
+            if (!card) return;
+
+            if (target.classList.contains('entry-rm-value')) {
+                updateRawMaterialSummary(card);
+            }
+        });
+
+        entriesContainer.addEventListener('click', function (e) {
+            const addBtn = e.target.closest('.add-rm-btn');
+            if (addBtn) {
+                const card = addBtn.closest('.entry-card');
+                if (!card) return;
+                const rowsWrap = card.querySelector('.rm-rows');
+                const rowCount = rowsWrap.querySelectorAll('.rm-row').length;
+                const clone = rowsWrap.querySelector('.rm-row').cloneNode(true);
+                stripSelect2Clones(clone);
+                clone.querySelectorAll('select, input').forEach(el => {
+                    el.name = el.name.replace(/raw_materials\]\[\d+\]/, `raw_materials][${rowCount}]`);
+                    el.required = false;
+                    el.value = '';
+                });
+                const varWrap = clone.querySelector('.entry-rm-variant-wrap');
+                if (varWrap) varWrap.classList.add('d-none');
+                const calcEl = clone.querySelector('.entry-rm-calc-preview');
+                if (calcEl) calcEl.textContent = '';
+                const rmBtn = clone.querySelector('.remove-rm-btn');
+                if (rmBtn) rmBtn.classList.remove('d-none');
+                bindRmRowEvents(card, clone);
+                rowsWrap.appendChild(clone);
+                if (window.erpSearchableSelect) window.erpSearchableSelect.enhance(clone);
+                updateRawMaterialSummary(card);
+                return;
+            }
+
+            const removeBtn = e.target.closest('.remove-rm-btn');
+            if (removeBtn) {
+                const card = removeBtn.closest('.entry-card');
+                const row = removeBtn.closest('.rm-row');
+                if (row && card && card.querySelectorAll('.rm-row').length > 1) {
+                    row.remove();
+                    updateRawMaterialSummary(card);
+                }
+            }
+        });
+
+        if (window.jQuery) {
+            window.jQuery(entriesContainer).on('select2:select select2:clear', 'select', function () {
+                const sel = this;
+                if (sel.dataset.erpSearch !== '1') {
+                    sel.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+                const row = sel.closest('.rm-row');
+                const card = sel.closest('.entry-card');
+                if (sel.classList.contains('entry-rm-product') && row && card) {
+                    syncRmRowVariantOptions(row);
+                    updateRawMaterialSummary(card);
+                }
+            });
+        }
     }
 
     const firstCard = entriesContainer.querySelector('.entry-card');

@@ -6,6 +6,19 @@ use App\Domains\Platform\Controllers\TenantModuleController;
 use App\Domains\Platform\Controllers\TransporterController;
 use Illuminate\Support\Facades\Route;
 
+Route::prefix('transporters')
+    ->as('transporters.')
+    ->group(function (): void {
+        Route::post('quick-create', [TransporterController::class, 'quickCreate'])->name('quick-create');
+        Route::get('/', [TransporterController::class, 'index'])->name('index');
+        Route::get('create', [TransporterController::class, 'create'])->name('create');
+        Route::post('/', [TransporterController::class, 'store'])->name('store');
+        Route::get('{transporter}', [TransporterController::class, 'show'])->name('show');
+        Route::get('{transporter}/edit', [TransporterController::class, 'edit'])->name('edit');
+        Route::match(['put', 'patch'], '{transporter}', [TransporterController::class, 'update'])->name('update');
+        Route::delete('{transporter}', [TransporterController::class, 'destroy'])->name('destroy');
+    });
+
 Route::prefix('platform')
     ->as('platform.')
     ->group(function (): void {
