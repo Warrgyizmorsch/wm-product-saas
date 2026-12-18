@@ -138,6 +138,7 @@ class PlantProductionLogController extends Controller
             'entries.*.sales_order_id' => ['nullable', Rule::exists('sales_orders', 'id')->where('tenant_id', $tenantId)],
             'entries.*.sales_order_item_id' => 'nullable|integer|exists:sales_order_items,id',
             'entries.*.product_id' => ['required', Rule::exists('products', 'id')->where('tenant_id', $tenantId)],
+            'entries.*.batch_number' => 'nullable|string|max:64',
             'entries.*.warehouse_id' => ['nullable', Rule::exists('warehouses', 'id')->where('tenant_id', $tenantId)],
             'entries.*.supervisor_name' => 'required|string|max:255',
             'entries.*.running_hours' => 'required|numeric|min:0|max:24',

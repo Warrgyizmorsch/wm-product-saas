@@ -116,6 +116,7 @@ class BasicSetupFlowTest extends TestCase
             'Production Dashboard',
             'Sales Orders to Produce',
             'Daily Plant Logs',
+            'Cost Report',
             'Plants',
             'Shifts',
         ], $prodLabels);
@@ -1752,5 +1753,283 @@ class BasicSetupFlowTest extends TestCase
 
         $this->assertEquals(1.5, round(StockService::getAvailableStock($fgIn500->id, $this->warehouse->id), 4));
         $this->assertEquals(2.5, round(StockService::getAvailableStock($fgOut50->id, $this->warehouse->id), 4));
+    }
+
+    public function test_production_batch_tracking_and_cost_report_calculates_materials_bags_electricity_and_labor(): void
+    {
+        $uomMt = \App\Domains\Inventory\Models\Uom::firstOrCreate(
+            ['tenant_id' => $this->tenant->id, 'code' => 'MT'],
+            ['name' => 'Metric Ton', 'is_default' => true]
+        );
+        $uomNos = \App\Domains\Inventory\Models\Uom::firstOrCreate(
+            ['tenant_id' => $this->tenant->id, 'code' => 'NOS'],
+            ['name' => 'Numbers']
+        );
+
+        $rm = Product::create([
+            'tenant_id' => $this->tenant->id,
+            'name' => 'Cost Test Raw Stone',
+            'sku' => 'RM-COST-1',
+            'type' => 'raw_material',
+            'item_type' => 'Goods',
+            'uom_id' => $uomMt->id,
+            'cost_price' => 5000,
+            'status' => 'active',
+        ]);
+        StockService::recordInflow($this->tenant->id, $rm->id, $this->warehouse->id, 10.0, 5000, 'Opening Stock', 1);
+
+        $bag50 = Product::create([
+            'tenant_id' => $this->tenant->id,
+            'name' => 'Cost Test Empty 50kg Bag',
+            'sku' => 'PB-COST-50',
+            'family' => 'PB',
+            'type' => 'raw_material',
+            'item_type' => 'Goods',
+            'uom_id' => $uomNos->id,
+            'bag_size_kg' => 50,
+            'cost_price' => 15,
+            'status' => 'active',
+        ]);
+        StockService::recordInflow($this->tenant->id, $bag50->id, $this->warehouse->id, 200, 15, 'Opening Stock', 2);
+
+        $fg = Product::create([
+            'tenant_id' => $this->tenant->id,
+            'name' => 'Cost Test FG 50kg',
+            'sku' => 'FG-COST-50',
+            'type' => 'finished_good',
+            'item_type' => 'Goods',
+            'uom_id' => $uomMt->id,
+            'bag_size_kg' => 50,
+            'bag_product_id' => $bag50->id,
+            'cost_price' => 7777, // Static master cost stays untouched for reporting-only mode
+            'status' => 'active',
+        ]);
+
+        $plant = \App\Domains\Production\Models\Machine::create([
+            'tenant_id' => $this->tenant->id,
+            'default_warehouse_id' => $this->warehouse->id,
+            'name' => 'Cost Plant 1',
+            'code' => 'PLT-COST-1',
+            'status' => 'active',
+        ]);
+
+        $shift = \App\Domains\Production\Models\ProductionShift::create([
+            'tenant_id' => $this->tenant->id,
+            'name' => 'Morning Cost Shift',
+            'code' => 'SHF-COST-1',
+            'start_time' => '06:00',
+            'end_time' => '14:00',
+            'active' => true,
+        ]);
+
+        config()->set('production.electricity_rate_per_unit', 20.0);
+
+        // Log with explicit batch + auto-generated batch in 2 entries
+        $response = $this->actingAs($this->admin)
+            ->withHeader('X-Tenant', $this->tenant->slug)
+            ->post(route('production.logs.store'), [
+                'plant_id' => $plant->id,
+                'log_date' => now()->toDateString(),
+                'log_mode' => 'shift',
+                'shift_id' => $shift->id,
+                'warehouse_id' => $this->warehouse->id,
+                'entries' => [
+                    [
+                        'product_id' => $fg->id,
+                        'batch_number' => 'LOT-MANUAL-001',
+                        'supervisor_name' => 'Ravi',
+                        'running_hours' => 8,
+                        'units_consumed' => 60, // 60 * 20 = 1200 electricity
+                        'labor_type' => 'cost',
+                        'labor_value' => 800,
+                        'produced_qty_mt' => 2.0, // 40 bags @ 15 = 600; 2 MT RM @ 5000 = 10000 -> total 12600 (6300/MT)
+                        'packing_type' => 'Manual',
+                        'bag_size_kg' => 50,
+                        'bag_product_id' => $bag50->id,
+                        'rm_input_mode' => 'percentage',
+                        'raw_materials' => [
+                            ['product_id' => $rm->id, 'input_value' => 100],
+                        ],
+                    ],
+                    [
+                        'product_id' => $fg->id,
+                        'batch_number' => '', // Auto-generated
+                        'supervisor_name' => 'Amit',
+                        'running_hours' => 4,
+                        'units_consumed' => 10,
+                        'labor_type' => 'count',
+                        'labor_value' => 3,
+                        'produced_qty_mt' => 1.0,
+                        'packing_type' => 'Manual',
+                        'bag_size_kg' => 50,
+                        'bag_product_id' => $bag50->id,
+                        'rm_input_mode' => 'percentage',
+                        'raw_materials' => [
+                            ['product_id' => $rm->id, 'input_value' => 100],
+                        ],
+                    ],
+                ],
+            ]);
+
+        $response->assertRedirect();
+
+        $manualEntry = \App\Domains\Production\Models\PlantProductionEntry::where('tenant_id', $this->tenant->id)
+            ->where('batch_number', 'LOT-MANUAL-001')
+            ->firstOrFail();
+
+        $autoEntry = \App\Domains\Production\Models\PlantProductionEntry::where('tenant_id', $this->tenant->id)
+            ->where('id', '!=', $manualEntry->id)
+            ->where('product_id', $fg->id)
+            ->firstOrFail();
+
+        $this->assertNotEmpty($autoEntry->batch_number);
+        $this->assertStringStartsWith('B-', $autoEntry->batch_number);
+
+        // Verify inventory cost of FG stayed untouched at static cost_price (reporting only)
+        $fgStock = \App\Domains\Inventory\Models\ProductWarehouseStock::where('tenant_id', $this->tenant->id)
+            ->where('product_id', $fg->id)
+            ->where('warehouse_id', $this->warehouse->id)
+            ->firstOrFail();
+        $this->assertEquals(7777.0, round((float) $fgStock->unit_cost, 2));
+
+        // Verify Cost Report filtered by explicit batch number
+        $reportRes = $this->actingAs($this->admin)
+            ->withHeader('X-Tenant', $this->tenant->slug)
+            ->get(route('production.reports.cost', ['batch_number' => 'LOT-MANUAL-001', 'shift_id' => $shift->id]));
+
+        $reportRes->assertOk();
+        $rows = $reportRes->viewData('rows');
+        $this->assertCount(1, $rows);
+        $row = $rows->first();
+        $this->assertSame('LOT-MANUAL-001', $row['batch_number']);
+        $this->assertEquals(10000.0, $row['materials_cost']);
+        $this->assertEquals(600.0, $row['bag_cost']);
+        $this->assertEquals(1200.0, $row['electricity_cost']);
+        $this->assertEquals(800.0, $row['labor_cost']);
+        $this->assertEquals(12600.0, $row['total_cost']);
+        $this->assertEquals(6300.0, $row['cost_per_mt']);
+        $this->assertEquals(6.3, $row['cost_per_kg']);
+    }
+
+    public function test_standalone_qc_parameters_excel_entry_validation_and_report(): void
+    {
+        $uomMt = \App\Domains\Inventory\Models\Uom::firstOrCreate(
+            ['tenant_id' => $this->tenant->id, 'code' => 'MT'],
+            ['name' => 'Metric Ton', 'is_default' => true]
+        );
+        $prod = Product::create([
+            'tenant_id' => $this->tenant->id,
+            'name' => 'QC Test Powder',
+            'sku' => 'FG-QC-1',
+            'type' => 'finished_good',
+            'item_type' => 'Goods',
+            'uom_id' => $uomMt->id,
+            'status' => 'active',
+        ]);
+        $plant = \App\Domains\Production\Models\Machine::create([
+            'tenant_id' => $this->tenant->id,
+            'default_warehouse_id' => $this->warehouse->id,
+            'name' => 'QC Mill 1',
+            'code' => 'PLT-QC-1',
+            'status' => 'active',
+        ]);
+        $shift = \App\Domains\Production\Models\ProductionShift::create([
+            'tenant_id' => $this->tenant->id,
+            'name' => 'Day QC Shift',
+            'code' => 'SHF-QC-1',
+            'start_time' => '08:00',
+            'end_time' => '16:00',
+            'active' => true,
+        ]);
+
+        // 1. Create standalone Range + Pass/Fail QC parameters
+        $this->actingAs($this->admin)
+            ->withHeader('X-Tenant', $this->tenant->slug)
+            ->post(route('qc.parameters.store'), [
+                'name' => 'Whiteness',
+                'type' => 'range',
+                'unit' => '%',
+                'min_value' => 93,
+                'max_value' => 97,
+                'sort_order' => 10,
+                'is_active' => 1,
+            ])->assertRedirect();
+
+        $this->actingAs($this->admin)
+            ->withHeader('X-Tenant', $this->tenant->slug)
+            ->post(route('qc.parameters.store'), [
+                'name' => 'Contamination',
+                'type' => 'pass_fail',
+                'sort_order' => 20,
+                'is_active' => 1,
+            ])->assertRedirect();
+
+        $whiteness = \App\Domains\QC\Models\QcParameter::where('tenant_id', $this->tenant->id)->where('name', 'Whiteness')->firstOrFail();
+        $contam = \App\Domains\QC\Models\QcParameter::where('tenant_id', $this->tenant->id)->where('name', 'Contamination')->firstOrFail();
+
+        // 2. Strict validation: Pass/Fail parameter rejects non-Pass/Fail input
+        $this->actingAs($this->admin)
+            ->withHeader('X-Tenant', $this->tenant->slug)
+            ->post(route('qc.logs.store'), [
+                'test_date' => now()->toDateString(),
+                'source_type' => 'in_production',
+                'product_id' => $prod->id,
+                'plant_id' => $plant->id,
+                'entry_mode' => 'shift',
+                'parameter_ids' => [$whiteness->id, $contam->id],
+                'rows' => [
+                    [
+                        'shift_id' => $shift->id,
+                        'values' => [
+                            $whiteness->id => '95.5',
+                            $contam->id => '999',
+                        ],
+                    ],
+                ],
+            ])->assertSessionHasErrors("rows.0.values.{$contam->id}");
+
+        // 3. Save valid Excel sheet (1 passing row + 1 failing row)
+        $this->actingAs($this->admin)
+            ->withHeader('X-Tenant', $this->tenant->slug)
+            ->post(route('qc.logs.store'), [
+                'test_date' => now()->toDateString(),
+                'source_type' => 'in_production',
+                'product_id' => $prod->id,
+                'plant_id' => $plant->id,
+                'batch_number' => 'INPROD-QC-01',
+                'entry_mode' => 'shift',
+                'parameter_ids' => [$whiteness->id, $contam->id],
+                'rows' => [
+                    [
+                        'shift_id' => $shift->id,
+                        'values' => [
+                            $whiteness->id => '95.2',
+                            $contam->id => 'Pass',
+                        ],
+                    ],
+                    [
+                        'shift_id' => $shift->id,
+                        'values' => [
+                            $whiteness->id => '90.0',
+                            $contam->id => 'Fail',
+                        ],
+                    ],
+                ],
+            ])->assertRedirect();
+
+        // 4. Verify QC Report filters by date + shift and computes Green (pass) / Red (fail) counts
+        $report = $this->actingAs($this->admin)
+            ->withHeader('X-Tenant', $this->tenant->slug)
+            ->get(route('qc.reports.index', [
+                'test_date' => now()->toDateString(),
+                'shift_id' => $shift->id,
+            ]));
+
+        $report->assertOk();
+        $this->assertSame(2, $report->viewData('rows')->count());
+        $this->assertSame(2, $report->viewData('passedChecks'));
+        $this->assertSame(2, $report->viewData('failedChecks'));
+        $report->assertSee('bg-soft-success');
+        $report->assertSee('bg-soft-danger');
     }
 }

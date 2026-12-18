@@ -6,6 +6,9 @@
 
 @section('page-actions')
     <div class="d-flex align-items-center gap-2">
+        <x-ui.button :href="route('production.reports.cost')" variant="light" class="border" icon="feather-bar-chart-2">
+            Cost Report
+        </x-ui.button>
         @can('create', App\Domains\Production\Models\PlantProductionLog::class)
             <x-ui.button :href="route('production.logs.create')" variant="primary" icon="feather-plus">
                 New Daily Plant Log
@@ -90,6 +93,9 @@
                                         @if($entry->bags_count)
                                             <span class="text-muted">({{ rtrim(rtrim(number_format($entry->bags_count, 1), '0'), '.') }} bags)</span>
                                         @endif
+                                        @if($entry->batch_number)
+                                            <span class="badge bg-soft-warning text-warning font-monospace ms-1">{{ $entry->batch_number }}</span>
+                                        @endif
                                     </div>
                                 @endforeach
                             </td>
@@ -105,6 +111,7 @@
                             </td>
                             <td class="text-end">
                                 <div class="d-inline-flex gap-1">
+                                    <a href="{{ route('production.reports.cost', ['log_id' => $log->id]) }}" class="btn btn-xs btn-soft-primary">Report</a>
                                     <a href="{{ route('production.logs.show', $log->id) }}" class="btn btn-xs btn-light border">View</a>
                                     @can('delete', $log)
                                         <form method="POST" action="{{ route('production.logs.destroy', $log->id) }}" class="d-inline" onsubmit="return confirm('Delete this log and reverse stock entries?');">

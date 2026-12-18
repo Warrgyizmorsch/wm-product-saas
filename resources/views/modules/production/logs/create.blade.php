@@ -199,7 +199,11 @@
                                         @endforeach
                                     </select>
                                 </div>
-                                <div class="col-md-8">
+                                <div class="col-md-3">
+                                    <label class="form-label fw-semibold fs-12">Batch Number</label>
+                                    <input type="text" name="entries[0][batch_number]" class="form-control form-control-sm font-monospace" value="{{ old('entries.0.batch_number') }}" placeholder="Auto-generated if blank">
+                                </div>
+                                <div class="col-md-5">
                                     <label class="form-label fw-semibold fs-12">Remarks</label>
                                     <input type="text" name="entries[0][remarks]" class="form-control form-control-sm" value="{{ old('entries.0.remarks') }}" placeholder="Optional production remarks...">
                                 </div>

@@ -11,9 +11,12 @@ use Illuminate\Database\Seeder;
  * 1. DatabaseSeeder (Tenant, Super Admin, RBAC, COA, Payment Terms,
  *    RCM & ColorX Companies/Branches/Plants/Warehouses/Products/Opening Stock,
  *    and TenantProvisioner defaults)
- * 2. MineralTransactionDemoSeeder (Branch-wise Customers, Vendors, Purchase Invoices,
- *    Sales Orders, Dispatch Orders, Sales Invoices, Inter-Company Synced &
- *    Pending-DO Invoices, and Accounting Expense Journals)
+ * 2. MineralTransactionDemoSeeder (November 2026 end-to-end cycle for RCM,
+ *    ColorX Branch 1, and ColorX Branch 2: Opening Bank/Cash, Transporters,
+ *    Customers, Vendors, Purchase Invoices & Payments, Production Logs with
+ *    Batches, QC Parameters & Excel QC Sheets, Sales Orders, Dispatch Orders,
+ *    Auto-Posted Sales Invoices & Receipts, Inter-Company Invoices, and
+ *    Expense Journals)
  */
 class MineralBasicDemoSeeder extends Seeder
 {

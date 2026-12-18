@@ -17,10 +17,14 @@ class PlantProductionRawMaterial extends BaseModel
         'product_id',
         'warehouse_id',
         'quantity_mt',
+        'unit_cost',
+        'total_cost',
     ];
 
     protected $casts = [
         'quantity_mt' => 'float',
+        'unit_cost' => 'float',
+        'total_cost' => 'float',
     ];
 
     public function entry(): BelongsTo

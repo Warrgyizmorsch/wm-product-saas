@@ -2,6 +2,7 @@
 
 use App\Domains\Production\Controllers\MachineController;
 use App\Domains\Production\Controllers\PlantProductionLogController;
+use App\Domains\Production\Controllers\ProductionCostReportController;
 use App\Domains\Production\Controllers\ProductionDashboardController;
 use App\Domains\Production\Controllers\ProductionOrderController;
 use App\Domains\Production\Controllers\ShiftController;
@@ -13,6 +14,9 @@ Route::prefix('production')
 
         // ── Main Dashboard ────────────────────────────────────────────────────
         Route::get('dashboard', [ProductionDashboardController::class, 'index'])->name('dashboard');
+
+        // ── Production Cost Report (Batch / Log / Shift / Plant wise) ─────────
+        Route::get('reports/cost', [ProductionCostReportController::class, 'index'])->name('reports.cost');
 
         // ── Blind Production Queue (Confirmed Sales Orders — No Rates/Prices) ──
         Route::get('orders', [ProductionOrderController::class, 'index'])->name('orders.index');

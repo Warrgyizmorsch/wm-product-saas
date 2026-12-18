@@ -27,6 +27,7 @@ class PlantProductionEntry extends BaseModel
         'sales_order_id',
         'sales_order_item_id',
         'product_id',
+        'batch_number',
         'warehouse_id',
         'supervisor_name',
         'running_hours',
@@ -39,6 +40,8 @@ class PlantProductionEntry extends BaseModel
         'bags_count',
         'bag_product_id',
         'bag_qty_consumed',
+        'bag_unit_cost',
+        'bag_total_cost',
         'remarks',
     ];
 
@@ -50,6 +53,8 @@ class PlantProductionEntry extends BaseModel
         'bag_size_kg' => 'float',
         'bags_count' => 'float',
         'bag_qty_consumed' => 'float',
+        'bag_unit_cost' => 'float',
+        'bag_total_cost' => 'float',
     ];
 
     public function log(): BelongsTo

@@ -5,6 +5,7 @@ namespace App\Domains\Production\Controllers;
 use App\Domains\Production\Models\Machine;
 use App\Domains\Production\Models\PlantProductionEntry;
 use App\Domains\Production\Models\PlantProductionLog;
+use App\Domains\Production\Models\ProductionShift;
 use App\Domains\Sales\Models\SalesOrder;
 use App\Http\Controllers\Controller;
 use Illuminate\View\View;
@@ -50,6 +51,16 @@ class ProductionDashboardController extends Controller
             ->limit(10)
             ->get();
 
+        $plants = Machine::where('tenant_id', $tenantId)->orderBy('name')->get(['id', 'name', 'code']);
+        $shifts = ProductionShift::where('tenant_id', $tenantId)->orderBy('name')->get(['id', 'name']);
+        $batches = PlantProductionEntry::where('tenant_id', $tenantId)
+            ->whereNotNull('batch_number')
+            ->where('batch_number', '!=', '')
+            ->orderByDesc('id')
+            ->distinct()
+            ->limit(100)
+            ->pluck('batch_number');
+
         $pendingSalesOrders = SalesOrder::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->whereNull('deleted_at')
@@ -66,7 +77,10 @@ class ProductionDashboardController extends Controller
             'todayMt',
             'monthMt',
             'recentLogs',
-            'pendingSalesOrders'
+            'pendingSalesOrders',
+            'plants',
+            'shifts',
+            'batches'
         ));
     }
 }

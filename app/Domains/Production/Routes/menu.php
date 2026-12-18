@@ -25,6 +25,13 @@ return [
         'active_routes' => ['production.logs.*'],
     ],
     [
+        'section' => 'production', 'order' => 35, 'app' => 'production', 'module' => 'production',
+        'label' => 'production.cost_report', 'default' => 'Cost Report', 'icon' => 'feather-bar-chart-2',
+        'route' => 'production.reports.cost',
+        'permission' => ['production.intelligence.view', 'production.order.create', 'production.order.update', 'production.mes.execute', 'production.machine.manage'],
+        'active_routes' => ['production.reports.*'],
+    ],
+    [
         'section' => 'production', 'order' => 40, 'app' => 'production', 'module' => 'production',
         'label' => 'production.plants', 'default' => 'Plants', 'icon' => 'feather-cpu',
         'route' => 'production.plants.index',

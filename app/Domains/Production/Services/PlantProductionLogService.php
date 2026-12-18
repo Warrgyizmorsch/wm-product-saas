@@ -16,6 +16,7 @@ use App\Domains\Production\Models\ProductionShift;
 use App\Domains\Sales\Models\SalesOrder;
 use App\Domains\Sales\Models\SalesOrderItem;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class PlantProductionLogService
@@ -148,12 +149,18 @@ class PlantProductionLogService
             ? (int) $entryData['bag_product_id']
             : $product->resolveEmptyBagProduct()?->id;
 
+        $batchNumber = trim((string) ($entryData['batch_number'] ?? ''));
+        if ($batchNumber === '') {
+            $batchNumber = $this->generateBatchNumber($tenantId);
+        }
+
         $entry = PlantProductionEntry::create([
             'tenant_id' => $tenantId,
             'plant_production_log_id' => $log->id,
             'sales_order_id' => $salesOrderId,
             'sales_order_item_id' => $salesOrderItem?->id,
             'product_id' => $product->id,
+            'batch_number' => $batchNumber,
             'warehouse_id' => $warehouseId,
             'supervisor_name' => trim((string) $entryData['supervisor_name']),
             'running_hours' => round((float) ($entryData['running_hours'] ?? 0), 2),
@@ -238,7 +245,7 @@ class PlantProductionLogService
 
             $stockOutQty = $rmProduct->isKgUom() ? round($qtyMt * 1000.0, 4) : $qtyMt;
 
-            StockService::recordOutflow(
+            $outTxn = StockService::recordOutflow(
                 $tenantId,
                 $rmProduct->id,
                 $rmWarehouseId,
@@ -256,13 +263,15 @@ class PlantProductionLogService
                 'product_id' => $rmProduct->id,
                 'warehouse_id' => $rmWarehouseId,
                 'quantity_mt' => $qtyMt,
+                'unit_cost' => round((float) ($outTxn->unit_cost ?? 0), 4),
+                'total_cost' => round((float) ($outTxn->total_value ?? 0), 4),
             ]);
         }
 
         // 2. Auto-deduct empty bags from raw materials based on calculated bags_count
         if ($bagsCount > 0 && $bagProductId) {
             Product::where('tenant_id', $tenantId)->findOrFail($bagProductId);
-            StockService::recordOutflow(
+            $bagOutTxn = StockService::recordOutflow(
                 $tenantId,
                 $bagProductId,
                 $warehouseId,
@@ -273,6 +282,10 @@ class PlantProductionLogService
                 null,
                 $entry->id
             );
+            $entry->update([
+                'bag_unit_cost' => round((float) ($bagOutTxn->unit_cost ?? 0), 4),
+                'bag_total_cost' => round((float) ($bagOutTxn->total_value ?? 0), 4),
+            ]);
         }
 
         // 3. Add finished goods stock to the child/packed product in inventory (rolls up dynamically to Head Product)
@@ -284,7 +297,8 @@ class PlantProductionLogService
             $fgInQty,
             (float) ($product->cost_price ?? 0),
             'PlantProductionLog',
-            $log->id
+            $log->id,
+            $batchNumber
         );
 
         // 4. Track produced MT on linked Sales Order item (if any)
@@ -324,7 +338,7 @@ class PlantProductionLogService
             }
 
             $stockOutQty = $variant->isKgUom() ? round($qtyMt * 1000.0, 4) : $qtyMt;
-            StockService::recordOutflow(
+            $outTxn = StockService::recordOutflow(
                 $tenantId,
                 $variant->id,
                 $warehouseId,
@@ -342,6 +356,8 @@ class PlantProductionLogService
                 'product_id' => $variant->id,
                 'warehouse_id' => $warehouseId,
                 'quantity_mt' => $qtyMt,
+                'unit_cost' => round((float) ($outTxn->unit_cost ?? 0), 4),
+                'total_cost' => round((float) ($outTxn->total_value ?? 0), 4),
             ]);
 
             return;
@@ -389,7 +405,7 @@ class PlantProductionLogService
             $chosen = $singleCandidates->first()['variant'];
             $stockOutQty = $chosen->isKgUom() ? round($qtyMt * 1000.0, 4) : $qtyMt;
 
-            StockService::recordOutflow(
+            $outTxn = StockService::recordOutflow(
                 $tenantId,
                 $chosen->id,
                 $warehouseId,
@@ -407,6 +423,8 @@ class PlantProductionLogService
                 'product_id' => $chosen->id,
                 'warehouse_id' => $warehouseId,
                 'quantity_mt' => $qtyMt,
+                'unit_cost' => round((float) ($outTxn->unit_cost ?? 0), 4),
+                'total_cost' => round((float) ($outTxn->total_value ?? 0), 4),
             ]);
 
             return;
@@ -430,7 +448,7 @@ class PlantProductionLogService
             $variant = $cand['variant'];
             $stockOutQty = $variant->isKgUom() ? round($takeMt * 1000.0, 4) : $takeMt;
 
-            StockService::recordOutflow(
+            $outTxn = StockService::recordOutflow(
                 $tenantId,
                 $variant->id,
                 $warehouseId,
@@ -448,10 +466,27 @@ class PlantProductionLogService
                 'product_id' => $variant->id,
                 'warehouse_id' => $warehouseId,
                 'quantity_mt' => $takeMt,
+                'unit_cost' => round((float) ($outTxn->unit_cost ?? 0), 4),
+                'total_cost' => round((float) ($outTxn->total_value ?? 0), 4),
             ]);
 
             $remainingMt = round($remainingMt - $takeMt, 4);
         }
+    }
+
+    private function generateBatchNumber(int $tenantId): string
+    {
+        $prefix = 'B-' . now()->format('ymd') . '-';
+        do {
+            $candidate = $prefix . strtoupper(Str::random(6));
+        } while (
+            PlantProductionEntry::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('batch_number', $candidate)
+                ->exists()
+        );
+
+        return $candidate;
     }
 
     public function deleteLog(PlantProductionLog $log): void

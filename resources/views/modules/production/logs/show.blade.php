@@ -6,6 +6,9 @@
 
 @section('page-actions')
     <div class="d-flex align-items-center gap-2">
+        <x-ui.button :href="route('production.reports.cost', ['log_id' => $log->id])" variant="primary" icon="feather-bar-chart-2">
+            Cost Report
+        </x-ui.button>
         @can('delete', $log)
             <form method="POST" action="{{ route('production.logs.destroy', $log->id) }}" onsubmit="return confirm('Delete this production log and reverse its stock updates?');">
                 @csrf
@@ -60,14 +63,24 @@
                         @if($entry->product?->parent)
                             <span class="badge bg-soft-primary text-primary ms-2">Head: {{ $entry->product->parent->name }}</span>
                         @endif
+                        @if($entry->batch_number)
+                            <span class="badge bg-soft-warning text-warning font-monospace ms-2">Batch: {{ $entry->batch_number }}</span>
+                        @endif
                     </div>
-                    @if($entry->salesOrder)
-                        <a href="{{ route('production.orders.show', $entry->salesOrder->id) }}" class="badge bg-soft-info text-info text-decoration-none font-monospace">
-                            SO: {{ $entry->salesOrder->sales_order_number }}
-                        </a>
-                    @else
-                        <span class="badge bg-soft-secondary text-secondary">Direct Stock (No SO)</span>
-                    @endif
+                    <div class="d-flex align-items-center gap-2">
+                        @if($entry->batch_number)
+                            <a href="{{ route('production.reports.cost', ['batch_number' => $entry->batch_number]) }}" class="btn btn-xs btn-light border">
+                                <i class="feather-bar-chart-2 me-1"></i> Batch Cost Report
+                            </a>
+                        @endif
+                        @if($entry->salesOrder)
+                            <a href="{{ route('production.orders.show', $entry->salesOrder->id) }}" class="badge bg-soft-info text-info text-decoration-none font-monospace">
+                                SO: {{ $entry->salesOrder->sales_order_number }}
+                            </a>
+                        @else
+                            <span class="badge bg-soft-secondary text-secondary">Direct Stock (No SO)</span>
+                        @endif
+                    </div>
                 </div>
                 <div class="card-body">
                     <div class="row g-3 mb-3 fs-13">

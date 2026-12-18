@@ -6,6 +6,9 @@
 
 @section('page-actions')
     <div class="d-flex align-items-center gap-2">
+        <x-ui.button :href="route('production.reports.cost')" variant="light" class="border" icon="feather-bar-chart-2">
+            Cost Report
+        </x-ui.button>
         <x-ui.button :href="route('production.orders.index')" variant="light" class="border" icon="feather-clipboard">
             Sales Orders Queue
         </x-ui.button>
@@ -47,6 +50,56 @@
                     <h3 class="fw-bold text-info mt-2 mb-0 font-monospace">{{ rtrim(rtrim(number_format($monthMt, 3), '0'), '.') ?: '0' }} MT</h3>
                     <small class="text-muted">{{ number_format($monthMt * 1000, 0) }} kg this month</small>
                 </div></div>
+            </div>
+        </div>
+
+        {{-- Quick Production Cost Report Launcher (Batch / Shift / Plant wise) --}}
+        <div class="card border mb-4">
+            <div class="card-header bg-light py-2 d-flex justify-content-between align-items-center">
+                <h6 class="fw-bold mb-0 fs-13"><i class="feather-bar-chart-2 me-1 text-primary"></i>Generate Batch / Shift Cost Report</h6>
+                <a href="{{ route('production.reports.cost') }}" class="fs-12 fw-semibold text-primary">Open Full Cost Report</a>
+            </div>
+            <div class="card-body py-3">
+                <form method="GET" action="{{ route('production.reports.cost') }}" class="row g-2 align-items-end">
+                    <div class="col-md-3">
+                        <label class="form-label fs-11 fw-semibold text-muted mb-1">Batch Number</label>
+                        <input type="text" name="batch_number" list="dashboardBatchList" class="form-control form-control-sm font-monospace" placeholder="All or select batch...">
+                        <datalist id="dashboardBatchList">
+                            @foreach($batches ?? [] as $b)
+                                <option value="{{ $b }}">
+                            @endforeach
+                        </datalist>
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label fs-11 fw-semibold text-muted mb-1">Shift</label>
+                        <select name="shift_id" class="form-select form-select-sm">
+                            <option value="">All Shifts</option>
+                            @foreach($shifts ?? [] as $s)
+                                <option value="{{ $s->id }}">{{ $s->name }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label fs-11 fw-semibold text-muted mb-1">Plant</label>
+                        <select name="plant_id" class="form-select form-select-sm">
+                            <option value="">All Plants</option>
+                            @foreach($plants ?? [] as $p)
+                                <option value="{{ $p->id }}">{{ $p->name }} ({{ $p->code }})</option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label fs-11 fw-semibold text-muted mb-1">From Date</label>
+                        <input type="date" name="from_date" class="form-control form-control-sm">
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label fs-11 fw-semibold text-muted mb-1">To Date</label>
+                        <input type="date" name="to_date" class="form-control form-control-sm">
+                    </div>
+                    <div class="col-md-1 d-grid">
+                        <button type="submit" class="btn btn-sm btn-primary">Report</button>
+                    </div>
+                </form>
             </div>
         </div>
 
@@ -121,7 +174,10 @@
                                             {{ rtrim(rtrim(number_format((float) $log->entries->sum('produced_qty_mt'), 3), '0'), '.') ?: '0' }} MT
                                         </td>
                                         <td class="text-end">
-                                            <a href="{{ route('production.logs.show', $log->id) }}" class="btn btn-xs btn-light border">Open</a>
+                                            <div class="d-inline-flex gap-1">
+                                                <a href="{{ route('production.reports.cost', ['log_id' => $log->id]) }}" class="btn btn-xs btn-soft-primary">Report</a>
+                                                <a href="{{ route('production.logs.show', $log->id) }}" class="btn btn-xs btn-light border">Open</a>
+                                            </div>
                                         </td>
                                     </tr>
                                 @empty

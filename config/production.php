@@ -99,4 +99,13 @@ return [
     */
     'maintenance_working_hours_per_month' => (float) env('PRODUCTION_MAINTENANCE_WORKING_HOURS_PER_MONTH', 208.0),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Static Electricity Rate per Unit (kWh) for Production Cost Reporting
+    |--------------------------------------------------------------------------
+    | Backend default rate per electricity unit (kWh) used in Production Cost
+    | Reports (reporting-only; does not mutate Inventory valuation or GL).
+    */
+    'electricity_rate_per_unit' => (float) env('PRODUCTION_ELECTRICITY_RATE_PER_UNIT', 10.0),
+
 ];
