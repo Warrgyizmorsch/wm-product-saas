@@ -147,6 +147,14 @@ class CapaService
                 'esignature_closed'    => hash('sha256', $userId . $capaId . 'closed' . now()->timestamp),
             ]);
 
+            if ($isManualNcr && $capa->ncr && $capa->ncr->status !== 'closed') {
+                $capa->ncr->update([
+                    'status'    => 'closed',
+                    'closed_by' => $userId,
+                    'closed_at' => Carbon::now(),
+                ]);
+            }
+
             $this->eventService->writeEvent($capa->tenant_id, [
                 'production_order_id' => $capa->ncr?->production_order_id,
                 'event_type' => 'CAPA Closed',

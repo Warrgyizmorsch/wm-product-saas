@@ -341,9 +341,9 @@
                     </div>
                 </div>
 
-                {{-- Verification E-Signature Closure --}}
+                {{-- Verification E-Signature Closure (QC-failed NCRs only; manual NCRs are info-only and close via CAPA) --}}
                 <div class="mt-4">
-                    @if(($ncr->status === 'disposition' && !$hasOpenRework) || ($ncr->source === 'manual' && $ncr->status !== 'closed'))
+                    @if($ncr->source !== 'manual' && $ncr->status === 'disposition' && !$hasOpenRework)
                         <div class="border p-3 rounded bg-light border-success">
                             <h6 class="fw-bold text-success mb-3"><i class="feather-check-circle me-1"></i>Verification & Closure Sign-off</h6>
                             <form method="POST" action="{{ route('production.quality.ncrs.close', $ncr->id) }}">
@@ -359,9 +359,11 @@
                         <div class="alert alert-success d-flex align-items-center mb-0 py-3">
                             <i class="feather-check-circle fs-20 me-3"></i>
                             <div>
-                                <strong class="d-block mb-1">Closed and Verified</strong>
-                                <span class="fs-12 text-success-800">Closed by Auditor (User ID: {{ $ncr->closed_by }}) at {{ $ncr->closed_at }}</span>
-                                <br><span class="font-monospace text-muted fs-10">E-signature ref: {{ $ncr->esignature_closed }}</span>
+                                <strong class="d-block mb-1">{{ $ncr->source === 'manual' ? 'Closed (via CAPA)' : 'Closed and Verified' }}</strong>
+                                <span class="fs-12 text-success-800">Closed by User ID: {{ $ncr->closed_by }} at {{ $ncr->closed_at }}</span>
+                                @if($ncr->esignature_closed)
+                                    <br><span class="font-monospace text-muted fs-10">E-signature ref: {{ $ncr->esignature_closed }}</span>
+                                @endif
                             </div>
                         </div>
                     @endif

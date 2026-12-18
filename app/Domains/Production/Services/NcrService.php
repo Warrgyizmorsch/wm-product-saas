@@ -183,7 +183,9 @@ class NcrService
             'status' => 'closed',
             'closed_by' => $userId,
             'closed_at' => Carbon::now(),
-            'esignature_closed' => hash('sha256', $userId.$ncrId.'closed'.now()->timestamp),
+            'esignature_closed' => $ncr->source === ProductionNcr::SOURCE_MANUAL
+                ? null
+                : hash('sha256', $userId.$ncrId.'closed'.now()->timestamp),
         ]);
 
         $this->eventService->writeEvent($ncr->tenant_id, [

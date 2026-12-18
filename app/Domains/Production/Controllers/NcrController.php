@@ -168,11 +168,19 @@ class NcrController extends Controller
 
     public function close(Request $request, int $id)
     {
-        $this->authorize('approve', ProductionNcr::class);
         $tenantId = require_tenant_id();
+        $ncr = ProductionNcr::where('tenant_id', $tenantId)->findOrFail($id);
+
+        if ($ncr->source === ProductionNcr::SOURCE_MANUAL) {
+            $this->authorize('manage', ProductionNcr::class);
+            $signature = 'manual-info-only';
+        } else {
+            $this->authorize('approve', ProductionNcr::class);
+            \App\Domains\Production\Support\ESignature::verify($request->input('esignature')); // QU-02
+            $signature = 'login-password';
+        }
+
         $userId = auth()->id();
-        \App\Domains\Production\Support\ESignature::verify($request->input('esignature')); // QU-02
-        $signature = 'login-password';
 
         try {
             $this->ncrService->closeNcr($id, $userId, $signature, $tenantId);
