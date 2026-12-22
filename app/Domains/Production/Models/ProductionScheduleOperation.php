@@ -41,6 +41,7 @@ class ProductionScheduleOperation extends BaseModel
         'production_schedule_id',
         'production_order_id',
         'production_order_operation_id',
+        'rework_order_id',
         'work_center_id',
         'section_id',
         'machine_id',
@@ -92,6 +93,7 @@ class ProductionScheduleOperation extends BaseModel
         'exact_close_warned_at'      => 'datetime',
         'planned_duration_minutes'   => 'float',
         'sequence'                   => 'integer',
+        'rework_order_id'            => 'integer',
         'section_id'                 => 'integer',
         'section_manual_production_id' => 'integer',
         'priority'                   => 'integer',
@@ -114,6 +116,16 @@ class ProductionScheduleOperation extends BaseModel
     public function order(): BelongsTo
     {
         return $this->belongsTo(ProductionOrder::class, 'production_order_id');
+    }
+
+    public function reworkOrder(): BelongsTo
+    {
+        return $this->belongsTo(ProductionReworkOrder::class, 'rework_order_id');
+    }
+
+    public function isRework(): bool
+    {
+        return $this->rework_order_id !== null;
     }
 
     public function orderOperation(): BelongsTo

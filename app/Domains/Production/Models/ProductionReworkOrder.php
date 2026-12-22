@@ -6,6 +6,7 @@ use App\Core\Database\BaseModel;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 class ProductionReworkOrder extends BaseModel
@@ -77,6 +78,16 @@ class ProductionReworkOrder extends BaseModel
     public function operations(): HasMany
     {
         return $this->hasMany(ProductionReworkOperation::class, 'rework_order_id');
+    }
+
+    public function mesOperation(): HasOne
+    {
+        return $this->hasOne(ProductionOrderOperation::class, 'rework_order_id');
+    }
+
+    public function mesScheduleOperation(): HasOne
+    {
+        return $this->hasOne(ProductionScheduleOperation::class, 'rework_order_id');
     }
 
     public function issues(): HasMany

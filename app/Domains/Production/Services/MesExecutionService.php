@@ -67,7 +67,10 @@ class MesExecutionService
             }
 
             // UR-07: an operation that needs a sub-assembly made inside this order never starts before ALL the operations that make it are completed
-            if ($orderOp) {
+            $isReworkOp = (bool) ($orderOp?->isRework());
+            $opTenantId = (int) ($schedOp->tenant_id ?: $schedOp->order?->tenant_id ?: $schedOp->schedule?->order?->tenant_id);
+
+            if ($orderOp && !$isReworkOp) {
                 app(ProductionReadinessService::class)->assertSubAssembliesComplete($orderOp);
                 // TT-04: the material issued for this operation must still cover the next unit to make
                 app(ProductionReadinessService::class)->assertMaterialToStart($orderOp);
@@ -75,8 +78,8 @@ class MesExecutionService
 
             // Sync with underlying ProductionOrderOperation and check skills qualification
             // Skills validation is opt-in: only enforced if tenant has skills configured
-            if ($operatorId && $orderOp) {
-                $tenantId = $schedOp->schedule->order->tenant_id;
+            if ($operatorId && $orderOp && !$isReworkOp) {
+                $tenantId = $opTenantId;
                 $tenantHasSkills = ProductionOperatorSkill::where('tenant_id', $tenantId)
                     ->where('active', true)
                     ->exists();
@@ -93,7 +96,7 @@ class MesExecutionService
 
             // Validate predecessor operations are complete or have transferred WIP via overlap
             $predOrderOpIds = [];
-            if ($orderOp) {
+            if ($orderOp && !$isReworkOp) {
                 if ($orderOp->previous_operation_id) {
                     $predOrderOpIds[] = (int) $orderOp->previous_operation_id;
                 }
@@ -220,7 +223,7 @@ class MesExecutionService
                 }
 
                 $batch = \App\Domains\Production\Models\SectionManualProduction::withoutGlobalScopes()
-                    ->where('tenant_id', $schedOp->schedule->order->tenant_id)
+                    ->where('tenant_id', $opTenantId)
                     ->whereNull('deleted_at')
                     ->lockForUpdate()
                     ->find($schedOp->section_manual_production_id);
@@ -229,7 +232,7 @@ class MesExecutionService
                 }
 
                 $batchBusy = ProductionScheduleOperation::withoutGlobalScopes()
-                    ->where('tenant_id', $schedOp->schedule->order->tenant_id)
+                    ->where('tenant_id', $opTenantId)
                     ->where('section_manual_production_id', $batch->id)
                     ->whereNull('machine_id')
                     ->where('status', ProductionScheduleOperation::STATUS_RUNNING)
@@ -243,15 +246,15 @@ class MesExecutionService
             if ($resolvedMachineId) {
                 // Lock machine row to prevent concurrent assignment
                 Machine::withoutGlobalScopes()
-                    ->where('tenant_id', $schedOp->schedule->order->tenant_id)
+                    ->where('tenant_id', $opTenantId)
                     ->lockForUpdate()
                     ->findOrFail($resolvedMachineId);
 
-                $this->validateMachineForExecution($resolvedMachineId, $schedOp->schedule->order->tenant_id);
+                $this->validateMachineForExecution($resolvedMachineId, $opTenantId);
 
                 // Check machine is not double-booked (another running op on same machine)
                 $conflict = ProductionScheduleOperation::withoutGlobalScopes()
-                    ->where('tenant_id', $schedOp->schedule->order->tenant_id)
+                    ->where('tenant_id', $opTenantId)
                     ->where('machine_id', $resolvedMachineId)
                     ->where('status', ProductionScheduleOperation::STATUS_RUNNING)
                     ->where('id', '!=', $scheduleOpId)
@@ -331,7 +334,7 @@ class MesExecutionService
             // Transition machine state if machine is used (closing any open operation-scoped pause on this machine)
             $resolvedMachineId = $machineId ?? $schedOp->machine_id;
             if ($resolvedMachineId) {
-                $tenantIdForMachine = $schedOp->schedule->order->tenant_id;
+                $tenantIdForMachine = $opTenantId;
                 $openPauseDowntimes = ProductionMachineDowntime::where('tenant_id', $tenantIdForMachine)
                     ->where('machine_id', $resolvedMachineId)
                     ->where('status', ProductionMachineDowntime::STATUS_OPEN)
@@ -359,7 +362,7 @@ class MesExecutionService
                 }
             }
 
-            app(ProductionEventService::class)->writeEvent($schedOp->schedule->order->tenant_id, [
+            app(ProductionEventService::class)->writeEvent($opTenantId, [
                 'production_order_id' => $schedOp->production_order_id,
                 'production_order_operation_id' => $schedOp->production_order_operation_id,
                 'machine_id' => $resolvedMachineId,
@@ -523,10 +526,12 @@ class MesExecutionService
 
             // TT-04: resuming is starting work again — the material issued for the operation must still cover the next unit
             if ($resumeOrderOp = ProductionOrderOperation::find($schedOp->production_order_operation_id)) {
-                app(ProductionReadinessService::class)->assertMaterialToStart($resumeOrderOp);
+                if (!$resumeOrderOp->isRework()) {
+                    app(ProductionReadinessService::class)->assertMaterialToStart($resumeOrderOp);
+                }
             }
 
-            $tenantId = $schedOp->schedule->order->tenant_id;
+            $tenantId = (int) ($schedOp->tenant_id ?: $schedOp->order?->tenant_id ?: $schedOp->schedule?->order?->tenant_id);
             $machineId = $schedOp->machine_id;
             if (!$machineId && $schedOp->section_manual_production_id) {
                 $batchBusy = ProductionScheduleOperation::withoutGlobalScopes()
@@ -659,7 +664,7 @@ class MesExecutionService
                 }
             }
 
-            app(ProductionEventService::class)->writeEvent($schedOp->schedule->order->tenant_id, [
+            app(ProductionEventService::class)->writeEvent($tenantId, [
                 'production_order_id' => $schedOp->production_order_id,
                 'production_order_operation_id' => $schedOp->production_order_operation_id,
                 'machine_id' => $machineId,
@@ -717,9 +722,15 @@ class MesExecutionService
             $activeShiftId = app(OperationShiftContextService::class)->resolveActiveShift($schedOp, $now)?->id
                 ?? $schedOp->active_shift_id;
 
+            $opOrder = $schedOp->order ?? $schedOp->schedule?->order;
+            $opTenantId = (int) ($schedOp->tenant_id ?: $opOrder?->tenant_id);
+            $isReworkOp = (bool) ($orderOp?->isRework());
+
             if ($orderOp) {
                 // UR-07: no completing while the operations that make its sub-assembly are still open (the transaction rolls back)
-                app(ProductionReadinessService::class)->assertSubAssembliesComplete($orderOp);
+                if (!$isReworkOp) {
+                    app(ProductionReadinessService::class)->assertSubAssembliesComplete($orderOp);
+                }
 
                 $produced = (float) ($data['quantity_produced'] ?? 0);
                 $rejected = (float) ($data['quantity_rejected'] ?? 0);
@@ -749,30 +760,36 @@ class MesExecutionService
 
                 // Overproduction Limit Check
                 // Scrapped quantities represent discarded material and should not count toward the overproduction limit.
-                $plannedQty = (float) ($orderOp->target_produced_qty > 0 ? $orderOp->target_produced_qty : ($schedOp->schedule->order->quantity_ordered ?? 1.0));
+                $plannedQty = (float) ($orderOp->target_produced_qty > 0 ? $orderOp->target_produced_qty : ($opOrder?->quantity_ordered ?? 1.0));
                 $totalProcessedSoFar = (float) $orderOp->quantity_produced + $pendingQc;
                 $currentProcessed = $produced;
                 $totalProcessed = $totalProcessedSoFar + $currentProcessed;
 
-                $tenant = $schedOp->schedule->order->tenant;
-                $limitPercent = (float) ($tenant->settings['overproduction_limit_percentage'] ?? 20.0);
+                $tenant = $opOrder?->tenant ?? $schedOp->schedule?->order?->tenant;
+                $limitPercent = $isReworkOp ? 0.0 : (float) ($tenant->settings['overproduction_limit_percentage'] ?? 20.0);
                 $maxAllowed = $plannedQty * (1 + $limitPercent / 100);
 
-                if ($totalProcessed > $maxAllowed) {
-                    throw new InvalidArgumentException("Quantity exceeds the allowed overproduction limit of {$limitPercent}% (Max allowed: {$maxAllowed} units).");
+                if ($totalProcessed > ($maxAllowed + 0.0001)) {
+                    throw new InvalidArgumentException(
+                        $isReworkOp
+                            ? "Rework quantity exceeds target rework units (Max allowed: {$maxAllowed} units)."
+                            : "Quantity exceeds the allowed overproduction limit of {$limitPercent}% (Max allowed: {$maxAllowed} units)."
+                    );
                 }
 
-                // Prevent processing beyond available transferred input WIP
-                $isFirstOp = $orderOp->isEntryOperation();
+                // Prevent processing beyond available transferred input WIP (skipped for rework ops whose units are already isolated)
+                if (!$isReworkOp) {
+                    $isFirstOp = $orderOp->isEntryOperation();
 
-                $availableWip = app(ProductionWipService::class)->getAvailableInputWip($orderOp, $batchId);
-                $newConsumed = $isFirstOp ? (float) ($produced + $rejected) : (float) ($produced + $rejected + $scrapped);
+                    $availableWip = app(ProductionWipService::class)->getAvailableInputWip($orderOp, $batchId);
+                    $newConsumed = $isFirstOp ? (float) ($produced + $rejected) : (float) ($produced + $rejected + $scrapped);
 
-                if ($newConsumed > ($availableWip + 0.0001)) {
-                    throw new InvalidArgumentException("Cannot process {$newConsumed} units: Exceeds available transferred input WIP of {$availableWip} units.");
+                    if ($newConsumed > ($availableWip + 0.0001)) {
+                        throw new InvalidArgumentException("Cannot process {$newConsumed} units: Exceeds available transferred input WIP of {$availableWip} units.");
+                    }
                 }
 
-                $isQcRequired = (bool) ($orderOp->quality_required || ($orderOp->routingOperation?->quality_required ?? false));
+                $isQcRequired = !$isReworkOp && (bool) ($orderOp->quality_required || ($orderOp->routingOperation?->quality_required ?? false));
 
                 // QU-05: rejected units come only from a failed QC record and are decided on its NCR; output scrap of faulty
                 // units is decided there too (material scrap goes through the MES material box) — a log carries good output only
@@ -781,11 +798,13 @@ class MesExecutionService
                 }
 
                 // PX-09: output may not exceed what the material issued to the order covers (manager override is logged)
-                app(ProductionReadinessService::class)->assertWithinReadyQty(
-                    $orderOp,
-                    (float) ($produced + $rejected + $scrapped),
-                    $operatorId ? \App\Models\User::find($operatorId) : auth()->user()
-                );
+                if (!$isReworkOp) {
+                    app(ProductionReadinessService::class)->assertWithinReadyQty(
+                        $orderOp,
+                        (float) ($produced + $rejected + $scrapped),
+                        $operatorId ? \App\Models\User::find($operatorId) : auth()->user()
+                    );
+                }
 
                 // Determine if required target GOOD quantity has been reached
                 $targetQty = (float) ($orderOp->target_produced_qty > 0 ? $orderOp->target_produced_qty : ($schedOp->order->quantity_ordered ?? 0));
@@ -876,8 +895,8 @@ class MesExecutionService
                 $orderOp->quantity_scrapped += $scrapped;
                 $orderOp->save();
 
-                $order = $schedOp->order ?? $schedOp->schedule->order ?? null;
-                if ($order) {
+                $order = $opOrder;
+                if ($order && !$isReworkOp) {
                     $isFinalFgOp = (!$orderOp->is_intermediate && ($orderOp->source_product_id === null || (int) $orderOp->source_product_id === (int) $order->product_id))
                         && !ProductionOrderOperation::where('tenant_id', $orderOp->tenant_id)
                             ->where('production_order_id', $orderOp->production_order_id)
@@ -934,31 +953,43 @@ class MesExecutionService
                     ]);
                 }
 
-                // Sync WIP tracking on operation progress
-                $batchId = $data['production_batch_id'] ?? \App\Domains\Production\Models\ProductionBatch::where('tenant_id', $schedOp->order->tenant_id)->where('production_order_id', $schedOp->production_order_id)->value('id');
-                $wip = $batchId ? app(ProductionWipService::class)->getOrCreateWipForBatchOperation(
-                    $schedOp->production_order_id,
-                    $batchId,
-                    $orderOp->routing_operation_id,
-                    $operatorId
-                ) : \App\Domains\Production\Models\ProductionWip::where('production_order_id', $schedOp->production_order_id)->first();
-                if ($wip) {
-                    app(ProductionWipService::class)->completeWipOperation(
-                        $wip->id,
-                        $orderOp->id,
+                // Sync WIP tracking on operation progress (rework ops route through ReworkService using live resource snapshot rates)
+                $wip = null;
+                if ($isReworkOp) {
+                    app(ReworkService::class)->syncFromMesOperation(
+                        $orderOp->fresh(),
                         $produced,
-                        $rejected,
-                        $scrapped,
                         $setupMinutes,
                         $runMinutes,
-                        $data['remarks'] ?? null,
-                        $operatorId,
-                        $isTargetReached
+                        $isTargetReached,
+                        $operatorId
                     );
-                }
+                } else {
+                    $batchId = $data['production_batch_id'] ?? \App\Domains\Production\Models\ProductionBatch::where('tenant_id', $opTenantId)->where('production_order_id', $schedOp->production_order_id)->value('id');
+                    $wip = $batchId ? app(ProductionWipService::class)->getOrCreateWipForBatchOperation(
+                        $schedOp->production_order_id,
+                        $batchId,
+                        $orderOp->routing_operation_id,
+                        $operatorId
+                    ) : \App\Domains\Production\Models\ProductionWip::where('production_order_id', $schedOp->production_order_id)->first();
+                    if ($wip) {
+                        app(ProductionWipService::class)->completeWipOperation(
+                            $wip->id,
+                            $orderOp->id,
+                            $produced,
+                            $rejected,
+                            $scrapped,
+                            $setupMinutes,
+                            $runMinutes,
+                            $data['remarks'] ?? null,
+                            $operatorId,
+                            $isTargetReached
+                        );
+                    }
 
-                // Trigger sub-batch WIP transfers to downstream operation if applicable
-                app(ProductionWipService::class)->evaluateAndExecuteWipTransfers($orderOp->id, $operatorId);
+                    // Trigger sub-batch WIP transfers to downstream operation if applicable
+                    app(ProductionWipService::class)->evaluateAndExecuteWipTransfers($orderOp->id, $operatorId);
+                }
 
                 $timeLogService = app(OperationTimeLogService::class);
                 $timeLogAttrs = [
@@ -1002,30 +1033,32 @@ class MesExecutionService
             }
 
             if ($isTargetReached) {
-                // Check if all schedule operations are terminal — if so, auto-complete schedule
-                $allDone = !ProductionScheduleOperation::where('production_schedule_id', $schedOp->production_schedule_id)
-                    ->whereNotIn('status', [
-                        ProductionScheduleOperation::STATUS_COMPLETED,
-                        ProductionScheduleOperation::STATUS_SKIPPED,
-                        ProductionScheduleOperation::STATUS_CANCELLED,
-                    ])
-                    ->exists();
+                // Check if all schedule operations are terminal — if so, auto-complete schedule (skipped for unscheduled rework ops)
+                if ($schedOp->production_schedule_id && $schedOp->schedule) {
+                    $allDone = !ProductionScheduleOperation::where('production_schedule_id', $schedOp->production_schedule_id)
+                        ->whereNotIn('status', [
+                            ProductionScheduleOperation::STATUS_COMPLETED,
+                            ProductionScheduleOperation::STATUS_SKIPPED,
+                            ProductionScheduleOperation::STATUS_CANCELLED,
+                        ])
+                        ->exists();
 
-                if ($allDone) {
-                    $this->completeSchedule($schedOp->schedule, $operatorId);
+                    if ($allDone) {
+                        $this->completeSchedule($schedOp->schedule, $operatorId);
+                    }
                 }
 
                 $machineId = $schedOp->machine_id;
                 if ($machineId) {
                     // If operation was paused, close open downtime first
-                    $activeDowntime = ProductionMachineDowntime::where('tenant_id', $schedOp->schedule->order->tenant_id)
+                    $activeDowntime = ProductionMachineDowntime::where('tenant_id', $opTenantId)
                         ->where('machine_id', $machineId)
                         ->where('production_order_operation_id', $schedOp->production_order_operation_id)
                         ->where('status', ProductionMachineDowntime::STATUS_OPEN)
                         ->first();
                     if ($activeDowntime) {
                         app(DowntimeService::class)->endDowntime(
-                            $schedOp->schedule->order->tenant_id,
+                            $opTenantId,
                             $activeDowntime->id,
                             $operatorId ?? 0,
                             'Operation Completed'
@@ -1033,7 +1066,7 @@ class MesExecutionService
                     } else {
                         // Transition machine state back to Idle
                         app(MachineStateService::class)->transitionState(
-                            $schedOp->schedule->order->tenant_id,
+                            $opTenantId,
                             $machineId,
                             'Idle',
                             'Operation Completed',
@@ -1042,7 +1075,7 @@ class MesExecutionService
                     }
                 }
 
-                app(ProductionEventService::class)->writeEvent($schedOp->schedule->order->tenant_id, [
+                app(ProductionEventService::class)->writeEvent($opTenantId, [
                     'production_order_id' => $schedOp->production_order_id,
                     'production_order_operation_id' => $schedOp->production_order_operation_id,
                     'machine_id' => $machineId,
@@ -1055,7 +1088,7 @@ class MesExecutionService
                     'triggered_by' => $operatorId,
                 ]);
             } else {
-                app(ProductionEventService::class)->writeEvent($schedOp->schedule->order->tenant_id, [
+                app(ProductionEventService::class)->writeEvent($opTenantId, [
                     'production_order_id' => $schedOp->production_order_id,
                     'production_order_operation_id' => $schedOp->production_order_operation_id,
                     'machine_id' => $schedOp->machine_id,
@@ -1165,7 +1198,7 @@ class MesExecutionService
                 ]);
             }
 
-            app(ProductionEventService::class)->writeEvent($schedOp->schedule->order->tenant_id, [
+            app(ProductionEventService::class)->writeEvent((int) ($schedOp->tenant_id ?: $schedOp->order?->tenant_id ?: $schedOp->schedule?->order?->tenant_id), [
                 'production_order_id' => $schedOp->production_order_id,
                 'production_order_operation_id' => $schedOp->production_order_operation_id,
                 'machine_id' => $schedOp->machine_id,
@@ -1211,16 +1244,17 @@ class MesExecutionService
             }
 
             $machineId = $schedOp->machine_id;
+            $cancelTenantId = (int) ($schedOp->tenant_id ?: $schedOp->order?->tenant_id ?: $schedOp->schedule?->order?->tenant_id);
             if ($machineId && ($schedOp->isRunning() || $schedOp->isPaused())) {
                 // If operation was paused, close open downtime first
-                $activeDowntime = ProductionMachineDowntime::where('tenant_id', $schedOp->schedule->order->tenant_id)
+                $activeDowntime = ProductionMachineDowntime::where('tenant_id', $cancelTenantId)
                     ->where('machine_id', $machineId)
                     ->where('production_order_operation_id', $schedOp->production_order_operation_id)
                     ->where('status', ProductionMachineDowntime::STATUS_OPEN)
                     ->first();
                 if ($activeDowntime) {
                     app(DowntimeService::class)->endDowntime(
-                        $schedOp->schedule->order->tenant_id,
+                        $cancelTenantId,
                         $activeDowntime->id,
                         auth()->id() ?? $schedOp->tenant_id,
                         'Operation Cancelled'
@@ -1228,7 +1262,7 @@ class MesExecutionService
                 } else {
                     // Transition machine state back to Idle
                     app(MachineStateService::class)->transitionState(
-                        $schedOp->schedule->order->tenant_id,
+                        $cancelTenantId,
                         $machineId,
                         'Idle',
                         'Operation Cancelled'
@@ -1258,14 +1292,14 @@ class MesExecutionService
         ?int $userId = null
     ): array {
         return DB::transaction(function () use ($schedOpId, $category, $severity, $reason, $remarks, $userId) {
-            $schedOp = ProductionScheduleOperation::with(['schedule.order', 'workCenter', 'machine'])->findOrFail($schedOpId);
-            $tenantId = $schedOp->schedule->tenant_id;
+            $schedOp = ProductionScheduleOperation::with(['schedule.order', 'order', 'workCenter', 'machine'])->findOrFail($schedOpId);
+            $tenantId = (int) ($schedOp->tenant_id ?: $schedOp->schedule?->tenant_id);
 
             if ($schedOp->status === ProductionScheduleOperation::STATUS_COMPLETED || $schedOp->status === ProductionScheduleOperation::STATUS_CANCELLED) {
                 throw new InvalidArgumentException("Cannot report Andon alert: Operation is completed or cancelled.");
             }
 
-            $order = $schedOp->schedule->order;
+            $order = $schedOp->order ?? $schedOp->schedule?->order;
             $machineId = $schedOp->machine_id;
 
             $downtime = null;

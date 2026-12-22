@@ -2,11 +2,17 @@
 
 namespace App\Domains\Production\Services;
 
+use App\Domains\Production\Models\Machine;
 use App\Domains\Production\Models\ProductionCostAdjustment;
+use App\Domains\Production\Models\ProductionNcr;
 use App\Domains\Production\Models\ProductionOrder;
+use App\Domains\Production\Models\ProductionOrderOperation;
 use App\Domains\Production\Models\ProductionReworkOperation;
 use App\Domains\Production\Models\ProductionReworkOrder;
+use App\Domains\Production\Models\ProductionScheduleOperation;
+use App\Domains\Production\Models\SectionManualProduction;
 use App\Domains\Production\Models\WorkCenter;
+use App\Domains\Production\Models\WorkCenterSection;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -18,7 +24,72 @@ class ReworkService
     }
 
     /**
-     * Create a Rework Order and operations.
+     * Resolve live hourly/per-minute rates from the selected resource's LATEST section snapshot.
+     * Falls back to Work Center calculation rates only when the section has not been calculated yet.
+     *
+     * @return array{section_id: ?int, labor_rate_per_minute: float, machine_rate_per_minute: float, overhead_rate_per_hour: float, labor_rate_per_hour: float, machine_rate_per_hour: float, source: string}
+     */
+    public function resolveLiveResourceRates(
+        int $tenantId,
+        ?int $workCenterId,
+        ?int $machineId = null,
+        ?int $manualBatchId = null,
+        ?int $sectionId = null
+    ): array {
+        $machine = $machineId ? Machine::where('tenant_id', $tenantId)->with('section.workCenter')->find($machineId) : null;
+        $batch = (!$machine && $manualBatchId) ? SectionManualProduction::where('tenant_id', $tenantId)->with('section.workCenter')->find($manualBatchId) : null;
+        $section = $machine?->section
+            ?? $batch?->section
+            ?? ($sectionId ? WorkCenterSection::where('tenant_id', $tenantId)->with('workCenter')->find($sectionId) : null);
+
+        $wc = $section?->workCenter
+            ?? ($workCenterId ? WorkCenter::where('tenant_id', $tenantId)->find($workCenterId) : null);
+
+        $overheadPerHour = round((float) ($wc?->calculatedOverheadCostPerHour() ?? 0.0), 4);
+        $laborPerHour = 0.0;
+        $machinePerHour = 0.0;
+        $source = 'work_center_fallback';
+
+        if ($section) {
+            $snap = app(SectionCalculationService::class)->getSnapshotResourceCosts($section);
+            if (empty($snap['not_calculated'])) {
+                if ($machine) {
+                    $mRow = collect($snap['machines'] ?? [])->firstWhere('id', (int) $machine->id);
+                    $laborPerHour = (float) ($mRow['operator_labor_cost_per_machine_per_hour']
+                        ?? $snap['operator_labor_cost_per_machine_per_hour']
+                        ?? 0.0);
+                    $machinePerHour = (float) ($mRow['operating_cost_per_hour'] ?? 0.0);
+                    $source = 'section_snapshot_machine';
+                } elseif ($batch) {
+                    $bRow = collect($snap['manual_batches'] ?? [])->firstWhere('id', (int) $batch->id);
+                    $laborPerHour = (float) ($bRow['labor_cost_per_hour'] ?? 0.0);
+                    $machinePerHour = 0.0;
+                    $source = 'section_snapshot_manual_batch';
+                }
+            }
+        }
+
+        if ($source === 'work_center_fallback') {
+            $laborPerHour = (float) ($wc?->calculatedLaborCostPerHour() ?? 0.0);
+            $machinePerHour = $machine ? (float) ($machine->operating_cost_per_hour ?? 0.0) : 0.0;
+        }
+
+        return [
+            'section_id' => $section?->id,
+            'labor_rate_per_hour' => round($laborPerHour, 4),
+            'machine_rate_per_hour' => round($machinePerHour, 4),
+            'overhead_rate_per_hour' => $overheadPerHour,
+            'labor_rate_per_minute' => round($laborPerHour / 60.0, 4),
+            'machine_rate_per_minute' => round($machinePerHour / 60.0, 4),
+            'source' => $source,
+        ];
+    }
+
+    /**
+     * Create a Rework Order.
+     * For in-house rework, also creates an unscheduled ProductionOrderOperation + ProductionScheduleOperation
+     * linked via rework_order_id so rework reuses the exact MES execution engine (timer, pause/resume,
+     * shift warnings, machine/manual-batch locking, operator dashboard) without cluttering the main MES board.
      */
     public function createReworkOrder(int $tenantId, int $ncrId, array $data): ProductionReworkOrder
     {
@@ -26,32 +97,47 @@ class ReworkService
             $isVendorRework = ($data['rework_location'] ?? null) === ProductionReworkOrder::LOCATION_VENDOR;
             $wcId = $isVendorRework ? null : ($data['work_center_id'] ?? WorkCenter::where('tenant_id', $tenantId)->value('id'));
 
-            $ncr = \App\Domains\Production\Models\ProductionNcr::with('operation')->find($ncrId);
-            $isManualResource = !empty($data['is_manual_resource']);
-            // shortcut: production_rework_operations has no manual-batch FK yet; keep machine_id null when a manual batch is selected
-            $defaultMachineId = ($isVendorRework || $isManualResource) ? null : ($data['machine_id'] ?? $ncr?->machine_id ?? $ncr?->operation?->machine_id);
+            $ncr = ProductionNcr::with('operation')->find($ncrId);
+            $manualBatchId = (!$isVendorRework && !empty($data['manual_batch_id'])) ? (int) $data['manual_batch_id'] : null;
+            $isManualResource = $manualBatchId !== null || !empty($data['is_manual_resource']);
+            $defaultMachineId = ($isVendorRework || $isManualResource)
+                ? null
+                : ($data['machine_id'] ?? $ncr?->machine_id ?? $ncr?->operation?->machine_id);
+
             if (!$isVendorRework && !$isManualResource && !$defaultMachineId && $wcId) {
-                $defaultMachineId = \App\Domains\Production\Models\Machine::where('tenant_id', $tenantId)->whereHas('section', fn ($q) => $q->where('work_center_id', $wcId))->value('id');
+                $defaultMachineId = Machine::where('tenant_id', $tenantId)
+                    ->whereHas('section', fn ($q) => $q->where('work_center_id', $wcId))
+                    ->value('id');
             }
+
+            $liveRates = $isVendorRework
+                ? [
+                    'section_id' => null,
+                    'labor_rate_per_hour' => 0.0,
+                    'machine_rate_per_hour' => 0.0,
+                    'overhead_rate_per_hour' => 0.0,
+                    'labor_rate_per_minute' => 0.0,
+                    'machine_rate_per_minute' => 0.0,
+                    'source' => 'vendor',
+                ]
+                : $this->resolveLiveResourceRates($tenantId, $wcId, $defaultMachineId, $manualBatchId);
 
             // Default single direct rework operation (skipped for vendor rework, which runs on a subcontract dispatch slip)
             $defaultOpName = !empty($data['operation_name'])
                 ? $data['operation_name']
                 : ($ncr?->operation ? "Rework: {$ncr->operation->name}" : 'Rework Execution');
 
-            $operations = $isVendorRework
-                ? []
-                : ($data['operations'] ?? [
-                    ['sequence' => 10, 'name' => $defaultOpName, 'work_center_id' => $wcId, 'machine_id' => $defaultMachineId],
-                ]);
-
+            $reworkNumber = 'RWK-' . strtoupper(uniqid());
+            $defaultOpMinutes = 30.0;
             $costEstimate = isset($data['cost_estimate']) && $data['cost_estimate'] !== null
                 ? (float) $data['cost_estimate']
-                : ($isVendorRework ? 0.0 : $this->calculateDynamicCostEstimate($tenantId, $data, $operations));
+                : ($isVendorRework
+                    ? 0.0
+                    : round($defaultOpMinutes * ($liveRates['labor_rate_per_minute'] + $liveRates['machine_rate_per_minute'] + ($liveRates['overhead_rate_per_hour'] / 60.0)), 4));
 
             $rework = ProductionReworkOrder::create([
                 'tenant_id' => $tenantId,
-                'rework_number' => 'RWK-' . strtoupper(uniqid()),
+                'rework_number' => $reworkNumber,
                 'ncr_id' => $ncrId,
                 'original_production_order_id' => $data['original_production_order_id'],
                 // QU-05: the rework order's own quantity, operation, batch, type, place and instructions (QA-03 / QA-37)
@@ -65,25 +151,53 @@ class ReworkService
                 'cost_estimate' => $costEstimate,
             ]);
 
-            foreach ($operations as $op) {
-                $opWcId = $op['work_center_id'] ?? $wcId;
-                $opMachineId = $op['machine_id'] ?? $defaultMachineId;
-                if ($opMachineId && $opWcId) {
-                    $mach = \App\Domains\Production\Models\Machine::with('section')->find($opMachineId);
-                    $machWc = $mach?->section?->work_center_id;
-                    if ($machWc && $machWc !== $opWcId) {
-                        $opMachineId = \App\Domains\Production\Models\Machine::whereHas('section', fn ($q) => $q->where('work_center_id', $opWcId))->value('id');
-                    }
-                }
+            if (!$isVendorRework && $wcId) {
+                $parentOrderId = (int) $data['original_production_order_id'];
+                $nextSeq = ((int) ProductionOrderOperation::where('production_order_id', $parentOrderId)->max('sequence')) + 10;
+                $targetQty = (float) ($data['quantity'] ?? 0);
 
-                ProductionReworkOperation::create([
+                // Create unscheduled ProductionOrderOperation linked to this rework order (reuses MES execution engine)
+                $mesOrderOp = ProductionOrderOperation::create([
                     'tenant_id' => $tenantId,
+                    'production_order_id' => $parentOrderId,
                     'rework_order_id' => $rework->id,
-                    'sequence' => $op['sequence'],
-                    'name' => $op['name'],
-                    'work_center_id' => $opWcId,
-                    'machine_id' => $opMachineId,
-                    'status' => 'waiting',
+                    'routing_operation_id' => null,
+                    'previous_operation_id' => null,
+                    'source_product_id' => $ncr?->operation?->source_product_id,
+                    'sequence' => $nextSeq,
+                    'operation_number' => $reworkNumber,
+                    'name' => $defaultOpName,
+                    'work_center_id' => $wcId,
+                    'section_id' => $liveRates['section_id'],
+                    'machine_id' => $defaultMachineId,
+                    'section_manual_production_id' => $manualBatchId,
+                    'labor_rate_per_minute' => $liveRates['labor_rate_per_minute'],
+                    'machine_rate_per_minute' => $liveRates['machine_rate_per_minute'],
+                    'overhead_rate_per_hour' => $liveRates['overhead_rate_per_hour'],
+                    'status' => ProductionOrderOperation::STATUS_READY,
+                    'target_produced_qty' => $targetQty > 0 ? $targetQty : 0,
+                    'is_intermediate' => false,
+                    'is_external' => false,
+                    'quality_required' => false, // Rework completion re-routes units to original op's QC if required
+                ]);
+
+                // Create unscheduled ProductionScheduleOperation (no schedule, no planned start/finish)
+                ProductionScheduleOperation::create([
+                    'tenant_id' => $tenantId,
+                    'production_schedule_id' => null,
+                    'production_order_id' => $parentOrderId,
+                    'production_order_operation_id' => $mesOrderOp->id,
+                    'rework_order_id' => $rework->id,
+                    'work_center_id' => $wcId,
+                    'section_id' => $liveRates['section_id'],
+                    'machine_id' => $defaultMachineId,
+                    'section_manual_production_id' => $manualBatchId,
+                    'sequence' => $nextSeq,
+                    'priority' => 1,
+                    'planned_start' => null,
+                    'planned_finish' => null,
+                    'planned_duration_minutes' => 0,
+                    'status' => ProductionScheduleOperation::STATUS_READY,
                 ]);
             }
 
@@ -98,6 +212,194 @@ class ReworkService
 
             return $rework;
         });
+    }
+
+    /**
+     * Sync a rework order after its linked unscheduled MES operation logs progress or completes.
+     * Reuses the live resource snapshot rates saved on the MES rework operation.
+     */
+    public function syncFromMesOperation(
+        ProductionOrderOperation $mesOp,
+        float $produced,
+        float $setupMinutes,
+        float $runMinutes,
+        bool $isTargetReached,
+        ?int $userId = null
+    ): void {
+        if (!$mesOp->rework_order_id) {
+            return;
+        }
+
+        $rework = ProductionReworkOrder::lockForUpdate()->find($mesOp->rework_order_id);
+        if (!$rework) {
+            return;
+        }
+
+        $laborRatePerMin = (float) ($mesOp->labor_rate_per_minute ?? 0.0);
+        $machineRatePerMin = (float) ($mesOp->machine_rate_per_minute ?? 0.0);
+        $overheadRatePerHr = (float) ($mesOp->overhead_rate_per_hour ?? 0.0);
+
+        $totalMinutes = max(0.0, $setupMinutes + $runMinutes);
+        $hours = $totalMinutes / 60.0;
+
+        $laborCost = round($totalMinutes * $laborRatePerMin, 4);
+        $machineCost = round($totalMinutes * $machineRatePerMin, 4);
+        $overheadCost = round($totalMinutes * ($overheadRatePerHr / 60.0), 4);
+        $addedCost = round($laborCost + $machineCost + $overheadCost, 4);
+
+        $rework->actual_cost = round((float) $rework->actual_cost + $addedCost, 4);
+        $rework->labor_hours_actual = round((float) $rework->labor_hours_actual + $hours, 4);
+        $rework->machine_hours_actual = round((float) $rework->machine_hours_actual + ($mesOp->machine_id ? $hours : 0.0), 4);
+        if ($rework->status === 'draft') {
+            $rework->status = 'running';
+        }
+        $rework->save();
+
+        // Record rework cost adjustment on parent production order for COGM / costing reports
+        // (Material cost is explicitly excluded here to prevent double-counting with Store Material Issues.)
+        if ($rework->original_production_order_id && $addedCost > 0) {
+            $actorId = $userId ?? auth()->id() ?? $rework->created_by;
+            $components = [
+                ProductionCostAdjustment::COMPONENT_LABOR => ['amount' => $laborCost, 'label' => 'Labor'],
+                ProductionCostAdjustment::COMPONENT_MACHINE => ['amount' => $machineCost, 'label' => 'Machine'],
+                ProductionCostAdjustment::COMPONENT_OVERHEAD => ['amount' => $overheadCost, 'label' => 'Overhead'],
+            ];
+            foreach ($components as $component => $cfg) {
+                if ($cfg['amount'] > 0) {
+                    ProductionCostAdjustment::create([
+                        'tenant_id' => $rework->tenant_id,
+                        'production_order_id' => $rework->original_production_order_id,
+                        'adjustment_date' => now()->toDateString(),
+                        'cost_component' => $component,
+                        'category' => ProductionCostAdjustment::CATEGORY_REWORK_EXPENSE,
+                        'description' => "Rework {$cfg['label']} Expense for Rework Order {$rework->rework_number}",
+                        'amount' => $cfg['amount'],
+                        'status' => 'recorded',
+                        'notes' => "Logged from MES rework operation {$mesOp->operation_number} (#{$mesOp->id})",
+                        'created_by' => $actorId,
+                        'updated_by' => $actorId,
+                    ]);
+                }
+            }
+        }
+
+        // Update WIP cost and restore/re-QC produced units
+        $targetBatchId = $rework->batch_id;
+        $wip = ($targetBatchId && \App\Domains\Production\Models\ProductionBatch::where('tenant_id', $rework->tenant_id)->where('id', $targetBatchId)->exists())
+            ? \App\Domains\Production\Models\ProductionWip::where('production_order_id', $rework->original_production_order_id)->where('production_batch_id', $targetBatchId)->first()
+            : null;
+        if (!$wip) {
+            $wip = \App\Domains\Production\Models\ProductionWip::where('production_order_id', $rework->original_production_order_id)->first();
+        }
+
+        $originalOp = $rework->production_order_operation_id
+            ? ProductionOrderOperation::with('routingOperation')->find($rework->production_order_operation_id)
+            : null;
+
+        if ($wip && $addedCost > 0) {
+            $wip->labor_cost = round((float) $wip->labor_cost + $laborCost, 4);
+            $wip->machine_cost = round((float) $wip->machine_cost + $machineCost, 4);
+            $wip->overhead_cost = round((float) $wip->overhead_cost + $overheadCost, 4);
+            $wip->total_value = round((float) $wip->total_value + $addedCost, 4);
+            $wip->save();
+        }
+
+        if ($produced > 0 && $originalOp && $wip) {
+            $isQcRequired = (bool) ($originalOp->quality_required || ($originalOp->routingOperation?->quality_required ?? false) || ($originalOp->routingOperation?->operation_type === 'inspection'));
+            $batchIdCandidate = $rework->batch_id ?? $wip->production_batch_id;
+            $validBatchId = ($batchIdCandidate && \App\Domains\Production\Models\ProductionBatch::where('tenant_id', $wip->tenant_id)->where('id', $batchIdCandidate)->exists())
+                ? (int) $batchIdCandidate
+                : null;
+
+            $wip->rejected_quantity = max(0.0, round((float) $wip->rejected_quantity - $produced, 4));
+            if ($isQcRequired) {
+                $wip->save();
+                \App\Domains\Production\Models\ProductionOrderProgressLog::create([
+                    'tenant_id' => $rework->tenant_id,
+                    'production_order_id' => $rework->original_production_order_id,
+                    'operation_id' => $originalOp->id,
+                    'production_batch_id' => $validBatchId,
+                    'quantity_produced' => $produced,
+                    'quantity_rejected' => 0,
+                    'remarks' => "Rework Order {$rework->rework_number} output sent for Quality Re-Inspection.",
+                    'recorded_by' => $userId ?? auth()->id() ?? 1,
+                    'recorded_at' => now(),
+                ]);
+                \App\Domains\Production\Models\ProductionWipTransaction::create([
+                    'tenant_id' => $wip->tenant_id,
+                    'wip_id' => $wip->id,
+                    'production_order_id' => $wip->production_order_id,
+                    'production_batch_id' => $validBatchId,
+                    'from_operation_id' => $originalOp->routing_operation_id,
+                    'to_operation_id' => $originalOp->routing_operation_id,
+                    'from_work_center_id' => $mesOp->work_center_id,
+                    'to_work_center_id' => $originalOp->work_center_id,
+                    'transaction_type' => 'rework_pending_qc',
+                    'quantity' => $produced,
+                    'good_quantity' => 0,
+                    'rework_quantity' => -$produced,
+                    'remarks' => "Rework logged {$produced} units. Routed to Quality Re-Inspection (Pending QC).",
+                    'transaction_at' => now(),
+                ]);
+            } else {
+                $originalOp->quantity_produced = round((float) $originalOp->quantity_produced + $produced, 4);
+                $originalOp->save();
+                $nextOpExists = ProductionOrderOperation::where('production_order_id', $wip->production_order_id)
+                    ->whereNull('rework_order_id')
+                    ->where(function ($q) use ($originalOp) {
+                        $q->where('previous_operation_id', $originalOp->id)
+                            ->orWhereHas('predecessorDependencies', fn ($d) => $d->where('predecessor_operation_id', $originalOp->id))
+                            ->orWhere(function ($sub) use ($originalOp) {
+                                $originalOp->source_product_id
+                                    ? $sub->where('source_product_id', $originalOp->source_product_id)
+                                    : $sub->whereNull('source_product_id');
+                                $sub->where('sequence', '>', $originalOp->sequence);
+                            });
+                    })
+                    ->exists();
+                if (!$nextOpExists) {
+                    $wip->completed_quantity = round((float) $wip->completed_quantity + $produced, 4);
+                }
+                $wip->available_quantity = round((float) $wip->available_quantity + $produced, 4);
+                $wip->save();
+
+                if ($validBatchId) {
+                    app(BatchProductionService::class)->reconcileBatchActualQuantity($validBatchId);
+                }
+                \App\Domains\Production\Models\ProductionWipTransaction::create([
+                    'tenant_id' => $wip->tenant_id,
+                    'wip_id' => $wip->id,
+                    'production_order_id' => $wip->production_order_id,
+                    'production_batch_id' => $validBatchId,
+                    'from_operation_id' => $originalOp->routing_operation_id,
+                    'to_operation_id' => $originalOp->routing_operation_id,
+                    'from_work_center_id' => $mesOp->work_center_id,
+                    'to_work_center_id' => $originalOp->work_center_id,
+                    'transaction_type' => 'rework_completed',
+                    'quantity' => $produced,
+                    'good_quantity' => $produced,
+                    'rework_quantity' => -$produced,
+                    'remarks' => "Rework completed: {$produced} units restored to available WIP.",
+                    'transaction_at' => now(),
+                ]);
+                app(ProductionWipService::class)->evaluateAndExecuteWipTransfers($originalOp->id, $userId ?? $wip->created_by);
+            }
+        }
+
+        if ($isTargetReached) {
+            $rework->update(['status' => 'completed']);
+            app(NcrDecisionService::class)->reworkCompleted($rework);
+
+            $this->eventService->writeEvent($mesOp->tenant_id, [
+                'production_order_id' => $rework->original_production_order_id,
+                'event_type' => 'Rework Completed',
+                'title' => 'Rework Order Finalized',
+                'description' => "Rework order {$rework->rework_number} completed. Actual Rework Cost: " . format_currency((float) $rework->actual_cost) . '.',
+                'severity' => 'success',
+                'event_source' => 'ReworkService',
+                'triggered_by' => $userId,
+            ]);
+        }
     }
 
     /**
@@ -497,6 +799,14 @@ class ReworkService
             ProductionReworkOperation::where('rework_order_id', $rework->id)
                 ->where('status', '!=', 'completed')
                 ->update(['status' => 'cancelled']);
+
+            ProductionOrderOperation::where('rework_order_id', $rework->id)
+                ->whereNotIn('status', [ProductionOrderOperation::STATUS_COMPLETED, ProductionOrderOperation::STATUS_CANCELLED])
+                ->update(['status' => ProductionOrderOperation::STATUS_CANCELLED]);
+
+            ProductionScheduleOperation::where('rework_order_id', $rework->id)
+                ->whereNotIn('status', [ProductionScheduleOperation::STATUS_COMPLETED, ProductionScheduleOperation::STATUS_CANCELLED])
+                ->update(['status' => ProductionScheduleOperation::STATUS_CANCELLED]);
 
             // the units are back on the NCR (operation rejected count up again, NCR open again)
             app(NcrDecisionService::class)->reworkFailed($rework);

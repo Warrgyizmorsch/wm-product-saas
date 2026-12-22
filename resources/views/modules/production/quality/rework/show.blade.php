@@ -313,6 +313,154 @@
                     </x-ui.odoo-form-ui>
                 </div>
             </div>
+        @elseif($rework->mesOperation && $rework->mesScheduleOperation)
+            @php
+                $mesOp = $rework->mesOperation;
+                $mesSched = $rework->mesScheduleOperation;
+                $laborHr = ((float) ($mesOp->labor_rate_per_minute ?? 0.0)) * 60.0;
+                $machineHr = ((float) ($mesOp->machine_rate_per_minute ?? 0.0)) * 60.0;
+                $ohHr = (float) ($mesOp->overhead_rate_per_hour ?? 0.0);
+                $mesStatusClass = match($mesSched->status) {
+                    'ready' => 'bg-soft-info text-info',
+                    'running' => 'bg-soft-primary text-primary',
+                    'paused' => 'bg-soft-warning text-dark',
+                    'completed' => 'bg-soft-success text-success',
+                    'cancelled' => 'bg-soft-danger text-danger',
+                    default => 'bg-soft-secondary text-secondary',
+                };
+                $remainingReworkQty = max(0.0, (float) ($mesOp->target_produced_qty ?: ($rework->quantity ?? 0)) - (float) $mesOp->quantity_produced);
+                $assignedOperators = $mesOp->operatorAssignments->whereIn('status', ['assigned', 'accepted']);
+            @endphp
+            <div class="border-top pt-4">
+                <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+                    <div>
+                        <h5 class="fw-bold text-dark mb-0">Rework Execution (Unscheduled MES Operation)</h5>
+                        <span class="text-muted fs-11">
+                            Runs on the standard MES engine (live timer, pause/resume, shift warnings, resource lock &amp; operator dashboard) without cluttering the main scheduled MES board.
+                        </span>
+                    </div>
+                    <a href="{{ route('production.mes.operator.execution', ['op' => $mesOp->id]) }}" class="btn btn-sm btn-outline-primary">
+                        <i class="feather-external-link me-1"></i>Open Execution Screen
+                    </a>
+                </div>
+
+                <div class="table-responsive">
+                    <x-ui.odoo-form-ui type="table">
+                        <thead>
+                            <tr>
+                                <th>Operation</th>
+                                <th>Workstation &amp; Resource Rates</th>
+                                <th>Assigned Operator</th>
+                                <th>Status / Progress</th>
+                                <th class="text-end">MES Controls</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td class="align-middle">
+                                    <div class="fw-bold text-dark fs-13">{{ $mesOp->name }}</div>
+                                    <div class="text-muted fs-11 font-monospace">{{ $mesOp->operation_number }} · Unscheduled</div>
+                                </td>
+                                <td class="align-middle fs-12">
+                                    <div class="fw-semibold text-dark">{{ $mesOp->workCenter?->name ?? '—' }}</div>
+                                    @if($mesOp->machine)
+                                        <div class="text-primary fs-11 mt-0.5">
+                                            <i class="feather-cpu me-1"></i>{{ $mesOp->machine->name }}
+                                            @if($mesOp->machine->code)<span class="font-monospace">({{ $mesOp->machine->code }})</span>@endif
+                                        </div>
+                                    @elseif($mesOp->manualProduction)
+                                        <div class="text-secondary fs-11 mt-0.5">
+                                            <i class="feather-users me-1"></i>{{ $mesOp->manualProduction->batch_name }}
+                                            <span class="badge bg-soft-secondary text-secondary fs-10">Manual batch</span>
+                                        </div>
+                                    @endif
+                                    <div class="fs-10 text-muted mt-0.5">
+                                        Labor: {{ format_currency($laborHr, 4) }}/hr
+                                        @if($mesOp->machine_id)
+                                            | Machine: {{ format_currency($machineHr, 4) }}/hr
+                                        @endif
+                                        | OH: {{ format_currency($ohHr, 4) }}/hr
+                                    </div>
+                                </td>
+                                <td class="align-middle fs-12">
+                                    @if($assignedOperators->isNotEmpty())
+                                        @foreach($assignedOperators as $asgn)
+                                            <span class="badge bg-light text-dark border fs-11 mb-0.5">{{ $asgn->user?->name ?? ('User #' . $asgn->user_id) }}</span>
+                                        @endforeach
+                                    @else
+                                        <span class="text-muted fs-11">Unassigned</span>
+                                    @endif
+                                    @if(!in_array($mesSched->status, ['completed', 'cancelled'], true) && isset($operators) && $operators->isNotEmpty())
+                                        <form method="POST" action="{{ route('production.mes.assignments.assign') }}" class="d-flex gap-1 mt-1">
+                                            @csrf
+                                            <input type="hidden" name="production_order_operation_id" value="{{ $mesOp->id }}">
+                                            <select name="user_id" class="form-select form-select-sm fs-11" style="width: 140px; height: 26px; padding: 1px 6px;" required>
+                                                <option value="">Assign...</option>
+                                                @foreach($operators as $usr)
+                                                    <option value="{{ $usr->id }}">{{ $usr->name }}</option>
+                                                @endforeach
+                                            </select>
+                                            <button type="submit" class="btn btn-xs btn-outline-secondary" style="height: 26px;">Add</button>
+                                        </form>
+                                    @endif
+                                </td>
+                                <td class="align-middle">
+                                    <span class="badge {{ $mesStatusClass }} text-uppercase fs-10">{{ $mesSched->status }}</span>
+                                    <div class="font-monospace fs-11 text-muted mt-1">
+                                        {{ qty_format($mesOp->quantity_produced) }} / {{ qty_format($mesOp->target_produced_qty ?: ($rework->quantity ?? 0)) }} units
+                                    </div>
+                                </td>
+                                <td class="align-middle text-end">
+                                    @if($mesSched->status === 'ready')
+                                        <form method="POST" action="{{ route('production.mes.start', $mesSched->id) }}" class="d-inline">
+                                            @csrf
+                                            @if($mesOp->machine_id)
+                                                <input type="hidden" name="machine_id" value="{{ $mesOp->machine_id }}">
+                                            @endif
+                                            <button type="submit" class="btn btn-xs btn-primary">
+                                                <i class="feather-play me-1"></i>Start
+                                            </button>
+                                        </form>
+                                    @elseif($mesSched->status === 'running')
+                                        <form method="POST" action="{{ route('production.mes.pause', $mesSched->id) }}" class="d-inline me-1">
+                                            @csrf
+                                            <input type="hidden" name="reason" value="Paused from Rework Order">
+                                            <button type="submit" class="btn btn-xs btn-outline-warning">
+                                                <i class="feather-pause me-1"></i>Pause
+                                            </button>
+                                        </form>
+                                        <form method="POST" action="{{ route('production.mes.complete', $mesSched->id) }}" class="d-inline-flex align-items-center gap-1">
+                                            @csrf
+                                            <input type="number" name="quantity_produced" step="0.0001" min="0" max="{{ $remainingReworkQty }}" value="{{ $remainingReworkQty }}" class="form-control form-control-sm font-monospace" style="width: 72px; height: 26px; padding: 2px 5px;" title="Good rework units">
+                                            <button type="submit" class="btn btn-xs btn-success" style="height: 26px;">
+                                                <i class="feather-check me-1"></i>Complete
+                                            </button>
+                                        </form>
+                                    @elseif($mesSched->status === 'paused')
+                                        <form method="POST" action="{{ route('production.mes.resume', $mesSched->id) }}" class="d-inline me-1">
+                                            @csrf
+                                            <button type="submit" class="btn btn-xs btn-primary">
+                                                <i class="feather-play me-1"></i>Resume
+                                            </button>
+                                        </form>
+                                        <form method="POST" action="{{ route('production.mes.complete', $mesSched->id) }}" class="d-inline-flex align-items-center gap-1">
+                                            @csrf
+                                            <input type="number" name="quantity_produced" step="0.0001" min="0" max="{{ $remainingReworkQty }}" value="{{ $remainingReworkQty }}" class="form-control form-control-sm font-monospace" style="width: 72px; height: 26px; padding: 2px 5px;" title="Good rework units">
+                                            <button type="submit" class="btn btn-xs btn-success" style="height: 26px;">
+                                                <i class="feather-check me-1"></i>Complete
+                                            </button>
+                                        </form>
+                                    @elseif($mesSched->status === 'completed')
+                                        <span class="text-success fw-bold fs-12"><i class="feather-check-circle me-1"></i>Completed</span>
+                                    @else
+                                        <span class="text-muted fs-12">{{ ucfirst($mesSched->status) }}</span>
+                                    @endif
+                                </td>
+                            </tr>
+                        </tbody>
+                    </x-ui.odoo-form-ui>
+                </div>
+            </div>
         @else
         <div class="border-top pt-4">
             <h5 class="fw-bold text-dark mb-3">Rework Operations Execution Queue</h5>

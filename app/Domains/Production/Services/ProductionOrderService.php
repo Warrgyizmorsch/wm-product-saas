@@ -941,6 +941,9 @@ class ProductionOrderService
 
         $allDone = true;
         foreach ($ops as $op) {
+            if ($op->rework_order_id !== null) {
+                continue;
+            }
             $targetQty = (float) ($op->target_produced_qty ?: ($order->quantity_ordered ?: 0.0));
             $doneQty = (float) ($op->quantity_produced ?: 0.0);
 
@@ -2725,6 +2728,10 @@ class ProductionOrderService
 
         try {
         foreach ($ops as $op) {
+            // Unscheduled rework ops stay standalone and ready; readiness engine never overrides them
+            if ($op->rework_order_id !== null) {
+                continue;
+            }
             // Do not override terminal or active progress states
             if (in_array($op->status, [
                 ProductionOrderOperation::STATUS_COMPLETED,

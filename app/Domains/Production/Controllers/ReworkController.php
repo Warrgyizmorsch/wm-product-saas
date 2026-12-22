@@ -38,6 +38,11 @@ class ReworkController extends Controller
 
         $rework->loadMissing([
             'operation.vendor',
+            'mesOperation.workCenter',
+            'mesOperation.machine',
+            'mesOperation.manualProduction',
+            'mesOperation.operatorAssignments.user',
+            'mesScheduleOperation',
             'operations.workCenter.machines',
             'operations.machine',
             'requisitionSlips.items.product',
@@ -50,6 +55,7 @@ class ReworkController extends Controller
         $tenantId = require_tenant_id();
         $warehouses = \App\Domains\Inventory\Models\Warehouse::where('tenant_id', $tenantId)->where('status', 'active')->get();
         $products = \App\Domains\Inventory\Models\Product::where('tenant_id', $tenantId)->where('status', 'active')->orderBy('name')->get();
+        $operators = \App\Models\User::where('tenant_id', $tenantId)->orderBy('name')->get();
 
         $vendorReworkChallans = collect();
         if ($rework->rework_location === ProductionReworkOrder::LOCATION_VENDOR && $rework->production_order_operation_id) {
@@ -61,7 +67,7 @@ class ReworkController extends Controller
                 ->get();
         }
 
-        return view('modules.production.quality.rework.show', compact('rework', 'warehouses', 'products', 'vendorReworkChallans'));
+        return view('modules.production.quality.rework.show', compact('rework', 'warehouses', 'products', 'operators', 'vendorReworkChallans'));
     }
 
     public function startOp(Request $request, int $id)

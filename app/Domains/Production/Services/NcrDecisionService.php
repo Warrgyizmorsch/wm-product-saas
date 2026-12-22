@@ -230,6 +230,7 @@ class NcrDecisionService
             'instructions' => $instructions,
             'work_center_id' => $toVendor ? null : (!empty($data['work_center_id']) ? (int) $data['work_center_id'] : $op?->work_center_id),
             'machine_id' => $toVendor ? null : $machineId,
+            'manual_batch_id' => $toVendor ? null : $manualBatchId,
             'is_manual_resource' => !$toVendor && $manualBatchId !== null,
         ]);
 

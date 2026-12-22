@@ -40,6 +40,7 @@ class ProductionOrderOperation extends BaseModel
     protected $fillable = [
         'tenant_id',
         'production_order_id',
+        'rework_order_id',
         'routing_operation_id',
         'selected_routing_material_ids', // PO-IMPL-01
         'previous_operation_id',
@@ -60,6 +61,9 @@ class ProductionOrderOperation extends BaseModel
         'section_id',
         'machine_id',
         'section_manual_production_id',
+        'labor_rate_per_minute',
+        'machine_rate_per_minute',
+        'overhead_rate_per_hour',
         'status',
         'setup_time_planned',
         'processing_time_planned',
@@ -100,6 +104,10 @@ class ProductionOrderOperation extends BaseModel
         'execution_order'         => 'integer',
         'section_id'              => 'integer',
         'section_manual_production_id' => 'integer',
+        'rework_order_id'         => 'integer',
+        'labor_rate_per_minute'   => 'float',
+        'machine_rate_per_minute' => 'float',
+        'overhead_rate_per_hour'  => 'float',
         'selected_routing_material_ids' => 'array',
         'target_produced_qty'     => 'float',
         'is_intermediate'         => 'boolean',
@@ -300,6 +308,16 @@ class ProductionOrderOperation extends BaseModel
     public function order(): BelongsTo
     {
         return $this->belongsTo(ProductionOrder::class, 'production_order_id');
+    }
+
+    public function reworkOrder(): BelongsTo
+    {
+        return $this->belongsTo(ProductionReworkOrder::class, 'rework_order_id');
+    }
+
+    public function isRework(): bool
+    {
+        return $this->rework_order_id !== null;
     }
 
     public function productionOrder(): BelongsTo

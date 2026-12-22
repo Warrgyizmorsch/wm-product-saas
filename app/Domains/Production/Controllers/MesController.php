@@ -160,8 +160,9 @@ class MesController extends Controller
             $activeSchedules->flatMap(fn ($s) => $s->operations->pluck('production_order_operation_id'))->all()
         );
 
-        // Running operations (for stopwatch timer block countdowns)
+        // Running operations (for stopwatch timer block countdowns — excludes unscheduled rework ops)
         $running = ProductionScheduleOperation::where('tenant_id', $tenantId)
+            ->whereNull('rework_order_id')
             ->with([
                 'schedule.order.product',
                 'workCenter',
@@ -177,8 +178,9 @@ class MesController extends Controller
             ->orderBy('planned_start')
             ->get();
 
-        // Paused operations (for completion modals)
+        // Paused operations (for completion modals — excludes unscheduled rework ops)
         $paused = ProductionScheduleOperation::where('tenant_id', $tenantId)
+            ->whereNull('rework_order_id')
             ->with([
                 'schedule.order.product',
                 'workCenter',
@@ -196,12 +198,14 @@ class MesController extends Controller
 
         // Completed today count
         $completedToday = ProductionScheduleOperation::where('tenant_id', $tenantId)
+            ->whereNull('rework_order_id')
             ->where('status', ProductionScheduleOperation::STATUS_COMPLETED)
             ->whereDate('actual_finish', today())
             ->count();
 
         // Active ready count (for performance sidebar tracker badge)
         $readyCount = ProductionScheduleOperation::where('tenant_id', $tenantId)
+            ->whereNull('rework_order_id')
             ->whereHas('schedule', fn($q) => $q->whereIn('status', [ProductionSchedule::STATUS_RELEASED, ProductionSchedule::STATUS_IN_PROGRESS]))
             ->where('status', ProductionScheduleOperation::STATUS_READY)
             ->count();
