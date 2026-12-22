@@ -19,7 +19,6 @@ use App\Domains\Production\Controllers\ManufacturingDashboardController;
 use App\Domains\Production\Controllers\MesController;
 use App\Domains\Production\Controllers\NcrController;
 use App\Domains\Production\Controllers\OperatorAssignmentController;
-use App\Domains\Production\Controllers\OperatorSkillController;
 use App\Domains\Production\Controllers\ProductionBomController;
 use App\Domains\Production\Controllers\ProductionOrderController;
 use App\Domains\Production\Controllers\ProductionPlanController;
@@ -282,14 +281,13 @@ Route::prefix('production')
         Route::put('calendars/{calendar}/holidays/{holiday}', [CalendarController::class, 'updateHoliday'])->name('calendars.holidays.update');
         Route::delete('calendars/{calendar}/holidays/{holiday}', [CalendarController::class, 'destroyHoliday'])->name('calendars.holidays.destroy');
 
-        // ── Quality Plans & Operator Skills ───────────────────────────────────
+        // ── Quality Plans ─────────────────────────────────────────────────────
         // QR-07 / QR-12 / QR-16: lifecycle actions, View screen and the routing QC modal data
         Route::post('quality-plans/{quality_plan}/submit', [QualityPlanController::class, 'submit'])->name('quality-plans.submit');
         Route::post('quality-plans/{quality_plan}/approve', [QualityPlanController::class, 'approve'])->name('quality-plans.approve');
         Route::post('quality-plans/{quality_plan}/reject', [QualityPlanController::class, 'reject'])->name('quality-plans.reject');
         Route::post('quality-plans/{quality_plan}/retire', [QualityPlanController::class, 'retire'])->name('quality-plans.retire');
         Route::resource('quality-plans', QualityPlanController::class);
-        Route::resource('operator-skills', OperatorSkillController::class)->except(['show']);
 
         // ── MES / Shop Floor ──────────────────────────────────────────────────
         Route::get('mes', [MesController::class, 'dashboard'])->name('mes.dashboard');
@@ -329,6 +327,7 @@ Route::prefix('production')
 
         // Operator Assignments
         Route::post('mes/assignments', [OperatorAssignmentController::class, 'assign'])->name('mes.assignments.assign');
+        Route::delete('mes/assignments/{assignment}', [OperatorAssignmentController::class, 'remove'])->name('mes.assignments.remove');
         Route::post('mes/assignments/{assignment}/reassign', [OperatorAssignmentController::class, 'reassign'])->name('mes.assignments.reassign');
         Route::post('mes/assignments/{assignment}/accept', [OperatorAssignmentController::class, 'accept'])->name('mes.assignments.accept');
         Route::post('mes/assignments/{assignment}/reject', [OperatorAssignmentController::class, 'reject'])->name('mes.assignments.reject');

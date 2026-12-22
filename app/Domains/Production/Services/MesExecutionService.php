@@ -5,7 +5,6 @@ namespace App\Domains\Production\Services;
 use App\Domains\Production\Models\Machine;
 use App\Domains\Production\Models\ProductionMachineDowntime;
 use App\Domains\Production\Models\ProductionOperationTimeLog;
-use App\Domains\Production\Models\ProductionOperatorSkill;
 use App\Domains\Production\Models\ProductionOrder;
 use App\Domains\Production\Models\ProductionOrderOperation;
 use App\Domains\Production\Models\ProductionOrderProgressLog;
@@ -76,21 +75,13 @@ class MesExecutionService
                 app(ProductionReadinessService::class)->assertMaterialToStart($orderOp);
             }
 
-            // Sync with underlying ProductionOrderOperation and check skills qualification
-            // Skills validation is opt-in: only enforced if tenant has skills configured
-            if ($operatorId && $orderOp && !$isReworkOp) {
-                $tenantId = $opTenantId;
-                $tenantHasSkills = ProductionOperatorSkill::where('tenant_id', $tenantId)
-                    ->where('active', true)
-                    ->exists();
-
-                if ($tenantHasSkills) {
-                    try {
-                        app(OperatorAssignmentService::class)
-                            ->validateOperatorQualification($operatorId, $orderOp, $tenantId);
-                    } catch (\LogicException $e) {
-                        throw new InvalidArgumentException($e->getMessage());
-                    }
+            // Execution access rule: assigned operators + Super Admin only; unassigned ops = Super Admin only.
+            if ($operatorId && $orderOp) {
+                try {
+                    app(OperatorAssignmentService::class)
+                        ->assertCanOperate($operatorId, $orderOp, $opTenantId);
+                } catch (\LogicException $e) {
+                    throw new InvalidArgumentException($e->getMessage());
                 }
             }
 
@@ -529,6 +520,13 @@ class MesExecutionService
                 if (!$resumeOrderOp->isRework()) {
                     app(ProductionReadinessService::class)->assertMaterialToStart($resumeOrderOp);
                 }
+                if ($operatorId) {
+                    try {
+                        app(OperatorAssignmentService::class)->assertCanOperate($operatorId, $resumeOrderOp, (int) ($schedOp->tenant_id ?: $schedOp->order?->tenant_id ?: $schedOp->schedule?->order?->tenant_id));
+                    } catch (\LogicException $e) {
+                        throw new InvalidArgumentException($e->getMessage());
+                    }
+                }
             }
 
             $tenantId = (int) ($schedOp->tenant_id ?: $schedOp->order?->tenant_id ?: $schedOp->schedule?->order?->tenant_id);
@@ -727,6 +725,13 @@ class MesExecutionService
             $isReworkOp = (bool) ($orderOp?->isRework());
 
             if ($orderOp) {
+                if ($operatorId) {
+                    try {
+                        app(OperatorAssignmentService::class)->assertCanOperate($operatorId, $orderOp, $opTenantId);
+                    } catch (\LogicException $e) {
+                        throw new InvalidArgumentException($e->getMessage());
+                    }
+                }
                 // UR-07: no completing while the operations that make its sub-assembly are still open (the transaction rolls back)
                 if (!$isReworkOp) {
                     app(ProductionReadinessService::class)->assertSubAssembliesComplete($orderOp);
@@ -1010,6 +1015,7 @@ class MesExecutionService
 
                 if ($isTargetReached) {
                     $timeLogService->recordEvent($orderOp, ProductionOperationTimeLog::EVENT_COMPLETED, $timeLogAttrs);
+                    app(OperatorAssignmentService::class)->completeAllForOperation($opTenantId, $orderOp->id, $operatorId);
                 } else {
                     $timeLogService->recordEvent($orderOp, ProductionOperationTimeLog::EVENT_PROGRESS_LOGGED, $timeLogAttrs);
                 }

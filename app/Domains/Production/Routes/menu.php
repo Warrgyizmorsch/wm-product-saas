@@ -60,7 +60,6 @@ return [
             ['label' => 'production.work_centers', 'default' => 'Work Centers', 'route' => 'production.work-centers.index', 'active_routes' => ['production.work-centers.*']],
             ['label' => 'production.pay_grades', 'default' => 'Pay Grades', 'route' => 'production.pay-grades.index', 'permission' => 'production.work_center.manage', 'active_routes' => ['production.pay-grades.*']],
             ['label' => 'production.machines', 'default' => 'Machines', 'route' => 'production.machines.index', 'active_routes' => ['production.machines.*']],
-            ['label' => 'production.operator_skills', 'default' => 'Operator Skills', 'route' => 'production.operator-skills.index', 'permission' => 'production.mes.execute', 'active_routes' => ['production.operator-skills.*']],
             ['label' => 'production.shifts_sidebar', 'default' => 'Shifts', 'route' => 'production.shifts.index', 'permission' => 'production.mes.execute', 'active_routes' => ['production.shifts.*']],
             ['label' => 'production.calendars_sidebar', 'default' => 'Calendars', 'route' => 'production.calendars.index', 'permission' => 'production.mes.execute', 'active_routes' => ['production.calendars.*']],
         ],

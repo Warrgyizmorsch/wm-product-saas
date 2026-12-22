@@ -383,25 +383,26 @@
                                     </div>
                                 </td>
                                 <td class="align-middle fs-12">
-                                    @if($assignedOperators->isNotEmpty())
-                                        @foreach($assignedOperators as $asgn)
-                                            <span class="badge bg-light text-dark border fs-11 mb-0.5">{{ $asgn->user?->name ?? ('User #' . $asgn->user_id) }}</span>
-                                        @endforeach
-                                    @else
-                                        <span class="text-muted fs-11">Unassigned</span>
-                                    @endif
-                                    @if(!in_array($mesSched->status, ['completed', 'cancelled'], true) && isset($operators) && $operators->isNotEmpty())
-                                        <form method="POST" action="{{ route('production.mes.assignments.assign') }}" class="d-flex gap-1 mt-1">
-                                            @csrf
-                                            <input type="hidden" name="production_order_operation_id" value="{{ $mesOp->id }}">
-                                            <select name="user_id" class="form-select form-select-sm fs-11" style="width: 140px; height: 26px; padding: 1px 6px;" required>
-                                                <option value="">Assign...</option>
-                                                @foreach($operators as $usr)
-                                                    <option value="{{ $usr->id }}">{{ $usr->name }}</option>
-                                                @endforeach
-                                            </select>
-                                            <button type="submit" class="btn btn-xs btn-outline-secondary" style="height: 26px;">Add</button>
-                                        </form>
+                                    <div class="d-flex flex-wrap gap-1 align-items-center">
+                                        @forelse($assignedOperators as $asgn)
+                                            <span class="badge bg-light text-dark border fs-11 d-inline-flex align-items-center gap-1">
+                                                {{ $asgn->user?->name ?? ('User #' . $asgn->user_id) }}
+                                                @if(!in_array($mesSched->status, ['completed', 'cancelled'], true))
+                                                    <form method="POST" action="{{ route('production.mes.assignments.remove', $asgn->id) }}" class="d-inline m-0 p-0">
+                                                        @csrf
+                                                        @method('DELETE')
+                                                        <button type="submit" class="btn-close" style="font-size: 8px;" title="Remove operator"></button>
+                                                    </form>
+                                                @endif
+                                            </span>
+                                        @empty
+                                            <span class="text-muted fs-11">Unassigned (Super Admin only)</span>
+                                        @endforelse
+                                    </div>
+                                    @if(!in_array($mesSched->status, ['completed', 'cancelled'], true))
+                                        <button type="button" class="btn btn-xs btn-outline-primary mt-1.5" data-bs-toggle="modal" data-bs-target="#assignReworkOperatorModal">
+                                            <i class="feather-user-plus me-1"></i>Assign Operator
+                                        </button>
                                     @endif
                                 </td>
                                 <td class="align-middle">
@@ -460,7 +461,90 @@
                         </tbody>
                     </x-ui.odoo-form-ui>
                 </div>
+
+                {{-- Operator / Machine Time History (from existing production_operation_time_logs) --}}
+                @if(isset($reworkTimeLogs) && $reworkTimeLogs->isNotEmpty())
+                    <div class="mt-4">
+                        <h6 class="fw-bold text-dark fs-13 mb-2">
+                            <i class="feather-clock me-1 text-primary"></i>Operator &amp; Machine Time History
+                        </h6>
+                        <div class="table-responsive">
+                            <x-ui.odoo-form-ui type="table">
+                                <thead>
+                                    <tr>
+                                        <th>Time</th>
+                                        <th>Event</th>
+                                        <th>Operator</th>
+                                        <th>Machine / Shift</th>
+                                        <th class="text-end">Duration</th>
+                                        <th class="text-end">Qty</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach($reworkTimeLogs as $tLog)
+                                        <tr>
+                                            <td class="fs-11 font-monospace text-muted">{{ $tLog->occurred_at?->format('d M Y, H:i:s') ?? '—' }}</td>
+                                            <td class="fs-11">
+                                                <span class="badge bg-light text-dark border text-uppercase fs-10">{{ str_replace('_', ' ', $tLog->event_type) }}</span>
+                                                @if($tLog->is_overtime)
+                                                    <span class="badge bg-warning text-dark fs-9 ms-1">OT</span>
+                                                @endif
+                                            </td>
+                                            <td class="fs-12 fw-semibold text-dark">{{ $tLog->operator?->name ?? 'System' }}</td>
+                                            <td class="fs-11 text-muted">
+                                                {{ $tLog->machine?->name ?? ($mesOp->manualProduction?->batch_name ?? '—') }}
+                                                @if($tLog->shift)
+                                                    · {{ $tLog->shift->name }}
+                                                @endif
+                                            </td>
+                                            <td class="text-end font-monospace fs-11 text-muted">
+                                                @if(($tLog->duration_seconds ?? 0) > 0)
+                                                    {{ gmdate('H:i:s', (int) $tLog->duration_seconds) }}
+                                                @else
+                                                    —
+                                                @endif
+                                            </td>
+                                            <td class="text-end font-monospace fs-11">
+                                                {{ (float) ($tLog->quantity_produced ?? 0) > 0 ? qty_format($tLog->quantity_produced) : '—' }}
+                                            </td>
+                                        </tr>
+                                    @endforeach
+                                </tbody>
+                            </x-ui.odoo-form-ui>
+                        </div>
+                    </div>
+                @endif
             </div>
+
+            @if(!in_array($mesSched->status, ['completed', 'cancelled'], true))
+                <x-ui.modal
+                    id="assignReworkOperatorModal"
+                    title="Assign Operator — {{ $mesOp->operation_number }}"
+                    :centered="true"
+                    formAction="{{ route('production.mes.assignments.assign') }}"
+                    submitText="Assign Operator">
+                    <input type="hidden" name="production_order_operation_id" value="{{ $mesOp->id }}">
+                    <div class="mb-3">
+                        <label class="form-label fs-12 fw-semibold text-dark">Select Operator <span class="text-danger">*</span></label>
+                        <select name="user_id" class="form-select form-select-sm" required>
+                            <option value="">-- Choose Operator --</option>
+                            @foreach($operatorOptions ?? [] as $opt)
+                                @php
+                                    $disabled = !$opt['eligible'] || $opt['already_assigned'];
+                                    $suffix = $opt['already_assigned'] ? 'Already assigned' : $opt['reason'];
+                                @endphp
+                                <option value="{{ $opt['user']->id }}" @disabled($disabled)>
+                                    {{ $opt['user']->name }} — {{ $suffix }}
+                                </option>
+                            @endforeach
+                        </select>
+                        <small class="text-muted fs-11 d-block mt-1">
+                            Multiple eligible operators can be assigned so shift handovers work without re-assigning. Only assigned operators (and Super Admin) can run this operation.
+                        </small>
+                    </div>
+                    <x-ui.textarea name="remarks" label="Remarks / Instructions" placeholder="Optional shift or rework notes..." rows="2" />
+                </x-ui.modal>
+            @endif
         @else
         <div class="border-top pt-4">
             <h5 class="fw-bold text-dark mb-3">Rework Operations Execution Queue</h5>

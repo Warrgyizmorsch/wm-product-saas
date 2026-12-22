@@ -1330,7 +1330,10 @@
                                     || !empty($activeOp->actual_start)
                                     || !empty($activeOrderOp->actual_start_time)
                                     || ((float) ($activeOrderOp->quantity_produced ?? 0) > 0);
-                                $canChangeActiveOperator = ($activeOp->status !== 'completed') && (!$isActiveOpStarted || !$activeAssignedUser);
+                                $canChangeActiveOperator = !in_array($activeOp->status, ['completed', 'cancelled'], true);
+                                $dashOperatorOptions = !$isActiveOutsourced && $canChangeActiveOperator
+                                    ? app(\App\Domains\Production\Services\OperatorAssignmentService::class)->getOperatorOptionsForOperation($activeOrderOp, (int) ($activeOp->tenant_id ?? require_tenant_id()))
+                                    : collect();
                             @endphp
                             @if(!$isActiveOutsourced && $canChangeActiveOperator)
                                 <x-ui.modal id="assignOperatorModal{{ $activeOp->id }}"
@@ -1343,9 +1346,13 @@
 
                                         <x-ui.odoo-form-ui type="select" label="Select Operator" name="user_id" :required="true">
                                             <option value="">-- Choose Operator --</option>
-                                            @foreach($operators as $operator)
-                                                <option value="{{ $operator->id }}" {{ (($activeAssignedUser->id ?? $activeOp->assignedOperator->id ?? $activeOrderOp->operator_id ?? null) == $operator->id) ? 'selected' : '' }}>
-                                                    {{ $operator->name }} ({{ ucfirst($operator->role) }})
+                                            @foreach($dashOperatorOptions as $opt)
+                                                @php
+                                                    $optDisabled = !$opt['eligible'] || $opt['already_assigned'];
+                                                    $optSuffix = $opt['already_assigned'] ? 'Already assigned' : $opt['reason'];
+                                                @endphp
+                                                <option value="{{ $opt['user']->id }}" @disabled($optDisabled)>
+                                                    {{ $opt['user']->name }} — {{ $optSuffix }}
                                                 </option>
                                             @endforeach
                                         </x-ui.odoo-form-ui>

@@ -8,7 +8,6 @@ use App\Domains\Production\Models\ProductionSchedule;
 use App\Domains\Production\Models\ProductionScheduleOperation;
 use App\Domains\Production\Models\ProductionMachineDowntime;
 use App\Domains\Production\Models\ProductionCalendarHoliday;
-use App\Domains\Production\Models\ProductionOperatorSkill;
 use App\Domains\Production\Models\ProductionOperatorAssignment;
 use Illuminate\Support\Carbon;
 
@@ -99,10 +98,7 @@ class SchedulingCalendarService
             ->get()
             ->groupBy('production_calendar_id');
 
-        $operatorSkills = ProductionOperatorSkill::where('tenant_id', $tenantId)
-            ->where('active', true)
-            ->get()
-            ->groupBy('user_id');
+        $operatorSkills = collect();
 
         // All order ops for sequence/dependency violations
         $orderIds = $operations->pluck('production_order_id')->unique()->toArray();
@@ -528,81 +524,7 @@ class SchedulingCalendarService
             }
         }
 
-        // 4. Operator Skills Qualification Check
-        $activeAssignment = $op->orderOperation->operatorAssignments
-            ->whereIn('status', [ProductionOperatorAssignment::STATUS_ASSIGNED, ProductionOperatorAssignment::STATUS_ACCEPTED])
-            ->first();
-
-        if ($activeAssignment) {
-            $operatorId = $activeAssignment->user_id;
-            $user = $activeAssignment->user ?? \App\Models\User::find($operatorId);
-
-            if ($user && (in_array(strtolower($user->role ?? ''), ['super_admin', 'superadmin', 'admin', 'administrator']) || $user->email === 'admin@example.com')) {
-                // Admin / Super Admin is exempt from skill restrictions
-            } else {
-                $skills = $operatorSkills->get($operatorId, collect());
-
-                if ($skills->isEmpty()) {
-                    $conflicts[] = [
-                        'type' => 'skill_missing',
-                        'message' => "Assigned operator [{$user->name}] lacks qualified skills.",
-                        'severity' => 'danger',
-                        'related_ids' => [],
-                    ];
-                    $highestSeverity = 'danger';
-                } else {
-                    $qualified = false;
-                    $unrestrictedKeywords = ['UNRESTRICTED', 'ALL', 'GENERAL', 'SKL-ALL', 'SKILL-ALL', 'MASTER', 'ADMIN', 'FULL', 'GLOBAL', 'ANY', 'SUPER', ''];
-
-                    foreach ($skills as $skill) {
-                        $codeUpper = strtoupper(trim($skill->skill_code ?? ''));
-
-                        if (
-                            in_array($codeUpper, $unrestrictedKeywords) ||
-                            str_contains($codeUpper, 'UNRESTRICTED') ||
-                            str_contains($codeUpper, 'GENERAL') ||
-                            str_contains($codeUpper, 'MASTER') ||
-                            str_contains($codeUpper, 'ADMIN') ||
-                            str_contains($codeUpper, 'FULL') ||
-                            str_contains($codeUpper, 'GLOBAL') ||
-                            str_contains($codeUpper, 'ALL')
-                        ) {
-                            $qualified = true;
-                            break;
-                        }
-
-                        if ($skill->machine_id !== null && $op->machine_id !== null && $skill->machine_id === $op->machine_id) {
-                            $qualified = true;
-                            break;
-                        }
-
-                        if ($skill->work_center_id !== null && $skill->work_center_id === $op->work_center_id) {
-                            $qualified = true;
-                            break;
-                        }
-
-                        if (!empty($skill->skill_code)) {
-                            $code = strtolower($skill->skill_code);
-                            $opName = strtolower($op->orderOperation->name ?? '');
-                            $opType = strtolower($op->orderOperation->operation_type ?? '');
-                            if (str_contains($opName, $code) || str_contains($code, $opName) || ($opType && str_contains($opType, $code))) {
-                                $qualified = true;
-                                break;
-                            }
-                        }
-                    }
-                    if (!$qualified) {
-                        $conflicts[] = [
-                            'type' => 'skill_missing',
-                            'message' => "Operator lacks required skills/qualification for [{$op->orderOperation->name}].",
-                            'severity' => 'danger',
-                            'related_ids' => [],
-                        ];
-                        $highestSeverity = 'danger';
-                    }
-                }
-            }
-        }
+        // 4. Operator skills/certifications removed — eligibility is enforced by WC/Section/Manual-batch assignment rules.
 
         // 5. Dependency / Sequence Violation
         $orderOps = $allOrderOps->get($op->production_order_id, collect());

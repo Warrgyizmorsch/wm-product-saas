@@ -55,7 +55,18 @@ class ReworkController extends Controller
         $tenantId = require_tenant_id();
         $warehouses = \App\Domains\Inventory\Models\Warehouse::where('tenant_id', $tenantId)->where('status', 'active')->get();
         $products = \App\Domains\Inventory\Models\Product::where('tenant_id', $tenantId)->where('status', 'active')->orderBy('name')->get();
-        $operators = \App\Models\User::where('tenant_id', $tenantId)->orderBy('name')->get();
+        $operatorOptions = $rework->mesOperation
+            ? app(\App\Domains\Production\Services\OperatorAssignmentService::class)->getOperatorOptionsForOperation($rework->mesOperation, $tenantId)
+            : collect();
+        $reworkTimeLogs = $rework->mesOperation
+            ? \App\Domains\Production\Models\ProductionOperationTimeLog::where('tenant_id', $tenantId)
+                ->where('production_order_operation_id', $rework->mesOperation->id)
+                ->where('is_active', true)
+                ->with(['operator:id,name', 'machine:id,name', 'shift:id,name'])
+                ->orderByDesc('occurred_at')
+                ->orderByDesc('id')
+                ->get()
+            : collect();
 
         $vendorReworkChallans = collect();
         if ($rework->rework_location === ProductionReworkOrder::LOCATION_VENDOR && $rework->production_order_operation_id) {
@@ -67,7 +78,7 @@ class ReworkController extends Controller
                 ->get();
         }
 
-        return view('modules.production.quality.rework.show', compact('rework', 'warehouses', 'products', 'operators', 'vendorReworkChallans'));
+        return view('modules.production.quality.rework.show', compact('rework', 'warehouses', 'products', 'operatorOptions', 'reworkTimeLogs', 'vendorReworkChallans'));
     }
 
     public function startOp(Request $request, int $id)

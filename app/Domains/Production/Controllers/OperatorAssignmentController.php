@@ -37,6 +37,26 @@ class OperatorAssignmentController extends Controller
         }
     }
 
+    public function remove(Request $request, int $assignment)
+    {
+        $this->authorize('manage', ProductionOperatorAssignment::class);
+
+        $tenantId = require_tenant_id();
+
+        try {
+            $this->assignmentService->remove(
+                $tenantId,
+                $assignment,
+                auth()->id(),
+                $request->input('remarks')
+            );
+
+            return redirect()->back()->with('success', 'Operator removed from operation.');
+        } catch (\Exception $e) {
+            return redirect()->back()->with('error', $e->getMessage());
+        }
+    }
+
     public function reassign(OperatorReassignRequest $request, int $assignment)
     {
         $this->authorize('manage', ProductionOperatorAssignment::class);
