@@ -266,15 +266,28 @@ class OperatorAssignmentService
             }
 
             $oldOperatorId = $assignment->user_id;
-            $assignment->update(['status' => ProductionOperatorAssignment::STATUS_REJECTED]);
+            $hasWorked = \App\Domains\Production\Models\ProductionOperationTimeLog::where('tenant_id', $tenantId)
+                ->where('production_order_operation_id', $op->id)
+                ->where('operator_id', $oldOperatorId)
+                ->where('is_active', true)
+                ->exists();
+
+            if ($hasWorked) {
+                $assignment->update([
+                    'status'       => ProductionOperatorAssignment::STATUS_COMPLETED,
+                    'completed_at' => now(),
+                ]);
+            } else {
+                $assignment->update(['status' => ProductionOperatorAssignment::STATUS_REJECTED]);
+            }
 
             ProductionOperatorAssignmentLog::create([
                 'tenant_id'              => $tenantId,
                 'operator_assignment_id' => $assignment->id,
                 'previous_operator_id'   => $oldOperatorId,
                 'new_operator_id'        => null,
-                'action'                 => 'removed',
-                'remarks'                => $remarks,
+                'action'                 => $hasWorked ? 'completed' : 'removed',
+                'remarks'                => $remarks ?? ($hasWorked ? 'Removed after logging work on operation' : null),
                 'changed_by'             => $removedBy,
             ]);
 
