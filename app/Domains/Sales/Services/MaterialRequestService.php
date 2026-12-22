@@ -311,14 +311,29 @@ class MaterialRequestService
                 ]);
             }
 
+            // Resolve actual issued material cost (StockTransaction uses total_value, not total_cost)
+            $itemCost = (float) ($stockTxn?->total_value ?? 0.0);
+            if ($itemCost <= 0.0) {
+                $unitCost = (float) ($stockTxn?->unit_cost ?? 0.0);
+                if ($unitCost <= 0.0) {
+                    $prod = \App\Domains\Inventory\Models\Product::find($item->product_id);
+                    $unitCost = (float) ($prod?->unit_cost ?? $prod?->cost_price ?? 0.0);
+                }
+                $itemCost = round($unitCost * $quantity, 4);
+            }
+
             if ($slip->rework_order_id) {
                 $rework = \App\Domains\Production\Models\ProductionReworkOrder::find($slip->rework_order_id);
                 if ($rework) {
-                    $itemCost = (float) ($stockTxn?->total_cost ?? (($stockTxn?->unit_cost ?? 0.0) * $quantity));
                     $rework->update([
-                        'actual_cost' => (float) $rework->actual_cost + $itemCost,
+                        'actual_cost' => round((float) $rework->actual_cost + $itemCost, 4),
                     ]);
                 }
+            }
+
+            // Capitalize both normal and rework Store MR issues onto the parent production order's WIP
+            if ($slip->production_order_id && $itemCost > 0) {
+                app(\App\Domains\Production\Services\ProductionWipService::class)->addMaterialCost((int) $slip->production_order_id, $itemCost);
             }
 
             if ($poReservation) {

@@ -57,14 +57,19 @@ class ReworkService
                     $mRow = collect($snap['machines'] ?? [])->firstWhere('id', (int) $machine->id);
                     $laborPerHour = (float) ($mRow['operator_labor_cost_per_machine_per_hour']
                         ?? $snap['operator_labor_cost_per_machine_per_hour']
+                        ?? $snap['labor_cost_per_hour']
                         ?? 0.0);
                     $machinePerHour = (float) ($mRow['operating_cost_per_hour'] ?? 0.0);
                     $source = 'section_snapshot_machine';
                 } elseif ($batch) {
                     $bRow = collect($snap['manual_batches'] ?? [])->firstWhere('id', (int) $batch->id);
-                    $laborPerHour = (float) ($bRow['labor_cost_per_hour'] ?? 0.0);
+                    $laborPerHour = (float) ($bRow['labor_cost_per_hour'] ?? $snap['labor_cost_per_hour'] ?? 0.0);
                     $machinePerHour = 0.0;
                     $source = 'section_snapshot_manual_batch';
+                } else {
+                    $laborPerHour = (float) ($snap['operator_labor_cost_per_machine_per_hour'] ?? $snap['labor_cost_per_hour'] ?? 0.0);
+                    $machinePerHour = 0.0;
+                    $source = 'section_snapshot';
                 }
             }
         }

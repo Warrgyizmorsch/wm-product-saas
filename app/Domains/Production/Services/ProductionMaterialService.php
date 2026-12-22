@@ -194,10 +194,14 @@ class ProductionMaterialService
             $res->quantity_reserved  = max(0.0000, $res->quantity_reserved - $quantity);
             $res->save();
 
-            // Add material cost to Work-in-Progress (WIP)
-            $res->loadMissing('product');
-            $unitCost = (float) ($res->product?->unit_cost ?? $res->product?->cost_price ?? 0.0);
-            app(ProductionWipService::class)->addMaterialCost($res->production_order_id, $quantity * $unitCost);
+            // Add material cost to Work-in-Progress (WIP) — prefer actual FIFO/Avg transaction value
+            $materialCost = (float) ($transaction->total_value ?? 0.0);
+            if ($materialCost <= 0.0) {
+                $res->loadMissing('product');
+                $unitCost = (float) ($res->product?->unit_cost ?? $res->product?->cost_price ?? 0.0);
+                $materialCost = round($quantity * $unitCost, 4);
+            }
+            app(ProductionWipService::class)->addMaterialCost($res->production_order_id, $materialCost);
 
             app(ProductionEventService::class)->writeEvent($res->tenant_id, [
                 'production_order_id' => $res->production_order_id,

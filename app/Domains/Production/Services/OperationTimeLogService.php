@@ -1865,8 +1865,18 @@ class OperationTimeLogService
 
         $orderOp->loadMissing(['workCenter', 'routingOperation']);
         $routingLaborRate = (float) ($orderOp->routingOperation?->labor_cost_rate ?? 0.0);
-        $wcLaborRate = $orderOp->workCenter ? ($orderOp->workCenter->calculatedLaborCostPerHour() / 60.0) : 0.0;
-        $laborRate = $routingLaborRate > 0.0 ? $routingLaborRate : $wcLaborRate;
+        if ($routingLaborRate > 0.0) {
+            $laborRate = $routingLaborRate;
+        } else {
+            $resolvedRates = app(ReworkService::class)->resolveLiveResourceRates(
+                (int) $orderOp->tenant_id,
+                $orderOp->work_center_id,
+                $orderOp->machine_id,
+                $orderOp->section_manual_production_id,
+                $orderOp->section_id
+            );
+            $laborRate = (float) $resolvedRates['labor_rate_per_minute'];
+        }
         $machineRate = (float) ($orderOp->routingOperation?->machine_cost_rate ?? 0.0);
         $overheadRate = (float) ($orderOp->workCenter?->calculatedOverheadCostPerHour() ?? 0.0);
 

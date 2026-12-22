@@ -176,6 +176,9 @@ class ProductionWipService
                 }
             }
 
+            // Backfill material cost from any materials already issued before WIP initialization
+            $initialMaterialCost = $this->calculateIssuedMaterialCostForOrder($order->id);
+
             $wip = ProductionWip::create([
                 'tenant_id' => $order->tenant_id,
                 'company_id' => $order->company_id ?? company_id(),
@@ -194,11 +197,11 @@ class ProductionWipService
                 'scrap_quantity' => 0.0000,
                 'rework_quantity' => 0.0000,
                 'status' => 'active',
-                'material_cost' => 0.0000,
+                'material_cost' => $initialMaterialCost,
                 'labor_cost' => 0.0000,
                 'machine_cost' => 0.0000,
                 'overhead_cost' => 0.0000,
-                'total_value' => 0.0000,
+                'total_value' => $initialMaterialCost,
                 'started_at' => null,
                 'last_moved_at' => now(),
                 'created_by' => $userId,
@@ -222,9 +225,11 @@ class ProductionWipService
                 'scrap_quantity' => 0.0000,
                 'rework_quantity' => 0.0000,
                 'cost_before' => 0.0000,
-                'cost_added' => 0.0000,
-                'cost_after' => 0.0000,
-                'remarks' => 'WIP tracking initialized.',
+                'cost_added' => $initialMaterialCost,
+                'cost_after' => $initialMaterialCost,
+                'remarks' => $initialMaterialCost > 0
+                    ? 'WIP tracking initialized (backfilled pre-release issued material cost).'
+                    : 'WIP tracking initialized.',
                 'transaction_at' => now(),
                 'created_by' => $userId,
             ]);
@@ -307,10 +312,20 @@ class ProductionWipService
                 throw new InvalidArgumentException("Cannot modify WIP: Parent order is closed or cancelled.");
             }
 
-            // Resolve cost rates from routing snapshots (with Work Center fallback)
+            // Resolve cost rates from routing snapshots (fallback to section snapshot rate, then WC only if uncalculated)
             $routingLaborRate = (float) ($orderOp->routingOperation?->labor_cost_rate ?? 0.0);
-            $wcLaborRate = $orderOp->workCenter ? ($orderOp->workCenter->calculatedLaborCostPerHour() / 60.0) : 0.0;
-            $laborRate = $routingLaborRate > 0.0 ? $routingLaborRate : $wcLaborRate;
+            if ($routingLaborRate > 0.0) {
+                $laborRate = $routingLaborRate;
+            } else {
+                $resolvedRates = app(ReworkService::class)->resolveLiveResourceRates(
+                    (int) $wip->tenant_id,
+                    $orderOp->work_center_id,
+                    $orderOp->machine_id,
+                    $orderOp->section_manual_production_id,
+                    $orderOp->section_id
+                );
+                $laborRate = (float) $resolvedRates['labor_rate_per_minute'];
+            }
             $machineRate = $orderOp->routingOperation?->machine_cost_rate ?? 0.0;
             $overheadRate = ($orderOp->workCenter?->calculatedOverheadCostPerHour() ?? 0.0);
 
@@ -1254,13 +1269,50 @@ class ProductionWipService
     /**
      * Add material cost into the WIP calculation sheet.
      */
+    /**
+     * Sum already-issued material costs for an order (used when initializing a WIP card so
+     * materials issued before release/WIP creation are never lost).
+     */
+    private function calculateIssuedMaterialCostForOrder(int $orderId): float
+    {
+        $issues = \App\Domains\Production\Models\ProductionOrderIssue::where('production_order_id', $orderId)
+            ->with(['product:id,unit_cost,cost_price', 'batches.stockTransaction:id,total_value,unit_cost'])
+            ->get();
+
+        $total = 0.0;
+        foreach ($issues as $issue) {
+            $issueCost = 0.0;
+            $seenTxnIds = [];
+            foreach ($issue->batches as $batch) {
+                $txn = $batch->stockTransaction;
+                if (!$txn || in_array($txn->id, $seenTxnIds, true)) {
+                    continue;
+                }
+                $seenTxnIds[] = $txn->id;
+                $issueCost += (float) ($txn->total_value ?? 0.0);
+            }
+            if ($issueCost <= 0.0) {
+                $unitCost = (float) ($issue->product?->unit_cost ?? $issue->product?->cost_price ?? 0.0);
+                $issueCost = (float) $issue->quantity_issued * $unitCost;
+            }
+            $total += $issueCost;
+        }
+
+        return round($total, 4);
+    }
+
     public function addMaterialCost(int $orderId, float $cost): void
     {
+        if ($cost <= 0) {
+            return;
+        }
+
+        // Update existing WIP only; materials issued before WIP creation are backfilled by initializeWipForOrder().
         DB::transaction(function () use ($orderId, $cost) {
             $wip = ProductionWip::lockForUpdate()->where('production_order_id', $orderId)->first();
             if ($wip) {
-                $wip->material_cost += $cost;
-                $wip->total_value += $cost;
+                $wip->material_cost = round((float) $wip->material_cost + $cost, 4);
+                $wip->total_value = round((float) $wip->total_value + $cost, 4);
                 $wip->save();
             }
         });
