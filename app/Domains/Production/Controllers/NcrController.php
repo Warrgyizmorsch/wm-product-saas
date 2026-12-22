@@ -137,11 +137,46 @@ class NcrController extends Controller
         $waivers = $canDecide ? $decisionService->validWaivers($ncr) : collect();
 
         $workCenters = WorkCenter::where('tenant_id', $tenantId)->orderBy('name')->get();
-        $machines = \App\Domains\Production\Models\Machine::where('tenant_id', $tenantId)->orderBy('name')->get();
+        $selectedWcId = (int) (old('work_center_id', $ncr->operation?->work_center_id) ?: ($workCenters->first()?->id ?? 0));
+        $machines = \App\Domains\Production\Models\Machine::where('tenant_id', $tenantId)
+            ->when($selectedWcId > 0, fn ($q) => $q->whereHas('section', fn ($s) => $s->where('work_center_id', $selectedWcId)))
+            ->orderBy('name')
+            ->get();
+        $manualBatches = \App\Domains\Production\Models\SectionManualProduction::where('tenant_id', $tenantId)
+            ->where('active', true)
+            ->when($selectedWcId > 0, fn ($q) => $q->whereHas('section', fn ($s) => $s->where('work_center_id', $selectedWcId)))
+            ->orderBy('batch_name')
+            ->get();
 
         return view('modules.production.quality.ncrs.show', compact(
-            'ncr', 'workCenters', 'machines', 'total', 'undecided', 'canDecide', 'isOutsourced', 'hasOpenRework', 'waivers'
+            'ncr', 'workCenters', 'machines', 'manualBatches', 'selectedWcId', 'total', 'undecided', 'canDecide', 'isOutsourced', 'hasOpenRework', 'waivers'
         ));
+    }
+
+    /** AJAX: return active machines and manual batches belonging to a work center for the NCR Base Resource dropdown. */
+    public function workCenterResources(int $workCenter): \Illuminate\Http\JsonResponse
+    {
+        $this->authorize('view', ProductionNcr::class);
+        $tenantId = require_tenant_id();
+        WorkCenter::where('tenant_id', $tenantId)->findOrFail($workCenter);
+
+        $machines = \App\Domains\Production\Models\Machine::where('tenant_id', $tenantId)
+            ->whereHas('section', fn ($s) => $s->where('work_center_id', $workCenter))
+            ->orderBy('name')
+            ->get(['id', 'name'])
+            ->map(fn ($m) => ['value' => 'machine:' . $m->id, 'label' => $m->name]);
+
+        $manualBatches = \App\Domains\Production\Models\SectionManualProduction::where('tenant_id', $tenantId)
+            ->where('active', true)
+            ->whereHas('section', fn ($s) => $s->where('work_center_id', $workCenter))
+            ->orderBy('batch_name')
+            ->get(['id', 'batch_name'])
+            ->map(fn ($b) => ['value' => 'manual:' . $b->id, 'label' => $b->batch_name]);
+
+        return response()->json([
+            'machines'       => $machines->values(),
+            'manual_batches' => $manualBatches->values(),
+        ]);
     }
 
     /** QU-05 / QU-06: decide part (or all) of the NCR's units — rework, scrap, or use as is with a valid waiver */

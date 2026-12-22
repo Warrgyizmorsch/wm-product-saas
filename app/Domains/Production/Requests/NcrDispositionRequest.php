@@ -19,10 +19,11 @@ class NcrDispositionRequest extends FormRequest
         return [
             'decision'        => 'required|string|in:rework,scrap,use_as_is',
             'quantity'        => 'required|numeric|min:0.0001',
-            'rework_type'     => 'nullable|required_if:decision,rework|string|in:reprocess,repair,re_machining,re_coating',
+            'rework_type'     => 'nullable|required_if:decision,rework|string|in:minor,basic,major',
             'rework_location' => 'nullable|string|in:in_house,vendor',
             'work_center_id'  => 'nullable|integer',
             'machine_id'      => 'nullable|integer',
+            'base_resource'   => 'nullable|string|max:50',
             'instructions'    => 'nullable|string|max:1000',
             'reason'          => 'nullable|required_if:decision,scrap|string|max:500',
             'stop_order_for_recreation' => 'nullable|boolean',

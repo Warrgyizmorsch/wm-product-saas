@@ -191,7 +191,7 @@
                                         <label class="form-label text-muted fw-semibold fs-12">Rework type</label>
                                         <select name="rework_type" class="form-select form-select-sm">
                                             @foreach(\App\Domains\Production\Models\ProductionReworkOrder::TYPES as $key => $label)
-                                                <option value="{{ $key }}" @selected(old('rework_type', 'reprocess') === $key)>{{ $label }}</option>
+                                                <option value="{{ $key }}" @selected(old('rework_type', 'minor') === $key)>{{ $label }}</option>
                                             @endforeach
                                         </select>
                                     </div>
@@ -204,22 +204,40 @@
                                             </select>
                                         </div>
                                     @endif
+                                    @php
+                                        $defaultBaseResource = old('base_resource');
+                                        if (!$defaultBaseResource) {
+                                            if ($ncr->operation?->machine_id) {
+                                                $defaultBaseResource = 'machine:' . $ncr->operation->machine_id;
+                                            } elseif ($ncr->operation?->section_manual_production_id) {
+                                                $defaultBaseResource = 'manual:' . $ncr->operation->section_manual_production_id;
+                                            }
+                                        }
+                                    @endphp
                                     <div class="row g-2 mb-3" id="ncr_in_house_fields">
                                         <div class="col-6">
                                             <label class="form-label text-muted fw-semibold fs-12">Workstation</label>
-                                            <select name="work_center_id" class="form-select form-select-sm">
+                                            <select name="work_center_id" id="ncr_work_center_select" class="form-select form-select-sm" data-select2-selector="default">
                                                 @foreach($workCenters as $wc)
                                                     <option value="{{ $wc->id }}" @selected((int) old('work_center_id', $ncr->operation?->work_center_id) === (int) $wc->id)>{{ $wc->name }}</option>
                                                 @endforeach
                                             </select>
                                         </div>
                                         <div class="col-6">
-                                            <label class="form-label text-muted fw-semibold fs-12">Machine</label>
-                                            <select name="machine_id" class="form-select form-select-sm">
-                                                <option value="">— the workstation's machine —</option>
-                                                @foreach($machines as $m)
-                                                    <option value="{{ $m->id }}" @selected((int) old('machine_id', $ncr->operation?->machine_id) === (int) $m->id)>{{ $m->name }}</option>
-                                                @endforeach
+                                            <label class="form-label text-muted fw-semibold fs-12">Base Resource</label>
+                                            <select name="base_resource" id="ncr_base_resource_select" class="form-select form-select-sm"
+                                                    data-url-template="{{ route('production.quality.ncrs.work-center-resources', ['workCenter' => '__WC__']) }}">
+                                                <option value="">— select base resource —</option>
+                                                <optgroup label="Machines">
+                                                    @foreach($machines as $m)
+                                                        <option value="machine:{{ $m->id }}" @selected($defaultBaseResource === 'machine:' . $m->id)>{{ $m->name }}</option>
+                                                    @endforeach
+                                                </optgroup>
+                                                <optgroup label="Manual Batches">
+                                                    @foreach($manualBatches as $b)
+                                                        <option value="manual:{{ $b->id }}" @selected($defaultBaseResource === 'manual:' . $b->id)>{{ $b->batch_name }}</option>
+                                                    @endforeach
+                                                </optgroup>
                                             </select>
                                         </div>
                                     </div>
@@ -288,6 +306,47 @@
                                     sel.addEventListener('change', toggle);
                                     if (loc) loc.addEventListener('change', toggle);
                                     toggle();
+
+                                    // AJAX reload Base Resource (Machines + Manual Batches) when Workstation changes
+                                    const wcSel = document.getElementById('ncr_work_center_select');
+                                    const resSel = document.getElementById('ncr_base_resource_select');
+                                    async function loadBaseResources(wcId) {
+                                        if (!wcId || !resSel) return;
+                                        const url = resSel.dataset.urlTemplate.replace('__WC__', encodeURIComponent(wcId));
+                                        try {
+                                            const resp = await fetch(url, { headers: { 'Accept': 'application/json' } });
+                                            if (!resp.ok) return;
+                                            const data = await resp.json();
+                                            resSel.innerHTML = '';
+                                            const emptyOpt = new Option('— select base resource —', '');
+                                            resSel.appendChild(emptyOpt);
+
+                                            if (Array.isArray(data.machines) && data.machines.length) {
+                                                const mg = document.createElement('optgroup');
+                                                mg.label = 'Machines';
+                                                data.machines.forEach(item => mg.appendChild(new Option(item.label, item.value)));
+                                                resSel.appendChild(mg);
+                                            }
+                                            if (Array.isArray(data.manual_batches) && data.manual_batches.length) {
+                                                const bg = document.createElement('optgroup');
+                                                bg.label = 'Manual Batches';
+                                                data.manual_batches.forEach(item => bg.appendChild(new Option(item.label, item.value)));
+                                                resSel.appendChild(bg);
+                                            }
+                                            if (window.jQuery && window.jQuery(resSel).data('select2')) {
+                                                window.jQuery(resSel).trigger('change');
+                                            }
+                                        } catch (e) {
+                                            console.error('Failed to load base resources:', e);
+                                        }
+                                    }
+                                    if (wcSel) {
+                                        if (window.jQuery) {
+                                            window.jQuery(wcSel).on('change', function () { loadBaseResources(this.value); });
+                                        } else {
+                                            wcSel.addEventListener('change', function () { loadBaseResources(this.value); });
+                                        }
+                                    }
                                 });
                             </script>
                         @elseif($ncr->status === 'closed')

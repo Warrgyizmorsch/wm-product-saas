@@ -293,14 +293,11 @@
                                     @if($op->status === 'waiting')
                                         <form method="POST" action="{{ route('production.quality.rework.ops.start', $op->id) }}" class="d-inline-flex align-items-center gap-1 justify-content-end">
                                             @csrf
-                                            @if($op->workCenter && $op->workCenter->machines->count() > 1)
-                                                <select name="machine_id" class="form-select form-select-xs font-monospace fs-11" style="width: 140px; height: 26px; padding: 2px 4px;" title="Select Machine">
-                                                    @foreach($op->workCenter->machines as $wcMach)
-                                                        <option value="{{ $wcMach->id }}" {{ $op->machine_id == $wcMach->id ? 'selected' : '' }}>
-                                                            {{ Str::limit($wcMach->name, 18) }}
-                                                        </option>
-                                                    @endforeach
-                                                </select>
+                                            @if($op->machine)
+                                                <input type="hidden" name="machine_id" value="{{ $op->machine_id }}">
+                                                <span class="badge bg-light text-dark border font-monospace fs-11 px-2" style="height: 26px; display: inline-flex; align-items: center;" title="Assigned Machine (read-only)">
+                                                    {{ Str::limit($op->machine->name, 18) }}
+                                                </span>
                                             @elseif($op->workCenter && $op->workCenter->machines->count() === 1)
                                                 <input type="hidden" name="machine_id" value="{{ $op->workCenter->machines->first()->id }}">
                                             @endif

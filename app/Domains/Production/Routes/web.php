@@ -395,6 +395,7 @@ Route::prefix('production')
         Route::post('quality/inspections/{id}/approve', [QualityInspectionController::class, 'approve'])->name('quality.inspections.approve');
         Route::resource('quality/inspections', QualityInspectionController::class)->only(['index', 'create', 'store', 'show']);
 
+        Route::get('quality/ncrs/work-center-resources/{workCenter}', [NcrController::class, 'workCenterResources'])->name('quality.ncrs.work-center-resources');
         Route::post('quality/ncrs/{id}/disposition', [NcrController::class, 'disposition'])->name('quality.ncrs.disposition');
         Route::post('quality/ncrs/{id}/close', [NcrController::class, 'close'])->name('quality.ncrs.close');
         Route::resource('quality/ncrs', NcrController::class)->only(['index', 'create', 'store', 'show']);

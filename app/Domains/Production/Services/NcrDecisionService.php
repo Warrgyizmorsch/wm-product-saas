@@ -202,12 +202,23 @@ class NcrDecisionService
 
     private function startRework(ProductionNcr $ncr, ProductionOrder $order, ?ProductionOrderOperation $op, float $qty, array $data, int $userId): ProductionReworkOrder
     {
-        $type = (string) ($data['rework_type'] ?? 'reprocess');
+        $type = (string) ($data['rework_type'] ?? 'minor');
         if (!array_key_exists($type, ProductionReworkOrder::TYPES)) {
             throw new InvalidArgumentException('Choose the rework type.');
         }
         $toVendor = $this->isOutsourced($op) && ($data['rework_location'] ?? ProductionReworkOrder::LOCATION_VENDOR) === ProductionReworkOrder::LOCATION_VENDOR;
         $instructions = isset($data['instructions']) && trim((string) $data['instructions']) !== '' ? trim((string) $data['instructions']) : null;
+
+        // Parse base_resource ("machine:12" or "manual:5"); fallback to legacy machine_id
+        $machineId = !empty($data['machine_id']) ? (int) $data['machine_id'] : null;
+        $manualBatchId = null;
+        $baseResource = isset($data['base_resource']) ? trim((string) $data['base_resource']) : '';
+        if (str_starts_with($baseResource, 'machine:')) {
+            $machineId = (int) substr($baseResource, 8) ?: null;
+        } elseif (str_starts_with($baseResource, 'manual:')) {
+            $manualBatchId = (int) substr($baseResource, 7) ?: null;
+            $machineId = null;
+        }
 
         $rework = app(ReworkService::class)->createReworkOrder((int) $ncr->tenant_id, $ncr->id, [
             'original_production_order_id' => $order->id,
@@ -218,7 +229,8 @@ class NcrDecisionService
             'rework_location' => $toVendor ? ProductionReworkOrder::LOCATION_VENDOR : ProductionReworkOrder::LOCATION_IN_HOUSE,
             'instructions' => $instructions,
             'work_center_id' => !empty($data['work_center_id']) ? (int) $data['work_center_id'] : $op?->work_center_id,
-            'machine_id' => !empty($data['machine_id']) ? (int) $data['machine_id'] : null,
+            'machine_id' => $machineId,
+            'is_manual_resource' => $manualBatchId !== null,
         ]);
 
         // the shop-floor rework row (order page history), linked to its rework order

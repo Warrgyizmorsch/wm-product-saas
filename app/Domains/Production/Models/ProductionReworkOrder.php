@@ -41,10 +41,9 @@ class ProductionReworkOrder extends BaseModel
     ];
 
     public const TYPES = [
-        'reprocess' => 'Reprocess / re-run machine',
-        'repair' => 'Manual touch-up / spot repair',
-        're_machining' => 'Re-machining / trim',
-        're_coating' => 'Strip & re-surface / re-paint',
+        'minor' => 'Minor rework',
+        'basic' => 'Basic rework',
+        'major' => 'Major rework',
     ];
 
     public const LOCATION_IN_HOUSE = 'in_house';

@@ -26,8 +26,10 @@ class ReworkService
             $wcId = $data['work_center_id'] ?? WorkCenter::where('tenant_id', $tenantId)->value('id');
 
             $ncr = \App\Domains\Production\Models\ProductionNcr::with('operation')->find($ncrId);
-            $defaultMachineId = $data['machine_id'] ?? $ncr?->machine_id ?? $ncr?->operation?->machine_id;
-            if (!$defaultMachineId && $wcId) {
+            $isManualResource = !empty($data['is_manual_resource']);
+            // shortcut: production_rework_operations has no manual-batch FK yet; keep machine_id null when a manual batch is selected
+            $defaultMachineId = $isManualResource ? null : ($data['machine_id'] ?? $ncr?->machine_id ?? $ncr?->operation?->machine_id);
+            if (!$isManualResource && !$defaultMachineId && $wcId) {
                 $defaultMachineId = \App\Domains\Production\Models\Machine::where('tenant_id', $tenantId)->whereHas('section', fn ($q) => $q->where('work_center_id', $wcId))->value('id');
             }
 
