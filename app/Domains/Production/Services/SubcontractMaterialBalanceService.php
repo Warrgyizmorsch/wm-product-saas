@@ -282,7 +282,7 @@ class SubcontractMaterialBalanceService
      *
      * @param array<int, array{item_type?:string, product_id:int, quantity:float}> $items
      */
-    public function dispatchProblems(ProductionOrderOperation $op, int $vendorId, array $items, float $units, ?int $exceptChallanId = null): array
+    public function dispatchProblems(ProductionOrderOperation $op, int $vendorId, array $items, float $units, ?int $exceptChallanId = null, bool $isRework = false): array
     {
         $problems = [];
         $order = $op->order;
@@ -299,17 +299,24 @@ class SubcontractMaterialBalanceService
         if (in_array($op->status, [ProductionOrderOperation::STATUS_COMPLETED, ProductionOrderOperation::STATUS_CANCELLED, ProductionOrderOperation::STATUS_SKIPPED], true)) {
             $problems[] = "Operation #{$op->operation_number} is {$op->status}.";
         }
+        if ($units <= 0) {
+            $problems[] = 'Enter the units of work sent to the vendor.';
+        }
+
+        // Free vendor rework slips bypass PO, remaining-to-send, material, and first-time WIP checks
+        if ($isRework) {
+            return $problems;
+        }
+
         // SF-6: only against the operation's approved subcontract PO, and within what the PO still allows
         $poBlocker = $this->poBlocker($op);
         if ($poBlocker) {
             $problems[] = $poBlocker;
         }
 
-        if ($units <= 0) {
-            $problems[] = 'Enter the units of work sent to the vendor.';
-        } elseif ($units > $this->unitsNotYetSent($op, $exceptChallanId) + 0.0001) {
+        if ($units > 0 && $units > $this->unitsNotYetSent($op, $exceptChallanId) + 0.0001) {
             $problems[] = 'Units sent (' . self::fmt($units) . ') exceed what is still to be sent for this operation (' . self::fmt($this->unitsNotYetSent($op, $exceptChallanId)) . ').';
-        } elseif (!$poBlocker && $units > $this->unitsPoAllows($op, $exceptChallanId) + 0.0001) {
+        } elseif ($units > 0 && !$poBlocker && $units > $this->unitsPoAllows($op, $exceptChallanId) + 0.0001) {
             $poLine = $this->approvedPoLine($op);
             $problems[] = 'Units sent (' . self::fmt($units) . ') exceed what the subcontract PO ' . ($poLine?->order?->purchase_order_number ?? '') . ' still allows (' . self::fmt($this->unitsPoAllows($op, $exceptChallanId)) . ' of ' . self::fmt((float) $this->approvedPoLines($op)->sum('quantity')) . ').';
         }

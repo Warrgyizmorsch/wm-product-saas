@@ -226,14 +226,15 @@ class SubcontractDeliveryChallanController extends Controller
             return redirect()->back()->with('error', 'This slip has no outsourced operation.');
         }
 
+        $isRework = $challan->type === 'vendor_rework';
         $items = $challan->items->map(fn ($i) => ['item_type' => $i->item_type, 'product_id' => $i->product_id, 'quantity' => (float) $i->quantity])->all();
-        $problems = $this->materialBalanceService->dispatchProblems($op, (int) $challan->vendor_id, $items, (float) $challan->dispatched_wip_qty, $challan->id);
+        $problems = $this->materialBalanceService->dispatchProblems($op, (int) $challan->vendor_id, $items, (float) $challan->dispatched_wip_qty, $challan->id, $isRework);
         if ($problems) {
             return redirect()->back()->with('error', implode(' ', $problems));
         }
 
-        // SF-6: the slip goes out against the operation's approved PO
-        if (!$challan->purchase_order_item_id && ($poLine = $this->materialBalanceService->approvedPoLine($op))) {
+        // SF-6: regular slips go out against the operation's approved PO (free vendor rework skips PO linking)
+        if (!$isRework && !$challan->purchase_order_item_id && ($poLine = $this->materialBalanceService->approvedPoLine($op))) {
             $challan->update(['purchase_order_id' => $poLine->purchase_order_id, 'purchase_order_item_id' => $poLine->id]);
         }
 
