@@ -37,7 +37,7 @@ class ReworkController extends Controller
         abort_if(!$rework, 404, 'Rework order not found.');
 
         $rework->loadMissing([
-            'operation',
+            'operation.vendor',
             'operations.workCenter.machines',
             'operations.machine',
             'requisitionSlips.items.product',
@@ -51,7 +51,17 @@ class ReworkController extends Controller
         $warehouses = \App\Domains\Inventory\Models\Warehouse::where('tenant_id', $tenantId)->where('status', 'active')->get();
         $products = \App\Domains\Inventory\Models\Product::where('tenant_id', $tenantId)->where('status', 'active')->orderBy('name')->get();
 
-        return view('modules.production.quality.rework.show', compact('rework', 'warehouses', 'products'));
+        $vendorReworkChallans = collect();
+        if ($rework->rework_location === ProductionReworkOrder::LOCATION_VENDOR && $rework->production_order_operation_id) {
+            $vendorReworkChallans = \App\Domains\Production\Models\DeliveryChallan::where('tenant_id', $tenantId)
+                ->where('production_order_operation_id', $rework->production_order_operation_id)
+                ->where('type', 'vendor_rework')
+                ->with('vendor:id,name,code')
+                ->orderByDesc('id')
+                ->get();
+        }
+
+        return view('modules.production.quality.rework.show', compact('rework', 'warehouses', 'products', 'vendorReworkChallans'));
     }
 
     public function startOp(Request $request, int $id)

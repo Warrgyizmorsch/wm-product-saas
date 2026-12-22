@@ -232,7 +232,88 @@
             </div>
         </div>
 
-        {{-- Operations queue list --}}
+        {{-- Operations queue list (in-house) / Vendor rework dispatch & receipt flow --}}
+        @if($rework->rework_location === \App\Domains\Production\Models\ProductionReworkOrder::LOCATION_VENDOR)
+            <div class="border-top pt-4">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <div>
+                        <h5 class="fw-bold text-dark mb-0">Vendor Rework — Subcontract Dispatch &amp; Receipt</h5>
+                        <span class="text-muted fs-11">
+                            Free rework at vendor
+                            <strong>{{ $rework->operation?->vendor?->name ?? 'subcontract vendor' }}</strong>
+                            — no PR / PO / GRN. Review and dispatch the draft slip, then receive back from the vendor (with optional QC).
+                        </span>
+                    </div>
+                    @if($rework->operation)
+                        <span class="badge bg-soft-warning text-dark border fs-11">
+                            Vendor time: {{ \App\Domains\Production\Services\SubcontractDates::formatHours($rework->operation->vendorTotalHours()) }}
+                        </span>
+                    @endif
+                </div>
+
+                <div class="table-responsive">
+                    <x-ui.odoo-form-ui type="table">
+                        <thead>
+                            <tr>
+                                <th>Dispatch Slip</th>
+                                <th>Vendor</th>
+                                <th>Status</th>
+                                <th class="text-end">Sent / Received</th>
+                                <th>Expected Return</th>
+                                <th class="text-end">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @forelse($vendorReworkChallans ?? [] as $challan)
+                                @php
+                                    $chClass = match($challan->status) {
+                                        'completed' => 'bg-soft-success text-success',
+                                        'dispatched', 'partially_received' => 'bg-soft-primary text-primary',
+                                        'cancelled' => 'bg-soft-danger text-danger',
+                                        default => 'bg-soft-warning text-dark',
+                                    };
+                                @endphp
+                                <tr>
+                                    <td class="align-middle font-monospace fw-bold">
+                                        <a href="{{ route('production.subcontract.delivery-challans.show', $challan->id) }}" class="text-primary">
+                                            {{ $challan->challan_number }}
+                                        </a>
+                                    </td>
+                                    <td class="align-middle fs-12 text-dark">
+                                        {{ $challan->vendor?->name ?? $rework->operation?->vendor?->name ?? '—' }}
+                                    </td>
+                                    <td class="align-middle">
+                                        <span class="badge {{ $chClass }} text-uppercase fs-10">{{ str_replace('_', ' ', $challan->status) }}</span>
+                                    </td>
+                                    <td class="align-middle text-end font-monospace fs-12">
+                                        {{ qty_format($challan->dispatched_wip_qty) }} / {{ qty_format($challan->received_qty) }}
+                                    </td>
+                                    <td class="align-middle fs-12 text-muted">
+                                        {{ $challan->expected_return_date?->format('d M Y') ?? '—' }}
+                                    </td>
+                                    <td class="align-middle text-end">
+                                        <a href="{{ route('production.subcontract.delivery-challans.show', $challan->id) }}" class="btn btn-xs btn-outline-primary">
+                                            <i class="feather-file-text me-1"></i>{{ $challan->status === 'draft' ? 'Review & Dispatch' : 'View Slip' }}
+                                        </a>
+                                        @if($challan->isAtVendor() && $rework->production_order_operation_id)
+                                            <a href="{{ route('production.subcontract.receipts.create', ['operation_id' => $rework->production_order_operation_id, 'challan_id' => $challan->id, 'source' => 'shop_floor']) }}" class="btn btn-xs btn-outline-success ms-1">
+                                                <i class="feather-download-cloud me-1"></i>Receive from vendor
+                                            </a>
+                                        @endif
+                                    </td>
+                                </tr>
+                            @empty
+                                <tr>
+                                    <td colspan="6" class="text-center py-3 text-muted fs-12">
+                                        No vendor rework dispatch slip found for this operation.
+                                    </td>
+                                </tr>
+                            @endforelse
+                        </tbody>
+                    </x-ui.odoo-form-ui>
+                </div>
+            </div>
+        @else
         <div class="border-top pt-4">
             <h5 class="fw-bold text-dark mb-3">Rework Operations Execution Queue</h5>
             <div class="table-responsive">
@@ -326,6 +407,7 @@
                 </x-ui.odoo-form-ui>
             </div>
         </div>
+        @endif
     </div>
 
     {{-- Request Material Modal (Store MR Pattern) --}}

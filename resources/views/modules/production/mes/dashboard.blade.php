@@ -943,7 +943,7 @@
                                                 @php
                                                     $shiftCtx = $shiftContextsBySchedOp[$op->id] ?? [];
                                                 @endphp
-                                                @if($op->status === 'running')
+                                                @if($op->status === 'running' && !$isOutsourced)
                                                     <div class="mt-1 d-flex flex-wrap align-items-center gap-1">
                                                         <span
                                                             class="badge bg-soft-success text-success border font-monospace mes-timer-block mes-smart-timer shadow-none py-1 px-1.5 fs-10"
@@ -972,7 +972,7 @@
                                                             Auto-Pause <span class="countdown-val">--:--</span>
                                                         </span>
                                                     </div>
-                                                @elseif($op->status === 'paused')
+                                                @elseif($op->status === 'paused' && !$isOutsourced)
                                                     <div class="mt-1">
                                                         <span
                                                             class="badge bg-soft-warning text-warning border font-monospace py-1 px-1.5 fs-10"

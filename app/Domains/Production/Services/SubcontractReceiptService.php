@@ -145,6 +145,7 @@ class SubcontractReceiptService
             } else {
                 $this->bookGoodUnits($op, $good, $rejected, $scrapped, $batchId, $userId, $receipt);
                 $this->createReceiptGrn($receipt, $op, $challan, $received, $rejected + $scrapped);
+                $this->completeVendorReworkIfDone($op, $challan);
             }
 
             // QU-05 Q-2: the receipt's rejected units get an NCR (4th NCR source), decided on the NCR page
@@ -209,6 +210,7 @@ class SubcontractReceiptService
                 if (!$receipt->goods_receipt_note_id) {
                     $this->createReceiptGrn($receipt, $op, $receipt->challan, (float) $receipt->received_qty, (float) $receipt->rejected_qty + (float) $receipt->scrapped_qty);
                 }
+                $this->completeVendorReworkIfDone($op, $receipt->challan);
             } else {
                 $receipt->save();
             }
@@ -225,6 +227,25 @@ class SubcontractReceiptService
     }
 
     // ─── Internals ───────────────────────────────────────────────────────────────
+
+    /** Mark open vendor rework order(s) completed once the vendor_rework dispatch slip is fully received (and QC done if required). */
+    private function completeVendorReworkIfDone(ProductionOrderOperation $op, ?DeliveryChallan $challan): void
+    {
+        if (!$challan || $challan->type !== 'vendor_rework' || $challan->status !== DeliveryChallan::STATUS_COMPLETED) {
+            return;
+        }
+
+        $openReworks = \App\Domains\Production\Models\ProductionReworkOrder::where('tenant_id', $op->tenant_id)
+            ->where('production_order_operation_id', $op->id)
+            ->where('rework_location', \App\Domains\Production\Models\ProductionReworkOrder::LOCATION_VENDOR)
+            ->whereNotIn('status', ['completed', 'failed', 'cancelled'])
+            ->get();
+
+        foreach ($openReworks as $rework) {
+            $rework->update(['status' => 'completed']);
+            app(NcrDecisionService::class)->reworkCompleted($rework);
+        }
+    }
 
     private function assertOperationCanReceive(ProductionOrderOperation $op, ?ProductionOrder $order): void
     {

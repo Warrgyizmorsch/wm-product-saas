@@ -23,28 +23,31 @@ class ReworkService
     public function createReworkOrder(int $tenantId, int $ncrId, array $data): ProductionReworkOrder
     {
         return DB::transaction(function () use ($tenantId, $ncrId, $data) {
-            $wcId = $data['work_center_id'] ?? WorkCenter::where('tenant_id', $tenantId)->value('id');
+            $isVendorRework = ($data['rework_location'] ?? null) === ProductionReworkOrder::LOCATION_VENDOR;
+            $wcId = $isVendorRework ? null : ($data['work_center_id'] ?? WorkCenter::where('tenant_id', $tenantId)->value('id'));
 
             $ncr = \App\Domains\Production\Models\ProductionNcr::with('operation')->find($ncrId);
             $isManualResource = !empty($data['is_manual_resource']);
             // shortcut: production_rework_operations has no manual-batch FK yet; keep machine_id null when a manual batch is selected
-            $defaultMachineId = $isManualResource ? null : ($data['machine_id'] ?? $ncr?->machine_id ?? $ncr?->operation?->machine_id);
-            if (!$isManualResource && !$defaultMachineId && $wcId) {
+            $defaultMachineId = ($isVendorRework || $isManualResource) ? null : ($data['machine_id'] ?? $ncr?->machine_id ?? $ncr?->operation?->machine_id);
+            if (!$isVendorRework && !$isManualResource && !$defaultMachineId && $wcId) {
                 $defaultMachineId = \App\Domains\Production\Models\Machine::where('tenant_id', $tenantId)->whereHas('section', fn ($q) => $q->where('work_center_id', $wcId))->value('id');
             }
 
-            // Default single direct rework operation
+            // Default single direct rework operation (skipped for vendor rework, which runs on a subcontract dispatch slip)
             $defaultOpName = !empty($data['operation_name'])
                 ? $data['operation_name']
                 : ($ncr?->operation ? "Rework: {$ncr->operation->name}" : 'Rework Execution');
 
-            $operations = $data['operations'] ?? [
-                ['sequence' => 10, 'name' => $defaultOpName, 'work_center_id' => $wcId, 'machine_id' => $defaultMachineId],
-            ];
+            $operations = $isVendorRework
+                ? []
+                : ($data['operations'] ?? [
+                    ['sequence' => 10, 'name' => $defaultOpName, 'work_center_id' => $wcId, 'machine_id' => $defaultMachineId],
+                ]);
 
             $costEstimate = isset($data['cost_estimate']) && $data['cost_estimate'] !== null
                 ? (float) $data['cost_estimate']
-                : $this->calculateDynamicCostEstimate($tenantId, $data, $operations);
+                : ($isVendorRework ? 0.0 : $this->calculateDynamicCostEstimate($tenantId, $data, $operations));
 
             $rework = ProductionReworkOrder::create([
                 'tenant_id' => $tenantId,

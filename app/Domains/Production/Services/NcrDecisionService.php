@@ -228,9 +228,9 @@ class NcrDecisionService
             'rework_type' => $type,
             'rework_location' => $toVendor ? ProductionReworkOrder::LOCATION_VENDOR : ProductionReworkOrder::LOCATION_IN_HOUSE,
             'instructions' => $instructions,
-            'work_center_id' => !empty($data['work_center_id']) ? (int) $data['work_center_id'] : $op?->work_center_id,
-            'machine_id' => $machineId,
-            'is_manual_resource' => $manualBatchId !== null,
+            'work_center_id' => $toVendor ? null : (!empty($data['work_center_id']) ? (int) $data['work_center_id'] : $op?->work_center_id),
+            'machine_id' => $toVendor ? null : $machineId,
+            'is_manual_resource' => !$toVendor && $manualBatchId !== null,
         ]);
 
         // the shop-floor rework row (order page history), linked to its rework order

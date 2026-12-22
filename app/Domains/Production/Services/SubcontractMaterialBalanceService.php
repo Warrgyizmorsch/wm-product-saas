@@ -383,10 +383,6 @@ class SubcontractMaterialBalanceService
                 $op->status = ProductionOrderOperation::STATUS_VENDOR_DISPATCHED;
                 $op->actual_start_time = $op->actual_start_time ?: now();
                 $op->save();
-
-                \App\Domains\Production\Models\ProductionScheduleOperation::where('production_order_operation_id', $op->id)
-                    ->whereNotIn('status', ['completed', 'skipped', 'cancelled'])
-                    ->update(['status' => 'running', 'actual_start' => DB::raw('COALESCE(actual_start, NOW())')]);
             }
 
             app(ProductionEventService::class)->writeEvent($tenantId, [
@@ -523,8 +519,6 @@ class SubcontractMaterialBalanceService
                 'required_qty' => $qty,
                 'unit_of_measure' => $order?->product?->unit_of_measure ?? 'PCS',
             ]]);
-
-            $this->processDispatchActions($challan->fresh('items'), $tenantId);
 
             return $challan->fresh();
         });
