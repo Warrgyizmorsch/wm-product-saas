@@ -651,6 +651,54 @@ class MesController extends Controller
     /**
      * Save an offcut / reusable remnant from the MES shopfloor.
      */
+    public function recordExtraMaterial(Request $request, int $op)
+    {
+        abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.execute'), 403);
+
+        $data = $request->validate([
+            'product_id' => 'required|integer|exists:products,id',
+            'quantity' => 'required|numeric|min:0.0001',
+            'reason' => 'required|string|max:500',
+            'production_batch_id' => 'nullable|integer',
+        ]);
+
+        try {
+            $tenantId = require_tenant_id();
+            $orderOp = ProductionOrderOperation::where('tenant_id', $tenantId)->findOrFail($op);
+
+            \App\Domains\Production\Models\ProductionOrderMaterialExtra::create([
+                'tenant_id' => $tenantId,
+                'production_order_id' => $orderOp->production_order_id,
+                'production_order_operation_id' => $orderOp->id,
+                'production_batch_id' => !empty($data['production_batch_id']) ? (int) $data['production_batch_id'] : null,
+                'product_id' => (int) $data['product_id'],
+                'quantity' => round((float) $data['quantity'], 4),
+                'reason' => trim($data['reason']),
+                'recorded_by' => auth()->id(),
+                'recorded_at' => now(),
+            ]);
+
+            $productName = \App\Domains\Inventory\Models\Product::where('id', (int) $data['product_id'])->value('name') ?? ('#' . $data['product_id']);
+            app(\App\Domains\Production\Services\ProductionEventService::class)->writeEvent($tenantId, [
+                'production_order_id' => $orderOp->production_order_id,
+                'production_order_operation_id' => $orderOp->id,
+                'operator_id' => auth()->id(),
+                'event_type' => 'Extra Material Consumed',
+                'title' => 'Extra Raw Material Used',
+                'description' => "Logged {$data['quantity']} extra unit(s) of {$productName} on {$orderOp->operation_number}: {$data['reason']}",
+                'severity' => 'warning',
+                'event_source' => 'MesController',
+                'triggered_by' => auth()->id(),
+            ]);
+
+            app(\App\Domains\Production\Services\ProductionReadinessRefresher::class)->forOrder((int) $orderOp->production_order_id);
+
+            return redirect()->back()->with('success', "Logged {$data['quantity']} extra unit(s) consumed for {$productName}.");
+        } catch (\Exception $e) {
+            return redirect()->back()->with('error', $e->getMessage());
+        }
+    }
+
     public function saveRemnant(Request $request, int $op)
     {
         abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.execute'), 403);

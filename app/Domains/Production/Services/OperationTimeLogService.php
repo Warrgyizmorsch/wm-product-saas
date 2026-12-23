@@ -1863,32 +1863,80 @@ class OperationTimeLogService
             return;
         }
 
+        $isReworkOp = $orderOp->isRework();
         $orderOp->loadMissing(['workCenter', 'routingOperation']);
-        $routingLaborRate = (float) ($orderOp->routingOperation?->labor_cost_rate ?? 0.0);
-        if ($routingLaborRate > 0.0) {
-            $laborRate = $routingLaborRate;
-        } else {
-            $resolvedRates = app(ReworkService::class)->resolveLiveResourceRates(
-                (int) $orderOp->tenant_id,
-                $orderOp->work_center_id,
-                $orderOp->machine_id,
-                $orderOp->section_manual_production_id,
-                $orderOp->section_id
-            );
-            $laborRate = (float) $resolvedRates['labor_rate_per_minute'];
-        }
-        $machineRate = (float) ($orderOp->routingOperation?->machine_cost_rate ?? 0.0);
-        $overheadRate = (float) ($orderOp->workCenter?->calculatedOverheadCostPerHour() ?? 0.0);
 
-        $laborDelta = $minuteDelta * $laborRate;
-        $machineDelta = $minuteDelta * $machineRate;
-        $overheadDelta = $minuteDelta * ($overheadRate / 60.0);
+        if ($isReworkOp) {
+            // Rework ops always use the resource's saved section-snapshot rates captured at rework creation
+            $laborRate = (float) ($orderOp->labor_rate_per_minute ?? 0.0);
+            $machineRate = (float) ($orderOp->machine_rate_per_minute ?? 0.0);
+            $overheadRate = (float) ($orderOp->overhead_rate_per_hour ?? 0.0);
+        } else {
+            $routingLaborRate = (float) ($orderOp->routingOperation?->labor_cost_rate ?? 0.0);
+            if ($routingLaborRate > 0.0) {
+                $laborRate = $routingLaborRate;
+            } else {
+                $resolvedRates = app(ReworkService::class)->resolveLiveResourceRates(
+                    (int) $orderOp->tenant_id,
+                    $orderOp->work_center_id,
+                    $orderOp->machine_id,
+                    $orderOp->section_manual_production_id,
+                    $orderOp->section_id
+                );
+                $laborRate = (float) $resolvedRates['labor_rate_per_minute'];
+            }
+            $machineRate = (float) ($orderOp->routingOperation?->machine_cost_rate ?? 0.0);
+            $overheadRate = (float) ($orderOp->workCenter?->calculatedOverheadCostPerHour() ?? 0.0);
+        }
+
+        $laborDelta = round($minuteDelta * $laborRate, 4);
+        $machineDelta = round($minuteDelta * $machineRate, 4);
+        $overheadDelta = round($minuteDelta * ($overheadRate / 60.0), 4);
+        $totalDelta = round($laborDelta + $machineDelta + $overheadDelta, 4);
 
         $wip->labor_cost = max(0.0, round((float) $wip->labor_cost + $laborDelta, 4));
         $wip->machine_cost = max(0.0, round((float) $wip->machine_cost + $machineDelta, 4));
         $wip->overhead_cost = max(0.0, round((float) $wip->overhead_cost + $overheadDelta, 4));
         $wip->total_value = round((float) $wip->labor_cost + (float) $wip->machine_cost + (float) $wip->overhead_cost + (float) $wip->material_cost, 4);
         $wip->save();
+
+        // Sync rework order totals and record delta rework expense adjustment for audit
+        if ($isReworkOp && $orderOp->rework_order_id) {
+            $rework = \App\Domains\Production\Models\ProductionReworkOrder::lockForUpdate()->find($orderOp->rework_order_id);
+            if ($rework) {
+                $hourDelta = $minuteDelta / 60.0;
+                $rework->actual_cost = max(0.0, round((float) $rework->actual_cost + $totalDelta, 4));
+                $rework->labor_hours_actual = max(0.0, round((float) $rework->labor_hours_actual + $hourDelta, 4));
+                if ($orderOp->machine_id) {
+                    $rework->machine_hours_actual = max(0.0, round((float) $rework->machine_hours_actual + $hourDelta, 4));
+                }
+                $rework->save();
+
+                $actorId = auth()->id() ?? $rework->created_by;
+                $components = [
+                    \App\Domains\Production\Models\ProductionCostAdjustment::COMPONENT_LABOR => ['amount' => $laborDelta, 'label' => 'Labor'],
+                    \App\Domains\Production\Models\ProductionCostAdjustment::COMPONENT_MACHINE => ['amount' => $machineDelta, 'label' => 'Machine'],
+                    \App\Domains\Production\Models\ProductionCostAdjustment::COMPONENT_OVERHEAD => ['amount' => $overheadDelta, 'label' => 'Overhead'],
+                ];
+                foreach ($components as $component => $cfg) {
+                    if (abs($cfg['amount']) > 0.0001) {
+                        \App\Domains\Production\Models\ProductionCostAdjustment::create([
+                            'tenant_id' => $rework->tenant_id,
+                            'production_order_id' => $rework->original_production_order_id,
+                            'adjustment_date' => now()->toDateString(),
+                            'cost_component' => $component,
+                            'category' => \App\Domains\Production\Models\ProductionCostAdjustment::CATEGORY_REWORK_EXPENSE,
+                            'description' => "Rework {$cfg['label']} Time-Log Adjustment ({$rework->rework_number})",
+                            'amount' => $cfg['amount'],
+                            'status' => 'recorded',
+                            'notes' => "Minute delta: {$minuteDelta} min on rework op {$orderOp->operation_number} (saved section snapshot rates).",
+                            'created_by' => $actorId,
+                            'updated_by' => $actorId,
+                        ]);
+                    }
+                }
+            }
+        }
 
         // Update latest WIP progress transaction cost_added / cost_after for consistency
         $latestTx = ProductionWipTransaction::withoutGlobalScopes()

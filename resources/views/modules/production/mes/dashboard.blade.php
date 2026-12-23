@@ -931,12 +931,24 @@
                                                         <span class="badge bg-soft-warning text-warning border border-warning-subtle" title="Raw Material Scrap Logged (Replacement Requested)">RM Scrp: {{ number_format($rmScrapQty, 0) }}</span>
                                                     @endif
                                                     @if($matBal !== null && $matBal['state'] !== 'none_needed')
-                                                        {{-- TT-04: issued material left for this operation --}}
+                                                        {{-- TT-04: issued material left for this operation (BOM standard + open rework + extra used) --}}
                                                         @php
                                                             $matCls = ['full' => 'bg-soft-success text-success border border-success-subtle', 'partial' => 'bg-soft-warning text-dark border border-warning', 'short' => 'bg-soft-danger text-danger border border-danger-subtle'][$matBal['state']] ?? 'bg-light text-dark border';
+                                                            $matExtraTip = ($matBal['in_rework'] ?? 0) > 0 ? "\nIn open rework: " . qty_format($matBal['in_rework']) . " units" : '';
+                                                            if (($matBal['extra_used_total'] ?? 0) > 0) {
+                                                                $matExtraTip .= "\nExtra consumed logged: " . qty_format($matBal['extra_used_total']);
+                                                            }
                                                         @endphp
                                                         <span class="badge {{ $matCls }}" data-bs-toggle="tooltip" data-bs-placement="top" style="white-space: pre-line;"
-                                                            title="{{ $matTip }}"><i class="feather-package me-0.5"></i>Mat for {{ qty_format($matBal['left']) }} units</span>
+                                                            title="{{ $matTip }}{{ $matExtraTip }}"><i class="feather-package me-0.5"></i>Mat for {{ qty_format($matBal['left']) }} units</span>
+                                                    @endif
+                                                    @if($matBal !== null && !empty($matBal['has_wip_input']))
+                                                        @php
+                                                            $wipAvail = (float) ($matBal['wip_available'] ?? 0.0);
+                                                            $wipCls = $wipAvail > 0 ? 'bg-soft-info text-info border border-info-subtle' : 'bg-soft-danger text-danger border border-danger-subtle';
+                                                        @endphp
+                                                        <span class="badge {{ $wipCls }}" data-bs-toggle="tooltip" data-bs-placement="top"
+                                                            title="Available input WIP from previous operation"><i class="feather-layers me-0.5"></i>WIP: {{ qty_format($wipAvail) }} avail</span>
                                                     @endif
                                                 </div>
 

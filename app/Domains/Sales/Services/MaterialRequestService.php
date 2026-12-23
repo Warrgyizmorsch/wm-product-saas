@@ -23,6 +23,14 @@ class MaterialRequestService
             $item = ProductionRequisitionSlipItem::lockForUpdate()->findOrFail($itemId);
             $slip = $item->slip;
 
+            // Block issuing material against a failed or cancelled rework order
+            if ($slip->rework_order_id) {
+                $reworkOrder = \App\Domains\Production\Models\ProductionReworkOrder::find($slip->rework_order_id);
+                if ($reworkOrder && in_array($reworkOrder->status, ['failed', 'cancelled'], true)) {
+                    throw new InvalidArgumentException("Cannot issue material: Rework order {$reworkOrder->rework_number} is {$reworkOrder->status}.");
+                }
+            }
+
             $sameProductItems = ProductionRequisitionSlipItem::where('production_requisition_slip_id', $slip->id)
                 ->where('product_id', $item->product_id)
                 ->get();
@@ -128,6 +136,14 @@ class MaterialRequestService
         return DB::transaction(function () use ($tenantId, $itemId, $quantity, $warehouseId, $remarks) {
             $item = ProductionRequisitionSlipItem::lockForUpdate()->findOrFail($itemId);
             $slip = $item->slip;
+
+            // Block issuing material against a failed or cancelled rework order
+            if ($slip->rework_order_id) {
+                $reworkOrder = \App\Domains\Production\Models\ProductionReworkOrder::find($slip->rework_order_id);
+                if ($reworkOrder && in_array($reworkOrder->status, ['failed', 'cancelled'], true)) {
+                    throw new InvalidArgumentException("Cannot issue material: Rework order {$reworkOrder->rework_number} is {$reworkOrder->status}.");
+                }
+            }
 
             $sameProductItems = ProductionRequisitionSlipItem::where('production_requisition_slip_id', $slip->id)
                 ->where('product_id', $item->product_id)

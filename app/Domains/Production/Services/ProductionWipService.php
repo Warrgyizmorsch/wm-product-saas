@@ -248,6 +248,11 @@ class ProductionWipService
             $schedOp = ProductionScheduleOperation::with('orderOperation')->findOrFail($scheduleOpId);
             $orderOp = $schedOp->orderOperation;
 
+            // Unscheduled rework ops never overwrite the parent WIP card's current routing stage or log bogus start qty
+            if ($orderOp && $orderOp->isRework()) {
+                return;
+            }
+
             if ($wip->order->isClosed() || $wip->order->isCancelled()) {
                 throw new InvalidArgumentException("Cannot modify WIP: Parent order is closed or cancelled.");
             }
@@ -343,9 +348,10 @@ class ProductionWipService
             $wip->overhead_cost += $overheadCost;
             $wip->total_value += $totalCostAdded;
 
-            // Determine if this is the final operation of the Finished Good (FG) routing
+            // Determine if this is the final operation of the Finished Good (FG) routing (never a rework op)
             $finalFgOp = ProductionOrderOperation::where('tenant_id', $wip->tenant_id)
                 ->where('production_order_id', $wip->production_order_id)
+                ->whereNull('rework_order_id')
                 ->where(function ($q) use ($wip) {
                     $q->where('source_product_id', $wip->order?->product_id)
                       ->orWhereNull('source_product_id');
@@ -355,6 +361,7 @@ class ProductionWipService
                 ->first()
                 ?? ProductionOrderOperation::where('tenant_id', $wip->tenant_id)
                 ->where('production_order_id', $wip->production_order_id)
+                ->whereNull('rework_order_id')
                 ->where(function ($q) use ($wip) {
                     $q->where('source_product_id', $wip->order?->product_id)
                       ->orWhereNull('source_product_id');
@@ -363,6 +370,7 @@ class ProductionWipService
                 ->first()
                 ?? ProductionOrderOperation::where('tenant_id', $wip->tenant_id)
                 ->where('production_order_id', $wip->production_order_id)
+                ->whereNull('rework_order_id')
                 ->orderBy('sequence', 'desc')
                 ->first();
 
@@ -1533,9 +1541,10 @@ class ProductionWipService
                 }
             });
 
-        // Reconcile final FG operation WIP cards if final operation or entire order is completed
+        // Reconcile final FG operation WIP cards if final operation or entire order is completed (never count rework ops)
         $finalFgOp = ProductionOrderOperation::where('tenant_id', $order->tenant_id)
             ->where('production_order_id', $orderId)
+            ->whereNull('rework_order_id')
             ->where(function ($q) use ($order) {
                 $q->where('source_product_id', $order->product_id)
                   ->orWhereNull('source_product_id');
@@ -1545,13 +1554,14 @@ class ProductionWipService
             ->first()
             ?? ProductionOrderOperation::where('tenant_id', $order->tenant_id)
             ->where('production_order_id', $orderId)
+            ->whereNull('rework_order_id')
             ->orderBy('sequence', 'desc')
             ->first();
 
         if ($finalFgOp) {
             $isOrderOrFinalOpCompleted = ($finalFgOp->status === ProductionOrderOperation::STATUS_COMPLETED)
                 || in_array($order->status, ['completed', 'closed'])
-                || !$order->operations()->whereNotIn('status', [
+                || !$order->operations()->whereNull('rework_order_id')->whereNotIn('status', [
                     ProductionOrderOperation::STATUS_COMPLETED,
                     ProductionOrderOperation::STATUS_SKIPPED,
                     ProductionOrderOperation::STATUS_CANCELLED,
@@ -1597,9 +1607,9 @@ class ProductionWipService
                         return;
                     }
 
-                    $isAtFinalStage = $finalFgOp && (
+                    $isAtFinalStage = $finalFgOp && $wip->current_routing_operation_id !== null && (
                         (int) $wip->current_routing_operation_id === (int) $finalFgOp->id
-                        || (int) $wip->current_routing_operation_id === (int) ($finalFgOp->routing_operation_id ?? 0)
+                        || ($finalFgOp->routing_operation_id !== null && (int) $wip->current_routing_operation_id === (int) $finalFgOp->routing_operation_id)
                     );
 
                     $isWipCompleted = ($isOrderOrFinalOpCompleted && $isAtFinalStage);
@@ -1885,6 +1895,7 @@ class ProductionWipService
         $order = ProductionOrder::find($orderId);
         $finalFgOp = \App\Domains\Production\Models\ProductionOrderOperation::where('tenant_id', $tenantId)
             ->where('production_order_id', $orderId)
+            ->whereNull('rework_order_id')
             ->where(function ($q) use ($order) {
                 $q->where('source_product_id', $order?->product_id)
                   ->orWhereNull('source_product_id');
@@ -1894,6 +1905,7 @@ class ProductionWipService
             ->first()
             ?? \App\Domains\Production\Models\ProductionOrderOperation::where('tenant_id', $tenantId)
             ->where('production_order_id', $orderId)
+            ->whereNull('rework_order_id')
             ->where(function ($q) use ($order) {
                 $q->where('source_product_id', $order?->product_id)
                   ->orWhereNull('source_product_id');
@@ -1902,6 +1914,7 @@ class ProductionWipService
             ->first()
             ?? \App\Domains\Production\Models\ProductionOrderOperation::where('tenant_id', $tenantId)
             ->where('production_order_id', $orderId)
+            ->whereNull('rework_order_id')
             ->orderBy('sequence', 'desc')
             ->first();
 

@@ -48,39 +48,51 @@
             <i class="feather-help-circle text-primary me-1"></i>What happened to this material?
         </label>
         <div class="row g-2">
-            <div class="col-4">
+            <div class="col-3">
                 <input type="radio" class="btn-check" name="disposition_choice_{{ $modalId }}" id="disp_choice_scrap_{{ $modalId }}" value="scrap" {{ $defaultTab === 'scrap' ? 'checked' : '' }} autocomplete="off" onchange="toggleDispositionTab('{{ $modalId }}', 'scrap')">
-                <label class="btn btn-outline-danger w-100 p-2.5 text-start h-100 d-flex flex-column justify-content-between rounded-3 shadow-2xs" for="disp_choice_scrap_{{ $modalId }}">
+                <label class="btn btn-outline-danger w-100 p-2 text-start h-100 d-flex flex-column justify-content-between rounded-3 shadow-2xs" for="disp_choice_scrap_{{ $modalId }}">
                     <div>
                         <div class="d-flex align-items-center mb-1">
-                            <i class="feather-trash-2 text-danger me-1.5 fs-15"></i>
-                            <strong class="fs-13 text-danger">SCRAP</strong>
+                            <i class="feather-trash-2 text-danger me-1 fs-14"></i>
+                            <strong class="fs-12 text-danger">SCRAP</strong>
                         </div>
-                        <span class="d-block fs-11 text-muted" style="line-height: 1.25;">Within the BOM's scrap % only.</span>
+                        <span class="d-block fs-10 text-muted" style="line-height: 1.2;">Within BOM scrap %.</span>
                     </div>
                 </label>
             </div>
-            <div class="col-4">
+            <div class="col-3">
                 <input type="radio" class="btn-check" name="disposition_choice_{{ $modalId }}" id="disp_choice_offcut_{{ $modalId }}" value="offcut" {{ $defaultTab === 'offcut' ? 'checked' : '' }} autocomplete="off" onchange="toggleDispositionTab('{{ $modalId }}', 'offcut')">
-                <label class="btn btn-outline-info w-100 p-2.5 text-start h-100 d-flex flex-column justify-content-between rounded-3 shadow-2xs" for="disp_choice_offcut_{{ $modalId }}">
+                <label class="btn btn-outline-info w-100 p-2 text-start h-100 d-flex flex-column justify-content-between rounded-3 shadow-2xs" for="disp_choice_offcut_{{ $modalId }}">
                     <div>
                         <div class="d-flex align-items-center mb-1">
-                            <i class="feather-scissors text-info me-1.5 fs-15"></i>
-                            <strong class="fs-13 text-info">OFFCUT</strong>
+                            <i class="feather-scissors text-info me-1 fs-14"></i>
+                            <strong class="fs-12 text-info">OFFCUT</strong>
                         </div>
-                        <span class="d-block fs-11 text-muted" style="line-height: 1.25;">Usable leftover, back to the store.</span>
+                        <span class="d-block fs-10 text-muted" style="line-height: 1.2;">Usable leftover.</span>
                     </div>
                 </label>
             </div>
-            <div class="col-4">
+            <div class="col-3">
                 <input type="radio" class="btn-check" name="disposition_choice_{{ $modalId }}" id="disp_choice_return_{{ $modalId }}" value="return" autocomplete="off" onchange="toggleDispositionTab('{{ $modalId }}', 'return')">
-                <label class="btn btn-outline-secondary w-100 p-2.5 text-start h-100 d-flex flex-column justify-content-between rounded-3 shadow-2xs" for="disp_choice_return_{{ $modalId }}">
+                <label class="btn btn-outline-secondary w-100 p-2 text-start h-100 d-flex flex-column justify-content-between rounded-3 shadow-2xs" for="disp_choice_return_{{ $modalId }}">
                     <div>
                         <div class="d-flex align-items-center mb-1">
-                            <i class="feather-corner-up-left text-secondary me-1.5 fs-15"></i>
-                            <strong class="fs-13 text-dark">RETURN UNUSED</strong>
+                            <i class="feather-corner-up-left text-secondary me-1 fs-14"></i>
+                            <strong class="fs-12 text-dark">RETURN</strong>
                         </div>
-                        <span class="d-block fs-11 text-muted" style="line-height: 1.25;">Intact material, back to the store.</span>
+                        <span class="d-block fs-10 text-muted" style="line-height: 1.2;">Unused to store.</span>
+                    </div>
+                </label>
+            </div>
+            <div class="col-3">
+                <input type="radio" class="btn-check" name="disposition_choice_{{ $modalId }}" id="disp_choice_extra_{{ $modalId }}" value="extra" autocomplete="off" onchange="toggleDispositionTab('{{ $modalId }}', 'extra')">
+                <label class="btn btn-outline-warning w-100 p-2 text-start h-100 d-flex flex-column justify-content-between rounded-3 shadow-2xs" for="disp_choice_extra_{{ $modalId }}">
+                    <div>
+                        <div class="d-flex align-items-center mb-1">
+                            <i class="feather-plus-circle text-warning me-1 fs-14"></i>
+                            <strong class="fs-12 text-dark">EXTRA USED</strong>
+                        </div>
+                        <span class="d-block fs-10 text-muted" style="line-height: 1.2;">Above BOM qty.</span>
                     </div>
                 </label>
             </div>
@@ -218,6 +230,33 @@
         @endif
     </div>
 
+    {{-- 5. EXTRA USED: raw material consumed above BOM standard (already issued; no stock re-deduction) --}}
+    <div id="disp_panel_extra_{{ $modalId }}" class="disp-panel d-none">
+        @if($scrappableMats->isEmpty())
+            <div class="alert alert-light border fs-12 mb-0"><i class="feather-info text-primary me-1"></i>No raw materials on this operation.</div>
+        @else
+            <form method="POST" action="{{ route('production.mes.extra-material', $op->id) }}" id="disp_form_extra_{{ $modalId }}">
+                @csrf
+                <div class="row g-2.5 text-start">
+                    <div class="col-md-8">
+                        <x-ui.odoo-form-ui type="select" label="Material" name="product_id" :required="true" :searchable="false">
+                            @foreach($scrappableMats as $mat)
+                                <option value="{{ $mat['id'] }}">{{ $mat['name'] }}@if(!empty($mat['uom'] ?? $mat['unit'] ?? null)) ({{ $mat['uom'] ?? $mat['unit'] }})@endif</option>
+                            @endforeach
+                        </x-ui.odoo-form-ui>
+                    </div>
+                    <div class="col-md-4">
+                        <x-ui.odoo-form-ui type="input" inputType="number" label="Extra qty used" name="quantity" step="any" min="0.0001" :required="true" placeholder="e.g. 1" />
+                    </div>
+                    <div class="col-12">
+                        <x-ui.odoo-form-ui type="input" label="Reason" name="reason" :required="true" placeholder="Why more than BOM standard was consumed…" maxlength="500" />
+                        <small class="text-muted fs-11 d-block mt-1">Reduces this operation's remaining issued material balance without re-deducting store stock.</small>
+                    </div>
+                </div>
+            </form>
+        @endif
+    </div>
+
     <x-slot name="footer">
         <div class="d-flex justify-content-between align-items-center w-100">
             <x-ui.button type="button" variant="light" data-bs-dismiss="modal" class="border">Cancel</x-ui.button>
@@ -234,7 +273,7 @@
         window.qu01DispositionReady = true;
 
         window.toggleDispositionTab = function (modalId, mode) {
-            ['scrap', 'offcut', 'return'].forEach(function (m) {
+            ['scrap', 'offcut', 'return', 'extra'].forEach(function (m) {
                 const panel = document.getElementById('disp_panel_' + m + '_' + modalId);
                 if (panel) panel.classList.toggle('d-none', m !== mode);
             });
@@ -244,6 +283,7 @@
                 scrap: ['btn btn-animated btn-danger fw-bold px-4', '<i class="feather-trash-2 me-1"></i>Record Scrap'],
                 offcut: ['btn btn-animated btn-info text-white fw-bold px-4', '<i class="feather-scissors me-1"></i>Save Offcut'],
                 return: ['btn btn-animated btn-secondary fw-bold px-4', '<i class="feather-corner-up-left me-1"></i>Return Material'],
+                extra: ['btn btn-animated btn-warning text-dark fw-bold px-4', '<i class="feather-plus-circle me-1"></i>Log Extra Used'],
             };
             submitBtn.className = labels[mode][0];
             submitBtn.innerHTML = labels[mode][1];
@@ -303,7 +343,7 @@
         };
 
         window.submitActiveDisposition = function (modalId) {
-            const mode = ['scrap', 'offcut', 'return'].find(function (m) {
+            const mode = ['scrap', 'offcut', 'return', 'extra'].find(function (m) {
                 const r = document.getElementById('disp_choice_' + m + '_' + modalId);
                 return r && r.checked;
             });
@@ -324,7 +364,7 @@
             if (offcutSelect) onDispOffcutChange('{{ $modalId }}', offcutSelect);
             const returnSelect = document.getElementById('disp_return_res_{{ $modalId }}');
             if (returnSelect) onDispReturnResChange('{{ $modalId }}', returnSelect);
-            const checked = ['scrap', 'offcut', 'return'].find(function (m) {
+            const checked = ['scrap', 'offcut', 'return', 'extra'].find(function (m) {
                 const r = document.getElementById('disp_choice_' + m + '_{{ $modalId }}');
                 return r && r.checked;
             });

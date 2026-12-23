@@ -224,6 +224,23 @@
                             </li>
 
                         </ul>
+
+                        @if(isset($wipAuditCosts) && $wip->order)
+                            <div class="d-flex flex-wrap align-items-center gap-2 px-3 py-2 mt-3 rounded border bg-light fs-11">
+                                <span class="text-muted fw-semibold text-uppercase fs-10">
+                                    <i class="feather-shield me-1 text-primary"></i>Order Cost Audit
+                                </span>
+                                <span>Original: <strong class="font-monospace text-dark">{{ format_currency($wipAuditCosts['original_total']) }}</strong></span>
+                                <span class="text-muted">+</span>
+                                <span>Rework: <strong class="font-monospace text-warning">{{ format_currency($wipAuditCosts['rework_total']) }}</strong></span>
+                                <span class="text-muted">=</span>
+                                <span>Total: <strong class="font-monospace text-primary">{{ format_currency($wipAuditCosts['combined_total']) }}</strong></span>
+                                @if(!empty($wipAuditCosts['rework_numbers']))
+                                    <i class="feather-info text-muted ms-auto" data-bs-toggle="tooltip" data-bs-placement="top"
+                                       title="Includes rework order(s): {{ implode(', ', $wipAuditCosts['rework_numbers']) }}. Rework rates are snapshotted from each selected resource's section calculation at rework creation."></i>
+                                @endif
+                            </div>
+                        @endif
                     </div>
                 </div>
             </div>

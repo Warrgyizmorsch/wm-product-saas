@@ -58,15 +58,23 @@ class ReworkController extends Controller
         $operatorOptions = $rework->mesOperation
             ? app(\App\Domains\Production\Services\OperatorAssignmentService::class)->getOperatorOptionsForOperation($rework->mesOperation, $tenantId)
             : collect();
+        $timeLogService = app(\App\Domains\Production\Services\OperationTimeLogService::class);
         $reworkTimeLogs = $rework->mesOperation
             ? \App\Domains\Production\Models\ProductionOperationTimeLog::where('tenant_id', $tenantId)
                 ->where('production_order_operation_id', $rework->mesOperation->id)
                 ->where('is_active', true)
-                ->with(['operator:id,name', 'machine:id,name', 'shift:id,name'])
+                ->with(['orderOperation:id,operation_number,name,actual_start_time,status', 'operator:id,name', 'machine:id,name', 'shift:id,name'])
                 ->orderByDesc('occurred_at')
                 ->orderByDesc('id')
                 ->get()
             : collect();
+        $reworkRevisionHistories = $reworkTimeLogs->isNotEmpty()
+            ? $timeLogService->getRevisionHistoryMap($reworkTimeLogs)
+            : [];
+        $canAdjustReworkTime = $rework->mesOperation
+            && auth()->user()?->hasProductionPermission('production.mes.adjust_time')
+            && $rework->originalOrder
+            && $timeLogService->canAdjustOrder($rework->originalOrder);
 
         $vendorReworkChallans = collect();
         if ($rework->rework_location === ProductionReworkOrder::LOCATION_VENDOR && $rework->production_order_operation_id) {
@@ -78,7 +86,28 @@ class ReworkController extends Controller
                 ->get();
         }
 
-        return view('modules.production.quality.rework.show', compact('rework', 'warehouses', 'products', 'operatorOptions', 'reworkTimeLogs', 'vendorReworkChallans'));
+        $totalOrderWipCost = $rework->original_production_order_id
+            ? (float) \App\Domains\Production\Models\ProductionWip::where('tenant_id', $tenantId)
+                ->where('production_order_id', $rework->original_production_order_id)
+                ->sum('total_value')
+            : 0.0;
+        $totalOrderReworkCost = $rework->original_production_order_id
+            ? (float) ProductionReworkOrder::where('tenant_id', $tenantId)
+                ->where('original_production_order_id', $rework->original_production_order_id)
+                ->sum('actual_cost')
+            : (float) $rework->actual_cost;
+        $originalOrderCost = max(0.0, round($totalOrderWipCost - $totalOrderReworkCost, 4));
+        $reworkAuditCosts = [
+            'original_total' => $originalOrderCost,
+            'rework_total' => round($totalOrderReworkCost, 4),
+            'combined_total' => round($originalOrderCost + $totalOrderReworkCost, 4),
+        ];
+
+        $reworkShiftContext = $rework->mesScheduleOperation
+            ? app(\App\Domains\Production\Services\OperationShiftContextService::class)->getShiftContext($rework->mesScheduleOperation)
+            : [];
+
+        return view('modules.production.quality.rework.show', compact('rework', 'warehouses', 'products', 'operatorOptions', 'reworkTimeLogs', 'reworkRevisionHistories', 'canAdjustReworkTime', 'reworkShiftContext', 'vendorReworkChallans', 'reworkAuditCosts'));
     }
 
     public function startOp(Request $request, int $id)

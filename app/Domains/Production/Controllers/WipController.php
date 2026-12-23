@@ -213,7 +213,24 @@ class WipController extends Controller
             && $wip->order
             && $timeLogService->canAdjustOrder($wip->order);
 
-        return view('modules.production.wip.show', compact('wip', 'warehouses', 'timeLogs', 'revisionHistories', 'canAdjustTime'));
+        $totalOrderWipCost = (float) ProductionWip::where('tenant_id', $tenantId)
+            ->where('production_order_id', $wip->production_order_id)
+            ->sum('total_value');
+        $totalOrderReworkCost = (float) \App\Domains\Production\Models\ProductionReworkOrder::where('tenant_id', $tenantId)
+            ->where('original_production_order_id', $wip->production_order_id)
+            ->sum('actual_cost');
+        $reworkOrderNumbers = \App\Domains\Production\Models\ProductionReworkOrder::where('tenant_id', $tenantId)
+            ->where('original_production_order_id', $wip->production_order_id)
+            ->pluck('rework_number')
+            ->all();
+        $wipAuditCosts = [
+            'original_total' => max(0.0, round($totalOrderWipCost - $totalOrderReworkCost, 4)),
+            'rework_total' => round($totalOrderReworkCost, 4),
+            'combined_total' => round($totalOrderWipCost, 4),
+            'rework_numbers' => $reworkOrderNumbers,
+        ];
+
+        return view('modules.production.wip.show', compact('wip', 'warehouses', 'timeLogs', 'revisionHistories', 'canAdjustTime', 'wipAuditCosts'));
     }
 
     public function transfer(Request $request, int $id)

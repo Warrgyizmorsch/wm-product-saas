@@ -10,6 +10,7 @@
 @endsection
 
 @section('content')
+    @include('modules.production.mes.partials.shift-timer-controls')
     <div class="erp-single-panel bg-white">
 
         {{-- Detail Header --}}
@@ -141,6 +142,22 @@
                 </div>
             </div>
         </div>
+
+        {{-- Order vs Rework Cost Audit Breakdown --}}
+        @if(isset($reworkAuditCosts) && $rework->originalOrder)
+            <div class="d-flex flex-wrap align-items-center gap-3 px-3 py-2 mb-4 rounded border bg-light fs-12">
+                <span class="text-muted fw-semibold text-uppercase fs-10">
+                    <i class="feather-shield me-1 text-primary"></i>Order Cost Audit ({{ $rework->originalOrder->order_number }})
+                </span>
+                <span>Original: <strong class="font-monospace text-dark">{{ format_currency($reworkAuditCosts['original_total']) }}</strong></span>
+                <span class="text-muted">+</span>
+                <span>All Rework: <strong class="font-monospace text-warning">{{ format_currency($reworkAuditCosts['rework_total']) }}</strong></span>
+                <span class="text-muted">=</span>
+                <span>Total: <strong class="font-monospace text-primary">{{ format_currency($reworkAuditCosts['combined_total']) }}</strong></span>
+                <i class="feather-info text-muted ms-auto" data-bs-toggle="tooltip" data-bs-placement="top"
+                   title="Rework rates are snapshotted from the selected resource's section calculation when the rework order is created (never from the routing operation). This rework order: {{ $rework->rework_number }}."></i>
+            </div>
+        @endif
 
         {{-- Material Consumption Section --}}
         <div class="border-top pt-4 mb-4">
@@ -360,6 +377,28 @@
                                 <td class="align-middle">
                                     <div class="fw-bold text-dark fs-13">{{ $mesOp->name }}</div>
                                     <div class="text-muted fs-11 font-monospace">{{ $mesOp->operation_number }} · Unscheduled</div>
+                                    @if($rework->operation)
+                                        @php
+                                            $parentMatBal = !$rework->operation->is_external
+                                                ? app(\App\Domains\Production\Services\ProductionReadinessService::class)->operationMaterialBalance($rework->operation)
+                                                : null;
+                                        @endphp
+                                        @if($parentMatBal)
+                                            <div class="d-flex flex-wrap gap-1 mt-1">
+                                                @if($parentMatBal['state'] !== 'none_needed')
+                                                    @php $pmCls = ['full' => 'bg-soft-success text-success border border-success-subtle', 'partial' => 'bg-soft-warning text-dark border border-warning', 'short' => 'bg-soft-danger text-danger border border-danger-subtle'][$parentMatBal['state']] ?? 'bg-light text-dark border'; @endphp
+                                                    <span class="badge {{ $pmCls }} fs-9" title="Parent op raw material left (includes open rework + extra consumed)">
+                                                        <i class="feather-package me-0.5"></i>Mat for {{ qty_format($parentMatBal['left']) }} units
+                                                    </span>
+                                                @endif
+                                                @if(!empty($parentMatBal['has_wip_input']))
+                                                    <span class="badge bg-soft-info text-info border border-info-subtle fs-9" title="Parent op input WIP available">
+                                                        <i class="feather-layers me-0.5"></i>WIP: {{ qty_format($parentMatBal['wip_available'] ?? 0) }} avail
+                                                    </span>
+                                                @endif
+                                            </div>
+                                        @endif
+                                    @endif
                                 </td>
                                 <td class="align-middle fs-12">
                                     <div class="fw-semibold text-dark">{{ $mesOp->workCenter?->name ?? '—' }}</div>
@@ -380,6 +419,8 @@
                                             | Machine: {{ format_currency($machineHr, 4) }}/hr
                                         @endif
                                         | OH: {{ format_currency($ohHr, 4) }}/hr
+                                        <i class="feather-info text-primary ms-1" data-bs-toggle="tooltip" data-bs-placement="top"
+                                           title="Source: section snapshot for selected rework resource at creation of {{ $rework->rework_number }} (not routing operation). Used for all completions, fail-time logs, and time-log edits."></i>
                                     </div>
                                 </td>
                                 <td class="align-middle fs-12">
@@ -410,6 +451,32 @@
                                     <div class="font-monospace fs-11 text-muted mt-1">
                                         {{ qty_format($mesOp->quantity_produced) }} / {{ qty_format($mesOp->target_produced_qty ?: ($rework->quantity ?? 0)) }} units
                                     </div>
+                                    @if(in_array($mesSched->status, ['running', 'paused'], true))
+                                        @php $rwkShift = $reworkShiftContext ?? []; @endphp
+                                        <div class="mt-1 d-flex flex-wrap align-items-center gap-1">
+                                            <span class="badge {{ $mesSched->status === 'running' ? 'bg-soft-success text-success' : 'bg-soft-warning text-dark' }} border font-monospace mes-smart-timer shadow-none py-0.5 px-1.5 fs-10"
+                                                data-sched-op-id="{{ $mesSched->id }}"
+                                                data-op-label="{{ ($rework->originalOrder->order_number ?? '') . ' · ' . $mesOp->name }}"
+                                                data-has-shift="{{ !empty($rwkShift['has_shift']) ? '1' : '0' }}"
+                                                data-shift-name="{{ $rwkShift['shift_name'] ?? '' }}"
+                                                data-shift-end-label="{{ $rwkShift['end_time'] ?? '' }}"
+                                                data-shift-end-at="{{ $rwkShift['shift_end_at'] ?? '' }}"
+                                                data-snoozed-until="{{ $rwkShift['shift_warning_snoozed_until'] ?? '' }}"
+                                                data-auto-pause-at="{{ $rwkShift['auto_pause_at'] ?? '' }}"
+                                                data-is-overtime="{{ !empty($rwkShift['is_overtime']) ? '1' : '0' }}"
+                                                data-status="{{ $mesSched->status }}"
+                                                data-start="{{ $mesSched->actual_start ? $mesSched->actual_start->toISOString() : '' }}"
+                                                data-last-paused-at="{{ $mesSched->last_paused_at ? $mesSched->last_paused_at->toISOString() : '' }}"
+                                                data-accumulated-paused-seconds="{{ $mesSched->accumulated_paused_seconds ?? 0 }}"
+                                                data-server-time="{{ now()->toISOString() }}"
+                                                title="Active Run Time (Excluding Paused Time)">
+                                                <i class="feather-clock me-1"></i><span class="timer-elapsed">00:00:00</span>
+                                            </span>
+                                            @if(!empty($rwkShift['is_overtime']))
+                                                <span class="badge bg-warning text-dark font-monospace fs-9 py-0.5 px-1.5 mes-overtime-badge" data-op-id="{{ $mesSched->id }}">OVERTIME</span>
+                                            @endif
+                                        </div>
+                                    @endif
                                 </td>
                                 <td class="align-middle text-end">
                                     @if($mesSched->status === 'ready')
@@ -462,58 +529,15 @@
                     </x-ui.odoo-form-ui>
                 </div>
 
-                {{-- Operator / Machine Time History (from existing production_operation_time_logs) --}}
-                @if(isset($reworkTimeLogs) && $reworkTimeLogs->isNotEmpty())
-                    <div class="mt-4">
-                        <h6 class="fw-bold text-dark fs-13 mb-2">
-                            <i class="feather-clock me-1 text-primary"></i>Operator &amp; Machine Time History
-                        </h6>
-                        <div class="table-responsive">
-                            <x-ui.odoo-form-ui type="table">
-                                <thead>
-                                    <tr>
-                                        <th>Time</th>
-                                        <th>Event</th>
-                                        <th>Operator</th>
-                                        <th>Machine / Shift</th>
-                                        <th class="text-end">Duration</th>
-                                        <th class="text-end">Qty</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    @foreach($reworkTimeLogs as $tLog)
-                                        <tr>
-                                            <td class="fs-11 font-monospace text-muted">{{ $tLog->occurred_at?->format('d M Y, H:i:s') ?? '—' }}</td>
-                                            <td class="fs-11">
-                                                <span class="badge bg-light text-dark border text-uppercase fs-10">{{ str_replace('_', ' ', $tLog->event_type) }}</span>
-                                                @if($tLog->is_overtime)
-                                                    <span class="badge bg-warning text-dark fs-9 ms-1">OT</span>
-                                                @endif
-                                            </td>
-                                            <td class="fs-12 fw-semibold text-dark">{{ $tLog->operator?->name ?? 'System' }}</td>
-                                            <td class="fs-11 text-muted">
-                                                {{ $tLog->machine?->name ?? ($mesOp->manualProduction?->batch_name ?? '—') }}
-                                                @if($tLog->shift)
-                                                    · {{ $tLog->shift->name }}
-                                                @endif
-                                            </td>
-                                            <td class="text-end font-monospace fs-11 text-muted">
-                                                @if(($tLog->duration_seconds ?? 0) > 0)
-                                                    {{ gmdate('H:i:s', (int) $tLog->duration_seconds) }}
-                                                @else
-                                                    —
-                                                @endif
-                                            </td>
-                                            <td class="text-end font-monospace fs-11">
-                                                {{ (float) ($tLog->quantity_produced ?? 0) > 0 ? qty_format($tLog->quantity_produced) : '—' }}
-                                            </td>
-                                        </tr>
-                                    @endforeach
-                                </tbody>
-                            </x-ui.odoo-form-ui>
-                        </div>
-                    </div>
-                @endif
+                {{-- Shared Shop-Floor Time & Event Logs partial (same manual gap / fix time / split log / revision history as execution screen) --}}
+                @include('modules.production.mes.partials.time-logs-table', [
+                    'timeLogs' => $reworkTimeLogs ?? collect(),
+                    'revisionHistories' => $reworkRevisionHistories ?? [],
+                    'operationsForAdjustment' => collect([$mesOp])->filter(fn ($o) => $o->actual_start_time || in_array($o->status, ['running', 'paused', 'completed'], true)),
+                    'defaultOperationId' => $mesOp->id,
+                    'canAdjustTime' => $canAdjustReworkTime ?? false,
+                    'modalId' => 'reworkManualTimeGapModal',
+                ])
             </div>
 
             @if(!in_array($mesSched->status, ['completed', 'cancelled'], true))
@@ -712,3 +736,33 @@
         </x-ui.modal>
     @endif
 @endsection
+
+@push('scripts')
+<script>
+    document.addEventListener('DOMContentLoaded', function () {
+        function updateReworkTimers() {
+            const nowMs = Date.now();
+            document.querySelectorAll('.mes-smart-timer[data-start]').forEach(function (el) {
+                const startStr = el.dataset.start;
+                if (!startStr) return;
+                const status = (el.dataset.status || '').toLowerCase();
+                const startMs = new Date(startStr).getTime();
+                const serverMs = el.dataset.serverTime ? new Date(el.dataset.serverTime).getTime() : nowMs;
+                if (!el._clockOffsetMs) el._clockOffsetMs = serverMs - Date.now();
+                const pausedSec = parseInt(el.dataset.accumulatedPausedSeconds || '0', 10) || 0;
+                const endMs = (status === 'paused' && el.dataset.lastPausedAt)
+                    ? new Date(el.dataset.lastPausedAt).getTime()
+                    : (Date.now() + el._clockOffsetMs);
+                const elapsedSecs = Math.max(0, Math.floor((endMs - startMs) / 1000) - pausedSec);
+                const h = String(Math.floor(elapsedSecs / 3600)).padStart(2, '0');
+                const m = String(Math.floor((elapsedSecs % 3600) / 60)).padStart(2, '0');
+                const s = String(elapsedSecs % 60).padStart(2, '0');
+                const target = el.querySelector('.timer-elapsed');
+                if (target) target.textContent = `${h}:${m}:${s}`;
+            });
+        }
+        updateReworkTimers();
+        setInterval(updateReworkTimers, 1000);
+    });
+</script>
+@endpush

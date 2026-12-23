@@ -719,7 +719,7 @@ class ProductionReadinessService
     {
         $op->loadMissing('order');
         $order = $op->order;
-        if (!$order || $op->is_external || $op->isOutsourced() || !$this->usesPooledMaterial($op)) {
+        if (!$order || $op->is_external || $op->isOutsourced()) {
             return null;
         }
 
@@ -728,40 +728,107 @@ class ProductionReadinessService
             return null;
         }
 
+        if (!$this->usesPooledMaterial($op)) {
+            $isFollowUpOp = !$op->isEntryOperation();
+            if (!$isFollowUpOp) {
+                return null;
+            }
+            return [
+                'target' => round($target, 4),
+                'covered' => 0.0,
+                'made' => 0.0,
+                'in_rework' => 0.0,
+                'extra_used_total' => 0.0,
+                'left' => 0.0,
+                'to_make' => max(0.0, round($target - (float) $op->quantity_produced, 4)),
+                'can_start' => true,
+                'has_wip_input' => true,
+                'wip_available' => round((float) app(ProductionWipService::class)->getAvailableInputWip($op), 4),
+                'state' => 'none_needed',
+                'limiting' => null,
+                'materials' => [],
+            ];
+        }
+
         $mat = $this->evaluateMaterialDimensionPooled($op, (int) $op->tenant_id, $target);
         $pendingQc = app(MesExecutionService::class)->getPendingQcQuantity($op->id);
-        $made = round((float) $op->quantity_produced + $pendingQc + (float) $op->quantity_rejected + (float) $op->quantity_scrapped, 4);
-        $covered = (float) $mat['ready_qty'];                      // 0 when any material is below the 1-unit minimum (UR-01)
-        $left = max(0.0, round($covered - $made, 4));
+
+        // Count unreturned units currently in open rework orders so their already-consumed raw material is never freed up
+        $openReworkUnits = 0.0;
+        $openReworks = \App\Domains\Production\Models\ProductionReworkOrder::where('tenant_id', $op->tenant_id)
+            ->where('production_order_operation_id', $op->id)
+            ->whereNotIn('status', ['completed', 'failed', 'cancelled'])
+            ->with('mesOperation:id,rework_order_id,quantity_produced')
+            ->get(['id', 'quantity']);
+        foreach ($openReworks as $rw) {
+            $rwReturned = (float) ($rw->mesOperation?->quantity_produced ?? 0.0);
+            $openReworkUnits += max(0.0, (float) ($rw->quantity ?? 0.0) - $rwReturned);
+        }
+
+        // Operation-level extra raw material consumed beyond BOM standard (e.g. BOM 4, actually took 5 -> extra = 1)
+        $extraByProduct = \Illuminate\Support\Facades\Schema::hasTable('production_order_material_extras')
+            ? \App\Domains\Production\Models\ProductionOrderMaterialExtra::where('tenant_id', $op->tenant_id)
+                ->where('production_order_operation_id', $op->id)
+                ->groupBy('product_id')
+                ->selectRaw('product_id, SUM(quantity) as total_extra')
+                ->pluck('total_extra', 'product_id')
+                ->map(fn ($v) => (float) $v)
+                ->all()
+            : [];
+
+        $made = round((float) $op->quantity_produced + $pendingQc + (float) $op->quantity_rejected + (float) $op->quantity_scrapped + $openReworkUnits, 4);
         // still to make = good units still needed (rejected / scrapped units used material but must be made again)
         $toMake = max(0.0, round($target - (float) $op->quantity_produced - $pendingQc, 4));
         $need = min(1.0, $toMake);                                  // "the 1 QT" of UR-01, or what is still to make when under 1
 
         $lines = [];
+        $minUnitsLeft = null;
         foreach ($mat['materials'] ?? [] as $line) {
-            $used = round((float) $line['per_unit'] * $made, 4);
+            $pid = (int) ($line['product_id'] ?? 0);
+            $perUnit = (float) $line['per_unit'];
+            $extraUsed = (float) ($extraByProduct[$pid] ?? 0.0);
+            $standardUsed = round($perUnit * $made, 4);
+            $totalUsed = round($standardUsed + $extraUsed, 4);
+            $issued = (float) $line['issued'];
+            $matLeft = max(0.0, round($issued - $totalUsed, 4));
+            $unitsLeft = $perUnit > 0 ? max(0.0, round($matLeft / $perUnit, 4)) : $toMake;
+            $minUnitsLeft = $minUnitsLeft === null ? $unitsLeft : min($minUnitsLeft, $unitsLeft);
+
             $lines[] = [
+                'product_id' => $pid,
                 'name' => $line['name'],
                 'sub_assembly' => (bool) ($line['sub_assembly'] ?? false),
                 'required' => (float) $line['required'],
-                'issued' => (float) $line['issued'],
-                'per_unit' => (float) $line['per_unit'],
-                'used' => min((float) $line['issued'], $used),
-                'left' => max(0.0, round((float) $line['issued'] - $used, 4)),
-                'units_left' => (float) $line['per_unit'] > 0 ? max(0.0, round((float) $line['issued'] / (float) $line['per_unit'] - $made, 4)) : $toMake,
+                'issued' => $issued,
+                'per_unit' => $perUnit,
+                'extra_used' => $extraUsed,
+                'used' => min($issued, $totalUsed),
+                'left' => $matLeft,
+                'units_left' => $unitsLeft,
             ];
         }
 
+        $covered = (float) $mat['ready_qty'];
+        $left = $lines === [] ? $toMake : max(0.0, round((float) ($minUnitsLeft ?? 0.0), 4));
         $canStart = $lines === [] || $toMake <= 0.0 || ($left + 0.00005) >= $need;
         $limiting = collect($lines)->sortBy('units_left')->first();
+
+        $isFollowUpOp = !$op->isEntryOperation();
+        $wipAvailable = $isFollowUpOp
+            ? round((float) app(ProductionWipService::class)->getAvailableInputWip($op), 4)
+            : null;
 
         return [
             'target' => round($target, 4),
             'covered' => round($covered, 4),
             'made' => $made,
-            'left' => $lines === [] ? $toMake : $left,
+            'in_rework' => round($openReworkUnits, 4),
+            'extra_used_total' => round(array_sum($extraByProduct), 4),
+            'left' => $left,
             'to_make' => $toMake,
             'can_start' => $canStart,
+            'has_wip_input' => $isFollowUpOp,
+            'wip_available' => $wipAvailable,
             // full = enough for everything still to make; partial = enough for some of it; none = not even 1 unit
             'state' => $lines === [] ? 'none_needed' : ($left + 0.00005 >= $toMake ? 'full' : ($canStart ? 'partial' : 'short')),
             'limiting' => $limiting['name'] ?? null,

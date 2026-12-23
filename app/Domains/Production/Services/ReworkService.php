@@ -798,6 +798,98 @@ class ReworkService
 
             $userId = auth()->id() ?? $data['user_id'] ?? null;
             $failureReason = $data['reason'] ?? $data['remarks'] ?? 'Rework attempt failed.';
+            $now = Carbon::now();
+
+            $mesOp = ProductionOrderOperation::where('rework_order_id', $rework->id)->lockForUpdate()->first();
+            $mesSched = ProductionScheduleOperation::where('rework_order_id', $rework->id)->lockForUpdate()->first();
+            $alreadyReturned = (float) ($mesOp?->quantity_produced ?? 0.0);
+
+            // Capture any unlogged running time cost (even when 0 units completed) and close dangling time log
+            if ($mesOp && $mesSched && in_array($mesSched->status, [ProductionScheduleOperation::STATUS_RUNNING, ProductionScheduleOperation::STATUS_PAUSED], true)) {
+                $wasRunning = $mesSched->status === ProductionScheduleOperation::STATUS_RUNNING;
+                if ($mesSched->actual_start) {
+                    $calcEnd = ($wasRunning || !$mesSched->last_paused_at) ? $now : $mesSched->last_paused_at;
+                    $pausedSec = (int) ($mesSched->accumulated_paused_seconds ?? 0);
+                    $elapsedSec = max(0, $calcEnd->timestamp - $mesSched->actual_start->timestamp - $pausedSec);
+                    $totalElapsedMin = max(0.0, round($elapsedSec / 60.0, 2));
+                    $prevLoggedMin = (float) \App\Domains\Production\Models\ProductionOrderProgressLog::where('operation_id', $mesOp->id)->sum('run_minutes_logged');
+                    $unloggedRunMin = max(0.0, round($totalElapsedMin - $prevLoggedMin, 2));
+
+                    if ($unloggedRunMin > 0.0) {
+                        $this->syncFromMesOperation($mesOp, 0.0, 0.0, $unloggedRunMin, false, $userId);
+                    }
+                }
+
+                // Close dangling open time log segment
+                if ($wasRunning) {
+                    app(OperationTimeLogService::class)->recordEvent(
+                        $mesOp,
+                        \App\Domains\Production\Models\ProductionOperationTimeLog::EVENT_PAUSED,
+                        [
+                            'schedule_operation' => $mesSched,
+                            'machine_id' => $mesSched->machine_id,
+                            'operator_id' => $userId,
+                            'shift_id' => $mesSched->active_shift_id,
+                            'source_category' => \App\Domains\Production\Models\ProductionOperationTimeLog::SOURCE_USER_ACTION,
+                            'occurred_at' => $now,
+                            'logged_at' => $now,
+                            'remarks' => "Rework failed: {$failureReason}",
+                            'created_by' => $userId,
+                        ]
+                    );
+                }
+
+                // Release machine state and close any open pause downtime
+                if ($mesSched->machine_id) {
+                    $activeDowntime = \App\Domains\Production\Models\ProductionMachineDowntime::where('tenant_id', $rework->tenant_id)
+                        ->where('machine_id', $mesSched->machine_id)
+                        ->where('production_order_operation_id', $mesOp->id)
+                        ->where('status', \App\Domains\Production\Models\ProductionMachineDowntime::STATUS_OPEN)
+                        ->first();
+                    if ($activeDowntime) {
+                        app(DowntimeService::class)->endDowntime(
+                            (int) $rework->tenant_id,
+                            $activeDowntime->id,
+                            $userId ?? 0,
+                            'Rework Failed'
+                        );
+                    } else {
+                        app(MachineStateService::class)->transitionState(
+                            (int) $rework->tenant_id,
+                            (int) $mesSched->machine_id,
+                            'Idle',
+                            'Rework Failed',
+                            $userId
+                        );
+                    }
+                }
+            }
+
+            // Close any active operator assignments on the rework MES op (completed if they logged time, else rejected)
+            if ($mesOp) {
+                $activeAssignments = \App\Domains\Production\Models\ProductionOperatorAssignment::where('tenant_id', $rework->tenant_id)
+                    ->where('production_order_operation_id', $mesOp->id)
+                    ->whereIn('status', [
+                        \App\Domains\Production\Models\ProductionOperatorAssignment::STATUS_ASSIGNED,
+                        \App\Domains\Production\Models\ProductionOperatorAssignment::STATUS_ACCEPTED,
+                    ])
+                    ->get();
+                foreach ($activeAssignments as $asgn) {
+                    app(OperatorAssignmentService::class)->remove(
+                        (int) $rework->tenant_id,
+                        $asgn->id,
+                        $userId ?? $asgn->user_id,
+                        "Rework order {$rework->rework_number} failed"
+                    );
+                }
+            }
+
+            // Cancel any pending/partial Store MR slips linked to this failed rework order
+            \App\Domains\Production\Models\ProductionRequisitionSlip::withoutGlobalScopes()
+                ->where('tenant_id', $rework->tenant_id)
+                ->where('rework_order_id', $rework->id)
+                ->whereIn('status', ['pending', 'partial', 'Pending', 'Partially Issued'])
+                ->update(['status' => 'cancelled']);
 
             $rework->update(['status' => 'failed']);
 
@@ -807,14 +899,20 @@ class ReworkService
 
             ProductionOrderOperation::where('rework_order_id', $rework->id)
                 ->whereNotIn('status', [ProductionOrderOperation::STATUS_COMPLETED, ProductionOrderOperation::STATUS_CANCELLED])
-                ->update(['status' => ProductionOrderOperation::STATUS_CANCELLED]);
+                ->update(['status' => ProductionOrderOperation::STATUS_CANCELLED, 'actual_end_time' => $now]);
 
             ProductionScheduleOperation::where('rework_order_id', $rework->id)
                 ->whereNotIn('status', [ProductionScheduleOperation::STATUS_COMPLETED, ProductionScheduleOperation::STATUS_CANCELLED])
-                ->update(['status' => ProductionScheduleOperation::STATUS_CANCELLED]);
+                ->update([
+                    'status' => ProductionScheduleOperation::STATUS_CANCELLED,
+                    'actual_finish' => $now,
+                    'last_paused_at' => null,
+                    'auto_pause_at' => null,
+                    'shift_warning_snoozed_until' => null,
+                ]);
 
-            // the units are back on the NCR (operation rejected count up again, NCR open again)
-            app(NcrDecisionService::class)->reworkFailed($rework);
+            // Return ONLY unreturned units back to the NCR (already-returned units stay active)
+            app(NcrDecisionService::class)->reworkFailed($rework, $alreadyReturned);
 
             $ncrNumber = $rework->ncr?->ncr_number;
             $this->eventService->writeEvent($rework->tenant_id, [

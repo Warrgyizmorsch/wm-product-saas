@@ -318,6 +318,7 @@ Route::prefix('production')
         // QU-05: the MES Rework / Scrap popup is gone — the row opens the NCR page, where the units are decided
         Route::post('mes/{op}/remnant', [MesController::class, 'saveRemnant'])->name('mes.remnant');
         Route::post('mes/{op}/return-material', [MesController::class, 'returnUnusedMaterial'])->name('mes.return-material');
+        Route::post('mes/{op}/extra-material', [MesController::class, 'recordExtraMaterial'])->name('mes.extra-material');
 
         // ── Advanced MES Refinements ───────────────────────────────────────────
         // Touch Operator Dashboard and My Operations

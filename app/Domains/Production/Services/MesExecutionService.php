@@ -285,9 +285,9 @@ class MesExecutionService
                 $orderOp->save();
             }
 
-            // Sync with WIP tracking
+            // Sync with WIP tracking (skip for unscheduled rework ops so they never overwrite WIP's current stage)
             $wip = \App\Domains\Production\Models\ProductionWip::where('production_order_id', $schedOp->production_order_id)->first();
-            if ($wip) {
+            if ($wip && !$isReworkOp) {
                 app(ProductionWipService::class)->startWipOperation($wip->id, $schedOp->id, $operatorId);
             }
 

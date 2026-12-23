@@ -99,6 +99,26 @@
                                                             <i class="feather-shield me-1"></i>{{ __('production.qc_required') }}
                                                         </span>
                                                     @endif
+                                                    @if(!$op->is_external && !in_array($op->status, ['completed', 'cancelled', 'skipped'], true))
+                                                        @php
+                                                            $rowMatBal = app(\App\Domains\Production\Services\ProductionReadinessService::class)->operationMaterialBalance($op);
+                                                        @endphp
+                                                        @if($rowMatBal)
+                                                            <div class="d-flex flex-wrap gap-1 mt-1">
+                                                                @if($rowMatBal['state'] !== 'none_needed')
+                                                                    @php $rmCls = ['full' => 'bg-soft-success text-success border border-success-subtle', 'partial' => 'bg-soft-warning text-dark border border-warning', 'short' => 'bg-soft-danger text-danger border border-danger-subtle'][$rowMatBal['state']] ?? 'bg-light text-dark border'; @endphp
+                                                                    <span class="badge {{ $rmCls }} fs-10" title="Raw material left (includes open rework + extra consumed)">
+                                                                        <i class="feather-package me-0.5"></i>Mat for {{ qty_format($rowMatBal['left']) }} units
+                                                                    </span>
+                                                                @endif
+                                                                @if(!empty($rowMatBal['has_wip_input']))
+                                                                    <span class="badge bg-soft-info text-info border border-info-subtle fs-10" title="Input WIP available from previous operation">
+                                                                        <i class="feather-layers me-0.5"></i>WIP: {{ qty_format($rowMatBal['wip_available'] ?? 0) }} avail
+                                                                    </span>
+                                                                @endif
+                                                            </div>
+                                                        @endif
+                                                    @endif
                                                     @if($op->is_external)
                                                         <span class="badge bg-soft-warning text-dark border border-warning ms-1"><i
                                                                 class="feather-external-link me-1"></i>{{ __('production.subcontract') }}</span>

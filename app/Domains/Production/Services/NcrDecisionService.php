@@ -348,20 +348,45 @@ class NcrDecisionService
             ->update(['status' => 'completed']);
     }
 
-    /** S-7: a failed rework sends its units back to the NCR, to be decided again */
-    public function reworkFailed(ProductionReworkOrder $rework): void
+    /**
+     * S-7: a failed rework sends ONLY its unreturned units back to the NCR, to be decided again.
+     * If some units were already reworked and returned (e.g., 5 of 10), keep the returned part active
+     * and record a separate failed decision row for the remaining units so nothing is double-counted.
+     */
+    public function reworkFailed(ProductionReworkOrder $rework, float $alreadyReturned = 0.0): void
     {
         $decision = ProductionNcrDecision::where('tenant_id', $rework->tenant_id)
             ->where('rework_order_id', $rework->id)
             ->where('status', ProductionNcrDecision::STATUS_ACTIVE)
             ->first();
-        $qty = round((float) ($rework->quantity ?? $decision?->quantity ?? 0), 4);
-        $decision?->update(['status' => ProductionNcrDecision::STATUS_FAILED]);
+        $totalQty = round((float) ($rework->quantity ?? $decision?->quantity ?? 0), 4);
+        $returnedQty = min($totalQty, max(0.0, round($alreadyReturned, 4)));
+        $remainingQty = max(0.0, round($totalQty - $returnedQty, 4));
 
-        if ($qty > 0 && $rework->production_order_operation_id) {
+        if ($returnedQty > 0.0001 && $decision) {
+            // Preserve the completed portion as active and split the unreturned portion as failed
+            $decision->update(['quantity' => $returnedQty]);
+            if ($remainingQty > 0.0001) {
+                ProductionNcrDecision::create([
+                    'tenant_id' => $decision->tenant_id,
+                    'ncr_id' => $decision->ncr_id,
+                    'decision' => $decision->decision,
+                    'quantity' => $remainingQty,
+                    'status' => ProductionNcrDecision::STATUS_FAILED,
+                    'rework_order_id' => $rework->id,
+                    'reason' => "Rework {$rework->rework_number} failed after {$this->fmt($returnedQty)} of {$this->fmt($totalQty)} unit(s) returned.",
+                    'decided_by' => $decision->decided_by,
+                    'decided_at' => now(),
+                ]);
+            }
+        } else {
+            $decision?->update(['status' => ProductionNcrDecision::STATUS_FAILED]);
+        }
+
+        if ($remainingQty > 0.0001 && $rework->production_order_operation_id) {
             $op = ProductionOrderOperation::where('tenant_id', $rework->tenant_id)->lockForUpdate()->find($rework->production_order_operation_id);
             if ($op) {
-                $op->quantity_rejected = round((float) $op->quantity_rejected + $qty, 4);
+                $op->quantity_rejected = round((float) $op->quantity_rejected + $remainingQty, 4);
                 $op->save();
             }
         }

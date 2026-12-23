@@ -214,6 +214,37 @@
                                 </div>
                             </div>
                         @endif
+                        @php
+                            $execMatBal = !$op->is_external
+                                ? app(\App\Domains\Production\Services\ProductionReadinessService::class)->operationMaterialBalance($op)
+                                : null;
+                        @endphp
+                        @if($execMatBal !== null && $execMatBal['state'] !== 'none_needed')
+                            @php
+                                $execMatColor = ['full' => 'success', 'partial' => 'warning', 'short' => 'danger'][$execMatBal['state']] ?? 'secondary';
+                            @endphp
+                            <div class="col-6 col-sm-4 col-md">
+                                <div class="bg-white border border-{{ $execMatColor }}-subtle rounded p-2.5 h-100 shadow-2xs">
+                                    <span class="fs-10 text-{{ $execMatColor }} text-uppercase fw-bold d-block mb-1">
+                                        <i class="feather-package me-0.5"></i>Raw Mat Left
+                                    </span>
+                                    <span class="fs-18 fw-extrabold text-{{ $execMatColor }} font-monospace">{{ qty_format($execMatBal['left']) }}</span>
+                                    <small class="text-muted d-block fs-10">units @if(($execMatBal['in_rework'] ?? 0) > 0) ({{ qty_format($execMatBal['in_rework']) }} in rework)@endif</small>
+                                </div>
+                            </div>
+                        @endif
+                        @if($execMatBal !== null && !empty($execMatBal['has_wip_input']))
+                            @php $execWipAvail = (float) ($execMatBal['wip_available'] ?? 0.0); @endphp
+                            <div class="col-6 col-sm-4 col-md">
+                                <div class="bg-white border border-{{ $execWipAvail > 0 ? 'info' : 'danger' }}-subtle rounded p-2.5 h-100 shadow-2xs">
+                                    <span class="fs-10 text-{{ $execWipAvail > 0 ? 'info' : 'danger' }} text-uppercase fw-bold d-block mb-1">
+                                        <i class="feather-layers me-0.5"></i>Input WIP
+                                    </span>
+                                    <span class="fs-18 fw-extrabold text-{{ $execWipAvail > 0 ? 'info' : 'danger' }} font-monospace">{{ qty_format($execWipAvail) }}</span>
+                                    <small class="text-muted d-block fs-10">avail</small>
+                                </div>
+                            </div>
+                        @endif
                     </div>
                 </div>
             </div>

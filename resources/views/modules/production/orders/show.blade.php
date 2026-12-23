@@ -1680,6 +1680,7 @@
                                             $opEvalById = collect($readiness['operations'] ?? [])->keyBy('operation_id');
                                         @endphp
                                         @foreach($opTree['top'] as $op)
+                                            @continue($op->rework_order_id !== null)
                                             @include('modules.production.orders.partials.operations-row', ['op' => $op, 'depth' => 0])
                                         @endforeach
                                     </tbody>
@@ -1720,10 +1721,11 @@
                                         </div>
                                         <div class="col-md-7">
                                             @php
-                                                $cTotalOps = $order->operations->count();
-                                                $cCompletedOps = $order->operations->where('status', 'completed')->count();
-                                                $cRunningOps = $order->operations->where('status', 'running')->count();
-                                                $cWaitingOps = $order->operations->whereIn('status', ['ready', 'waiting', 'scheduled'])->count();
+                                                $normalOrderOps = $order->operations->whereNull('rework_order_id');
+                                                $cTotalOps = $normalOrderOps->count();
+                                                $cCompletedOps = $normalOrderOps->where('status', 'completed')->count();
+                                                $cRunningOps = $normalOrderOps->where('status', 'running')->count();
+                                                $cWaitingOps = $normalOrderOps->whereIn('status', ['ready', 'waiting', 'scheduled'])->count();
                                                 $cRoutingProgress = $cTotalOps > 0 ? round(($cCompletedOps / $cTotalOps) * 100, 1) : 0;
                                             @endphp
                                             <div class="row text-center g-2 fs-11">
