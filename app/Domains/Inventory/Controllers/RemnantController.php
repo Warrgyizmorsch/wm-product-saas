@@ -23,14 +23,14 @@ class RemnantController extends Controller
         if (!$user) {
             abort(401);
         }
-        if ($user->is_super_admin ?? false) {
+        if ($user->hasRole('super_admin')) {
             return;
         }
 
         $access = app(\App\Services\Access\AccessService::class);
         $perms = (array) $permissions;
         foreach ($perms as $perm) {
-            if ($user->hasPermissionTo($perm) || $user->can($perm) || $access->allows($user, $perm, ['tenant_id' => $user->tenant_id])) {
+            if ($access->allows($user, $perm, ['tenant_id' => $user->tenant_id])) {
                 return;
             }
         }
