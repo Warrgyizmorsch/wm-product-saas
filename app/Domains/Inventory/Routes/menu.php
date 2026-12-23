@@ -28,6 +28,7 @@ return [
             ['label' => 'inventory.warehouses', 'default' => 'Warehouses', 'route' => 'inventory.warehouses.index', 'permission' => 'inventory.warehouses.manage'],
             ['label' => 'inventory.serial_numbers', 'default' => 'Serial Numbers', 'route' => 'inventory.serial-numbers.index', 'permission' => ['inventory.serials.view', 'inventory.warehouses.manage']],
             ['label' => 'inventory.batches_fefo', 'default' => 'Batches (FEFO)', 'route' => 'inventory.batches.index', 'permission' => ['inventory.batches.view', 'inventory.warehouses.manage']],
+            ['label' => 'inventory.remnants', 'default' => 'Remnants / Offcuts', 'route' => 'inventory.remnants.index', 'permission' => ['inventory.warehouses.manage', 'inventory.products.view', 'production.plans.view']],
             ['label' => 'inventory.stock_transfers', 'default' => 'Stock Transfers', 'route' => 'inventory.transfers.index', 'permission' => ['inventory.transfers.view', 'inventory.warehouses.manage']],
             ['label' => 'inventory.stock_adjustments', 'default' => 'Stock Adjustments', 'route' => 'inventory.adjustments.index', 'permission' => ['inventory.adjustments.view', 'inventory.warehouses.manage']],
             ['label' => 'inventory.stock_ledger_history', 'default' => 'Stock Ledger History', 'route' => 'inventory.transactions.index', 'permission' => ['inventory.transactions.view', 'inventory.warehouses.manage']],

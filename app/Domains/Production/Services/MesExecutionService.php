@@ -961,13 +961,27 @@ class MesExecutionService
                 // Sync WIP tracking on operation progress (rework ops route through ReworkService using live resource snapshot rates)
                 $wip = null;
                 if ($isReworkOp) {
+                    if (!array_key_exists('rework_material_consumed_qty', $data) || $data['rework_material_consumed_qty'] === null || $data['rework_material_consumed_qty'] === '') {
+                        throw new InvalidArgumentException('Material consumed quantity is required for rework (enter 0 if no material was consumed).');
+                    }
+                    $rwkMatQty = (float) $data['rework_material_consumed_qty'];
+                    if ($rwkMatQty < 0) {
+                        throw new InvalidArgumentException('Material consumed quantity cannot be negative.');
+                    }
+                    $rwkMatProductId = !empty($data['rework_material_product_id']) ? (int) $data['rework_material_product_id'] : null;
+                    if ($rwkMatQty > 0 && !$rwkMatProductId) {
+                        throw new InvalidArgumentException('Select which material was consumed in this rework.');
+                    }
+
                     app(ReworkService::class)->syncFromMesOperation(
                         $orderOp->fresh(),
                         $produced,
                         $setupMinutes,
                         $runMinutes,
                         $isTargetReached,
-                        $operatorId
+                        $operatorId,
+                        $rwkMatQty,
+                        $rwkMatProductId
                     );
                 } else {
                     $batchId = $data['production_batch_id'] ?? \App\Domains\Production\Models\ProductionBatch::where('tenant_id', $opTenantId)->where('production_order_id', $schedOp->production_order_id)->value('id');

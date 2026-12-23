@@ -569,20 +569,15 @@ class MesController extends Controller
                 throw new InvalidArgumentException('Scrap quantity or measurement must be greater than zero.');
             }
 
-            // QU-01: scrap only for a material whose BOM line has a scrap %, and only up to that % of the operation's target
+            // Actual process scrap may be logged even when BOM scrap % is 0% (BOM % is an estimate, not a hard block).
+            // For rework operations, check the parent routing operation's BOM estimate; scrap itself still logs against $orderOp->id.
             $opMaterials = app(\App\Domains\Production\Services\OperationMaterialService::class);
-            $allowance = $opMaterials->scrapAllowance($orderOp)[(int) $productId] ?? null;
-            if ($allowance === null) {
-                throw new InvalidArgumentException("No scrap can be logged for {$product->name} on this operation — its BOM line has no scrap %.");
-            }
-            $fmtQty = static fn (float $v) => rtrim(rtrim(number_format($v, 4, '.', ''), '0'), '.');
-            $alreadyScrapped = $opMaterials->scrapLogged($orderOp, (int) $productId);
-            $scrapLeft = max(0.0, round($allowance['allowed'] - $alreadyScrapped, 4));
-            if ($qty > $scrapLeft + 0.0001) {
-                throw new InvalidArgumentException(
-                    "Scrap of {$product->name} is limited to the BOM's {$fmtQty($allowance['scrap_pct'])}%: {$fmtQty($allowance['allowed'])} allowed on this operation, "
-                    . "{$fmtQty($alreadyScrapped)} already logged, {$fmtQty($scrapLeft)} left."
-                );
+            $sourceOp = ($orderOp->isRework() && !$orderOp->routing_operation_id && $orderOp->reworkOrder?->operation)
+                ? $orderOp->reworkOrder->operation
+                : $orderOp;
+            $allowance = $opMaterials->scrapAllowance($sourceOp)[(int) $productId] ?? null;
+            if (!$request->filled('reason')) {
+                $reason = $allowance !== null ? 'Process scrap (BOM est. ' . rtrim(rtrim(number_format($allowance['scrap_pct'], 4, '.', ''), '0'), '.') . '%)' : 'Process scrap';
             }
 
             // Remaining Quantity Protection
@@ -666,17 +661,28 @@ class MesController extends Controller
             $tenantId = require_tenant_id();
             $orderOp = ProductionOrderOperation::where('tenant_id', $tenantId)->findOrFail($op);
 
-            \App\Domains\Production\Models\ProductionOrderMaterialExtra::create([
-                'tenant_id' => $tenantId,
-                'production_order_id' => $orderOp->production_order_id,
-                'production_order_operation_id' => $orderOp->id,
-                'production_batch_id' => !empty($data['production_batch_id']) ? (int) $data['production_batch_id'] : null,
-                'product_id' => (int) $data['product_id'],
-                'quantity' => round((float) $data['quantity'], 4),
-                'reason' => trim($data['reason']),
-                'recorded_by' => auth()->id(),
-                'recorded_at' => now(),
-            ]);
+            if ($orderOp->isRework() && $orderOp->reworkOrder) {
+                app(\App\Domains\Production\Services\ReworkService::class)->recordMaterialConsumption(
+                    $orderOp->reworkOrder,
+                    $orderOp,
+                    (int) $data['product_id'],
+                    (float) $data['quantity'],
+                    $data['reason'],
+                    auth()->id()
+                );
+            } else {
+                \App\Domains\Production\Models\ProductionOrderMaterialExtra::create([
+                    'tenant_id' => $tenantId,
+                    'production_order_id' => $orderOp->production_order_id,
+                    'production_order_operation_id' => $orderOp->id,
+                    'production_batch_id' => !empty($data['production_batch_id']) ? (int) $data['production_batch_id'] : null,
+                    'product_id' => (int) $data['product_id'],
+                    'quantity' => round((float) $data['quantity'], 4),
+                    'reason' => trim($data['reason']),
+                    'recorded_by' => auth()->id(),
+                    'recorded_at' => now(),
+                ]);
+            }
 
             $productName = \App\Domains\Inventory\Models\Product::where('id', (int) $data['product_id'])->value('name') ?? ('#' . $data['product_id']);
             app(\App\Domains\Production\Services\ProductionEventService::class)->writeEvent($tenantId, [

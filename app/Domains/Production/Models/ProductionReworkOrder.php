@@ -30,6 +30,8 @@ class ProductionReworkOrder extends BaseModel
         'status',
         'cost_estimate',
         'actual_cost',
+        'material_consumed_cost',
+        'material_consumption_logged',
         'labor_hours_actual',
         'machine_hours_actual',
     ];
@@ -37,6 +39,8 @@ class ProductionReworkOrder extends BaseModel
     protected $casts = [
         'cost_estimate' => 'float',
         'actual_cost' => 'float',
+        'material_consumed_cost' => 'float',
+        'material_consumption_logged' => 'boolean',
         'labor_hours_actual' => 'float',
         'machine_hours_actual' => 'float',
     ];
@@ -100,7 +104,17 @@ class ProductionReworkOrder extends BaseModel
         return $this->hasMany(ProductionRequisitionSlip::class, 'rework_order_id');
     }
 
+    public function materialConsumptions(): HasMany
+    {
+        return $this->hasMany(ProductionOrderMaterialExtra::class, 'rework_order_id')->orderByDesc('recorded_at')->orderByDesc('id');
+    }
+
     public function getMaterialCostAttribute(): float
+    {
+        return (float) ($this->attributes['material_consumed_cost'] ?? 0.0);
+    }
+
+    public function getIssuedMaterialCostAttribute(): float
     {
         $issues = $this->relationLoaded('issues')
             ? $this->issues

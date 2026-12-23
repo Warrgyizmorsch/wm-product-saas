@@ -763,6 +763,45 @@
                 <input type="hidden" name="quantity_scrapped" value="0" id="log_scrappedInput">
                 <x-ui.odoo-form-ui type="textarea" label="Remarks" name="remarks"
                     placeholder="Optional shift handover comments..." rows="2" />
+                @if($op->isRework())
+                    @php
+                        $execIssuedMats = $order->reservations()->with(['product.uom', 'uom'])->where('quantity_issued', '>', 0)->get();
+                    @endphp
+                    <div class="border rounded p-2.5 bg-light mt-2">
+                        <label class="form-label fs-12 fw-semibold text-dark mb-1">Material Consumed Qty (Rework) <span class="text-danger">*</span></label>
+                        <input type="number" name="rework_material_consumed_qty" id="exec_rwk_mat_qty" step="0.0001" min="0" class="form-control form-control-sm font-monospace" placeholder="Enter 0 if no material consumed" required>
+                        <small class="text-muted fs-10 d-block mt-1">Mandatory: enter <strong>0</strong> if no raw material was consumed in this rework.</small>
+                        <div class="mt-2" id="exec_rwk_mat_wrap" style="display: none;">
+                            <label class="form-label fs-11 fw-semibold text-dark mb-1">Material Consumed <span class="text-danger">*</span></label>
+                            <select name="rework_material_product_id" id="exec_rwk_mat_product" class="form-select form-select-sm">
+                                <option value="">-- Select Issued Material --</option>
+                                @foreach($execIssuedMats as $r)
+                                    @php $rBal = $op->getMaterialBalance((int) $r->product_id); @endphp
+                                    <option value="{{ $r->product_id }}">
+                                        {{ $r->product?->name ?? ('Product #' . $r->product_id) }} — unused {{ qty_format($rBal['remaining_qty']) }} {{ $r->uom?->code }}
+                                    </option>
+                                @endforeach
+                            </select>
+                        </div>
+                    </div>
+                    <script>
+                        (function () {
+                            const q = document.getElementById('exec_rwk_mat_qty');
+                            const w = document.getElementById('exec_rwk_mat_wrap');
+                            const p = document.getElementById('exec_rwk_mat_product');
+                            if (!q || !w || !p) return;
+                            function sync() {
+                                const v = parseFloat(q.value);
+                                const need = !isNaN(v) && v > 0;
+                                w.style.display = need ? '' : 'none';
+                                p.required = need;
+                                if (!need) p.value = '';
+                            }
+                            q.addEventListener('input', sync);
+                            sync();
+                        })();
+                    </script>
+                @endif
                 @include('modules.production.partials.consumed-materials', ['cmId' => 'cmMesLog'])
             </div>
         </div>

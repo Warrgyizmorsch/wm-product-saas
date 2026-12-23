@@ -510,6 +510,10 @@ class ProductionOrderOperation extends BaseModel
      */
     public function getMaterialBalance(int $productId): array
     {
+        if ($this->isRework() && !$this->routing_operation_id && $this->reworkOrder?->operation) {
+            return $this->reworkOrder->operation->getMaterialBalance($productId);
+        }
+
         $order = $this->order;
         $res = $order ? $order->reservations()->where('product_id', $productId)->first() : null;
         $issuedQty = (float) ($res?->quantity_issued ?? 0.0);
@@ -548,7 +552,15 @@ class ProductionOrderOperation extends BaseModel
             ->where('product_id', $productId)
             ->sum('initial_quantity');
 
-        $alreadyDisposedQty = $scrappedQty + $remnantedQty;
+        // 4. Extra raw material consumed beyond BOM standard on this production order
+        $extraUsedQty = \Illuminate\Support\Facades\Schema::hasTable('production_order_material_extras')
+            ? (float) ProductionOrderMaterialExtra::where('tenant_id', $this->tenant_id)
+                ->where('production_order_id', $this->production_order_id)
+                ->where('product_id', $productId)
+                ->sum('quantity')
+            : 0.0;
+
+        $alreadyDisposedQty = $scrappedQty + $remnantedQty + $extraUsedQty;
         $remainingQty = max(0.0, round($issuedQty - $consumedQty - $alreadyDisposedQty, 4));
 
         return [
@@ -559,6 +571,7 @@ class ProductionOrderOperation extends BaseModel
             'already_disposed_qty' => round($alreadyDisposedQty, 4),
             'scrapped_qty' => round($scrappedQty, 4),
             'remnanted_qty' => round($remnantedQty, 4),
+            'extra_used_qty' => round($extraUsedQty, 4),
             'remaining_qty' => $remainingQty,
             'reservation' => $res,
         ];
@@ -566,6 +579,10 @@ class ProductionOrderOperation extends BaseModel
 
     public function getScrappableMaterialsAttribute(): \Illuminate\Support\Collection
     {
+        if ($this->isRework() && !$this->routing_operation_id && $this->reworkOrder?->operation) {
+            return $this->reworkOrder->operation->scrappable_materials;
+        }
+
         $materials = collect();
         $measService = app(\App\Domains\Inventory\Services\MaterialMeasurementService::class);
         $order = $this->order;

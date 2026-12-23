@@ -348,14 +348,11 @@ class ProductionMaterialService
                 $materialCost = $quantity * $unitCost;
             }
 
-            // Capitalize in WIP on parent production order
+            // Capitalize in WIP on parent production order.
+            // Do NOT add issued material cost to $rework->actual_cost: rework only counts material actually CONSUMED.
             if ($rework->original_production_order_id) {
                 app(ProductionWipService::class)->addMaterialCost($rework->original_production_order_id, $materialCost);
             }
-
-            // Increment rework actual cost
-            $rework->actual_cost += $materialCost;
-            $rework->save();
 
             app(ProductionEventService::class)->writeEvent($rework->tenant_id, [
                 'production_order_id' => $rework->original_production_order_id,

@@ -15,9 +15,12 @@ class ProductionOrderMaterialExtra extends BaseModel
         'tenant_id',
         'production_order_id',
         'production_order_operation_id',
+        'rework_order_id',
         'production_batch_id',
         'product_id',
         'quantity',
+        'unit_cost',
+        'total_cost',
         'reason',
         'recorded_by',
         'recorded_at',
@@ -25,6 +28,8 @@ class ProductionOrderMaterialExtra extends BaseModel
 
     protected $casts = [
         'quantity' => 'float',
+        'unit_cost' => 'float',
+        'total_cost' => 'float',
         'recorded_at' => 'datetime',
     ];
 
@@ -36,6 +41,11 @@ class ProductionOrderMaterialExtra extends BaseModel
     public function operation(): BelongsTo
     {
         return $this->belongsTo(ProductionOrderOperation::class, 'production_order_operation_id');
+    }
+
+    public function reworkOrder(): BelongsTo
+    {
+        return $this->belongsTo(ProductionReworkOrder::class, 'rework_order_id');
     }
 
     public function product(): BelongsTo

@@ -23,6 +23,9 @@ class MesCompleteOperationRequest extends FormRequest
             'setup_minutes' => 'nullable|numeric|min:0',
             'run_minutes' => 'nullable|numeric|min:0',
             'remarks' => 'nullable|string|max:1000',
+            // Rework execution: mandatory material consumed qty (0 allowed)
+            'rework_material_consumed_qty' => 'nullable|numeric|min:0',
+            'rework_material_product_id' => 'nullable|integer|exists:products,id',
             // Temp no-BOM flow: raw materials consumed by this log
             'consumed_materials' => 'nullable|array',
             'consumed_materials.*.product_id' => 'nullable|integer|exists:products,id',

@@ -338,16 +338,8 @@ class MaterialRequestService
                 $itemCost = round($unitCost * $quantity, 4);
             }
 
-            if ($slip->rework_order_id) {
-                $rework = \App\Domains\Production\Models\ProductionReworkOrder::find($slip->rework_order_id);
-                if ($rework) {
-                    $rework->update([
-                        'actual_cost' => round((float) $rework->actual_cost + $itemCost, 4),
-                    ]);
-                }
-            }
-
-            // Capitalize both normal and rework Store MR issues onto the parent production order's WIP
+            // Capitalize both normal and rework Store MR issues onto the parent production order's WIP.
+            // Do NOT add issued material cost to $rework->actual_cost: rework only counts material actually CONSUMED.
             if ($slip->production_order_id && $itemCost > 0) {
                 app(\App\Domains\Production\Services\ProductionWipService::class)->addMaterialCost((int) $slip->production_order_id, $itemCost);
             }

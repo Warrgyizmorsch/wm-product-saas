@@ -3,39 +3,56 @@
      * QU-01 (user 2026-12-01, docs/quality_management_audit_2026-12-01.md): the MES material box is simple.
      *  - Off-cut and Unused: everything known is filled by the system (measurement type from the product, warehouse
      *    = where the material was issued from, the operation's own lines); the operator picks the material and types the amount.
-     *  - Scrap: only for a material whose BOM line on this operation has a scrap %, and only up to that % of the
-     *    operation's target (minus scrap already logged). No scrap % on any line = no scrap entry.
+     *  - Scrap: all input materials on this operation (even if BOM scrap % is 0%). BOM scrap % is shown as an estimate/reference;
+     *    actual scrap is capped only by remaining disposable balance (remaining_qty).
+     *  - For rework operations without their own routing_operation_id, pass $parentOp so Scrap/Offcut pull the parent op's BOM materials.
      */
     $modalId = $modalId ?? ('materialDispositionModal' . ($op->id ?? ''));
     $order = $order ?? $op->order ?? $op->productionOrder;
+    $materialSourceOp = $parentOp ?? (($op instanceof \App\Domains\Production\Models\ProductionOrderOperation && $op->isRework() && !$op->routing_operation_id && $op->reworkOrder?->operation) ? $op->reworkOrder->operation : $op);
     // materials USED by the operation (the user: "being used in that operation, not produced") — the operation's own output is left out
-    $scrappableMats = ($op->scrappable_materials ?? collect())
+    $scrappableMats = ($materialSourceOp->scrappable_materials ?? collect())
         ->reject(fn ($m) => in_array($m['type_label'] ?? '', ['Operation Output Component', 'Finished Product Assembly'], true))
         ->values();
     $reservations = $order
         ? ($order->relationLoaded('reservations') ? $order->reservations : $order->reservations()->with(['product.uom', 'uom', 'warehouse'])->get())
         : collect();
+    $reworkIssuedMap = $order
+        ? \App\Domains\Production\Models\ProductionOrderIssue::where('tenant_id', $order->tenant_id)
+            ->where('production_order_id', $order->id)
+            ->whereNotNull('rework_order_id')
+            ->groupBy('product_id')
+            ->selectRaw('product_id, SUM(quantity_issued) as total_qty')
+            ->pluck('total_qty', 'product_id')
+        : collect();
     $modalTitle = '<i class="feather-package text-primary me-2"></i>Material Disposition — <span class="fs-12 text-muted fw-normal">Order: <strong>' . e($order->order_number ?? 'N/A') . '</strong> | Operation: <strong>' . e($op->name ?? ('Op #' . ($op->sequence ?? 1))) . '</strong></span>';
 
     $fmtQ = static fn ($v) => rtrim(rtrim(number_format((float) $v, 4, '.', ''), '0'), '.');
 
-    // Scrap: materials of this operation whose BOM line has a scrap %
+    // Scrap: all input materials on this operation (even when BOM scrap % is 0%)
     $opMatSvc = app(\App\Domains\Production\Services\OperationMaterialService::class);
-    $scrapAllow = $op instanceof \App\Domains\Production\Models\ProductionOrderOperation ? $opMatSvc->scrapAllowance($op) : [];
-    $scrapMats = $scrappableMats->filter(fn ($m) => isset($scrapAllow[(int) $m['id']]))
-        ->map(function ($m) use ($scrapAllow, $opMatSvc, $op, $fmtQ) {
-            $a = $scrapAllow[(int) $m['id']];
-            $logged = $opMatSvc->scrapLogged($op, (int) $m['id']);
-            $left = max(0.0, round($a['allowed'] - $logged, 4));
-            $uom = $m['uom_code'] ?? '';
-            $m['scrap_left'] = $left;
-            $m['scrap_info'] = "BOM scrap {$fmtQ($a['scrap_pct'])}% → {$fmtQ($a['allowed'])} {$uom} allowed on this operation · {$fmtQ($logged)} logged · {$fmtQ($left)} {$uom} left";
-            return $m;
-        })->values();
+    $scrapAllow = $materialSourceOp instanceof \App\Domains\Production\Models\ProductionOrderOperation ? $opMatSvc->scrapAllowance($materialSourceOp) : [];
+    $scrapMats = $scrappableMats->map(function ($m) use ($scrapAllow, $opMatSvc, $op, $fmtQ) {
+        $pid = (int) $m['id'];
+        $a = $scrapAllow[$pid] ?? null;
+        $logged = $op instanceof \App\Domains\Production\Models\ProductionOrderOperation ? $opMatSvc->scrapLogged($op, $pid) : 0.0;
+        $issued = (float) ($m['issued_qty'] ?? 0);
+        $rem = (float) ($m['remaining_qty'] ?? 0);
+        $uom = $m['uom_code'] ?? '';
+        $m['scrap_max'] = $issued > 0 ? $rem : '';
+        $est = $a
+            ? "BOM est. {$fmtQ($a['scrap_pct'])}% ({$fmtQ($a['allowed'])} {$uom})"
+            : "BOM scrap: 0% (estimate)";
+        $remTxt = $issued > 0 ? " · Remaining disposable: {$fmtQ($rem)} {$uom}" : '';
+        $m['scrap_info'] = "{$est} · {$fmtQ($logged)} logged on this op{$remTxt}";
+        return $m;
+    })->values();
 
-    // Unused: the order's lines for this operation's materials
+    // Unused: the order's lines for this operation's materials (falls back to all order reservations when op has no BOM materials)
     $opProductIds = $scrappableMats->pluck('id')->map(fn ($id) => (int) $id);
     $returnLines = $reservations->filter(fn ($r) => $opProductIds->isEmpty() || $opProductIds->contains((int) $r->product_id))->values();
+    // Extra Used: ALL issued order materials (global pool, including materials issued from rework screens)
+    $extraLines = $reservations->filter(fn ($r) => (float) $r->quantity_issued > 0)->values();
 
     $defaultTab = $scrapMats->isEmpty() ? 'offcut' : 'scrap';
     $firstMat = $scrappableMats->first();
@@ -56,7 +73,7 @@
                             <i class="feather-trash-2 text-danger me-1 fs-14"></i>
                             <strong class="fs-12 text-danger">SCRAP</strong>
                         </div>
-                        <span class="d-block fs-10 text-muted" style="line-height: 1.2;">Within BOM scrap %.</span>
+                        <span class="d-block fs-10 text-muted" style="line-height: 1.2;">Actual process scrap.</span>
                     </div>
                 </label>
             </div>
@@ -99,11 +116,11 @@
         </div>
     </div>
 
-    {{-- 2. SCRAP: only materials with a BOM scrap %, capped by it --}}
+    {{-- 2. SCRAP: all input materials on this operation (even when BOM scrap % is 0%), capped only by remaining disposable qty --}}
     <div id="disp_panel_scrap_{{ $modalId }}" class="disp-panel {{ $defaultTab === 'scrap' ? '' : 'd-none' }}">
         @if($scrapMats->isEmpty())
             <div class="alert alert-light border fs-12 mb-0" id="disp_noscrap_{{ $modalId }}">
-                <i class="feather-info text-primary me-1"></i>No scrap on this operation — the BOM sets no scrap % for its materials.
+                <i class="feather-info text-primary me-1"></i>This operation has no input materials.
             </div>
         @else
             <form method="POST" action="{{ route('production.mes.scrap', $op->id) }}" id="disp_form_scrap_{{ $modalId }}">
@@ -113,14 +130,14 @@
                     <div class="col-md-6">
                         <x-ui.odoo-form-ui type="select" label="Material" name="product_id" :required="true" :searchable="false" class="disp-mat-select" onchange="onDispScrapChange('{{ $modalId }}', this)">
                             @foreach($scrapMats as $idx => $mat)
-                                <option value="{{ $mat['id'] }}" data-left="{{ $mat['scrap_left'] }}" data-uom="{{ $mat['uom_code'] ?? '' }}" data-info="{{ $mat['scrap_info'] }}" {{ $idx === 0 ? 'selected' : '' }}>
+                                <option value="{{ $mat['id'] }}" data-max="{{ $mat['scrap_max'] }}" data-uom="{{ $mat['uom_code'] ?? '' }}" data-info="{{ $mat['scrap_info'] }}" {{ $idx === 0 ? 'selected' : '' }}>
                                     {{ $mat['name'] }}
                                 </option>
                             @endforeach
                         </x-ui.odoo-form-ui>
                     </div>
                     <div class="col-md-6">
-                        <x-ui.odoo-form-ui type="input" inputType="number" label="Scrap quantity ({{ $scrapMats->first()['uom_code'] ?? '' }})" name="quantity" id="disp_scrap_qty_{{ $modalId }}" step="any" min="0.0001" max="{{ $scrapMats->first()['scrap_left'] }}" :required="true" />
+                        <x-ui.odoo-form-ui type="input" inputType="number" label="Scrap quantity ({{ $scrapMats->first()['uom_code'] ?? '' }})" name="quantity" id="disp_scrap_qty_{{ $modalId }}" step="any" min="0.0001" :max="$scrapMats->first()['scrap_max'] !== '' ? $scrapMats->first()['scrap_max'] : null" :required="true" />
                     </div>
                     <div class="col-12">
                         <div class="p-2 rounded bg-light border fs-11 font-monospace" id="disp_scrap_info_{{ $modalId }}">{{ $scrapMats->first()['scrap_info'] }}</div>
@@ -230,27 +247,40 @@
         @endif
     </div>
 
-    {{-- 5. EXTRA USED: raw material consumed above BOM standard (already issued; no stock re-deduction) --}}
+    {{-- 5. EXTRA USED: any issued order material consumed above BOM standard (even if not in this op's BOM) --}}
     <div id="disp_panel_extra_{{ $modalId }}" class="disp-panel d-none">
-        @if($scrappableMats->isEmpty())
-            <div class="alert alert-light border fs-12 mb-0"><i class="feather-info text-primary me-1"></i>No raw materials on this operation.</div>
+        @if($extraLines->isEmpty())
+            <div class="alert alert-light border fs-12 mb-0"><i class="feather-info text-primary me-1"></i>No materials have been issued to this order yet.</div>
         @else
             <form method="POST" action="{{ route('production.mes.extra-material', $op->id) }}" id="disp_form_extra_{{ $modalId }}">
                 @csrf
                 <div class="row g-2.5 text-start">
                     <div class="col-md-8">
-                        <x-ui.odoo-form-ui type="select" label="Material" name="product_id" :required="true" :searchable="false">
-                            @foreach($scrappableMats as $mat)
-                                <option value="{{ $mat['id'] }}">{{ $mat['name'] }}@if(!empty($mat['uom'] ?? $mat['unit'] ?? null)) ({{ $mat['uom'] ?? $mat['unit'] }})@endif</option>
+                        <x-ui.odoo-form-ui type="select" label="Material" name="product_id" id="disp_extra_mat_{{ $modalId }}" :required="true" :searchable="false" onchange="onDispExtraMatChange('{{ $modalId }}', this)">
+                            @foreach($extraLines as $idx => $r)
+                                @php
+                                    $exBal = $op->getMaterialBalance($r->product_id);
+                                    $rwkIss = (float) ($reworkIssuedMap[$r->product_id] ?? 0);
+                                    $rwkNote = $rwkIss > 0 ? " (incl. {$fmtQ($rwkIss)} {$r->uom?->code} via rework)" : '';
+                                @endphp
+                                <option value="{{ $r->product_id }}"
+                                    data-remaining="{{ $exBal['remaining_qty'] }}"
+                                    data-balance-text="Issued: {{ $fmtQ($r->quantity_issued) }} {{ $r->uom?->code }}{{ $rwkNote }} • Used: {{ $fmtQ($exBal['consumed_qty']) }} {{ $r->uom?->code }} • Unused: {{ $fmtQ($exBal['remaining_qty']) }} {{ $r->uom?->code }}"
+                                    {{ $idx === 0 ? 'selected' : '' }}>
+                                    {{ $r->product?->name ?? ('Product #' . $r->product_id) }} — unused {{ $fmtQ($exBal['remaining_qty']) }} {{ $r->uom?->code }}
+                                </option>
                             @endforeach
                         </x-ui.odoo-form-ui>
                     </div>
                     <div class="col-md-4">
-                        <x-ui.odoo-form-ui type="input" inputType="number" label="Extra qty used" name="quantity" step="any" min="0.0001" :required="true" placeholder="e.g. 1" />
+                        @php $firstExtraRem = $op->getMaterialBalance($extraLines->first()->product_id)['remaining_qty']; @endphp
+                        <x-ui.odoo-form-ui type="input" inputType="number" label="Extra qty used" name="quantity" id="disp_extra_qty_{{ $modalId }}"
+                            step="any" min="0.0001" max="{{ $firstExtraRem > 0 ? $firstExtraRem : '' }}" :required="true" placeholder="e.g. 1" />
                     </div>
                     <div class="col-12">
-                        <x-ui.odoo-form-ui type="input" label="Reason" name="reason" :required="true" placeholder="Why more than BOM standard was consumed…" maxlength="500" />
-                        <small class="text-muted fs-11 d-block mt-1">Reduces this operation's remaining issued material balance without re-deducting store stock.</small>
+                        <div class="p-2 rounded bg-light border fs-11 font-monospace mb-2" id="disp_extra_balance_{{ $modalId }}">—</div>
+                        <x-ui.odoo-form-ui type="input" label="Reason" name="reason" :required="true" placeholder="Why this issued material was consumed here…" maxlength="500" />
+                        <small class="text-muted fs-11 d-block mt-1">Reduces the remaining unused issued balance without re-deducting store stock.</small>
                     </div>
                 </div>
             </form>
@@ -308,7 +338,12 @@
             if (!opt) return;
             const qty = document.getElementById('disp_scrap_qty_' + modalId);
             if (qty) {
-                qty.max = opt.getAttribute('data-left') || '';
+                const maxVal = opt.getAttribute('data-max');
+                if (maxVal && maxVal !== '') {
+                    qty.max = maxVal;
+                } else {
+                    qty.removeAttribute('max');
+                }
                 const label = qty.closest('.col-md-6')?.querySelector('label');
                 if (label) label.textContent = 'Scrap quantity (' + (opt.getAttribute('data-uom') || '') + ')';
             }
@@ -342,6 +377,18 @@
             }
         };
 
+        window.onDispExtraMatChange = function (modalId, selectEl) {
+            const opt = selectEl.options[selectEl.selectedIndex];
+            if (!opt) return;
+            const remaining = opt.getAttribute('data-remaining');
+            const balance = document.getElementById('disp_extra_balance_' + modalId);
+            if (balance) balance.textContent = opt.getAttribute('data-balance-text') || '—';
+            const qty = document.getElementById('disp_extra_qty_' + modalId);
+            if (qty) {
+                qty.max = (remaining && parseFloat(remaining) > 0) ? remaining : '';
+            }
+        };
+
         window.submitActiveDisposition = function (modalId) {
             const mode = ['scrap', 'offcut', 'return', 'extra'].find(function (m) {
                 const r = document.getElementById('disp_choice_' + m + '_' + modalId);
@@ -364,6 +411,8 @@
             if (offcutSelect) onDispOffcutChange('{{ $modalId }}', offcutSelect);
             const returnSelect = document.getElementById('disp_return_res_{{ $modalId }}');
             if (returnSelect) onDispReturnResChange('{{ $modalId }}', returnSelect);
+            const extraSelect = document.getElementById('disp_extra_mat_{{ $modalId }}');
+            if (extraSelect) onDispExtraMatChange('{{ $modalId }}', extraSelect);
             const checked = ['scrap', 'offcut', 'return', 'extra'].find(function (m) {
                 const r = document.getElementById('disp_choice_' + m + '_{{ $modalId }}');
                 return r && r.checked;

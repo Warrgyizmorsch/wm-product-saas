@@ -435,25 +435,12 @@ class OperationMaterialService
     {
         $ops ??= $this->orderedOperations($order);
 
-        // Exclude rework-specific material issues from the normal operation material pool
-        $reworkIssuedByProduct = \App\Domains\Production\Models\ProductionOrderIssue::withoutGlobalScopes()
-            ->where('tenant_id', $order->tenant_id)
-            ->where('production_order_id', $order->id)
-            ->whereNotNull('rework_order_id')
-            ->groupBy('product_id')
-            ->selectRaw('product_id, SUM(quantity_issued) as total_qty')
-            ->pluck('total_qty', 'product_id');
-
         $remaining = ProductionOrderReservation::withoutGlobalScopes()
             ->where('tenant_id', $order->tenant_id)
             ->where('production_order_id', $order->id)
             ->get()
             ->groupBy('product_id')
-            ->map(function ($g, $pid) use ($reworkIssuedByProduct) {
-                $issued = (float) $g->sum('quantity_issued');
-                $reworkIssued = (float) ($reworkIssuedByProduct[$pid] ?? 0.0);
-                return max(0.0, $issued - $reworkIssued);
-            })
+            ->map(fn ($g) => max(0.0, (float) $g->sum('quantity_issued')))
             ->all();
 
         $out = [];

@@ -125,8 +125,11 @@
             </div>
             <div class="col-md-2">
                 <div class="border p-3 rounded text-center bg-light-soft">
-                    <span class="text-muted fs-10 text-uppercase d-block mb-1">Material Cost Issued</span>
+                    <span class="text-muted fs-10 text-uppercase d-block mb-1">Material Cost Consumed</span>
                     <h5 class="fw-bold text-primary mb-0">{{ format_currency($rework->material_cost) }}</h5>
+                    @if(!$rework->material_consumption_logged && in_array($rework->status, ['draft', 'scheduled', 'running']))
+                        <small class="text-muted fs-10">Pending log</small>
+                    @endif
                 </div>
             </div>
             <div class="col-md-3">
@@ -164,7 +167,7 @@
             <div class="d-flex justify-content-between align-items-center mb-3">
                 <div>
                     <h5 class="fw-bold text-dark mb-0">Rework Material Consumption</h5>
-                    <span class="text-muted fs-11">Materials issued from inventory stores directly to this rework order via central Store Material Requests</span>
+                    <span class="text-muted fs-11">Shows only materials actually consumed in this rework order. Requests below feed the global order pool so leftover stock stays available for later steps.</span>
                 </div>
                 @if(in_array($rework->status, ['draft', 'scheduled', 'running']))
                     <button type="button" class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#requestMaterialModal">
@@ -205,42 +208,42 @@
                 <x-ui.odoo-form-ui type="table">
                     <thead>
                         <tr>
-                            <th style="width: 25%">Material / Item</th>
-                            <th style="width: 15%">Warehouse</th>
-                            <th style="width: 15%">Quantity</th>
-                            <th style="width: 15%">Unit Valuation</th>
-                            <th style="width: 15%">Total Cost</th>
-                            <th style="width: 15%">Issued At / By</th>
+                            <th style="width: 26%">Material / Item</th>
+                            <th style="width: 14%">Qty Consumed</th>
+                            <th style="width: 14%">Unit Valuation</th>
+                            <th style="width: 14%">Total Cost</th>
+                            <th style="width: 18%">Reason</th>
+                            <th style="width: 14%">Logged At / By</th>
                         </tr>
                     </thead>
                     <tbody>
-                        @forelse($rework->issues as $issue)
+                        @forelse($rework->materialConsumptions as $cons)
                             <tr>
                                 <td class="align-middle">
-                                    <div class="fw-bold text-dark fs-13">{{ $issue->product->name ?? 'Unknown Product' }}</div>
-                                    <div class="text-muted fs-11 font-monospace">{{ $issue->product->sku ?? '' }}</div>
-                                </td>
-                                <td class="align-middle text-muted fs-12">
-                                    {{ $issue->warehouse->name ?? '—' }}
+                                    <div class="fw-bold text-dark fs-13">{{ $cons->product->name ?? 'Unknown Product' }}</div>
+                                    <div class="text-muted fs-11 font-monospace">{{ $cons->product->sku ?? '' }}</div>
                                 </td>
                                 <td class="align-middle fw-bold font-monospace fs-12">
-                                    {{ number_format($issue->quantity_issued, 2) }} {{ $issue->product->uom?->name ?? 'Units' }}
+                                    {{ qty_format($cons->quantity) }} {{ $cons->product->uom?->code ?? $cons->product->uom?->name ?? 'Units' }}
                                 </td>
                                 <td class="align-middle font-monospace fs-12 text-muted">
-                                    {{ format_currency($issue->quantity_issued > 0 ? ($issue->total_cost / $issue->quantity_issued) : 0.0) }}
+                                    {{ format_currency($cons->unit_cost) }}
                                 </td>
                                 <td class="align-middle fw-bold font-monospace fs-12 text-primary">
-                                    {{ format_currency($issue->total_cost) }}
+                                    {{ format_currency($cons->total_cost) }}
+                                </td>
+                                <td class="align-middle text-muted fs-12">
+                                    {{ $cons->reason ?: '—' }}
                                 </td>
                                 <td class="align-middle text-muted fs-11">
-                                    <div>{{ $issue->issued_at?->format('d M Y, H:i') ?? '—' }}</div>
-                                    <span class="badge bg-soft-secondary text-secondary fs-10">{{ $issue->user->name ?? 'System' }}</span>
+                                    <div>{{ $cons->recorded_at?->format('d M Y, H:i') ?? '—' }}</div>
+                                    <span class="badge bg-soft-secondary text-secondary fs-10">{{ $cons->recorder->name ?? 'System' }}</span>
                                 </td>
                             </tr>
                         @empty
                             <tr>
                                 <td colspan="6" class="text-center py-3 text-muted fs-12">
-                                    <i class="feather-box me-1"></i>No additional materials have been issued for this rework order yet.
+                                    <i class="feather-box me-1"></i>{{ $rework->material_consumption_logged ? '0 material consumed in this rework order.' : 'No material consumption logged for this rework order yet.' }}
                                 </td>
                             </tr>
                         @endforelse
@@ -497,13 +500,9 @@
                                                 <i class="feather-pause me-1"></i>Pause
                                             </button>
                                         </form>
-                                        <form method="POST" action="{{ route('production.mes.complete', $mesSched->id) }}" class="d-inline-flex align-items-center gap-1">
-                                            @csrf
-                                            <input type="number" name="quantity_produced" step="0.0001" min="0" max="{{ $remainingReworkQty }}" value="{{ $remainingReworkQty }}" class="form-control form-control-sm font-monospace" style="width: 72px; height: 26px; padding: 2px 5px;" title="Good rework units">
-                                            <button type="submit" class="btn btn-xs btn-success" style="height: 26px;">
-                                                <i class="feather-check me-1"></i>Complete
-                                            </button>
-                                        </form>
+                                        <button type="button" class="btn btn-xs btn-success" style="height: 26px;" data-bs-toggle="modal" data-bs-target="#completeReworkMesModal">
+                                            <i class="feather-check me-1"></i>Complete
+                                        </button>
                                     @elseif($mesSched->status === 'paused')
                                         <form method="POST" action="{{ route('production.mes.resume', $mesSched->id) }}" class="d-inline me-1">
                                             @csrf
@@ -511,17 +510,20 @@
                                                 <i class="feather-play me-1"></i>Resume
                                             </button>
                                         </form>
-                                        <form method="POST" action="{{ route('production.mes.complete', $mesSched->id) }}" class="d-inline-flex align-items-center gap-1">
-                                            @csrf
-                                            <input type="number" name="quantity_produced" step="0.0001" min="0" max="{{ $remainingReworkQty }}" value="{{ $remainingReworkQty }}" class="form-control form-control-sm font-monospace" style="width: 72px; height: 26px; padding: 2px 5px;" title="Good rework units">
-                                            <button type="submit" class="btn btn-xs btn-success" style="height: 26px;">
-                                                <i class="feather-check me-1"></i>Complete
-                                            </button>
-                                        </form>
+                                        <button type="button" class="btn btn-xs btn-success" style="height: 26px;" data-bs-toggle="modal" data-bs-target="#completeReworkMesModal">
+                                            <i class="feather-check me-1"></i>Complete
+                                        </button>
                                     @elseif($mesSched->status === 'completed')
                                         <span class="text-success fw-bold fs-12"><i class="feather-check-circle me-1"></i>Completed</span>
                                     @else
                                         <span class="text-muted fs-12">{{ ucfirst($mesSched->status) }}</span>
+                                    @endif
+                                    @if(!in_array($mesSched->status, ['completed', 'cancelled'], true))
+                                        <span class="d-inline-block ms-1" data-bs-toggle="tooltip" data-bs-placement="top" title="Material Disposition (Scrap / Offcut / Return / Extra Used)">
+                                            <button type="button" class="btn btn-xs btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#materialDispositionModal{{ $mesOp->id }}">
+                                                <i class="feather-package"></i>
+                                            </button>
+                                        </span>
                                     @endif
                                 </td>
                             </tr>
@@ -568,6 +570,45 @@
                     </div>
                     <x-ui.textarea name="remarks" label="Remarks / Instructions" placeholder="Optional shift or rework notes..." rows="2" />
                 </x-ui.modal>
+
+                @include('modules.production.partials.material-disposition-modal', [
+                    'op' => $mesOp,
+                    'parentOp' => $rework->operation,
+                    'order' => $rework->originalOrder,
+                    'modalId' => 'materialDispositionModal' . $mesOp->id,
+                    'warehouses' => $warehouses,
+                ])
+
+                @if(in_array($mesSched->status, ['running', 'paused'], true))
+                    <x-ui.modal
+                        id="completeReworkMesModal"
+                        title="Complete / Log Rework — {{ $mesOp->operation_number }}"
+                        :centered="true"
+                        formAction="{{ route('production.mes.complete', $mesSched->id) }}"
+                        submitText="Confirm &amp; Log Rework">
+                        <div class="mb-3">
+                            <label class="form-label fs-12 fw-semibold text-dark">Good Rework Units <span class="text-danger">*</span></label>
+                            <input type="number" name="quantity_produced" step="0.0001" min="0" max="{{ $remainingReworkQty }}" value="{{ $remainingReworkQty }}" class="form-control form-control-sm font-monospace" required>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label fs-12 fw-semibold text-dark">Material Consumed Qty <span class="text-danger">*</span></label>
+                            <input type="number" name="rework_material_consumed_qty" id="rwk_mat_consumed_qty" step="0.0001" min="0" class="form-control form-control-sm font-monospace" placeholder="Enter 0 if no material consumed" required>
+                            <small class="text-muted fs-11 d-block mt-1">Mandatory: enter <strong>0</strong> if this rework used no raw material, or the exact qty consumed so only consumed cost is charged to rework.</small>
+                        </div>
+                        <div class="mb-3" id="rwk_mat_product_wrap" style="display: none;">
+                            <label class="form-label fs-12 fw-semibold text-dark">Material Consumed <span class="text-danger">*</span></label>
+                            <select name="rework_material_product_id" id="rwk_mat_product_id" class="form-select form-select-sm">
+                                <option value="">-- Select Issued Material --</option>
+                                @foreach($orderIssuedMaterials ?? [] as $mat)
+                                    <option value="{{ $mat['product_id'] }}" data-max="{{ $mat['remaining'] }}">
+                                        {{ $mat['name'] }} — unused {{ qty_format($mat['remaining']) }} {{ $mat['uom'] }} (issued {{ qty_format($mat['issued']) }} {{ $mat['uom'] }})
+                                    </option>
+                                @endforeach
+                            </select>
+                        </div>
+                        <x-ui.textarea name="remarks" label="Remarks" placeholder="Optional rework completion notes..." rows="2" />
+                    </x-ui.modal>
+                @endif
             @endif
         @else
         <div class="border-top pt-4">
@@ -763,6 +804,22 @@
         }
         updateReworkTimers();
         setInterval(updateReworkTimers, 1000);
+
+        const rwkQty = document.getElementById('rwk_mat_consumed_qty');
+        const rwkWrap = document.getElementById('rwk_mat_product_wrap');
+        const rwkProd = document.getElementById('rwk_mat_product_id');
+        function syncRwkMatReq() {
+            if (!rwkQty || !rwkWrap || !rwkProd) return;
+            const v = parseFloat(rwkQty.value);
+            const needMat = !isNaN(v) && v > 0;
+            rwkWrap.style.display = needMat ? '' : 'none';
+            rwkProd.required = needMat;
+            if (!needMat) rwkProd.value = '';
+        }
+        if (rwkQty) {
+            rwkQty.addEventListener('input', syncRwkMatReq);
+            syncRwkMatReq();
+        }
     });
 </script>
 @endpush

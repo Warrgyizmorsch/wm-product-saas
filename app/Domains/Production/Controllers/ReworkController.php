@@ -50,6 +50,8 @@ class ReworkController extends Controller
             'issues.product.uom',
             'issues.warehouse',
             'issues.user',
+            'materialConsumptions.product.uom',
+            'materialConsumptions.recorder',
         ]);
 
         $tenantId = require_tenant_id();
@@ -107,7 +109,28 @@ class ReworkController extends Controller
             ? app(\App\Domains\Production\Services\OperationShiftContextService::class)->getShiftContext($rework->mesScheduleOperation)
             : [];
 
-        return view('modules.production.quality.rework.show', compact('rework', 'warehouses', 'products', 'operatorOptions', 'reworkTimeLogs', 'reworkRevisionHistories', 'canAdjustReworkTime', 'reworkShiftContext', 'vendorReworkChallans', 'reworkAuditCosts'));
+        $orderIssuedMaterials = collect();
+        if ($rework->originalOrder) {
+            $balanceOp = $rework->mesOperation ?? $rework->operation;
+            $orderIssuedMaterials = $rework->originalOrder->reservations()
+                ->with(['product.uom', 'uom'])
+                ->where('quantity_issued', '>', 0)
+                ->get()
+                ->map(function ($r) use ($balanceOp) {
+                    $bal = $balanceOp ? $balanceOp->getMaterialBalance((int) $r->product_id) : ['remaining_qty' => (float) $r->quantity_issued];
+                    return [
+                        'product_id' => $r->product_id,
+                        'name' => $r->product?->name ?? ('Product #' . $r->product_id),
+                        'sku' => $r->product?->sku,
+                        'uom' => $r->uom?->code ?? $r->product?->uom?->code ?? '',
+                        'issued' => (float) $r->quantity_issued,
+                        'remaining' => (float) ($bal['remaining_qty'] ?? 0.0),
+                    ];
+                })
+                ->values();
+        }
+
+        return view('modules.production.quality.rework.show', compact('rework', 'warehouses', 'products', 'operatorOptions', 'reworkTimeLogs', 'reworkRevisionHistories', 'canAdjustReworkTime', 'reworkShiftContext', 'vendorReworkChallans', 'reworkAuditCosts', 'orderIssuedMaterials'));
     }
 
     public function startOp(Request $request, int $id)

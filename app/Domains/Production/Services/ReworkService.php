@@ -220,6 +220,112 @@ class ReworkService
     }
 
     /**
+     * Resolve weighted-average unit cost for a material issued to a production order.
+     */
+    public function resolveIssuedUnitCost(int $tenantId, int $orderId, int $productId): float
+    {
+        $issues = \App\Domains\Production\Models\ProductionOrderIssue::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('production_order_id', $orderId)
+            ->where('product_id', $productId)
+            ->with('batches.stockTransaction')
+            ->get();
+
+        $totalQty = 0.0;
+        $totalVal = 0.0;
+        $seenTxns = [];
+        foreach ($issues as $issue) {
+            $totalQty += (float) $issue->quantity_issued;
+            $issueTxnVal = 0.0;
+            foreach ($issue->batches as $b) {
+                $tx = $b->stockTransaction;
+                if ($tx && !isset($seenTxns[$tx->id])) {
+                    $seenTxns[$tx->id] = true;
+                    $issueTxnVal += (float) ($tx->total_value ?? 0.0);
+                }
+            }
+            $totalVal += $issueTxnVal;
+        }
+
+        if ($totalQty > 0 && $totalVal > 0) {
+            return round($totalVal / $totalQty, 4);
+        }
+
+        $product = \App\Domains\Inventory\Models\Product::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->find($productId);
+
+        return (float) ($product?->unit_cost ?? $product?->cost_price ?? 0.0);
+    }
+
+    /**
+     * Record actual material consumed by a rework order (deducts global order remaining_qty and adds ONLY consumed cost to rework).
+     */
+    public function recordMaterialConsumption(
+        ProductionReworkOrder $rework,
+        ProductionOrderOperation $mesOp,
+        int $productId,
+        float $quantity,
+        ?string $reason = null,
+        ?int $userId = null
+    ): \App\Domains\Production\Models\ProductionOrderMaterialExtra {
+        if ($quantity <= 0) {
+            throw new \InvalidArgumentException('Consumed material quantity must be greater than zero.');
+        }
+
+        $balance = $mesOp->getMaterialBalance($productId);
+        if ($balance['has_reservation'] && $balance['issued_qty'] > 0 && $quantity > ($balance['remaining_qty'] + 0.0001)) {
+            throw new \InvalidArgumentException(
+                'Cannot consume ' . rtrim(rtrim(number_format($quantity, 4, '.', ''), '0'), '.') . ': exceeds remaining unused issued quantity of ' . rtrim(rtrim(number_format($balance['remaining_qty'], 4, '.', ''), '0'), '.') . '.'
+            );
+        }
+
+        $actorId = $userId ?? auth()->id();
+        $unitCost = $this->resolveIssuedUnitCost((int) $rework->tenant_id, (int) $rework->original_production_order_id, $productId);
+        $totalCost = round($quantity * $unitCost, 4);
+
+        $row = \App\Domains\Production\Models\ProductionOrderMaterialExtra::create([
+            'tenant_id' => $rework->tenant_id,
+            'production_order_id' => $rework->original_production_order_id,
+            'production_order_operation_id' => $mesOp->id,
+            'rework_order_id' => $rework->id,
+            'production_batch_id' => $rework->batch_id,
+            'product_id' => $productId,
+            'quantity' => round($quantity, 4),
+            'unit_cost' => $unitCost,
+            'total_cost' => $totalCost,
+            'reason' => trim($reason ?: "Consumed in rework {$rework->rework_number}"),
+            'recorded_by' => $actorId,
+            'recorded_at' => now(),
+        ]);
+
+        $rework->material_consumed_cost = round((float) ($rework->material_consumed_cost ?? 0.0) + $totalCost, 4);
+        $rework->actual_cost = round((float) ($rework->actual_cost ?? 0.0) + $totalCost, 4);
+        $rework->material_consumption_logged = true;
+        $rework->save();
+
+        if ($rework->original_production_order_id && $totalCost > 0) {
+            ProductionCostAdjustment::create([
+                'tenant_id' => $rework->tenant_id,
+                'production_order_id' => $rework->original_production_order_id,
+                'adjustment_date' => now()->toDateString(),
+                'cost_component' => ProductionCostAdjustment::COMPONENT_MATERIAL,
+                'category' => ProductionCostAdjustment::CATEGORY_REWORK_EXPENSE,
+                'description' => "Rework Material Consumed for Rework Order {$rework->rework_number}",
+                'amount' => $totalCost,
+                'status' => 'recorded',
+                'notes' => "Logged {$quantity} unit(s) @ {$unitCost} on rework op {$mesOp->operation_number} (#{$mesOp->id})",
+                'created_by' => $actorId,
+                'updated_by' => $actorId,
+            ]);
+        }
+
+        app(ProductionReadinessRefresher::class)->forOrder((int) $rework->original_production_order_id);
+
+        return $row;
+    }
+
+    /**
      * Sync a rework order after its linked unscheduled MES operation logs progress or completes.
      * Reuses the live resource snapshot rates saved on the MES rework operation.
      */
@@ -229,7 +335,9 @@ class ReworkService
         float $setupMinutes,
         float $runMinutes,
         bool $isTargetReached,
-        ?int $userId = null
+        ?int $userId = null,
+        ?float $materialConsumedQty = null,
+        ?int $materialConsumedProductId = null
     ): void {
         if (!$mesOp->rework_order_id) {
             return;
@@ -238,6 +346,21 @@ class ReworkService
         $rework = ProductionReworkOrder::lockForUpdate()->find($mesOp->rework_order_id);
         if (!$rework) {
             return;
+        }
+
+        if ($materialConsumedQty !== null) {
+            $rework->material_consumption_logged = true;
+        }
+        if ($materialConsumedQty !== null && $materialConsumedQty > 0 && $materialConsumedProductId) {
+            $this->recordMaterialConsumption(
+                $rework,
+                $mesOp,
+                $materialConsumedProductId,
+                $materialConsumedQty,
+                "Consumed during rework execution ({$rework->rework_number})",
+                $userId
+            );
+            $rework->refresh();
         }
 
         $laborRatePerMin = (float) ($mesOp->labor_rate_per_minute ?? 0.0);
