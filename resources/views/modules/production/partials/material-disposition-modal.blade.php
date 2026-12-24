@@ -259,13 +259,13 @@
                                 </select>
                                 <input type="hidden" name="offcut_rows[0][measurement_type]" class="disp-offcut-type" value="{{ $firstMat['measurement_type'] ?? 'linear' }}">
                                 <div class="d-flex gap-1.5 align-items-center disp-offcut-linear disp-offcut-sheet">
-                                    <input type="number" name="offcut_rows[0][length]" step="0.1" min="0.01" class="form-control form-control-sm font-monospace disp-offcut-len" style="width: 118px;" placeholder="Len / pc (mm)">
+                                    <input type="number" name="offcut_rows[0][length]" step="0.1" min="0.01" class="form-control form-control-sm font-monospace disp-offcut-len" style="width: 142px;" placeholder="Len / pc (mm)">
                                 </div>
                                 <div class="d-flex gap-1.5 align-items-center disp-offcut-sheet d-none">
-                                    <input type="number" name="offcut_rows[0][width]" step="0.1" min="0.01" class="form-control form-control-sm font-monospace disp-offcut-wid" style="width: 118px;" placeholder="Wid / pc (mm)">
+                                    <input type="number" name="offcut_rows[0][width]" step="0.1" min="0.01" class="form-control form-control-sm font-monospace disp-offcut-wid" style="width: 142px;" placeholder="Wid / pc (mm)">
                                 </div>
                                 <div class="d-flex gap-1.5 align-items-center disp-offcut-weight d-none">
-                                    <input type="number" name="offcut_rows[0][weight]" step="0.001" min="0.01" class="form-control form-control-sm font-monospace disp-offcut-wt" style="width: 110px;" placeholder="Weight (kg)">
+                                    <input type="number" name="offcut_rows[0][weight]" step="0.001" min="0.01" class="form-control form-control-sm font-monospace disp-offcut-wt" style="width: 128px;" placeholder="Weight (kg)">
                                     <input type="hidden" name="offcut_rows[0][weight_unit]" value="kg">
                                 </div>
                                 <div class="d-flex gap-1 align-items-center disp-offcut-linear disp-offcut-sheet disp-offcut-count">
@@ -445,6 +445,59 @@
             });
         };
 
+        window.refreshDispScrapInfo = function (modalId) {
+            const box = document.getElementById('disp_scrap_rows_' + modalId);
+            const info = document.getElementById('disp_scrap_info_' + modalId);
+            if (!box || !info) return;
+            const isPool = !!document.getElementById('disp_scrap_src_pool_' + modalId)?.checked;
+            const seen = {};
+            const lines = [];
+            box.querySelectorAll('.disp-scrap-sel').forEach(function (sel) {
+                const opt = sel.options[sel.selectedIndex];
+                if (!opt || !sel.value || seen[sel.value]) return;
+                seen[sel.value] = true;
+                const label = opt.text.split('(')[0].trim();
+                const txt = (isPool ? opt.getAttribute('data-info-pool') : opt.getAttribute('data-info-consumed')) || '';
+                const div = document.createElement('div');
+                const strong = document.createElement('strong');
+                strong.textContent = label + ': ';
+                div.appendChild(strong);
+                div.appendChild(document.createTextNode(txt));
+                lines.push(div);
+            });
+            info.innerHTML = '';
+            lines.forEach(function (d) { info.appendChild(d); });
+        };
+
+        window.refreshDispOffcutInfo = function (modalId) {
+            const box = document.getElementById('disp_offcut_rows_' + modalId);
+            const bal = document.getElementById('disp_offcut_balance_' + modalId);
+            if (!box || !bal) return;
+            const isPool = !!document.getElementById('disp_offcut_src_pool_' + modalId)?.checked;
+            const seen = {};
+            const lines = [];
+            box.querySelectorAll('.disp-offcut-sel').forEach(function (sel) {
+                const opt = sel.options[sel.selectedIndex];
+                if (!opt || !sel.value || seen[sel.value]) return;
+                seen[sel.value] = true;
+                const label = opt.text.split('(')[0].trim();
+                const uom = opt.getAttribute('data-uom') || '';
+                const cap = isPool ? opt.getAttribute('data-remaining') : opt.getAttribute('data-consumed-avail');
+                const issued = parseFloat(opt.getAttribute('data-issued') || '0');
+                const capTxt = issued > 0 && cap !== null && cap !== ''
+                    ? ` • ${isPool ? 'Unused pool' : 'From consumed avail'} (max): ${cap} ${uom}`
+                    : '';
+                const div = document.createElement('div');
+                const strong = document.createElement('strong');
+                strong.textContent = label + ': ';
+                div.appendChild(strong);
+                div.appendChild(document.createTextNode((opt.getAttribute('data-balance-text') || 'No issue history') + capTxt));
+                lines.push(div);
+            });
+            bal.innerHTML = '';
+            lines.forEach(function (d) { bal.appendChild(d); });
+        };
+
         window.onDispScrapChange = function (modalId, selectEl) {
             const row = selectEl ? selectEl.closest('.disp-scrap-row') : null;
             if (row) {
@@ -456,10 +509,8 @@
                     tInp.value = opt.getAttribute('data-measurement-type') || 'linear';
                     onDispScrapSplitToggle(modalId);
                 }
-                const info = document.getElementById('disp_scrap_info_' + modalId);
-                const isPool = !!document.getElementById('disp_scrap_src_pool_' + modalId)?.checked;
-                if (info && opt) info.textContent = (isPool ? opt.getAttribute('data-info-pool') : opt.getAttribute('data-info-consumed')) || '';
             }
+            refreshDispScrapInfo(modalId);
             validateDispScrapRows(modalId);
         };
 
@@ -566,17 +617,7 @@
                     if (rm) rm.classList.toggle('d-none', rows.length <= 1);
                 });
             }
-            const bal = document.getElementById('disp_offcut_balance_' + modalId);
-            if (bal && row === document.querySelector('#disp_offcut_rows_' + modalId + ' .disp-offcut-row')) {
-                const isPool = !!document.getElementById('disp_offcut_src_pool_' + modalId)?.checked;
-                const uom = opt.getAttribute('data-uom') || '';
-                const cap = isPool ? opt.getAttribute('data-remaining') : opt.getAttribute('data-consumed-avail');
-                const issued = parseFloat(opt.getAttribute('data-issued') || '0');
-                const capTxt = issued > 0 && cap !== null && cap !== ''
-                    ? ` • ${isPool ? 'Unused pool' : 'From consumed avail'} (max): ${cap} ${uom}`
-                    : '';
-                bal.textContent = (opt.getAttribute('data-balance-text') || 'No issue history') + capTxt;
-            }
+            refreshDispOffcutInfo(modalId);
             updateDispOffcutPreview(modalId);
         };
 
@@ -724,6 +765,7 @@
                 if (rm && scrapRowsBox.querySelectorAll('.disp-scrap-row').length > 1) {
                     rm.closest('.disp-scrap-row').remove();
                     syncDispScrapRemoveBtns('{{ $modalId }}');
+                    refreshDispScrapInfo('{{ $modalId }}');
                     validateDispScrapRows('{{ $modalId }}');
                 }
             });
