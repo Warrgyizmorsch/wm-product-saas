@@ -47,36 +47,47 @@ class RemnantInventoryService
             }
 
             $measurementType = $data['measurement_type'] ?? InventoryRemnant::TYPE_LINEAR;
+            $sourceMode = ($data['source_mode'] ?? 'from_consumed') === 'from_pool' ? 'from_pool' : 'from_consumed';
 
             // Calculate canonical product quantity
             $canonicalQty = $this->calculateCanonicalQuantity($product, $measurementType, $data);
 
-            // Remaining Quantity Protection
+            // Quantity Protection for BOTH modes:
+            // - from_pool: cannot exceed remaining unused issued balance (remaining_qty)
+            // - from_consumed: cannot exceed consumed qty minus already-logged from_consumed scraps & offcuts (and never issued_qty)
             $sourceOpId = $data['source_production_order_operation_id'] ?? null;
             $sourceOrderId = $data['source_production_order_id'] ?? null;
-            if ($sourceOpId) {
-                $sourceOp = \App\Domains\Production\Models\ProductionOrderOperation::where('tenant_id', $tenantId)->find($sourceOpId);
-                if ($sourceOp) {
-                    $balance = $sourceOp->getMaterialBalance($product->id);
+            if (empty($data['skip_balance_check'])) {
+                $checkOp = $sourceOpId
+                    ? \App\Domains\Production\Models\ProductionOrderOperation::where('tenant_id', $tenantId)->find($sourceOpId)
+                    : ($sourceOrderId ? \App\Domains\Production\Models\ProductionOrderOperation::where('tenant_id', $tenantId)->where('production_order_id', $sourceOrderId)->first() : null);
+
+                if ($checkOp) {
+                    $balance = $checkOp->getMaterialBalance($product->id);
                     if ($balance['has_reservation'] && $balance['issued_qty'] > 0) {
-                        if ($canonicalQty > ($balance['remaining_qty'] + 0.0001)) {
-                            throw new InvalidArgumentException(
-                                "Cannot save offcut of " . number_format($canonicalQty, 4) . ": Exceeds remaining disposable material quantity of " . number_format($balance['remaining_qty'], 4) . "."
-                            );
-                        }
-                    }
-                }
-            } elseif ($sourceOrderId) {
-                $firstOp = \App\Domains\Production\Models\ProductionOrderOperation::where('tenant_id', $tenantId)
-                    ->where('production_order_id', $sourceOrderId)
-                    ->first();
-                if ($firstOp) {
-                    $balance = $firstOp->getMaterialBalance($product->id);
-                    if ($balance['has_reservation'] && $balance['issued_qty'] > 0) {
-                        if ($canonicalQty > ($balance['remaining_qty'] + 0.0001)) {
-                            throw new InvalidArgumentException(
-                                "Cannot save offcut of " . number_format($canonicalQty, 4) . ": Exceeds remaining disposable material quantity of " . number_format($balance['remaining_qty'], 4) . "."
-                            );
+                        if ($sourceMode === 'from_pool') {
+                            if ($canonicalQty > ($balance['remaining_qty'] + 0.0001)) {
+                                throw new InvalidArgumentException(
+                                    "Cannot save offcut of " . number_format($canonicalQty, 4) . ": Exceeds remaining unused issued quantity of " . number_format($balance['remaining_qty'], 4) . "."
+                                );
+                            }
+                        } else {
+                            $alreadyFromConsumedScrap = (float) \App\Domains\Production\Models\ProductionOrderScrap::where('tenant_id', $tenantId)
+                                ->where('production_order_id', $checkOp->production_order_id)
+                                ->where('product_id', $product->id)
+                                ->where('source_mode', 'from_consumed')
+                                ->sum('quantity');
+                            $alreadyFromConsumedRemnant = (float) InventoryRemnant::where('tenant_id', $tenantId)
+                                ->where('source_production_order_id', $checkOp->production_order_id)
+                                ->where('product_id', $product->id)
+                                ->where('source_mode', 'from_consumed')
+                                ->sum('initial_quantity');
+                            $consumedAvail = max(0.0, round(min($balance['issued_qty'], $balance['consumed_qty']) - $alreadyFromConsumedScrap - $alreadyFromConsumedRemnant, 4));
+                            if ($canonicalQty > ($consumedAvail + 0.0001)) {
+                                throw new InvalidArgumentException(
+                                    "Cannot save offcut of " . number_format($canonicalQty, 4) . ": Exceeds available consumed quantity of " . number_format($consumedAvail, 4) . " (issued " . number_format($balance['issued_qty'], 4) . ")."
+                                );
+                            }
                         }
                     }
                 }
@@ -106,8 +117,14 @@ class RemnantInventoryService
             }
             $code = $prefix . str_pad((string) $nextNum, 5, '0', STR_PAD_LEFT);
 
-            // Unit cost resolution (proportional valuation)
-            $unitCost = (float) ($data['unit_cost'] ?? $product->unit_cost ?? $product->cost_price ?? 0.0);
+            // Unit cost resolution (prefer actual weighted-avg issued cost when linked to an order)
+            if (isset($data['unit_cost'])) {
+                $unitCost = (float) $data['unit_cost'];
+            } elseif (!empty($sourceOrderId)) {
+                $unitCost = app(\App\Domains\Production\Services\ReworkService::class)->resolveIssuedUnitCost($tenantId, (int) $sourceOrderId, $product->id);
+            } else {
+                $unitCost = (float) ($product->unit_cost ?? $product->cost_price ?? 0.0);
+            }
 
             $remnant = InventoryRemnant::create([
                 'tenant_id' => $tenantId,
@@ -116,6 +133,7 @@ class RemnantInventoryService
                 'warehouse_id' => $data['warehouse_id'] ?? null,
                 'warehouse_location' => $data['warehouse_location'] ?? $data['rack_bin'] ?? null,
                 'measurement_type' => $measurementType,
+                'source_mode' => $sourceMode,
                 'status' => $status,
                 'parent_batch_id' => $data['parent_batch_id'] ?? null,
                 'heat_number' => $data['heat_number'] ?? null,
@@ -143,14 +161,27 @@ class RemnantInventoryService
                 'notes' => $data['notes'] ?? null,
             ]);
 
-            // WIP Costing Integration: Credit source order WIP balance
+            // WIP Costing Integration: Credit source order WIP balance & record in WIP History
             if (!empty($remnant->source_production_order_id)) {
                 $remnantValue = round($canonicalQty * $unitCost, 4);
+                $wipSvc = app(ProductionWipService::class);
                 if ($remnantValue > 0) {
-                    app(ProductionWipService::class)->deductMaterialCost(
+                    $wipSvc->deductMaterialCost(
                         $remnant->source_production_order_id,
                         $remnantValue
                     );
+                }
+                $wipSvc->logMaterialTransaction(
+                    (int) $remnant->source_production_order_id,
+                    'material_offcut_saved',
+                    $canonicalQty,
+                    -$remnantValue,
+                    $remnant->source_production_order_operation_id ? (int) $remnant->source_production_order_operation_id : null,
+                    "Offcut saved ({$remnant->remnant_code}, {$sourceMode}): {$product->name}",
+                    $userId
+                );
+                if ($sourceMode === 'from_pool') {
+                    app(\App\Domains\Production\Services\ProductionReadinessRefresher::class)->forOrder((int) $remnant->source_production_order_id);
                 }
             }
 
@@ -343,26 +374,24 @@ class RemnantInventoryService
             $remnant->current_length = 0.0000;
             $remnant->save();
 
-            // Delegate to production scrap execution if order context exists
-            if ($remnant->source_production_order_id) {
-                app(ProductionExecutionService::class)->logScrap(
-                    $remnant->source_production_order_id,
-                    $remnant->source_production_order_operation_id,
-                    $remnant->product_id,
-                    $scrappedQty,
-                    "Remnant #{$remnant->remnant_code} scrapped: {$reason}",
-                    $userId,
-                    $remnant->warehouse_id
-                );
-            }
+            // Standalone remnant scrap: do NOT write to production_order_scraps on the origin order
+            // (origin lineage stays on inventory_remnants.source_production_order_id with no double-reduction).
+            $scrapCost = round($scrappedQty * (float) $remnant->unit_cost, 2);
+            app(\App\Domains\Production\Services\ScrapService::class)->createScrapDisposal($remnant->tenant_id, [
+                'ncr_id' => null,
+                'category' => 'raw_material',
+                'reason_code' => 'damage',
+                'quantity' => $scrappedQty,
+                'cost' => $scrapCost,
+            ]);
 
-            // Write ledger entry
+            // Write standalone ledger entry on the remnant
             InventoryRemnantConsumption::create([
                 'tenant_id' => $remnant->tenant_id,
                 'remnant_id' => $remnant->id,
-                'event_type' => InventoryRemnantConsumption::EVENT_CONSUMPTION,
-                'production_order_id' => $remnant->source_production_order_id,
-                'production_order_operation_id' => $remnant->source_production_order_operation_id,
+                'event_type' => InventoryRemnantConsumption::EVENT_SCRAP,
+                'production_order_id' => null,
+                'production_order_operation_id' => null,
                 'consumed_quantity' => $scrappedQty,
                 'consumed_length' => $scrappedLength,
                 'remaining_quantity' => 0.0000,
@@ -371,7 +400,7 @@ class RemnantInventoryService
                 'total_cost' => round($scrappedQty * $remnant->unit_cost, 4),
                 'performed_by' => $userId,
                 'performed_at' => now(),
-                'notes' => "Scrapped remnant: {$reason}",
+                'notes' => "Scrapped remnant #{$remnant->remnant_code}: {$reason}",
             ]);
 
             return $remnant;

@@ -245,6 +245,12 @@
                 </div>
             </div>
 
+            @if($wip->order)
+                <div class="col-12">
+                    @include('modules.production.partials.unused-material-warning', ['order' => $wip->order])
+                </div>
+            @endif
+
             @if(config('production.temp_flow') && $wip->order)
                 {{-- Temp no-BOM flow: raw materials consumed on this WIP's order, by operation / material / log --}}
                 <div class="col-12">
@@ -288,6 +294,10 @@
                                                                     'operation_completed' => 'bg-soft-success text-success',
                                                                     'transferred' => 'bg-soft-warning text-warning',
                                                                     'converted_to_finished_goods' => 'bg-success text-white',
+                                                                    'material_returned' => 'bg-soft-secondary text-dark',
+                                                                    'material_offcut_saved' => 'bg-soft-info text-info',
+                                                                    'material_scrapped' => 'bg-soft-danger text-danger',
+                                                                    'material_extra_consumed' => 'bg-soft-warning text-dark',
                                                                     default => 'bg-soft-secondary text-secondary'
                                                                 };
                                                             @endphp
@@ -317,9 +327,11 @@
                                                                 </div>
                                                             @endif
                                                         </td>
-                                                        <td class="text-end text-success fw-semibold">
+                                                        <td class="text-end fw-semibold {{ $tx->cost_added < 0 ? 'text-danger' : 'text-success' }}">
                                                              @if($tx->cost_added > 0)
                                                                  +{{ format_currency($tx->cost_added) }}
+                                                             @elseif($tx->cost_added < 0)
+                                                                 -{{ format_currency(abs($tx->cost_added)) }}
                                                              @else
                                                                 —
                                                             @endif

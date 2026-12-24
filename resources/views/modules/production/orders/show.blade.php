@@ -328,6 +328,8 @@
 
 @section('content')
 
+    @include('modules.production.partials.unused-material-warning', ['order' => $order])
+
     {{-- ── Workflow Next Step Guidance Component (Placed outside panel, matching mockup) ── --}}
     <x-ui.workflow-guide :title="__('production.whats_next')">
         @if($order->isDraft())

@@ -234,6 +234,8 @@
                                 <td>
                                     @if($entry->event_type === 'split')
                                         <span class="badge bg-warning-subtle text-warning fw-bold text-uppercase fs-10">Physical Split</span>
+                                    @elseif($entry->event_type === 'scrap')
+                                        <span class="badge bg-danger-subtle text-danger fw-bold text-uppercase fs-10">Scrapped</span>
                                     @else
                                         <span class="badge bg-primary-subtle text-primary fw-bold text-uppercase fs-10">Production Consumption</span>
                                     @endif

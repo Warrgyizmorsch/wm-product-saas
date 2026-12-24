@@ -14,6 +14,7 @@ class InventoryRemnantConsumption extends BaseModel
 
     public const EVENT_CONSUMPTION = 'consumption';
     public const EVENT_SPLIT = 'split';
+    public const EVENT_SCRAP = 'scrap';
 
     protected $fillable = [
         'tenant_id',

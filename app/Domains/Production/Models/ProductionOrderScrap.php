@@ -28,6 +28,7 @@ class ProductionOrderScrap extends BaseModel
         'quantity',
         'reason',
         'scrap_type',
+        'source_mode',
         'measurement_type',
         'length',
         'width',

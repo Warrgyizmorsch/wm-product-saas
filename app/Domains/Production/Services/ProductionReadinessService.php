@@ -787,8 +787,9 @@ class ProductionReadinessService
             $pid = (int) ($line['product_id'] ?? 0);
             $perUnit = (float) $line['per_unit'];
             $extraUsed = (float) ($extraByProduct[$pid] ?? 0.0);
-            $standardUsed = round($perUnit * $made, 4);
-            $totalUsed = round($standardUsed + $extraUsed, 4);
+            // Global poolAllocation() already deducts all order extras / from_pool losses before handing out $line['issued'],
+            // so only standard consumption ($perUnit * $made) is subtracted here to avoid double-deducting.
+            $totalUsed = round($perUnit * $made, 4);
             $issued = (float) $line['issued'];
             $matLeft = max(0.0, round($issued - $totalUsed, 4));
             $unitsLeft = $perUnit > 0 ? max(0.0, round($matLeft / $perUnit, 4)) : $toMake;

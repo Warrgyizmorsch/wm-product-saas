@@ -540,16 +540,18 @@ class ProductionOrderOperation extends BaseModel
         }
         $consumedQty = min($issuedQty, max(0.0, $consumedQty));
 
-        // 2. Already disposed Scrap for this product on this production order
+        // 2. Already disposed Scrap taken FROM THE UNUSED POOL (from_consumed drops do not reduce remaining_qty)
         $scrappedQty = (float) ProductionOrderScrap::where('tenant_id', $this->tenant_id)
             ->where('production_order_id', $this->production_order_id)
             ->where('product_id', $productId)
+            ->when(\Illuminate\Support\Facades\Schema::hasColumn('production_order_scraps', 'source_mode'), fn ($q) => $q->where('source_mode', 'from_pool'))
             ->sum('quantity');
 
-        // 3. Already saved Remnants for this product on this production order
+        // 3. Already saved Remnants taken FROM THE UNUSED POOL (from_consumed offcuts do not reduce remaining_qty)
         $remnantedQty = (float) \App\Domains\Inventory\Models\InventoryRemnant::where('tenant_id', $this->tenant_id)
             ->where('source_production_order_id', $this->production_order_id)
             ->where('product_id', $productId)
+            ->when(\Illuminate\Support\Facades\Schema::hasColumn('inventory_remnants', 'source_mode'), fn ($q) => $q->where('source_mode', 'from_pool'))
             ->sum('initial_quantity');
 
         // 4. Extra raw material consumed beyond BOM standard on this production order

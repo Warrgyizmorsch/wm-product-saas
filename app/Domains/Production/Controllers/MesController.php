@@ -507,6 +507,155 @@ class MesController extends Controller
     {
         abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.execute'), 403);
 
+        if (is_array($request->input('scrap_rows')) && count($request->input('scrap_rows')) > 0) {
+            $request->validate([
+                'source_mode' => 'nullable|string|in:from_consumed,from_pool',
+                'scrap_rows' => 'required|array|min:1',
+                'scrap_rows.*.product_id' => 'required|integer',
+                'scrap_rows.*.quantity' => 'required|numeric|min:0.0001',
+                'reason' => 'nullable|string|max:255',
+                'batch_id' => 'nullable|integer',
+            ]);
+
+            try {
+                $tenantId = require_tenant_id();
+                $userId = auth()->id();
+                $orderOp = ProductionOrderOperation::where('tenant_id', $tenantId)->findOrFail($op);
+                $sourceMode = $request->input('source_mode', 'from_consumed') === 'from_pool' ? 'from_pool' : 'from_consumed';
+                $batchId = $request->input('batch_id');
+                $outputPid = $orderOp->product_id ?? $orderOp->source_product_id ?? $orderOp->order?->product_id;
+                $reason = $request->input('reason') ?: 'Process scrap';
+                $saveAsOffcut = ($sourceMode === 'from_pool' && $request->boolean('save_as_offcut'));
+
+                $validRows = [];
+                $totalsByProduct = [];
+                foreach ($request->input('scrap_rows') as $row) {
+                    $pid = (int) ($row['product_id'] ?? 0);
+                    $qty = (float) ($row['quantity'] ?? 0);
+                    if ($pid > 0 && $qty > 0) {
+                        $validRows[] = ['product_id' => $pid, 'quantity' => round($qty, 4)];
+                        $totalsByProduct[$pid] = ($totalsByProduct[$pid] ?? 0.0) + $qty;
+                    }
+                }
+                if ($validRows === []) {
+                    throw new InvalidArgumentException('Add at least one scrap row with quantity > 0.');
+                }
+
+                // Pre-check combined totals per product
+                $offcutCanonicalQty = 0.0;
+                $offcutType = null;
+                $splitProdId = $validRows[0]['product_id'];
+                if ($saveAsOffcut) {
+                    $splitProd = \App\Domains\Inventory\Models\Product::withoutGlobalScopes()->where('tenant_id', $tenantId)->findOrFail($splitProdId);
+                    $measService = app(\App\Domains\Inventory\Services\MaterialMeasurementService::class);
+                    $offcutType = $request->input('offcut_measurement_type') ?: $measService->inferMeasurementType($splitProd);
+                    $offcutCanonicalQty = $measService->calculateCanonicalQuantity($splitProd, $offcutType, [
+                        'length' => $request->input('offcut_length'),
+                        'width' => $request->input('offcut_width'),
+                        'weight' => $request->input('offcut_weight'),
+                        'weight_unit' => $request->input('offcut_weight_unit', 'kg'),
+                        'pieces' => (int) ($request->input('offcut_pieces') ?: 1),
+                    ]);
+                }
+
+                foreach ($totalsByProduct as $pid => $sumQty) {
+                    $prod = \App\Domains\Inventory\Models\Product::withoutGlobalScopes()->where('tenant_id', $tenantId)->find($pid);
+                    if (!$prod) {
+                        throw new InvalidArgumentException("Product #{$pid} does not exist.");
+                    }
+                    $bal = $orderOp->getMaterialBalance($pid);
+                    if ($bal['has_reservation'] && $bal['issued_qty'] > 0) {
+                        if ($sourceMode === 'from_pool') {
+                            $need = $sumQty + (($saveAsOffcut && $pid === $splitProdId) ? $offcutCanonicalQty : 0.0);
+                            if ($need > $bal['remaining_qty'] + 0.0001) {
+                                throw new InvalidArgumentException("Cannot log " . number_format($need, 4) . " of {$prod->name} from pool: exceeds remaining unused qty of " . number_format($bal['remaining_qty'], 4) . ".");
+                            }
+                        } else {
+                            $fcScrap = (float) ProductionOrderScrap::where('tenant_id', $tenantId)->where('production_order_id', $orderOp->production_order_id)->where('product_id', $pid)->where('source_mode', 'from_consumed')->sum('quantity');
+                            $fcRem = (float) \App\Domains\Inventory\Models\InventoryRemnant::where('tenant_id', $tenantId)->where('source_production_order_id', $orderOp->production_order_id)->where('product_id', $pid)->where('source_mode', 'from_consumed')->sum('initial_quantity');
+                            $consAvail = max(0.0, round(min($bal['issued_qty'], $bal['consumed_qty']) - $fcScrap - $fcRem, 4));
+                            if ($sumQty > $consAvail + 0.0001) {
+                                throw new InvalidArgumentException("Cannot log " . number_format($sumQty, 4) . " of {$prod->name}: exceeds consumed available qty of " . number_format($consAvail, 4) . ".");
+                            }
+                        }
+                    }
+                }
+
+                $createdRemCode = null;
+                DB::transaction(function () use ($tenantId, $orderOp, $validRows, $sourceMode, $batchId, $outputPid, $reason, $userId, $saveAsOffcut, $splitProdId, $offcutType, $request, &$createdRemCode) {
+                    $wipSvc = app(\App\Domains\Production\Services\ProductionWipService::class);
+                    foreach ($validRows as $row) {
+                        $pid = $row['product_id'];
+                        $qty = $row['quantity'];
+                        $prodName = \App\Domains\Inventory\Models\Product::where('id', $pid)->value('name') ?? ('#' . $pid);
+                        ProductionOrderScrap::create([
+                            'tenant_id' => $tenantId,
+                            'company_id' => $orderOp->company_id ?? $orderOp->order?->company_id ?? company_id(),
+                            'branch_id' => $orderOp->branch_id ?? $orderOp->order?->branch_id ?? branch_id(),
+                            'production_order_id' => $orderOp->production_order_id,
+                            'production_order_operation_id' => $orderOp->id,
+                            'production_batch_id' => $batchId,
+                            'product_id' => $pid,
+                            'quantity' => $qty,
+                            'reason' => $reason,
+                            'scrap_type' => 'operational_loss',
+                            'source_mode' => $sourceMode,
+                            'recorded_by' => $userId,
+                            'recorded_at' => now(),
+                        ]);
+                        if ($pid === (int) $outputPid) {
+                            $orderOp->quantity_scrapped += $qty;
+                            $orderOp->save();
+                        }
+                        $wipSvc->logMaterialTransaction(
+                            (int) $orderOp->production_order_id,
+                            'material_scrapped',
+                            $qty,
+                            0.0,
+                            $orderOp->id,
+                            "Scrap logged ({$sourceMode}): {$qty} of {$prodName} — {$reason}",
+                            $userId
+                        );
+                    }
+                    if ($saveAsOffcut && $offcutType) {
+                        $whId = \App\Domains\Production\Models\ProductionOrderIssue::where('tenant_id', $tenantId)
+                            ->where('production_order_id', $orderOp->production_order_id)
+                            ->where('product_id', $splitProdId)
+                            ->whereNotNull('warehouse_id')->latest('id')->value('warehouse_id')
+                            ?: \App\Domains\Inventory\Models\Warehouse::where('tenant_id', $tenantId)->where('is_default', true)->value('id');
+                        $rem = app(\App\Domains\Inventory\Services\RemnantInventoryService::class)->registerRemnant($tenantId, [
+                            'product_id' => $splitProdId,
+                            'measurement_type' => $offcutType,
+                            'source_mode' => 'from_pool',
+                            'skip_balance_check' => true,
+                            'length' => $request->filled('offcut_length') ? (float) $request->input('offcut_length') : null,
+                            'width' => $request->filled('offcut_width') ? (float) $request->input('offcut_width') : null,
+                            'weight' => $request->filled('offcut_weight') ? (float) $request->input('offcut_weight') : null,
+                            'weight_unit' => $request->input('offcut_weight_unit', 'kg'),
+                            'pieces' => (int) ($request->input('offcut_pieces') ?: 1),
+                            'warehouse_id' => $whId,
+                            'warehouse_location' => $request->input('offcut_warehouse_location'),
+                            'parent_batch_id' => $batchId,
+                            'source_production_order_id' => $orderOp->production_order_id,
+                            'source_production_order_operation_id' => $orderOp->id,
+                            'notes' => "Miscut split saved alongside scrap on {$orderOp->operation_number}",
+                        ], $userId);
+                        $createdRemCode = $rem->remnant_code;
+                    }
+                });
+
+                if ($sourceMode === 'from_pool') {
+                    app(\App\Domains\Production\Services\ProductionReadinessRefresher::class)->forOrder((int) $orderOp->production_order_id);
+                }
+
+                $cnt = count($validRows);
+                $splitMsg = $createdRemCode ? " Reusable offcut [{$createdRemCode}] saved." : '';
+                return redirect()->back()->with('success', "Recorded {$cnt} scrap row(s) successfully.{$splitMsg}");
+            } catch (\Throwable $e) {
+                return redirect()->back()->with('error', $e->getMessage());
+            }
+        }
+
         $request->validate([
             'quantity' => 'nullable|numeric|min:0.0001',
             'reason' => 'nullable|string|max:255', // QU-01: the MES box sends none — "Process scrap (within BOM %)"
@@ -580,21 +729,57 @@ class MesController extends Controller
                 $reason = $allowance !== null ? 'Process scrap (BOM est. ' . rtrim(rtrim(number_format($allowance['scrap_pct'], 4, '.', ''), '0'), '.') . '%)' : 'Process scrap';
             }
 
-            // Remaining Quantity Protection
-            $balance = $orderOp->getMaterialBalance((int) $productId);
-            if ($balance['has_reservation'] && $balance['issued_qty'] > 0) {
-                if ($qty > ($balance['remaining_qty'] + 0.0001)) {
-                    throw new InvalidArgumentException(
-                        "Cannot log scrap of " . number_format($qty, 4) . ": Exceeds remaining disposable material quantity of " . number_format($balance['remaining_qty'], 4) . "."
-                    );
-                }
-            }
-
             $scrapType = $request->input('scrap_type', 'operational_loss');
+            $sourceMode = $request->input('source_mode', 'from_consumed') === 'from_pool' ? 'from_pool' : 'from_consumed';
+            $saveAsOffcut = ($sourceMode === 'from_pool' && $request->boolean('save_as_offcut'));
             $storageLocation = $request->input('storage_location');
             $remarks = $request->input('remarks');
 
-            DB::transaction(function () use ($tenantId, $orderOp, $qty, $reason, $batchId, $productId, $userId, $isOutputProduct, $scrapType, $scrapWarehouseId, $storageLocation, $measurementType, $request) {
+            // Remaining Quantity Protection: only when taken from the unused pool / needs replacement
+            $balance = $orderOp->getMaterialBalance((int) $productId);
+            $offcutCanonicalQty = 0.0;
+            $offcutType = null;
+            if ($saveAsOffcut) {
+                $measService = app(\App\Domains\Inventory\Services\MaterialMeasurementService::class);
+                $offcutType = $request->input('offcut_measurement_type') ?: $measService->inferMeasurementType($product);
+                $offcutCanonicalQty = $measService->calculateCanonicalQuantity($product, $offcutType, [
+                    'length' => $request->input('offcut_length'),
+                    'width' => $request->input('offcut_width'),
+                    'weight' => $request->input('offcut_weight'),
+                    'weight_unit' => $request->input('offcut_weight_unit', 'kg'),
+                    'pieces' => (int) ($request->input('offcut_pieces') ?: 1),
+                ]);
+            }
+            if ($balance['has_reservation'] && $balance['issued_qty'] > 0) {
+                if ($sourceMode === 'from_pool') {
+                    $totalPoolTaken = $qty + $offcutCanonicalQty;
+                    if ($totalPoolTaken > ($balance['remaining_qty'] + 0.0001)) {
+                        throw new InvalidArgumentException(
+                            'Cannot log ' . number_format($totalPoolTaken, 4) . ' from pool: exceeds remaining unused issued quantity of ' . number_format($balance['remaining_qty'], 4) . '.'
+                        );
+                    }
+                } else {
+                    $alreadyFromConsumedScrap = (float) ProductionOrderScrap::where('tenant_id', $tenantId)
+                        ->where('production_order_id', $orderOp->production_order_id)
+                        ->where('product_id', (int) $productId)
+                        ->where('source_mode', 'from_consumed')
+                        ->sum('quantity');
+                    $alreadyFromConsumedRemnant = (float) \App\Domains\Inventory\Models\InventoryRemnant::where('tenant_id', $tenantId)
+                        ->where('source_production_order_id', $orderOp->production_order_id)
+                        ->where('product_id', (int) $productId)
+                        ->where('source_mode', 'from_consumed')
+                        ->sum('initial_quantity');
+                    $consumedAvail = max(0.0, round(min($balance['issued_qty'], $balance['consumed_qty']) - $alreadyFromConsumedScrap - $alreadyFromConsumedRemnant, 4));
+                    if ($qty > ($consumedAvail + 0.0001)) {
+                        throw new InvalidArgumentException(
+                            'Cannot log scrap of ' . number_format($qty, 4) . ': exceeds available consumed quantity of ' . number_format($consumedAvail, 4) . ' (issued ' . number_format($balance['issued_qty'], 4) . ').'
+                        );
+                    }
+                }
+            }
+
+            $createdRemnantCode = null;
+            DB::transaction(function () use ($tenantId, $orderOp, $qty, $reason, $batchId, $productId, $product, $userId, $isOutputProduct, $scrapType, $sourceMode, $scrapWarehouseId, $storageLocation, $measurementType, $request, $saveAsOffcut, $offcutType, &$createdRemnantCode) {
                 ProductionOrderScrap::create([
                     'tenant_id' => $tenantId,
                     'company_id' => $orderOp->company_id ?? $orderOp->order?->company_id ?? company_id(),
@@ -606,6 +791,7 @@ class MesController extends Controller
                     'quantity' => $qty,
                     'reason' => $reason,
                     'scrap_type' => $scrapType,
+                    'source_mode' => $sourceMode,
                     'measurement_type' => $measurementType,
                     'length' => $request->filled('length') ? (float) $request->input('length') : null,
                     'width' => $request->filled('width') ? (float) $request->input('width') : null,
@@ -625,9 +811,51 @@ class MesController extends Controller
                     $orderOp->save();
                 }
 
-                // NOTE: Scrap is strictly decoupled from procurement.
-                // Genuine scrap never automatically creates Requisition Slips or Purchase Requisitions.
+                app(\App\Domains\Production\Services\ProductionWipService::class)->logMaterialTransaction(
+                    (int) $orderOp->production_order_id,
+                    'material_scrapped',
+                    $qty,
+                    0.0,
+                    $orderOp->id,
+                    "Scrap logged ({$sourceMode}): {$qty} of {$product->name} — {$reason}",
+                    $userId
+                );
+
+                // Optional atomic miscut split: save the reusable portion as a remnant from the same pool
+                if ($saveAsOffcut && $offcutType) {
+                    $remnantWarehouseId = $scrapWarehouseId
+                        ?: \App\Domains\Production\Models\ProductionOrderIssue::where('tenant_id', $tenantId)
+                            ->where('production_order_id', $orderOp->production_order_id)
+                            ->where('product_id', (int) $productId)
+                            ->whereNotNull('warehouse_id')
+                            ->latest('id')
+                            ->value('warehouse_id')
+                        ?: \App\Domains\Inventory\Models\Warehouse::where('tenant_id', $tenantId)->where('is_default', true)->value('id');
+
+                    $rem = app(\App\Domains\Inventory\Services\RemnantInventoryService::class)->registerRemnant($tenantId, [
+                        'product_id' => (int) $productId,
+                        'measurement_type' => $offcutType,
+                        'source_mode' => 'from_pool',
+                        'skip_balance_check' => true, // already validated combined scrap + offcut above
+                        'length' => $request->filled('offcut_length') ? (float) $request->input('offcut_length') : null,
+                        'width' => $request->filled('offcut_width') ? (float) $request->input('offcut_width') : null,
+                        'weight' => $request->filled('offcut_weight') ? (float) $request->input('offcut_weight') : null,
+                        'weight_unit' => $request->input('offcut_weight_unit', 'kg'),
+                        'pieces' => (int) ($request->input('offcut_pieces') ?: 1),
+                        'warehouse_id' => $remnantWarehouseId,
+                        'warehouse_location' => $request->input('offcut_warehouse_location'),
+                        'parent_batch_id' => $batchId,
+                        'source_production_order_id' => $orderOp->production_order_id,
+                        'source_production_order_operation_id' => $orderOp->id,
+                        'notes' => "Miscut split saved alongside scrap on {$orderOp->operation_number}",
+                    ], $userId);
+                    $createdRemnantCode = $rem->remnant_code;
+                }
             });
+
+            if ($sourceMode === 'from_pool') {
+                app(\App\Domains\Production\Services\ProductionReadinessRefresher::class)->forOrder((int) $orderOp->production_order_id);
+            }
 
             $uomCode = $product?->uom?->code ?? 'units';
             $dimInfo = '';
@@ -636,8 +864,9 @@ class MesController extends Controller
             } elseif ($measurementType === 'sheet' && $request->filled('length') && $request->filled('width')) {
                 $dimInfo = " ({$request->input('length')}×{$request->input('width')} mm)";
             }
+            $splitMsg = $createdRemnantCode ? " Reusable offcut [{$createdRemnantCode}] saved." : '';
 
-            return redirect()->back()->with('success', "Operational scrap of {$qty} {$uomCode}{$dimInfo} recorded successfully.");
+            return redirect()->back()->with('success', "Operational scrap of {$qty} {$uomCode}{$dimInfo} recorded successfully.{$splitMsg}");
         } catch (InvalidArgumentException $e) {
             return redirect()->back()->with('error', $e->getMessage());
         }
@@ -671,6 +900,17 @@ class MesController extends Controller
                     auth()->id()
                 );
             } else {
+                $balance = $orderOp->getMaterialBalance((int) $data['product_id']);
+                if (!$balance['has_reservation'] || $balance['issued_qty'] <= 0) {
+                    throw new InvalidArgumentException('This material has not been issued to this order.');
+                }
+                if ((float) $data['quantity'] > $balance['remaining_qty'] + 0.0001) {
+                    throw new InvalidArgumentException(
+                        'Cannot log ' . rtrim(rtrim(number_format((float) $data['quantity'], 4, '.', ''), '0'), '.')
+                        . ': exceeds remaining unused issued quantity of ' . rtrim(rtrim(number_format($balance['remaining_qty'], 4, '.', ''), '0'), '.') . '.'
+                    );
+                }
+
                 \App\Domains\Production\Models\ProductionOrderMaterialExtra::create([
                     'tenant_id' => $tenantId,
                     'production_order_id' => $orderOp->production_order_id,
@@ -682,6 +922,16 @@ class MesController extends Controller
                     'recorded_by' => auth()->id(),
                     'recorded_at' => now(),
                 ]);
+
+                app(\App\Domains\Production\Services\ProductionWipService::class)->logMaterialTransaction(
+                    (int) $orderOp->production_order_id,
+                    'material_extra_consumed',
+                    (float) $data['quantity'],
+                    0.0,
+                    $orderOp->id,
+                    "Extra material used on {$orderOp->operation_number}: {$data['reason']}",
+                    auth()->id()
+                );
             }
 
             $productName = \App\Domains\Inventory\Models\Product::where('id', (int) $data['product_id'])->value('name') ?? ('#' . $data['product_id']);
@@ -708,6 +958,70 @@ class MesController extends Controller
     public function saveRemnant(Request $request, int $op)
     {
         abort_unless(auth()->user() && auth()->user()->hasProductionPermission('production.mes.execute'), 403);
+
+        if (is_array($request->input('offcut_rows')) && count($request->input('offcut_rows')) > 0) {
+            $request->validate([
+                'source_mode' => 'nullable|string|in:from_consumed,from_pool',
+                'offcut_rows' => 'required|array|min:1',
+                'offcut_rows.*.product_id' => 'required|integer',
+                'offcut_rows.*.measurement_type' => 'nullable|string|in:linear,sheet,weight,count',
+                'offcut_rows.*.length' => 'nullable|numeric|min:0.01',
+                'offcut_rows.*.width' => 'nullable|numeric|min:0.01',
+                'offcut_rows.*.weight' => 'nullable|numeric|min:0.01',
+                'offcut_rows.*.weight_unit' => 'nullable|string|in:kg,g',
+                'offcut_rows.*.pieces' => 'nullable|integer|min:1',
+                'warehouse_location' => 'nullable|string|max:100',
+                'notes' => 'nullable|string|max:500',
+            ]);
+
+            try {
+                $tenantId = require_tenant_id();
+                $userId = auth()->id();
+                $orderOp = ProductionOrderOperation::where('tenant_id', $tenantId)->findOrFail($op);
+                $sourceMode = $request->input('source_mode', 'from_consumed') === 'from_pool' ? 'from_pool' : 'from_consumed';
+                $remnantService = app(\App\Domains\Inventory\Services\RemnantInventoryService::class);
+                $codes = [];
+
+                DB::transaction(function () use ($request, $tenantId, $userId, $orderOp, $sourceMode, $remnantService, &$codes) {
+                    foreach ($request->input('offcut_rows') as $row) {
+                        $pid = (int) ($row['product_id'] ?? 0);
+                        if (!$pid) {
+                            continue;
+                        }
+                        $whId = \App\Domains\Production\Models\ProductionOrderIssue::where('tenant_id', $tenantId)
+                            ->where('production_order_id', $orderOp->production_order_id)
+                            ->where('product_id', $pid)
+                            ->whereNotNull('warehouse_id')->latest('id')->value('warehouse_id')
+                            ?: \App\Domains\Inventory\Models\Warehouse::where('tenant_id', $tenantId)->where('is_default', true)->value('id');
+
+                        $rem = $remnantService->registerRemnant($tenantId, [
+                            'product_id' => $pid,
+                            'measurement_type' => $row['measurement_type'] ?? 'linear',
+                            'source_mode' => $sourceMode,
+                            'length' => !empty($row['length']) ? (float) $row['length'] : null,
+                            'width' => !empty($row['width']) ? (float) $row['width'] : null,
+                            'weight' => !empty($row['weight']) ? (float) $row['weight'] : null,
+                            'weight_unit' => $row['weight_unit'] ?? 'kg',
+                            'pieces' => (int) ($row['pieces'] ?? 1),
+                            'warehouse_id' => $whId,
+                            'warehouse_location' => $request->input('warehouse_location'),
+                            'source_production_order_id' => $orderOp->production_order_id,
+                            'source_production_order_operation_id' => $orderOp->id,
+                            'notes' => $request->input('notes'),
+                        ], $userId);
+                        $codes[] = $rem->remnant_code;
+                    }
+                });
+
+                if ($codes === []) {
+                    throw new InvalidArgumentException('Add at least one offcut row.');
+                }
+
+                return redirect()->back()->with('success', 'Saved ' . count($codes) . ' reusable offcut(s): ' . implode(', ', $codes) . '.');
+            } catch (\Throwable $e) {
+                return redirect()->back()->with('error', $e->getMessage());
+            }
+        }
 
         $request->validate([
             'product_id' => 'required|integer',
@@ -743,6 +1057,7 @@ class MesController extends Controller
             $remnant = $remnantService->registerRemnant($tenantId, [
                 'product_id' => (int) $request->input('product_id'),
                 'measurement_type' => $request->input('measurement_type'),
+                'source_mode' => $request->input('source_mode', 'from_consumed'),
                 'length' => $request->filled('length') ? (float) $request->input('length') : null,
                 'width' => $request->filled('width') ? (float) $request->input('width') : null,
                 'thickness' => $request->filled('thickness') ? (float) $request->input('thickness') : null,

@@ -398,12 +398,19 @@ class ProductionMaterialService
 
             $this->assertWarehouseActive($warehouseId, $res->tenant_id);
 
+            $unitCost = app(ReworkService::class)->resolveIssuedUnitCost(
+                (int) $res->tenant_id,
+                (int) $res->production_order_id,
+                (int) $res->product_id
+            );
+            $returnCost = round($quantity * $unitCost, 4);
+
             StockService::recordInflow(
                 $res->tenant_id,
                 $res->product_id,
                 $warehouseId,
                 $quantity,
-                (float) ($res->product?->unit_cost ?? $res->product?->cost_price ?? 0),
+                $unitCost,
                 'Production Order Return',
                 $res->production_order_id
             );
@@ -426,10 +433,19 @@ class ProductionMaterialService
             $res->quantity_issued -= $quantity;
             $res->save();
 
-            // Deduct material cost from Work-in-Progress (WIP)
+            // Deduct material cost from Work-in-Progress (WIP) & log WIP History
+            $wipSvc = app(ProductionWipService::class);
+            $wipSvc->deductMaterialCost($res->production_order_id, $returnCost);
             $res->loadMissing('product');
-            $unitCost = (float) ($res->product?->unit_cost ?? $res->product?->cost_price ?? 0.0);
-            app(ProductionWipService::class)->deductMaterialCost($res->production_order_id, $quantity * $unitCost);
+            $wipSvc->logMaterialTransaction(
+                (int) $res->production_order_id,
+                'material_returned',
+                $quantity,
+                -$returnCost,
+                null,
+                "Returned {$quantity} of " . ($res->product?->name ?? ('#' . $res->product_id)) . ($remarks ? ": {$remarks}" : ''),
+                $userId
+            );
 
             // PX-10: a return lowers what the operations can start with
             app(ProductionReadinessRefresher::class)->forOrder((int) $res->production_order_id);

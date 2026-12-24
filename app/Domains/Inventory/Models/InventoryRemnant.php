@@ -36,6 +36,7 @@ class InventoryRemnant extends BaseModel
         'warehouse_id',
         'warehouse_location',
         'measurement_type',
+        'source_mode',
         'status',
         'parent_batch_id',
         'heat_number',

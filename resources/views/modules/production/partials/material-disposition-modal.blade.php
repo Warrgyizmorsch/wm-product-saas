@@ -32,19 +32,26 @@
     // Scrap: all input materials on this operation (even when BOM scrap % is 0%)
     $opMatSvc = app(\App\Domains\Production\Services\OperationMaterialService::class);
     $scrapAllow = $materialSourceOp instanceof \App\Domains\Production\Models\ProductionOrderOperation ? $opMatSvc->scrapAllowance($materialSourceOp) : [];
-    $scrapMats = $scrappableMats->map(function ($m) use ($scrapAllow, $opMatSvc, $op, $fmtQ) {
+    $scrapMats = $scrappableMats->map(function ($m) use ($scrapAllow, $opMatSvc, $op, $order, $fmtQ) {
         $pid = (int) $m['id'];
         $a = $scrapAllow[$pid] ?? null;
         $logged = $op instanceof \App\Domains\Production\Models\ProductionOrderOperation ? $opMatSvc->scrapLogged($op, $pid) : 0.0;
         $issued = (float) ($m['issued_qty'] ?? 0);
+        $consumed = (float) ($m['consumed_qty'] ?? 0);
         $rem = (float) ($m['remaining_qty'] ?? 0);
+        $alreadyFcScrap = $order ? (float) \App\Domains\Production\Models\ProductionOrderScrap::where('tenant_id', $order->tenant_id)->where('production_order_id', $order->id)->where('product_id', $pid)->where('source_mode', 'from_consumed')->sum('quantity') : 0.0;
+        $alreadyFcRem = $order ? (float) \App\Domains\Inventory\Models\InventoryRemnant::where('tenant_id', $order->tenant_id)->where('source_production_order_id', $order->id)->where('product_id', $pid)->where('source_mode', 'from_consumed')->sum('initial_quantity') : 0.0;
+        $consumedAvail = max(0.0, round(min($issued, $consumed) - $alreadyFcScrap - $alreadyFcRem, 4));
         $uom = $m['uom_code'] ?? '';
         $m['scrap_max'] = $issued > 0 ? $rem : '';
+        $m['consumed_avail'] = $issued > 0 ? $consumedAvail : '';
         $est = $a
             ? "BOM est. {$fmtQ($a['scrap_pct'])}% ({$fmtQ($a['allowed'])} {$uom})"
             : "BOM scrap: 0% (estimate)";
-        $remTxt = $issued > 0 ? " · Remaining disposable: {$fmtQ($rem)} {$uom}" : '';
-        $m['scrap_info'] = "{$est} · {$fmtQ($logged)} logged on this op{$remTxt}";
+        $remTxt = $issued > 0 ? " · Unused pool (max): {$fmtQ($rem)} {$uom}" : '';
+        $m['scrap_info_pool'] = "{$est} · {$fmtQ($logged)} logged on this op{$remTxt}";
+        $m['scrap_info_consumed'] = "{$est} · {$fmtQ($logged)} logged on this op" . ($issued > 0 ? " · From consumed avail (max): {$fmtQ($consumedAvail)} {$uom}" : '');
+        $m['scrap_info'] = $m['scrap_info_consumed'];
         return $m;
     })->values();
 
@@ -116,7 +123,7 @@
         </div>
     </div>
 
-    {{-- 2. SCRAP: all input materials on this operation (even when BOM scrap % is 0%), capped only by remaining disposable qty --}}
+    {{-- 2. SCRAP: multi-row repeater for all input materials (even when BOM scrap % is 0%) --}}
     <div id="disp_panel_scrap_{{ $modalId }}" class="disp-panel {{ $defaultTab === 'scrap' ? '' : 'd-none' }}">
         @if($scrapMats->isEmpty())
             <div class="alert alert-light border fs-12 mb-0" id="disp_noscrap_{{ $modalId }}">
@@ -125,81 +132,159 @@
         @else
             <form method="POST" action="{{ route('production.mes.scrap', $op->id) }}" id="disp_form_scrap_{{ $modalId }}">
                 @csrf
-                <input type="hidden" name="measurement_type" value="direct">
                 <div class="row g-2.5 text-start">
-                    <div class="col-md-6">
-                        <x-ui.odoo-form-ui type="select" label="Material" name="product_id" :required="true" :searchable="false" class="disp-mat-select" onchange="onDispScrapChange('{{ $modalId }}', this)">
-                            @foreach($scrapMats as $idx => $mat)
-                                <option value="{{ $mat['id'] }}" data-max="{{ $mat['scrap_max'] }}" data-uom="{{ $mat['uom_code'] ?? '' }}" data-info="{{ $mat['scrap_info'] }}" {{ $idx === 0 ? 'selected' : '' }}>
-                                    {{ $mat['name'] }}
-                                </option>
-                            @endforeach
-                        </x-ui.odoo-form-ui>
+                    <div class="col-12">
+                        <div class="d-flex flex-wrap gap-3 p-2 rounded border bg-light-soft fs-11">
+                            <span class="fw-bold text-uppercase text-muted fs-10 align-self-center">Source:</span>
+                            <div class="form-check form-check-inline m-0">
+                                <input class="form-check-input" type="radio" name="source_mode" id="disp_scrap_src_consumed_{{ $modalId }}" value="from_consumed" checked onchange="onDispScrapSourceChange('{{ $modalId }}')">
+                                <label class="form-check-label" for="disp_scrap_src_consumed_{{ $modalId }}">From consumed material <span class="text-muted">(drop/swarf — doesn't reduce next op)</span></label>
+                            </div>
+                            <div class="form-check form-check-inline m-0">
+                                <input class="form-check-input" type="radio" name="source_mode" id="disp_scrap_src_pool_{{ $modalId }}" value="from_pool" onchange="onDispScrapSourceChange('{{ $modalId }}')">
+                                <label class="form-check-label" for="disp_scrap_src_pool_{{ $modalId }}">From unused / needs replacement <span class="text-muted">(reduces pool &amp; warns next op)</span></label>
+                            </div>
+                        </div>
                     </div>
-                    <div class="col-md-6">
-                        <x-ui.odoo-form-ui type="input" inputType="number" label="Scrap quantity ({{ $scrapMats->first()['uom_code'] ?? '' }})" name="quantity" id="disp_scrap_qty_{{ $modalId }}" step="any" min="0.0001" :max="$scrapMats->first()['scrap_max'] !== '' ? $scrapMats->first()['scrap_max'] : null" :required="true" />
+
+                    <div class="col-12">
+                        <label class="form-label fs-11 fw-bold text-uppercase text-muted mb-1">Scrap Rows</label>
+                        <div id="disp_scrap_rows_{{ $modalId }}" class="d-flex flex-column gap-2">
+                            <div class="d-flex gap-2 align-items-center disp-scrap-row">
+                                <select name="scrap_rows[0][product_id]" data-no-search data-no-ajax class="form-select form-select-sm flex-grow-1 disp-scrap-sel" required onchange="onDispScrapChange('{{ $modalId }}', this)">
+                                    @foreach($scrapMats as $idx => $mat)
+                                        <option value="{{ $mat['id'] }}" data-max="{{ $mat['scrap_max'] }}" data-issued="{{ $mat['issued_qty'] ?? 0 }}" data-consumed-avail="{{ $mat['consumed_avail'] }}" data-measurement-type="{{ $mat['measurement_type'] ?? 'linear' }}" data-uom="{{ $mat['uom_code'] ?? '' }}" data-info-pool="{{ $mat['scrap_info_pool'] }}" data-info-consumed="{{ $mat['scrap_info_consumed'] }}" {{ $idx === 0 ? 'selected' : '' }}>
+                                            {{ $mat['name'] }} ({{ $mat['uom_code'] ?? '' }})
+                                        </option>
+                                    @endforeach
+                                </select>
+                                <input type="number" name="scrap_rows[0][quantity]" step="any" min="0.0001" class="form-control form-control-sm font-monospace disp-scrap-qty" style="width: 120px;" placeholder="Qty" required>
+                                <span class="fs-11 text-muted font-monospace disp-scrap-uom" style="width: 38px;">{{ $scrapMats->first()['uom_code'] ?? '' }}</span>
+                                <button type="button" class="btn btn-sm btn-outline-danger px-2 disp-scrap-rm d-none" title="Remove">&times;</button>
+                            </div>
+                        </div>
+                        <button type="button" class="btn btn-xs btn-outline-danger mt-2" onclick="addDispScrapRow('{{ $modalId }}')">
+                            <i class="feather-plus me-1"></i>Add Scrap Row
+                        </button>
                     </div>
+
+                    <div class="col-12 d-none" id="disp_scrap_split_wrap_{{ $modalId }}">
+                        <div class="form-check mb-2">
+                            <input class="form-check-input" type="checkbox" name="save_as_offcut" value="1" id="disp_scrap_split_chk_{{ $modalId }}" onchange="onDispScrapSplitToggle('{{ $modalId }}')">
+                            <label class="form-check-label fs-12 fw-semibold text-dark" for="disp_scrap_split_chk_{{ $modalId }}">
+                                Part of this miscut piece is reusable (save as offcut)
+                            </label>
+                        </div>
+                        <div id="disp_scrap_split_fields_{{ $modalId }}" class="row g-2 p-2 rounded border bg-light d-none">
+                            <input type="hidden" name="offcut_measurement_type" id="disp_scrap_offcut_type_{{ $modalId }}" value="{{ $scrapMats->first()['measurement_type'] ?? 'linear' }}">
+                            <div class="col-md-4 disp-split-grp-{{ $modalId }}-linear disp-split-grp-{{ $modalId }}-sheet">
+                                <label class="form-label fs-11 mb-0.5">Offcut length / pc (mm)</label>
+                                <input type="number" name="offcut_length" step="0.1" min="0.01" class="form-control form-control-sm">
+                            </div>
+                            <div class="col-md-4 disp-split-grp-{{ $modalId }}-sheet d-none">
+                                <label class="form-label fs-11 mb-0.5">Offcut width / pc (mm)</label>
+                                <input type="number" name="offcut_width" step="0.1" min="0.01" class="form-control form-control-sm">
+                            </div>
+                            <div class="col-md-4 disp-split-grp-{{ $modalId }}-weight d-none">
+                                <label class="form-label fs-11 mb-0.5">Offcut weight (kg)</label>
+                                <input type="number" name="offcut_weight" step="0.001" min="0.01" class="form-control form-control-sm">
+                                <input type="hidden" name="offcut_weight_unit" value="kg">
+                            </div>
+                            <div class="col-md-4 disp-split-grp-{{ $modalId }}-linear disp-split-grp-{{ $modalId }}-sheet disp-split-grp-{{ $modalId }}-count">
+                                <label class="form-label fs-11 mb-0.5">Offcut pieces</label>
+                                <input type="number" name="offcut_pieces" value="1" min="1" class="form-control form-control-sm">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label fs-11 mb-0.5">Rack / bin (optional)</label>
+                                <input type="text" name="offcut_warehouse_location" placeholder="e.g. Rack B-03" class="form-control form-control-sm">
+                            </div>
+                        </div>
+                    </div>
+
                     <div class="col-12">
                         <div class="p-2 rounded bg-light border fs-11 font-monospace" id="disp_scrap_info_{{ $modalId }}">{{ $scrapMats->first()['scrap_info'] }}</div>
+                        <div class="text-danger fs-11 fw-semibold mt-1 d-none" id="disp_scrap_err_{{ $modalId }}"></div>
                     </div>
                 </div>
             </form>
         @endif
     </div>
 
-    {{-- 3. OFFCUT: material + size; measurement type and warehouse are filled in --}}
+    {{-- 3. OFFCUT: multi-row repeater (each row = 1 piece size, so different sizes are just separate rows) --}}
     <div id="disp_panel_offcut_{{ $modalId }}" class="disp-panel {{ $defaultTab === 'offcut' ? '' : 'd-none' }}">
         @if($scrappableMats->isEmpty())
             <div class="alert alert-light border fs-12 mb-0"><i class="feather-info text-primary me-1"></i>This operation has no materials.</div>
         @else
             <form method="POST" action="{{ route('production.mes.remnant', $op->id) }}" id="disp_form_offcut_{{ $modalId }}">
                 @csrf
-                <input type="hidden" name="measurement_type" id="disp_offcut_type_{{ $modalId }}" value="{{ $firstMat['measurement_type'] ?? 'linear' }}">
-                <input type="hidden" name="warehouse_id" id="disp_offcut_wh_{{ $modalId }}" value="{{ $firstMat['warehouse_id'] ?? '' }}">
                 <div class="row g-2.5 text-start">
-                    <div class="col-md-12">
-                        <x-ui.odoo-form-ui type="select" label="Material" name="product_id" :required="true" :searchable="false" class="disp-mat-select" onchange="onDispOffcutChange('{{ $modalId }}', this)">
-                            @foreach($scrappableMats as $idx => $mat)
-                                <option value="{{ $mat['id'] }}"
-                                    data-measurement-type="{{ $mat['measurement_type'] ?? 'linear' }}"
-                                    data-balance-text="{{ $mat['balance_text'] ?? '' }}"
-                                    data-warehouse-id="{{ $mat['warehouse_id'] ?? '' }}"
-                                    {{ $idx === 0 ? 'selected' : '' }}>
-                                    {{ $mat['name'] }}
-                                </option>
-                            @endforeach
-                        </x-ui.odoo-form-ui>
+                    <div class="col-12">
+                        <div class="d-flex flex-wrap gap-3 p-2 rounded border bg-light-soft fs-11">
+                            <span class="fw-bold text-uppercase text-muted fs-10 align-self-center">Source:</span>
+                            <div class="form-check form-check-inline m-0">
+                                <input class="form-check-input" type="radio" name="source_mode" id="disp_offcut_src_consumed_{{ $modalId }}" value="from_consumed" checked onchange="onDispOffcutSourceChange('{{ $modalId }}')">
+                                <label class="form-check-label" for="disp_offcut_src_consumed_{{ $modalId }}">From consumed material <span class="text-muted">(end-cut — doesn't reduce next op)</span></label>
+                            </div>
+                            <div class="form-check form-check-inline m-0">
+                                <input class="form-check-input" type="radio" name="source_mode" id="disp_offcut_src_pool_{{ $modalId }}" value="from_pool" onchange="onDispOffcutSourceChange('{{ $modalId }}')">
+                                <label class="form-check-label" for="disp_offcut_src_pool_{{ $modalId }}">From unused / needs replacement <span class="text-muted">(reduces pool &amp; warns next op)</span></label>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="col-12">
+                        <label class="form-label fs-11 fw-bold text-uppercase text-muted mb-1">Offcut Rows <span class="text-lowercase fw-normal">(add separate rows for different piece sizes)</span></label>
+                        <div id="disp_offcut_rows_{{ $modalId }}" class="d-flex flex-column gap-2">
+                            <div class="d-flex flex-wrap gap-2 align-items-center p-2 rounded border bg-white disp-offcut-row">
+                                <select name="offcut_rows[0][product_id]" data-no-search data-no-ajax class="form-select form-select-sm disp-offcut-sel" style="min-width: 170px; flex: 1 1 170px;" required onchange="syncDispOffcutRow('{{ $modalId }}', this.closest('.disp-offcut-row'))">
+                                    @foreach($scrappableMats as $idx => $mat)
+                                        @php
+                                            $oSm = $scrapMats->firstWhere('id', $mat['id']);
+                                            $oUom = $mat['uom_code'] ?? '';
+                                            $oIssued = (float) ($mat['issued_qty'] ?? 0);
+                                            $oRem = (float) ($mat['remaining_qty'] ?? 0);
+                                            $oConsAvail = $oSm ? $oSm['consumed_avail'] : '';
+                                        @endphp
+                                        <option value="{{ $mat['id'] }}"
+                                            data-measurement-type="{{ $mat['measurement_type'] ?? 'linear' }}"
+                                            data-uom="{{ $oUom }}"
+                                            data-issued="{{ $oIssued }}"
+                                            data-remaining="{{ $oRem }}"
+                                            data-consumed-avail="{{ $oConsAvail }}"
+                                            data-balance-text="{{ $mat['balance_text'] ?? '' }}"
+                                            {{ $idx === 0 ? 'selected' : '' }}>
+                                            {{ $mat['name'] }} ({{ $oUom }})
+                                        </option>
+                                    @endforeach
+                                </select>
+                                <input type="hidden" name="offcut_rows[0][measurement_type]" class="disp-offcut-type" value="{{ $firstMat['measurement_type'] ?? 'linear' }}">
+                                <div class="d-flex gap-1.5 align-items-center disp-offcut-linear disp-offcut-sheet">
+                                    <input type="number" name="offcut_rows[0][length]" step="0.1" min="0.01" class="form-control form-control-sm font-monospace disp-offcut-len" style="width: 118px;" placeholder="Len / pc (mm)">
+                                </div>
+                                <div class="d-flex gap-1.5 align-items-center disp-offcut-sheet d-none">
+                                    <input type="number" name="offcut_rows[0][width]" step="0.1" min="0.01" class="form-control form-control-sm font-monospace disp-offcut-wid" style="width: 118px;" placeholder="Wid / pc (mm)">
+                                </div>
+                                <div class="d-flex gap-1.5 align-items-center disp-offcut-weight d-none">
+                                    <input type="number" name="offcut_rows[0][weight]" step="0.001" min="0.01" class="form-control form-control-sm font-monospace disp-offcut-wt" style="width: 110px;" placeholder="Weight (kg)">
+                                    <input type="hidden" name="offcut_rows[0][weight_unit]" value="kg">
+                                </div>
+                                <div class="d-flex gap-1 align-items-center disp-offcut-linear disp-offcut-sheet disp-offcut-count">
+                                    <span class="fs-11 text-muted">×</span>
+                                    <input type="number" name="offcut_rows[0][pieces]" value="1" min="1" class="form-control form-control-sm font-monospace disp-offcut-pcs" style="width: 68px;" title="Number of pieces">
+                                    <span class="fs-11 text-muted">pcs</span>
+                                </div>
+                                <span class="badge bg-soft-info text-info font-monospace fs-10 disp-offcut-row-total">= 0</span>
+                                <button type="button" class="btn btn-sm btn-outline-danger px-2 disp-offcut-rm d-none" title="Remove">&times;</button>
+                            </div>
+                        </div>
+                        <button type="button" class="btn btn-xs btn-outline-info mt-2" onclick="addDispOffcutRow('{{ $modalId }}')">
+                            <i class="feather-plus me-1"></i>Add Offcut Row
+                        </button>
                     </div>
 
                     <div class="col-12">
                         <div class="p-2 rounded bg-light border fs-11 font-monospace" id="disp_offcut_balance_{{ $modalId }}">{{ $firstMat['balance_text'] ?? 'No issue history' }}</div>
-                    </div>
-
-                    {{-- size fields: only the group of the material's measurement type is shown and sent --}}
-                    <div class="col-md-6 disp-field-group disp-linear-field-{{ $modalId }}-offcut">
-                        <x-ui.odoo-form-ui type="input" inputType="number" label="Off-cut length (mm)" name="length" step="0.1" min="0.01" />
-                    </div>
-                    <div class="col-md-6 disp-field-group disp-linear-field-{{ $modalId }}-offcut">
-                        <x-ui.odoo-form-ui type="input" inputType="number" label="Pieces" name="pieces" value="1" min="1" />
-                    </div>
-
-                    <div class="col-md-4 disp-field-group disp-sheet-field-{{ $modalId }}-offcut d-none">
-                        <x-ui.odoo-form-ui type="input" inputType="number" label="Length (mm)" name="length" step="0.1" min="0.01" />
-                    </div>
-                    <div class="col-md-4 disp-field-group disp-sheet-field-{{ $modalId }}-offcut d-none">
-                        <x-ui.odoo-form-ui type="input" inputType="number" label="Width (mm)" name="width" step="0.1" min="0.01" />
-                    </div>
-                    <div class="col-md-4 disp-field-group disp-sheet-field-{{ $modalId }}-offcut d-none">
-                        <x-ui.odoo-form-ui type="input" inputType="number" label="Pieces" name="pieces" value="1" min="1" />
-                    </div>
-
-                    <div class="col-md-6 disp-field-group disp-weight-field-{{ $modalId }}-offcut d-none">
-                        <x-ui.odoo-form-ui type="input" inputType="number" label="Weight (kg)" name="weight" step="0.001" min="0.01" />
-                        <input type="hidden" name="weight_unit" value="kg">
-                    </div>
-
-                    <div class="col-md-6 disp-field-group disp-count-field-{{ $modalId }}-offcut d-none">
-                        <x-ui.odoo-form-ui type="input" inputType="number" label="Pieces" name="pieces" value="1" min="1" />
+                        <div class="fs-11 mt-1 d-none" id="disp_offcut_preview_{{ $modalId }}"></div>
                     </div>
 
                     <div class="col-md-6">
@@ -222,7 +307,7 @@
                 @csrf
                 <div class="row g-2.5 text-start">
                     <div class="col-md-8">
-                        <x-ui.odoo-form-ui type="select" label="Material" name="reservation_id" id="disp_return_res_{{ $modalId }}" :required="true" :searchable="false" onchange="onDispReturnResChange('{{ $modalId }}', this)">
+                        <x-ui.odoo-form-ui type="select" label="Material" name="reservation_id" id="disp_return_res_{{ $modalId }}" :required="true" :searchable="false" data-no-search data-no-ajax onchange="onDispReturnResChange('{{ $modalId }}', this)">
                             @foreach($returnLines as $idx => $r)
                                 @php $resBal = $op->getMaterialBalance($r->product_id); @endphp
                                 <option value="{{ $r->id }}"
@@ -256,7 +341,7 @@
                 @csrf
                 <div class="row g-2.5 text-start">
                     <div class="col-md-8">
-                        <x-ui.odoo-form-ui type="select" label="Material" name="product_id" id="disp_extra_mat_{{ $modalId }}" :required="true" :searchable="false" onchange="onDispExtraMatChange('{{ $modalId }}', this)">
+                        <x-ui.odoo-form-ui type="select" label="Material" name="product_id" id="disp_extra_mat_{{ $modalId }}" :required="true" :searchable="false" data-no-search data-no-ajax onchange="onDispExtraMatChange('{{ $modalId }}', this)">
                             @foreach($extraLines as $idx => $r)
                                 @php
                                     $exBal = $op->getMaterialBalance($r->product_id);
@@ -333,35 +418,262 @@
             });
         };
 
+        window.onDispScrapSourceChange = function (modalId) {
+            const isPool = !!document.getElementById('disp_scrap_src_pool_' + modalId)?.checked;
+            const splitWrap = document.getElementById('disp_scrap_split_wrap_' + modalId);
+            if (splitWrap) splitWrap.classList.toggle('d-none', !isPool);
+            const chk = document.getElementById('disp_scrap_split_chk_' + modalId);
+            if (!isPool && chk) { chk.checked = false; onDispScrapSplitToggle(modalId); }
+            const sel = document.querySelector('#disp_form_scrap_' + modalId + ' .disp-scrap-sel');
+            if (sel) onDispScrapChange(modalId, sel);
+        };
+
+        window.onDispScrapSplitToggle = function (modalId) {
+            const chk = document.getElementById('disp_scrap_split_chk_' + modalId);
+            const box = document.getElementById('disp_scrap_split_fields_' + modalId);
+            if (!box) return;
+            const on = !!(chk && chk.checked);
+            box.classList.toggle('d-none', !on);
+            const type = document.getElementById('disp_scrap_offcut_type_' + modalId)?.value || 'linear';
+            box.querySelectorAll('[class*="disp-split-grp-' + modalId + '-"]').forEach(function (el) {
+                const match = el.className.includes('disp-split-grp-' + modalId + '-' + type);
+                el.classList.toggle('d-none', !on || !match);
+                el.querySelectorAll('input').forEach(function (inp) { inp.disabled = !on || !match; });
+            });
+            box.querySelectorAll('input[name="offcut_warehouse_location"], input[name="offcut_measurement_type"]').forEach(function (inp) {
+                inp.disabled = !on;
+            });
+        };
+
         window.onDispScrapChange = function (modalId, selectEl) {
-            const opt = selectEl.options[selectEl.selectedIndex];
-            if (!opt) return;
-            const qty = document.getElementById('disp_scrap_qty_' + modalId);
-            if (qty) {
-                const maxVal = opt.getAttribute('data-max');
-                if (maxVal && maxVal !== '') {
-                    qty.max = maxVal;
-                } else {
-                    qty.removeAttribute('max');
+            const row = selectEl ? selectEl.closest('.disp-scrap-row') : null;
+            if (row) {
+                const opt = selectEl.options[selectEl.selectedIndex];
+                const uomSpan = row.querySelector('.disp-scrap-uom');
+                if (uomSpan && opt) uomSpan.textContent = opt.getAttribute('data-uom') || '';
+                const tInp = document.getElementById('disp_scrap_offcut_type_' + modalId);
+                if (tInp && opt && row === document.querySelector('#disp_scrap_rows_' + modalId + ' .disp-scrap-row')) {
+                    tInp.value = opt.getAttribute('data-measurement-type') || 'linear';
+                    onDispScrapSplitToggle(modalId);
                 }
-                const label = qty.closest('.col-md-6')?.querySelector('label');
-                if (label) label.textContent = 'Scrap quantity (' + (opt.getAttribute('data-uom') || '') + ')';
+                const info = document.getElementById('disp_scrap_info_' + modalId);
+                const isPool = !!document.getElementById('disp_scrap_src_pool_' + modalId)?.checked;
+                if (info && opt) info.textContent = (isPool ? opt.getAttribute('data-info-pool') : opt.getAttribute('data-info-consumed')) || '';
             }
-            const info = document.getElementById('disp_scrap_info_' + modalId);
-            if (info) info.textContent = opt.getAttribute('data-info') || '';
+            validateDispScrapRows(modalId);
+        };
+
+        window.addDispScrapRow = function (modalId) {
+            const box = document.getElementById('disp_scrap_rows_' + modalId);
+            if (!box) return;
+            const tpl = box.querySelector('.disp-scrap-row');
+            if (!tpl) return;
+            const idx = parseInt(box.dataset.nextIdx || '1', 10);
+            box.dataset.nextIdx = String(idx + 1);
+            const clone = tpl.cloneNode(true);
+            const sel = clone.querySelector('.disp-scrap-sel');
+            const qty = clone.querySelector('.disp-scrap-qty');
+            sel.name = `scrap_rows[${idx}][product_id]`;
+            qty.name = `scrap_rows[${idx}][quantity]`;
+            qty.value = '';
+            qty.setCustomValidity('');
+            box.appendChild(clone);
+            syncDispScrapRemoveBtns(modalId);
+            validateDispScrapRows(modalId);
+        };
+
+        window.syncDispScrapRemoveBtns = function (modalId) {
+            const box = document.getElementById('disp_scrap_rows_' + modalId);
+            if (!box) return;
+            const rows = box.querySelectorAll('.disp-scrap-row');
+            rows.forEach(function (r) {
+                const rm = r.querySelector('.disp-scrap-rm');
+                if (rm) rm.classList.toggle('d-none', rows.length <= 1);
+            });
+        };
+
+        window.validateDispScrapRows = function (modalId) {
+            const box = document.getElementById('disp_scrap_rows_' + modalId);
+            const err = document.getElementById('disp_scrap_err_' + modalId);
+            if (!box) return true;
+            const isPool = !!document.getElementById('disp_scrap_src_pool_' + modalId)?.checked;
+            const totals = {};
+            const meta = {};
+            box.querySelectorAll('.disp-scrap-row').forEach(function (r) {
+                const sel = r.querySelector('.disp-scrap-sel');
+                const qty = r.querySelector('.disp-scrap-qty');
+                if (!sel || !qty) return;
+                qty.setCustomValidity('');
+                const opt = sel.options[sel.selectedIndex];
+                if (!opt) return;
+                const issued = parseFloat(opt.getAttribute('data-issued') || '0');
+                const cap = parseFloat((isPool ? opt.getAttribute('data-max') : opt.getAttribute('data-consumed-avail')) || 'NaN');
+                const uom = opt.getAttribute('data-uom') || '';
+                const val = parseFloat(qty.value);
+                if (sel.value && !isNaN(val) && val > 0 && issued > 0 && !isNaN(cap)) {
+                    totals[sel.value] = (totals[sel.value] || 0) + val;
+                    meta[sel.value] = { cap: cap, uom: uom, label: opt.text.split('(')[0].trim() };
+                }
+            });
+            const msgs = [];
+            Object.keys(totals).forEach(function (pid) {
+                if (totals[pid] > meta[pid].cap + 0.0001) {
+                    msgs.push(`Not enough ${meta[pid].label}: total ${totals[pid].toFixed(4)} exceeds ${isPool ? 'unused pool' : 'consumed available'} (${meta[pid].cap.toFixed(4)} ${meta[pid].uom}).`);
+                }
+            });
+            if (msgs.length) {
+                box.querySelectorAll('.disp-scrap-row').forEach(function (r) {
+                    const sel = r.querySelector('.disp-scrap-sel');
+                    const qty = r.querySelector('.disp-scrap-qty');
+                    if (sel && qty && meta[sel.value] && totals[sel.value] > meta[sel.value].cap + 0.0001) {
+                        qty.setCustomValidity('Exceeds available quantity');
+                    }
+                });
+            }
+            if (err) {
+                err.textContent = msgs.join(' ');
+                err.classList.toggle('d-none', msgs.length === 0);
+            }
+            return msgs.length === 0;
+        };
+
+        window.onDispOffcutSourceChange = function (modalId) {
+            const firstRow = document.querySelector('#disp_offcut_rows_' + modalId + ' .disp-offcut-row');
+            if (firstRow) syncDispOffcutRow(modalId, firstRow);
+            updateDispOffcutPreview(modalId);
+        };
+
+        window.syncDispOffcutRow = function (modalId, row) {
+            if (!row) return;
+            const sel = row.querySelector('.disp-offcut-sel');
+            const opt = sel ? sel.options[sel.selectedIndex] : null;
+            if (!opt) return;
+            const type = opt.getAttribute('data-measurement-type') || 'linear';
+            const tInp = row.querySelector('.disp-offcut-type');
+            if (tInp) tInp.value = type;
+            ['linear', 'sheet', 'weight', 'count'].forEach(function (t) {
+                row.querySelectorAll('.disp-offcut-' + t).forEach(function (el) {
+                    const show = el.classList.contains('disp-offcut-' + type);
+                    el.classList.toggle('d-none', !show);
+                    el.querySelectorAll('input').forEach(function (inp) { inp.disabled = !show; });
+                });
+            });
+            const box = document.getElementById('disp_offcut_rows_' + modalId);
+            if (box) {
+                const rows = box.querySelectorAll('.disp-offcut-row');
+                rows.forEach(function (r) {
+                    const rm = r.querySelector('.disp-offcut-rm');
+                    if (rm) rm.classList.toggle('d-none', rows.length <= 1);
+                });
+            }
+            const bal = document.getElementById('disp_offcut_balance_' + modalId);
+            if (bal && row === document.querySelector('#disp_offcut_rows_' + modalId + ' .disp-offcut-row')) {
+                const isPool = !!document.getElementById('disp_offcut_src_pool_' + modalId)?.checked;
+                const uom = opt.getAttribute('data-uom') || '';
+                const cap = isPool ? opt.getAttribute('data-remaining') : opt.getAttribute('data-consumed-avail');
+                const issued = parseFloat(opt.getAttribute('data-issued') || '0');
+                const capTxt = issued > 0 && cap !== null && cap !== ''
+                    ? ` • ${isPool ? 'Unused pool' : 'From consumed avail'} (max): ${cap} ${uom}`
+                    : '';
+                bal.textContent = (opt.getAttribute('data-balance-text') || 'No issue history') + capTxt;
+            }
+            updateDispOffcutPreview(modalId);
+        };
+
+        window.addDispOffcutRow = function (modalId) {
+            const box = document.getElementById('disp_offcut_rows_' + modalId);
+            if (!box) return;
+            const tpl = box.querySelector('.disp-offcut-row');
+            if (!tpl) return;
+            const idx = parseInt(box.dataset.nextIdx || '1', 10);
+            box.dataset.nextIdx = String(idx + 1);
+            const clone = tpl.cloneNode(true);
+            clone.querySelector('.disp-offcut-sel').name = `offcut_rows[${idx}][product_id]`;
+            clone.querySelector('.disp-offcut-type').name = `offcut_rows[${idx}][measurement_type]`;
+            clone.querySelector('.disp-offcut-len').name = `offcut_rows[${idx}][length]`;
+            clone.querySelector('.disp-offcut-len').value = '';
+            clone.querySelector('.disp-offcut-wid').name = `offcut_rows[${idx}][width]`;
+            clone.querySelector('.disp-offcut-wid').value = '';
+            clone.querySelector('.disp-offcut-wt').name = `offcut_rows[${idx}][weight]`;
+            clone.querySelector('.disp-offcut-wt').value = '';
+            clone.querySelector('input[name$="[weight_unit]"]').name = `offcut_rows[${idx}][weight_unit]`;
+            clone.querySelector('.disp-offcut-pcs').name = `offcut_rows[${idx}][pieces]`;
+            clone.querySelector('.disp-offcut-pcs').value = '1';
+            box.appendChild(clone);
+            syncDispOffcutRow(modalId, clone);
+        };
+
+        window.updateDispOffcutPreview = function (modalId) {
+            const box = document.getElementById('disp_offcut_rows_' + modalId);
+            const prev = document.getElementById('disp_offcut_preview_' + modalId);
+            if (!box || !prev) return;
+            const isPool = !!document.getElementById('disp_offcut_src_pool_' + modalId)?.checked;
+            const totals = {};
+            const meta = {};
+            box.querySelectorAll('.disp-offcut-row').forEach(function (r) {
+                const sel = r.querySelector('.disp-offcut-sel');
+                const opt = sel ? sel.options[sel.selectedIndex] : null;
+                if (!opt) return;
+                const type = opt.getAttribute('data-measurement-type') || 'linear';
+                const uom = opt.getAttribute('data-uom') || '';
+                const uomL = uom.toLowerCase();
+                const issued = parseFloat(opt.getAttribute('data-issued') || '0');
+                const cap = parseFloat((isPool ? opt.getAttribute('data-remaining') : opt.getAttribute('data-consumed-avail')) || 'NaN');
+                let calc = 0;
+                if (type === 'linear') {
+                    const len = parseFloat(r.querySelector('.disp-offcut-len')?.value || '0');
+                    const pcs = Math.max(1, parseInt(r.querySelector('.disp-offcut-pcs')?.value || '1', 10));
+                    if (len > 0) calc = (uomL === 'mm') ? (len * pcs) : ((len * pcs) / 1000.0);
+                } else if (type === 'sheet') {
+                    const len = parseFloat(r.querySelector('.disp-offcut-len')?.value || '0');
+                    const wid = parseFloat(r.querySelector('.disp-offcut-wid')?.value || '0');
+                    const pcs = Math.max(1, parseInt(r.querySelector('.disp-offcut-pcs')?.value || '1', 10));
+                    if (len > 0 && wid > 0) calc = ((len / 1000.0) * (wid / 1000.0) * pcs);
+                } else if (type === 'weight') {
+                    calc = parseFloat(r.querySelector('.disp-offcut-wt')?.value || '0');
+                } else if (type === 'count') {
+                    calc = parseFloat(r.querySelector('.disp-offcut-pcs')?.value || '0');
+                }
+                const badge = r.querySelector('.disp-offcut-row-total');
+                if (badge) badge.textContent = `= ${calc.toFixed(2)} ${uom}`;
+                if (calc > 0) {
+                    totals[sel.value] = (totals[sel.value] || 0) + calc;
+                    meta[sel.value] = { cap: cap, uom: uom, issued: issued, label: opt.text.split('(')[0].trim() };
+                }
+                r.querySelectorAll('input').forEach(function (inp) { inp.setCustomValidity(''); });
+            });
+            const parts = [];
+            let hasErr = false;
+            Object.keys(totals).forEach(function (pid) {
+                const m = meta[pid];
+                const over = m.issued > 0 && !isNaN(m.cap) && totals[pid] > m.cap + 0.0001;
+                if (over) {
+                    hasErr = true;
+                    parts.push(`${m.label}: ${totals[pid].toFixed(4)} ${m.uom} exceeds ${isPool ? 'unused pool' : 'consumed available'} (${m.cap.toFixed(4)} ${m.uom})`);
+                } else {
+                    parts.push(`${m.label}: ${totals[pid].toFixed(4)} ${m.uom}` + (m.issued > 0 && !isNaN(m.cap) ? ` / ${m.cap.toFixed(4)} max` : ''));
+                }
+            });
+            if (hasErr) {
+                box.querySelectorAll('.disp-offcut-row').forEach(function (r) {
+                    const sel = r.querySelector('.disp-offcut-sel');
+                    if (sel && meta[sel.value] && meta[sel.value].issued > 0 && totals[sel.value] > meta[sel.value].cap + 0.0001) {
+                        const firstInp = r.querySelector('input:not([disabled]):not([type="hidden"])');
+                        if (firstInp) firstInp.setCustomValidity('Exceeds available quantity');
+                    }
+                });
+            }
+            if (parts.length) {
+                prev.classList.remove('d-none');
+                prev.className = 'fs-11 mt-1 ' + (hasErr ? 'text-danger fw-semibold' : 'text-muted');
+                prev.textContent = (hasErr ? 'Error — ' : 'Total: ') + parts.join(' · ');
+            } else {
+                prev.classList.add('d-none');
+            }
         };
 
         window.onDispOffcutChange = function (modalId, selectEl) {
-            const opt = selectEl.options[selectEl.selectedIndex];
-            if (!opt) return;
-            const type = opt.getAttribute('data-measurement-type') || 'linear';
-            const typeInput = document.getElementById('disp_offcut_type_' + modalId);
-            if (typeInput) typeInput.value = type;
-            const whInput = document.getElementById('disp_offcut_wh_' + modalId);
-            if (whInput) whInput.value = opt.getAttribute('data-warehouse-id') || '';
-            const balance = document.getElementById('disp_offcut_balance_' + modalId);
-            if (balance) balance.textContent = opt.getAttribute('data-balance-text') || 'No issue history';
-            toggleDispFields(modalId, 'offcut', type);
+            if (selectEl) syncDispOffcutRow(modalId, selectEl.closest('.disp-offcut-row'));
         };
 
         window.onDispReturnResChange = function (modalId, selectEl) {
@@ -404,11 +716,35 @@
     document.addEventListener('DOMContentLoaded', function () {
         const modalEl = document.getElementById('{{ $modalId }}');
         if (!modalEl) return;
+        const scrapRowsBox = document.getElementById('disp_scrap_rows_{{ $modalId }}');
+        if (scrapRowsBox) {
+            scrapRowsBox.addEventListener('input', function () { validateDispScrapRows('{{ $modalId }}'); });
+            scrapRowsBox.addEventListener('click', function (e) {
+                const rm = e.target.closest('.disp-scrap-rm');
+                if (rm && scrapRowsBox.querySelectorAll('.disp-scrap-row').length > 1) {
+                    rm.closest('.disp-scrap-row').remove();
+                    syncDispScrapRemoveBtns('{{ $modalId }}');
+                    validateDispScrapRows('{{ $modalId }}');
+                }
+            });
+        }
+        const offcutRowsBox = document.getElementById('disp_offcut_rows_{{ $modalId }}');
+        if (offcutRowsBox) {
+            offcutRowsBox.addEventListener('input', function () { updateDispOffcutPreview('{{ $modalId }}'); });
+            offcutRowsBox.addEventListener('click', function (e) {
+                const rm = e.target.closest('.disp-offcut-rm');
+                if (rm && offcutRowsBox.querySelectorAll('.disp-offcut-row').length > 1) {
+                    rm.closest('.disp-offcut-row').remove();
+                    const first = offcutRowsBox.querySelector('.disp-offcut-row');
+                    if (first) syncDispOffcutRow('{{ $modalId }}', first);
+                }
+            });
+        }
         modalEl.addEventListener('show.bs.modal', function () {
-            const scrapSelect = modalEl.querySelector('#disp_form_scrap_{{ $modalId }} .disp-mat-select');
-            if (scrapSelect) onDispScrapChange('{{ $modalId }}', scrapSelect);
-            const offcutSelect = modalEl.querySelector('#disp_form_offcut_{{ $modalId }} .disp-mat-select');
-            if (offcutSelect) onDispOffcutChange('{{ $modalId }}', offcutSelect);
+            const firstScrapSel = document.querySelector('#disp_scrap_rows_{{ $modalId }} .disp-scrap-sel');
+            if (firstScrapSel) onDispScrapChange('{{ $modalId }}', firstScrapSel);
+            const firstOffcutRow = document.querySelector('#disp_offcut_rows_{{ $modalId }} .disp-offcut-row');
+            if (firstOffcutRow) syncDispOffcutRow('{{ $modalId }}', firstOffcutRow);
             const returnSelect = document.getElementById('disp_return_res_{{ $modalId }}');
             if (returnSelect) onDispReturnResChange('{{ $modalId }}', returnSelect);
             const extraSelect = document.getElementById('disp_extra_mat_{{ $modalId }}');

@@ -1342,6 +1342,51 @@ class ProductionWipService
     }
 
     /**
+     * Record a material disposition event (return, offcut saved, scrap, extra/rework consumed) in WIP History.
+     */
+    public function logMaterialTransaction(
+        int $orderId,
+        string $transactionType,
+        float $quantity,
+        float $costDelta = 0.0,
+        ?int $operationId = null,
+        ?string $remarks = null,
+        ?int $userId = null
+    ): void {
+        $wip = ProductionWip::where('production_order_id', $orderId)->first();
+        if (!$wip) {
+            return;
+        }
+        $op = $operationId ? ProductionOrderOperation::find($operationId) : null;
+        $costAfter = round((float) $wip->total_value, 4);
+        $costBefore = max(0.0, round($costAfter - $costDelta, 4));
+
+        ProductionWipTransaction::create([
+            'tenant_id' => $wip->tenant_id,
+            'wip_id' => $wip->id,
+            'production_order_id' => $wip->production_order_id,
+            'production_batch_id' => $wip->production_batch_id,
+            'from_operation_id' => $op?->routing_operation_id,
+            'to_operation_id' => $op?->routing_operation_id,
+            'from_work_center_id' => $op?->work_center_id,
+            'to_work_center_id' => $op?->work_center_id,
+            'operator_id' => $userId ?? auth()->id(),
+            'transaction_type' => $transactionType,
+            'quantity' => round($quantity, 4),
+            'good_quantity' => 0.0,
+            'rejected_quantity' => 0.0,
+            'scrap_quantity' => $transactionType === 'material_scrapped' ? round($quantity, 4) : 0.0,
+            'rework_quantity' => 0.0,
+            'cost_before' => $costBefore,
+            'cost_added' => round($costDelta, 4),
+            'cost_after' => $costAfter,
+            'remarks' => $remarks,
+            'transaction_at' => now(),
+            'created_by' => $userId ?? auth()->id(),
+        ]);
+    }
+
+    /**
      * Convert completed WIP into Finished Goods completion request.
      */
     public function convertWipToFinishedGoods(int $wipId, int $warehouseId, ?string $remarks = null, ?int $userId = null, string $qualityStatus = 'passed'): void

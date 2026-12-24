@@ -435,12 +435,50 @@ class OperationMaterialService
     {
         $ops ??= $this->orderedOperations($order);
 
+        $poolLossByProduct = [];
+        if (\Illuminate\Support\Facades\Schema::hasTable('production_order_material_extras')) {
+            foreach (\App\Domains\Production\Models\ProductionOrderMaterialExtra::withoutGlobalScopes()
+                ->where('tenant_id', $order->tenant_id)
+                ->where('production_order_id', $order->id)
+                ->groupBy('product_id')
+                ->selectRaw('product_id, SUM(quantity) as total_qty')
+                ->pluck('total_qty', 'product_id') as $pid => $qty) {
+                $poolLossByProduct[(int) $pid] = ($poolLossByProduct[(int) $pid] ?? 0.0) + (float) $qty;
+            }
+        }
+        if (\Illuminate\Support\Facades\Schema::hasColumn('production_order_scraps', 'source_mode')) {
+            foreach (\App\Domains\Production\Models\ProductionOrderScrap::withoutGlobalScopes()
+                ->where('tenant_id', $order->tenant_id)
+                ->where('production_order_id', $order->id)
+                ->where('source_mode', 'from_pool')
+                ->groupBy('product_id')
+                ->selectRaw('product_id, SUM(quantity) as total_qty')
+                ->pluck('total_qty', 'product_id') as $pid => $qty) {
+                $poolLossByProduct[(int) $pid] = ($poolLossByProduct[(int) $pid] ?? 0.0) + (float) $qty;
+            }
+        }
+        if (\Illuminate\Support\Facades\Schema::hasColumn('inventory_remnants', 'source_mode')) {
+            foreach (\App\Domains\Inventory\Models\InventoryRemnant::withoutGlobalScopes()
+                ->where('tenant_id', $order->tenant_id)
+                ->where('source_production_order_id', $order->id)
+                ->where('source_mode', 'from_pool')
+                ->groupBy('product_id')
+                ->selectRaw('product_id, SUM(initial_quantity) as total_qty')
+                ->pluck('total_qty', 'product_id') as $pid => $qty) {
+                $poolLossByProduct[(int) $pid] = ($poolLossByProduct[(int) $pid] ?? 0.0) + (float) $qty;
+            }
+        }
+
         $remaining = ProductionOrderReservation::withoutGlobalScopes()
             ->where('tenant_id', $order->tenant_id)
             ->where('production_order_id', $order->id)
             ->get()
             ->groupBy('product_id')
-            ->map(fn ($g) => max(0.0, (float) $g->sum('quantity_issued')))
+            ->map(function ($g, $pid) use ($poolLossByProduct) {
+                $issued = (float) $g->sum('quantity_issued');
+                $loss = (float) ($poolLossByProduct[(int) $pid] ?? 0.0);
+                return max(0.0, round($issued - $loss, 4));
+            })
             ->all();
 
         $out = [];

@@ -320,6 +320,16 @@ class ReworkService
             ]);
         }
 
+        app(ProductionWipService::class)->logMaterialTransaction(
+            (int) $rework->original_production_order_id,
+            'material_extra_consumed',
+            $quantity,
+            0.0,
+            $mesOp->id,
+            "Rework {$rework->rework_number} consumed {$quantity} of product #{$productId}" . ($reason ? ": {$reason}" : ''),
+            $actorId
+        );
+
         app(ProductionReadinessRefresher::class)->forOrder((int) $rework->original_production_order_id);
 
         return $row;
