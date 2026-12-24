@@ -527,7 +527,7 @@
                                             $itemName = $orderOp->sourceProduct->name ?? $order->product->name ?? 'Item';
                                             $itemNotes = $orderOp->notes ?? $op->remarks ?? '';
 
-                                            $isOutsourced = (bool) ($orderOp->is_external || $orderOp->isOutsourced() || ($op->work_center_id === null && !config('production.temp_flow')));
+                                            $isOutsourced = (bool) ($orderOp->is_external || $orderOp->isOutsourced() || $op->work_center_id === null);
                                             $vendorName = $orderOp->vendor->name ?? $orderOp->vendor_name ?? 'Outsourced Vendor';
                                             $challans = $orderOp->relationLoaded('deliveryChallans') ? $orderOp->deliveryChallans : ($orderOp->deliveryChallans ?? collect());
                                             $latestChallan = $orderOp->relationLoaded('latestDeliveryChallan') ? $orderOp->latestDeliveryChallan : ($orderOp->latestDeliveryChallan ?? $challans->first());
@@ -1160,7 +1160,7 @@
                         @php
                             $activeOrderOp = $activeOp->orderOperation ?? $activeOp;
                             $activeOrder = $activeOp->schedule->order ?? $activeOp->order;
-                            $isActiveOutsourced = (bool) ($activeOrderOp->is_external || $activeOrderOp->isOutsourced() || ($activeOp->work_center_id === null && !config('production.temp_flow')));
+                            $isActiveOutsourced = (bool) ($activeOrderOp->is_external || $activeOrderOp->isOutsourced() || $activeOp->work_center_id === null);
                         @endphp
 
                         {{-- SF-4: dispatch slip and receipt are pages (redirects), not popups --}}
@@ -1294,19 +1294,6 @@
                                                 </div>
                                             </div>
                                         @endif
-
-                                        @unless($activeOrderOp->is_external)
-                                            @php
-                                                $mesCmProducts ??= $products->filter(fn ($p) => ($p->item_type ?? null) !== 'Service' && ($p->status === null || $p->status === 'active'))->values();
-                                            @endphp
-                                            <div class="col-md-12">
-                                                @include('modules.production.partials.consumed-materials', [
-                                                    'cmId' => 'cmMesDash' . $activeOp->id,
-                                                    'cmProducts' => $mesCmProducts,
-                                                    'cmWarehouses' => $warehouses,
-                                                ])
-                                            </div>
-                                        @endunless
 
                                         <div class="col-md-12">
                                             <x-ui.odoo-form-ui type="textarea" label="Remarks" name="remarks"

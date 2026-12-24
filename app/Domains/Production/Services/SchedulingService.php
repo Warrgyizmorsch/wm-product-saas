@@ -552,7 +552,7 @@ class SchedulingService
 
             foreach ($operations as $op) {
                 if (!$op->is_external) {
-                    if (!$op->workCenter && !config('production.temp_flow')) {
+                    if (!$op->workCenter) {
                         throw new \LogicException("Cannot generate schedule: Work Center is missing for operation sequence [{$op->sequence}].");
                     }
                     if ($op->workCenter && !$op->workCenter->isActive()) {
@@ -746,7 +746,7 @@ class SchedulingService
 
             foreach ($sortedOps as $op) {
                 if (!$op->is_external) {
-                    if (!$op->workCenter && !config('production.temp_flow')) {
+                    if (!$op->workCenter) {
                         throw new \LogicException("Cannot generate schedule: Work Center is missing for operation sequence [{$op->sequence}].");
                     }
                     if ($op->workCenter && !$op->workCenter->isActive()) {

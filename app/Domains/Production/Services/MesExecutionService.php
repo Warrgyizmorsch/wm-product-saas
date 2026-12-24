@@ -837,17 +837,6 @@ class MesExecutionService
                     'remarks' => $data['remarks'] ?? null,
                 ]);
 
-                // Temp no-BOM flow: raw materials consumed by this log (stock deducted; failure rolls everything back)
-                if (config('production.temp_flow') && !empty($data['consumed_materials'])) {
-                    app(ProductionMaterialService::class)->consumeForLog(
-                        $schedOp->order ?? $schedOp->schedule->order,
-                        $orderOp,
-                        $progressLog,
-                        (array) $data['consumed_materials'],
-                        $operatorId
-                    );
-                }
-
                 // QF-02: units still waiting for QC (this log's output included) keep the operation open too
                 $waitingForQc = $isQcRequired ? $this->getPendingQcQuantity($orderOp->id) : 0.0;
                 if ($isTargetReached && $isQcRequired && $waitingForQc > 0.0001 && !empty($data['force_complete'])) {
@@ -1219,7 +1208,6 @@ class MesExecutionService
                 false, // Do NOT complete operation
                 $data['idempotency_key'] ?? null,
                 $batchId,
-                config('production.temp_flow') ? (array) ($data['consumed_materials'] ?? []) : [],
                 false
             );
 

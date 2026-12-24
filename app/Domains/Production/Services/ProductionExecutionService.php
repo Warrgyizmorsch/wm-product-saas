@@ -49,10 +49,9 @@ class ProductionExecutionService
         bool $completeOperation = false,
         ?string $idempotencyKey = null,
         ?int $batchId = null,
-        array $consumedMaterials = [],
         bool $recordTimeLog = true
     ): ProductionOrderProgressLog {
-        return DB::transaction(function () use ($operationId, $produced, $rejected, $scrapped, $setupMinutes, $runMinutes, $remarks, $machineId, $userId, $completeOperation, $idempotencyKey, $batchId, $consumedMaterials, $recordTimeLog) {
+        return DB::transaction(function () use ($operationId, $produced, $rejected, $scrapped, $setupMinutes, $runMinutes, $remarks, $machineId, $userId, $completeOperation, $idempotencyKey, $batchId, $recordTimeLog) {
             $op = ProductionOrderOperation::findOrFail($operationId);
             $order = $op->order;
 
@@ -221,11 +220,6 @@ class ProductionExecutionService
                 'machine_id' => $machineId ?? $op->machine_id,
                 'remarks' => $remarks,
             ]);
-
-            // Temp no-BOM flow: raw materials consumed by this log (stock is deducted; failure rolls the log back)
-            if ($consumedMaterials !== []) {
-                app(ProductionMaterialService::class)->consumeForLog($order, $op, $log, $consumedMaterials, $userId);
-            }
 
             // 3. Update Operation-level metrics (accumulated per operation)
             $op->setup_time_actual += $setupMinutes;

@@ -1297,13 +1297,6 @@
                                 </div>
                             </div>
 
-                            @php
-                                $cmReportRows = config('production.temp_flow')
-                                    ? collect(app(\App\Domains\Production\Services\ProductionMaterialService::class)->consumptionReport($order))
-                                    : collect();
-                            @endphp
-                            @include('modules.production.partials.consumed-materials-report', ['order' => $order, 'cmRows' => $cmReportRows])
-
                             @if(isset($wipWorkCenterSummaries) && $wipWorkCenterSummaries->isNotEmpty())
                                 {{-- Summary Metrics Cards --}}
                                 <div class="row g-3 mb-4">
@@ -2204,7 +2197,6 @@
                         {{-- Tab 5: Material Issues --}}
                         <div class="tab-pane fade {{ $activeTab === 'vtab-issues' ? 'show active' : '' }}" id="vtab-issues"
                             role="tabpanel" aria-labelledby="vtab-issues-tab">
-                            @include('modules.production.partials.consumed-materials-report', ['order' => $order, 'cmRows' => $cmReportRows ?? collect()])
                             <h5 class="fw-bold text-dark mb-3">{{ __('production.material_issues_log') }}</h5>
                             <div class="table-responsive">
                                 <table class="erp-thin-table">
@@ -2367,12 +2359,6 @@
                                             <th style="width:10%">{{ __('production.logged_by') }}</th>
                                         </tr>
                                     </thead>
-                                    @php
-                                        // Temp no-BOM flow: materials consumed per log (JSON sidecar)
-                                        $consumedByLog = config('production.temp_flow')
-                                            ? app(\App\Domains\Production\Services\ProductionMaterialService::class)->consumptionByLog($order->tenant_id, $order->id)
-                                            : [];
-                                    @endphp
                                     <tbody>
                                         @forelse($order->progressLogs as $log)
                                             <tr>
@@ -2381,9 +2367,6 @@
                                                     <span class="fw-semibold text-dark">{{ $log->operation->name ?? '—' }}</span>
                                                     <small class="text-muted d-block font-monospace fs-10">Op:
                                                         {{ $log->operation->operation_number ?? '—' }}@if(($log->operation->bom_level ?? 1) > 1) · {{ $log->operation->sourceProduct?->name }} (L{{ $log->operation->bom_level }})@endif</small>
-                                                    @foreach(($consumedByLog[$log->id]['lines'] ?? []) as $line)
-                                                        <small class="text-muted d-block fs-10">Consumed: {{ $line['product_name'] }} — {{ rtrim(rtrim(number_format($line['quantity'], 4, '.', ''), '0'), '.') }}</small>
-                                                    @endforeach
                                                 </td>
                                                 <td class="text-center text-success fw-bold">
                                                     {{ qty_format($log->quantity_produced) }}

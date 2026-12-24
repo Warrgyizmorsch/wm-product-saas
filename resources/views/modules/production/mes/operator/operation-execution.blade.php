@@ -892,7 +892,6 @@
                         })();
                     </script>
                 @endif
-                @include('modules.production.partials.consumed-materials', ['cmId' => 'cmMesLog'])
             </div>
         </div>
     </x-ui.modal>

@@ -28,11 +28,6 @@ class MesCompleteOperationRequest extends FormRequest
             'rework_consumed_materials' => 'nullable|array',
             'rework_consumed_materials.*.product_id' => 'nullable|integer|exists:products,id',
             'rework_consumed_materials.*.quantity' => 'nullable|numeric|min:0',
-            // Temp no-BOM flow: raw materials consumed by this log
-            'consumed_materials' => 'nullable|array',
-            'consumed_materials.*.product_id' => 'nullable|integer|exists:products,id',
-            'consumed_materials.*.quantity' => 'nullable|numeric|min:0',
-            'consumed_materials.*.warehouse_id' => 'nullable|integer|exists:warehouses,id',
         ];
     }
 }
