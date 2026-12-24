@@ -336,8 +336,8 @@ class ReworkService
         float $runMinutes,
         bool $isTargetReached,
         ?int $userId = null,
-        ?float $materialConsumedQty = null,
-        ?int $materialConsumedProductId = null
+        array $consumedMaterials = [],
+        bool $consumptionLogged = false
     ): void {
         if (!$mesOp->rework_order_id) {
             return;
@@ -348,19 +348,25 @@ class ReworkService
             return;
         }
 
-        if ($materialConsumedQty !== null) {
+        if ($consumptionLogged || $consumedMaterials !== []) {
             $rework->material_consumption_logged = true;
         }
-        if ($materialConsumedQty !== null && $materialConsumedQty > 0 && $materialConsumedProductId) {
-            $this->recordMaterialConsumption(
-                $rework,
-                $mesOp,
-                $materialConsumedProductId,
-                $materialConsumedQty,
-                "Consumed during rework execution ({$rework->rework_number})",
-                $userId
-            );
-            $rework->refresh();
+        if ($consumedMaterials !== []) {
+            foreach ($consumedMaterials as $row) {
+                $pid = (int) ($row['product_id'] ?? 0);
+                $qty = (float) ($row['quantity'] ?? 0);
+                if ($pid > 0 && $qty > 0) {
+                    $this->recordMaterialConsumption(
+                        $rework,
+                        $mesOp,
+                        $pid,
+                        $qty,
+                        "Consumed during rework execution ({$rework->rework_number})",
+                        $userId
+                    );
+                    $rework->refresh();
+                }
+            }
         }
 
         $laborRatePerMin = (float) ($mesOp->labor_rate_per_minute ?? 0.0);

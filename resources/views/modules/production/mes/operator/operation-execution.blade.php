@@ -768,36 +768,126 @@
                         $execIssuedMats = $order->reservations()->with(['product.uom', 'uom'])->where('quantity_issued', '>', 0)->get();
                     @endphp
                     <div class="border rounded p-2.5 bg-light mt-2">
-                        <label class="form-label fs-12 fw-semibold text-dark mb-1">Material Consumed Qty (Rework) <span class="text-danger">*</span></label>
-                        <input type="number" name="rework_material_consumed_qty" id="exec_rwk_mat_qty" step="0.0001" min="0" class="form-control form-control-sm font-monospace" placeholder="Enter 0 if no material consumed" required>
-                        <small class="text-muted fs-10 d-block mt-1">Mandatory: enter <strong>0</strong> if no raw material was consumed in this rework.</small>
-                        <div class="mt-2" id="exec_rwk_mat_wrap" style="display: none;">
-                            <label class="form-label fs-11 fw-semibold text-dark mb-1">Material Consumed <span class="text-danger">*</span></label>
-                            <select name="rework_material_product_id" id="exec_rwk_mat_product" class="form-select form-select-sm">
-                                <option value="">-- Select Issued Material --</option>
-                                @foreach($execIssuedMats as $r)
-                                    @php $rBal = $op->getMaterialBalance((int) $r->product_id); @endphp
-                                    <option value="{{ $r->product_id }}">
-                                        {{ $r->product?->name ?? ('Product #' . $r->product_id) }} — unused {{ qty_format($rBal['remaining_qty']) }} {{ $r->uom?->code }}
-                                    </option>
-                                @endforeach
-                            </select>
+                        <div class="d-flex justify-content-between align-items-center mb-1.5">
+                            <label class="form-label fs-12 fw-semibold text-dark mb-0">Materials Consumed (Rework) <span class="text-danger">*</span></label>
+                            <div class="form-check form-check-inline m-0">
+                                <input class="form-check-input" type="checkbox" name="rework_no_material" value="1" id="exec_rwk_no_mat">
+                                <label class="form-check-label fs-10 text-muted" for="exec_rwk_no_mat">No material consumed (0)</label>
+                            </div>
+                        </div>
+                        <div id="exec_rwk_rows_wrap">
+                            <div id="exec_rwk_rows" class="d-flex flex-column gap-2">
+                                <div class="d-flex gap-2 align-items-center exec-rwk-row">
+                                    <select name="rework_consumed_materials[0][product_id]" data-no-search data-no-ajax class="form-select form-select-sm flex-grow-1 exec-rwk-select">
+                                        <option value="">-- Select Issued Material --</option>
+                                        @foreach($execIssuedMats as $r)
+                                            @php $rBal = $op->getMaterialBalance((int) $r->product_id); @endphp
+                                            <option value="{{ $r->product_id }}" data-remaining="{{ $rBal['remaining_qty'] }}" data-uom="{{ $r->uom?->code }}">
+                                                {{ $r->product?->name ?? ('Product #' . $r->product_id) }} — unused {{ qty_format($rBal['remaining_qty']) }} {{ $r->uom?->code }}
+                                            </option>
+                                        @endforeach
+                                    </select>
+                                    <input type="number" name="rework_consumed_materials[0][quantity]" step="0.0001" min="0.0001" class="form-control form-control-sm font-monospace exec-rwk-qty" style="width: 100px;" placeholder="Qty">
+                                    <button type="button" class="btn btn-sm btn-outline-danger px-2 exec-rwk-remove d-none" title="Remove row">&times;</button>
+                                </div>
+                            </div>
+                            <div id="exec_rwk_error" class="text-danger fs-11 mt-1 d-none"></div>
+                            <button type="button" id="exec_rwk_add" class="btn btn-xs btn-outline-primary mt-2">
+                                <i class="feather-plus me-1"></i>Add Material
+                            </button>
                         </div>
                     </div>
                     <script>
                         (function () {
-                            const q = document.getElementById('exec_rwk_mat_qty');
-                            const w = document.getElementById('exec_rwk_mat_wrap');
-                            const p = document.getElementById('exec_rwk_mat_product');
-                            if (!q || !w || !p) return;
-                            function sync() {
-                                const v = parseFloat(q.value);
-                                const need = !isNaN(v) && v > 0;
-                                w.style.display = need ? '' : 'none';
-                                p.required = need;
-                                if (!need) p.value = '';
+                            const noMat = document.getElementById('exec_rwk_no_mat');
+                            const wrap = document.getElementById('exec_rwk_rows_wrap');
+                            const box = document.getElementById('exec_rwk_rows');
+                            const add = document.getElementById('exec_rwk_add');
+                            const err = document.getElementById('exec_rwk_error');
+                            if (!noMat || !wrap || !box || !add) return;
+                            let idx = 1;
+                            function checkQty() {
+                                if (noMat.checked) {
+                                    if (err) { err.textContent = ''; err.classList.add('d-none'); }
+                                    return;
+                                }
+                                const totals = {};
+                                const meta = {};
+                                box.querySelectorAll('.exec-rwk-row').forEach(function (r) {
+                                    const s = r.querySelector('.exec-rwk-select');
+                                    const q = r.querySelector('.exec-rwk-qty');
+                                    if (!s || !q) return;
+                                    const opt = s.options[s.selectedIndex];
+                                    const rem = opt ? parseFloat(opt.getAttribute('data-remaining')) : NaN;
+                                    const uom = opt ? (opt.getAttribute('data-uom') || '') : '';
+                                    if (!isNaN(rem)) { q.max = rem; } else { q.removeAttribute('max'); }
+                                    q.setCustomValidity('');
+                                    const val = parseFloat(q.value);
+                                    if (s.value && !isNaN(val) && val > 0 && !isNaN(rem)) {
+                                        totals[s.value] = (totals[s.value] || 0) + val;
+                                        meta[s.value] = { rem: rem, uom: uom, label: opt.text.split('—')[0].trim() };
+                                    }
+                                });
+                                const msgs = [];
+                                Object.keys(totals).forEach(function (pid) {
+                                    if (totals[pid] > meta[pid].rem + 0.0001) {
+                                        msgs.push('Not enough ' + meta[pid].label + ': requested ' + totals[pid] + ', only ' + meta[pid].rem + ' ' + meta[pid].uom + ' unused.');
+                                    }
+                                });
+                                if (msgs.length) {
+                                    box.querySelectorAll('.exec-rwk-row').forEach(function (r) {
+                                        const s = r.querySelector('.exec-rwk-select');
+                                        const q = r.querySelector('.exec-rwk-qty');
+                                        if (s && q && totals[s.value] > ((meta[s.value] && meta[s.value].rem) || Infinity) + 0.0001) {
+                                            q.setCustomValidity('Exceeds unused issued quantity');
+                                        }
+                                    });
+                                }
+                                if (err) {
+                                    err.textContent = msgs.join(' ');
+                                    err.classList.toggle('d-none', msgs.length === 0);
+                                }
                             }
-                            q.addEventListener('input', sync);
+                            function sync() {
+                                const rows = box.querySelectorAll('.exec-rwk-row');
+                                const off = noMat.checked;
+                                wrap.classList.toggle('d-none', off);
+                                rows.forEach(function (r) {
+                                    const s = r.querySelector('.exec-rwk-select');
+                                    const q = r.querySelector('.exec-rwk-qty');
+                                    const rm = r.querySelector('.exec-rwk-remove');
+                                    if (s) { s.disabled = off; s.required = !off; }
+                                    if (q) { q.disabled = off; q.required = !off; }
+                                    if (rm) { rm.classList.toggle('d-none', rows.length <= 1); }
+                                });
+                                checkQty();
+                            }
+                            noMat.addEventListener('change', sync);
+                            box.addEventListener('input', checkQty);
+                            box.addEventListener('change', checkQty);
+                            add.addEventListener('click', function () {
+                                const tpl = box.querySelector('.exec-rwk-row');
+                                if (!tpl) return;
+                                const clone = tpl.cloneNode(true);
+                                const s = clone.querySelector('.exec-rwk-select');
+                                const q = clone.querySelector('.exec-rwk-qty');
+                                s.name = 'rework_consumed_materials[' + idx + '][product_id]';
+                                q.name = 'rework_consumed_materials[' + idx + '][quantity]';
+                                s.value = '';
+                                q.value = '';
+                                q.removeAttribute('max');
+                                q.setCustomValidity('');
+                                idx++;
+                                box.appendChild(clone);
+                                sync();
+                            });
+                            box.addEventListener('click', function (e) {
+                                const btn = e.target.closest('.exec-rwk-remove');
+                                if (btn && box.querySelectorAll('.exec-rwk-row').length > 1) {
+                                    btn.closest('.exec-rwk-row').remove();
+                                    sync();
+                                }
+                            });
                             sync();
                         })();
                     </script>

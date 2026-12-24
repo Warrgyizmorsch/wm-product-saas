@@ -961,16 +961,43 @@ class MesExecutionService
                 // Sync WIP tracking on operation progress (rework ops route through ReworkService using live resource snapshot rates)
                 $wip = null;
                 if ($isReworkOp) {
-                    if (!array_key_exists('rework_material_consumed_qty', $data) || $data['rework_material_consumed_qty'] === null || $data['rework_material_consumed_qty'] === '') {
-                        throw new InvalidArgumentException('Material consumed quantity is required for rework (enter 0 if no material was consumed).');
-                    }
-                    $rwkMatQty = (float) $data['rework_material_consumed_qty'];
-                    if ($rwkMatQty < 0) {
-                        throw new InvalidArgumentException('Material consumed quantity cannot be negative.');
-                    }
-                    $rwkMatProductId = !empty($data['rework_material_product_id']) ? (int) $data['rework_material_product_id'] : null;
-                    if ($rwkMatQty > 0 && !$rwkMatProductId) {
-                        throw new InvalidArgumentException('Select which material was consumed in this rework.');
+                    $noMaterial = !empty($data['rework_no_material']);
+                    $matRows = [];
+                    if (!$noMaterial) {
+                        foreach ((array) ($data['rework_consumed_materials'] ?? []) as $row) {
+                            $pid = !empty($row['product_id']) ? (int) $row['product_id'] : null;
+                            $qty = isset($row['quantity']) && $row['quantity'] !== '' ? (float) $row['quantity'] : 0.0;
+                            if ($qty < 0) {
+                                throw new InvalidArgumentException('Consumed material quantity cannot be negative.');
+                            }
+                            if ($pid && $qty > 0) {
+                                $matRows[] = ['product_id' => $pid, 'quantity' => $qty];
+                            } elseif ($qty > 0 && !$pid) {
+                                throw new InvalidArgumentException('Select which material was consumed for each row with quantity > 0.');
+                            }
+                        }
+                        if ($matRows === []) {
+                            throw new InvalidArgumentException('Log at least one consumed material or check "No material consumed (0)".');
+                        }
+                        // Validate combined qty per product against global unused issued balance before mutating anything
+                        $totalsByProduct = [];
+                        foreach ($matRows as $mr) {
+                            $totalsByProduct[$mr['product_id']] = ($totalsByProduct[$mr['product_id']] ?? 0.0) + $mr['quantity'];
+                        }
+                        foreach ($totalsByProduct as $pid => $totalQty) {
+                            $bal = $orderOp->getMaterialBalance($pid);
+                            if (!$bal['has_reservation'] || $bal['issued_qty'] <= 0) {
+                                $pName = \App\Domains\Inventory\Models\Product::where('id', $pid)->value('name') ?? ('#' . $pid);
+                                throw new InvalidArgumentException("Material {$pName} has not been issued to this order.");
+                            }
+                            if ($totalQty > $bal['remaining_qty'] + 0.0001) {
+                                $pName = \App\Domains\Inventory\Models\Product::where('id', $pid)->value('name') ?? ('#' . $pid);
+                                throw new InvalidArgumentException(
+                                    "Not enough {$pName}: requested " . rtrim(rtrim(number_format($totalQty, 4, '.', ''), '0'), '.')
+                                    . ', only ' . rtrim(rtrim(number_format($bal['remaining_qty'], 4, '.', ''), '0'), '.') . ' unused.'
+                                );
+                            }
+                        }
                     }
 
                     app(ReworkService::class)->syncFromMesOperation(
@@ -980,8 +1007,8 @@ class MesExecutionService
                         $runMinutes,
                         $isTargetReached,
                         $operatorId,
-                        $rwkMatQty,
-                        $rwkMatProductId
+                        $noMaterial ? [] : $matRows,
+                        true
                     );
                 } else {
                     $batchId = $data['production_batch_id'] ?? \App\Domains\Production\Models\ProductionBatch::where('tenant_id', $opTenantId)->where('production_order_id', $schedOp->production_order_id)->value('id');
