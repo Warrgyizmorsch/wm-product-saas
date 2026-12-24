@@ -390,7 +390,6 @@ Route::prefix('production')
         Route::post('quality/operations/{op}/inspection/add', [\App\Domains\Production\Controllers\OperationInspectionController::class, 'add'])->name('quality.operation-inspection.add');
         Route::post('quality/inspections/{inspection}/perform', [\App\Domains\Production\Controllers\OperationInspectionController::class, 'perform'])->name('quality.operation-inspection.perform');
         Route::post('quality/inspections/{inspection}/switch-plan', [\App\Domains\Production\Controllers\OperationInspectionController::class, 'switchPlan'])->name('quality.operation-inspection.switch-plan');
-        Route::post('quality/quick-inspection', [QualityInspectionController::class, 'operatorQuickInspection'])->name('quality.inspections.quick');
         Route::post('quality/inspections/{id}/results', [QualityInspectionController::class, 'saveResults'])->name('quality.inspections.results');
         Route::post('quality/inspections/{id}/approve', [QualityInspectionController::class, 'approve'])->name('quality.inspections.approve');
         Route::resource('quality/inspections', QualityInspectionController::class)->only(['index', 'create', 'store', 'show']);

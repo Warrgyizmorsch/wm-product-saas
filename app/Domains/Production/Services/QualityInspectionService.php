@@ -74,68 +74,6 @@ class QualityInspectionService
     }
 
     /**
-     * Create and auto-approve a quick inline operator quality inspection for an operation or batch.
-     */
-    public function quickOperatorInspection(int $tenantId, array $data, ?int $userId = null): ProductionQualityInspection
-    {
-        return DB::transaction(function () use ($tenantId, $data, $userId) {
-            $orderOpId = $data['production_order_operation_id'] ?? null;
-            $orderOp = $orderOpId ? \App\Domains\Production\Models\ProductionOrderOperation::where('tenant_id', $tenantId)->find($orderOpId) : null;
-            $orderId = $data['production_order_id'] ?? ($orderOp?->production_order_id);
-            $batchId = $data['batch_id'] ?? null;
-            $result = $data['result'] ?? 'passed'; // passed, hold, failed
-            $remarks = $data['remarks'] ?? 'Quick operator inspection completed.';
-
-            // QR-14: only an Approved plan is used — the operation's own plan first, then the product's approved plan.
-            // No "first plan of the tenant" fallback and no auto-created empty plans: without a plan the QC is quantity-only.
-            $order = $orderId ? \App\Domains\Production\Models\ProductionOrder::find($orderId) : null;
-            $planId = !empty($data['quality_plan_id'])
-                ? ProductionQualityPlan::where('tenant_id', $tenantId)->approved()->whereKey($data['quality_plan_id'])->value('id')
-                : null;
-            if (!$planId && $orderOp) {
-                $planId = app(OrderOperationQualityService::class)->checklistFor($orderOp)->first()?->quality_plan_id;
-            }
-            if (!$planId && $order) {
-                $planId = ProductionQualityPlan::where('tenant_id', $tenantId)->approved()
-                    ->where('type', ProductionQualityPlan::SCOPE_PRODUCT)
-                    ->where('product_id', $orderOp?->source_product_id ?: $order->product_id)
-                    ->value('id');
-            }
-
-            $inspection = ProductionQualityInspection::create([
-                'tenant_id' => $tenantId,
-                'company_id' => $data['company_id'] ?? $orderOp?->company_id ?? $orderOp?->order?->company_id ?? $order?->company_id ?? company_id(),
-                'branch_id' => $data['branch_id'] ?? $orderOp?->branch_id ?? $orderOp?->order?->branch_id ?? $order?->branch_id ?? branch_id(),
-                'quality_plan_id' => $planId,
-                'inspection_number' => 'INSP-OP-' . date('Ymd') . '-' . rand(1000, 9999),
-                'stage' => $data['stage'] ?? 'in_process',
-                'status' => ($result === 'pending') ? 'submitted' : 'approved',
-                'result' => $result,
-                'production_order_id' => $orderId,
-                'production_order_operation_id' => $orderOpId,
-                'machine_id' => $orderOp?->machine_used_id ?? $orderOp?->machine_id,
-                'operator_id' => $userId ?? auth()->id(),
-                'batch_id' => $batchId,
-                'remarks' => $remarks,
-                'inspected_at' => now(),
-            ]);
-
-            $this->eventService->writeEvent($tenantId, [
-                'production_order_id' => $orderId,
-                'production_order_operation_id' => $orderOpId,
-                'operator_id' => $userId ?? auth()->id(),
-                'event_type' => 'Quick Quality Check',
-                'title' => 'Operator Quality Inspection Submitted',
-                'description' => "Quality check result: [{$result}] for operation #{$orderOpId}.",
-                'severity' => ($result === 'passed') ? 'info' : 'warning',
-                'event_source' => 'QualityInspectionService',
-            ]);
-
-            return $inspection;
-        });
-    }
-
-    /**
      * Record results for inspection parameters and evaluate pass/fail criteria.
      */
     public function recordResults(int $inspectionId, array $resultsData, ?int $tenantId = null): void
@@ -716,9 +654,9 @@ class QualityInspectionService
                 $plans->pluck('id')->all(),
                 true
             );
-            if ($evaluation['mandatory_failed'] && $rejectedQty <= 0 && empty($data['confirm_failed_accept'])) {
+            if ($evaluation['mandatory_failed'] && $rejectedQty <= 0) {
                 throw new \InvalidArgumentException(
-                    'A mandatory check failed (' . implode(', ', $evaluation['failed_names']) . '). Reject the affected units, or tick the confirmation to accept them anyway.'
+                    'A mandatory check failed (' . implode(', ', $evaluation['failed_names']) . '). Reject the affected units so they go through NCR (Rework / Scrap / Waiver).'
                 );
             }
 

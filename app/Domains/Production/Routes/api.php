@@ -321,9 +321,6 @@ Route::middleware([
         Route::post('/inspections/{inspection}/approve', [QualityInspectionApiController::class, 'approve'])
             ->middleware(['production.api.idempotency', 'throttle:production-api-write'])
             ->name('api.v1.production.quality.approve');
-        Route::post('/orders/{order}/quick-check', [QualityInspectionApiController::class, 'quickCheck'])
-            ->middleware(['production.api.idempotency', 'throttle:production-api-write'])
-            ->name('api.v1.production.quality.quick_check');
 
         // NCR
         Route::get('/ncrs', [NcrApiController::class, 'index'])->name('api.v1.production.quality.ncrs.index');

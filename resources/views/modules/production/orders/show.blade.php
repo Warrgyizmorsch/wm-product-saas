@@ -4025,7 +4025,23 @@
                 </x-ui.modal>
             @endforeach
 
-            {{-- Assign Operator Modal (for Production Order view) --}}
+            {{-- Assign Operator Modal (for Production Order view — uses WC/Section/Batch eligibility rules) --}}
+            @php
+                $orderOpAssignSvc = app(\App\Domains\Production\Services\OperatorAssignmentService::class);
+                $orderOpOperatorOptions = [];
+                foreach ($order->operations->whereNull('rework_order_id') as $opItem) {
+                    $orderOpOperatorOptions[$opItem->id] = $orderOpAssignSvc
+                        ->getOperatorOptionsForOperation($opItem, (int) $order->tenant_id)
+                        ->map(fn ($opt) => [
+                            'id' => $opt['user']->id,
+                            'name' => $opt['user']->name,
+                            'disabled' => !$opt['eligible'] || $opt['already_assigned'],
+                            'suffix' => $opt['already_assigned'] ? 'Already assigned' : $opt['reason'],
+                        ])
+                        ->values()
+                        ->all();
+                }
+            @endphp
             <x-ui.modal id="orderAssignOperatorModal" title="Assign Operator to Operation" class="text-start"
                 :showFooter="true">
                 <form method="POST" action="{{ route('production.mes.assignments.assign') }}" id="orderAssignForm">
@@ -4033,12 +4049,16 @@
 
                     <input type="hidden" name="production_order_operation_id" id="assign_op_id" value="">
 
-                    <x-ui.odoo-form-ui type="select" label="Select Operator" name="user_id" :required="true">
-                        <option value="">-- Choose Operator --</option>
-                        @foreach($operators as $operator)
-                            <option value="{{ $operator->id }}">{{ $operator->name }} ({{ ucfirst($operator->role) }})</option>
-                        @endforeach
-                    </x-ui.odoo-form-ui>
+                    <div class="mb-3">
+                        <label class="form-label fs-12 fw-semibold text-dark">Select Operator <span class="text-danger">*</span></label>
+                        <select name="user_id" id="order_assign_user_id" data-no-search class="form-select form-select-sm" required>
+                            <option value="">-- Choose Operator --</option>
+                            @foreach($operators as $operator)
+                                <option value="{{ $operator->id }}">{{ $operator->name }}</option>
+                            @endforeach
+                        </select>
+                        <small class="text-muted fs-11 d-block mt-1">Ineligible operators are disabled with reason based on work center, section, or manual batch rules.</small>
+                    </div>
 
                     <x-ui.odoo-form-ui type="textarea" label="Remarks / Instructions" name="remarks"
                         placeholder="Provide shift remarks or operation requirements..." rows="3" />
@@ -4046,9 +4066,33 @@
                 <x-slot name="footer">
                     <button type="button" class="btn btn-light-brand" data-bs-dismiss="modal">Cancel</button>
                     <button type="button" class="btn btn-primary"
-                        onclick="document.getElementById('orderAssignForm').submit();">Assign Operator</button>
+                        onclick="if (document.getElementById('orderAssignForm').reportValidity()) document.getElementById('orderAssignForm').submit();">Assign Operator</button>
                 </x-slot>
             </x-ui.modal>
+            <script>
+                (function () {
+                    const opOpts = @json($orderOpOperatorOptions);
+                    const modal = document.getElementById('orderAssignOperatorModal');
+                    if (!modal) return;
+                    modal.addEventListener('show.bs.modal', function () {
+                        const opId = document.getElementById('assign_op_id')?.value;
+                        const sel = document.getElementById('order_assign_user_id');
+                        if (!sel || !opId || !opOpts[opId]) return;
+                        sel.innerHTML = '';
+                        const def = document.createElement('option');
+                        def.value = '';
+                        def.textContent = '-- Choose Operator --';
+                        sel.appendChild(def);
+                        opOpts[opId].forEach(function (opt) {
+                            const o = document.createElement('option');
+                            o.value = opt.id;
+                            o.disabled = !!opt.disabled;
+                            o.textContent = opt.name + ' — ' + opt.suffix;
+                            sel.appendChild(o);
+                        });
+                    });
+                })();
+            </script>
 
             @if($order->isPreRelease() || $order->schedules->isEmpty())
                 {{-- Generate Schedule / Release & Plan Modal --}}

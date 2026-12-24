@@ -399,8 +399,9 @@ class ReworkService
         }
         $rework->save();
 
-        // Record rework cost adjustment on parent production order for COGM / costing reports
-        // (Material cost is explicitly excluded here to prevent double-counting with Store Material Issues.)
+        // Record rework cost adjustment on parent production order for COGM / costing audit.
+        // WARNING: Do NOT sum ProductionCostAdjustment(CATEGORY_REWORK_EXPENSE) with wip.total_value in future reports —
+        // wip.total_value already includes rework material (from issue) and rework labor/machine/OH (added below).
         if ($rework->original_production_order_id && $addedCost > 0) {
             $actorId = $userId ?? auth()->id() ?? $rework->created_by;
             $components = [
@@ -528,6 +529,30 @@ class ReworkService
                 ]);
                 app(ProductionWipService::class)->evaluateAndExecuteWipTransfers($originalOp->id, $userId ?? $wip->created_by);
             }
+        } elseif ($produced > 0 && !$originalOp && $wip) {
+            // Final QC rework (no specific operation): decrement rejected qty & log rework_pending_qc for audit
+            $batchIdCandidate = $rework->batch_id ?? $wip->production_batch_id;
+            $validBatchId = ($batchIdCandidate && \App\Domains\Production\Models\ProductionBatch::where('tenant_id', $wip->tenant_id)->where('id', $batchIdCandidate)->exists())
+                ? (int) $batchIdCandidate
+                : null;
+            $wip->rejected_quantity = max(0.0, round((float) $wip->rejected_quantity - $produced, 4));
+            $wip->save();
+            \App\Domains\Production\Models\ProductionWipTransaction::create([
+                'tenant_id' => $wip->tenant_id,
+                'wip_id' => $wip->id,
+                'production_order_id' => $wip->production_order_id,
+                'production_batch_id' => $validBatchId,
+                'from_operation_id' => null,
+                'to_operation_id' => null,
+                'from_work_center_id' => $mesOp->work_center_id,
+                'to_work_center_id' => $wip->current_work_center_id,
+                'transaction_type' => 'rework_pending_qc',
+                'quantity' => $produced,
+                'good_quantity' => 0,
+                'rework_quantity' => -$produced,
+                'remarks' => "Final QC rework ({$rework->rework_number}) logged {$produced} units. Returned to Final QC queue.",
+                'transaction_at' => now(),
+            ]);
         }
 
         if ($isTargetReached) {

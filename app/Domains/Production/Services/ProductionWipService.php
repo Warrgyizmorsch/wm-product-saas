@@ -840,10 +840,12 @@ class ProductionWipService
                     ->where('status', '!=', 'completed')
                     ->sum('quantity');
 
+                $sourceOutputPid = $sourceOp->source_product_id ?: $sourceOp->order?->product_id;
                 $scrapQty = (float) \App\Domains\Production\Models\ProductionOrderScrap::where('tenant_id', $tenantId)
                     ->where('production_order_id', $sourceOp->production_order_id)
                     ->when($batchId, fn($q) => $q->where('production_batch_id', $batchId))
                     ->where('production_order_operation_id', $sourceOp->id)
+                    ->when($sourceOutputPid, fn($q) => $q->where('product_id', $sourceOutputPid))
                     ->sum('quantity');
 
                 $wipCompletedQty = (float) ProductionWip::where('tenant_id', $tenantId)

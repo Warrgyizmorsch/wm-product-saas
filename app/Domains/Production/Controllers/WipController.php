@@ -116,7 +116,6 @@ class WipController extends Controller
             'parameter_values' => 'nullable|array',
             'parameter_values.*' => 'nullable|array',
             'parameter_values.*.*' => 'nullable|string|max:1000',
-            'confirm_failed_accept' => 'nullable|boolean',
         ]);
 
         $order = \App\Domains\Production\Models\ProductionOrder::where('tenant_id', require_tenant_id())->findOrFail($orderId);
@@ -128,7 +127,6 @@ class WipController extends Controller
                 'defect_reason' => $request->input('defect_reason'),
                 'remarks' => $request->input('remarks'),
                 'parameter_values' => (array) $request->input('parameter_values', []),
-                'confirm_failed_accept' => $request->boolean('confirm_failed_accept'),
             ], auth()->id());
 
             $fmt = fn ($v) => rtrim(rtrim(number_format((float) $v, 4, '.', ''), '0'), '.');

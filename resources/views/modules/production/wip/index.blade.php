@@ -462,10 +462,6 @@
                                                 </div>
                                                 <div class="col-md-12">
                                                     <x-ui.odoo-form-ui type="input" label="Remarks" name="remarks" placeholder="Final QC notes" />
-                                                    <div class="form-check mt-2 fs-12">
-                                                        <input class="form-check-input" type="checkbox" name="confirm_failed_accept" value="1" id="fq_confirm_{{ $orderId }}">
-                                                        <label class="form-check-label" for="fq_confirm_{{ $orderId }}">I confirm accepting units even if a mandatory check fails (needed only when a mandatory check fails and 0 units are rejected)</label>
-                                                    </div>
                                                 </div>
                                             </div>
                                         </x-ui.modal>
