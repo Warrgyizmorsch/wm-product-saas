@@ -19,9 +19,23 @@ class Invoice extends BaseModel
 
     public function applyRbacScope(Builder $builder, User $user): void
     {
-        $builder->where(function (Builder $sub) use ($user) {
+        $canViewScrap = app(\App\Services\Access\AccessService::class)->allows($user, 'sales.scrap_invoices.view', [
+            'tenant_id' => $user->tenant_id,
+            'company_id' => $user->company_id,
+            'branch_id' => $user->branch_id,
+        ]) || app(\App\Services\Access\AccessService::class)->allows($user, 'sales.scrap_invoices.manage', [
+            'tenant_id' => $user->tenant_id,
+            'company_id' => $user->company_id,
+            'branch_id' => $user->branch_id,
+        ]);
+
+        $builder->where(function (Builder $sub) use ($user, $canViewScrap) {
             $sub->whereHas('salesOrder', fn($soq) => $soq->where('sales_orders.sales_person_id', $user->id))
                 ->orWhereHas('customer.crmAccount', fn($caq) => $caq->where('crm_accounts.owner_id', $user->id));
+
+            if ($canViewScrap) {
+                $sub->orWhere('invoices.source_type', 'scrap_sale');
+            }
         });
     }
 
@@ -35,6 +49,7 @@ class Invoice extends BaseModel
         'project_id',
         'sales_order_id',
         'material_requirement_id',
+        'source_type',
         'invoice_number',
         'invoice_date',
         'due_date',

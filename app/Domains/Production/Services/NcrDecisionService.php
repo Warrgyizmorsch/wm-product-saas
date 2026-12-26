@@ -284,6 +284,21 @@ class NcrDecisionService
             'recorded_at' => now(),
         ]);
 
+        // Register pending scrap batch into dedicated Scrap Inventory pool
+        app(\App\Domains\Inventory\Services\ScrapStockService::class)->register((int) $ncr->tenant_id, [
+            'company_id' => $scrap->company_id,
+            'branch_id' => $scrap->branch_id,
+            'product_id' => (int) $scrap->product_id,
+            'origin_type' => \App\Domains\Inventory\Models\ScrapStock::ORIGIN_PRODUCTION_NCR,
+            'origin_id' => $scrap->id,
+            'origin_reference' => $ncr->ncr_number . ' / ' . ($order->order_number ?? ('ORD-' . $order->id)),
+            'source_production_order_id' => $order->id,
+            'quantity' => $qty,
+            'reason' => mb_substr($reason, 0, 255),
+            'recorded_by' => $userId,
+            'recorded_at' => now(),
+        ]);
+
         if ($op) {
             $op->quantity_scrapped = round((float) $op->quantity_scrapped + $qty, 4);
             $op->quantity_rejected = max(0.0, round((float) $op->quantity_rejected - $qty, 4));

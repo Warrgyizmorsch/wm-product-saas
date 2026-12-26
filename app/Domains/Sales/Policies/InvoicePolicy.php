@@ -14,17 +14,35 @@ class InvoicePolicy
 
     public function viewAny(User $user): bool
     {
-        return $this->access->allows($user, 'sales.invoices.view', [
+        $ctx = [
             'tenant_id'     => $user->tenant_id,
             'owner_id'      => $user->id,
             'branch_id'     => $user->branch_id,
             'department_id' => $user->department_id,
             'company_id'    => $user->company_id,
-        ]);
+        ];
+
+        return $this->access->allows($user, 'sales.invoices.view', $ctx)
+            || $this->access->allows($user, 'sales.scrap_invoices.view', $ctx)
+            || $this->access->allows($user, 'sales.scrap_invoices.manage', $ctx);
     }
 
     public function view(User $user, Invoice $invoice): bool
     {
+        if ($invoice->source_type === 'scrap_sale') {
+            $scrapCtx = [
+                'tenant_id'     => $invoice->tenant_id,
+                'owner_id'      => $user->id,
+                'branch_id'     => $invoice->branch_id,
+                'department_id' => $user->department_id,
+                'company_id'    => $invoice->company_id,
+            ];
+            if ($this->access->allows($user, 'sales.scrap_invoices.view', $scrapCtx)
+                || $this->access->allows($user, 'sales.scrap_invoices.manage', $scrapCtx)) {
+                return true;
+            }
+        }
+
         $ownerId = $invoice->salesOrder?->sales_person_id
             ?? $invoice->customer?->crmAccount?->owner_id;
 

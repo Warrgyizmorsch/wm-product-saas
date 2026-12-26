@@ -385,6 +385,23 @@ class RemnantInventoryService
                 'cost' => $scrapCost,
             ]);
 
+            // Register pending scrap batch into dedicated Scrap Inventory pool
+            app(\App\Domains\Inventory\Services\ScrapStockService::class)->register((int) $remnant->tenant_id, [
+                'company_id' => $remnant->company_id ?? company_id(),
+                'branch_id' => $remnant->branch_id ?? branch_id(),
+                'product_id' => (int) $remnant->product_id,
+                'origin_type' => \App\Domains\Inventory\Models\ScrapStock::ORIGIN_REMNANT_SCRAP,
+                'origin_id' => $remnant->id,
+                'origin_reference' => $remnant->remnant_code,
+                'source_production_order_id' => $remnant->source_production_order_id,
+                'source_warehouse_id' => $remnant->warehouse_id,
+                'quantity' => $scrappedQty,
+                'unit_cost' => (float) $remnant->unit_cost,
+                'reason' => $reason,
+                'recorded_by' => $userId,
+                'recorded_at' => now(),
+            ]);
+
             // Write standalone ledger entry on the remnant
             InventoryRemnantConsumption::create([
                 'tenant_id' => $remnant->tenant_id,

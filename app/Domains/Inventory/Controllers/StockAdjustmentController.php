@@ -79,7 +79,7 @@ class StockAdjustmentController extends Controller
 
         $tenantId = current_tenant_id() ?? tenant_id() ?? 1;
         $warehouses = Warehouse::where('tenant_id', $tenantId)->get();
-        $products = Product::where('tenant_id', $tenantId)->sellable()->get();
+        $products = Product::where('tenant_id', $tenantId)->orderBy('name')->get();
 
         return view('modules.inventory.adjustments.create', compact('warehouses', 'products'));
     }
@@ -251,6 +251,24 @@ class StockAdjustmentController extends Controller
                         serialNumbers: $item->serial_numbers ?? [],
                         batchId: $item->batch_id
                     );
+
+                    // Route Damaged / Expired / Scrap deductions into the dedicated Scrap Inventory pool
+                    if (in_array((string) $lockedAdj->reason, ['Damaged', 'Expired', 'Scrap'], true)) {
+                        app(\App\Domains\Inventory\Services\ScrapStockService::class)->register((int) $tenantId, [
+                            'company_id' => $lockedAdj->company_id ?? company_id(),
+                            'branch_id' => $lockedAdj->branch_id ?? branch_id(),
+                            'product_id' => $item->product_id,
+                            'origin_type' => \App\Domains\Inventory\Models\ScrapStock::ORIGIN_STOCK_ADJUSTMENT,
+                            'origin_id' => $lockedAdj->id,
+                            'origin_reference' => $lockedAdj->adjustment_number . ' (' . $lockedAdj->reason . ')',
+                            'source_warehouse_id' => $lockedAdj->warehouse_id,
+                            'quantity' => (float) $item->quantity,
+                            'unit_cost' => (float) $item->unit_cost,
+                            'reason' => $lockedAdj->reason . ($lockedAdj->notes ? ': ' . $lockedAdj->notes : ''),
+                            'recorded_by' => Auth::id(),
+                            'recorded_at' => now(),
+                        ]);
+                    }
                 }
             }
 

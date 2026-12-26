@@ -18,6 +18,7 @@ use App\Domains\Sales\Controllers\DispatchOrderController;
 use App\Domains\Production\Controllers\MrpShortageController;
 use App\Domains\Inventory\Controllers\SupplyChainDashboardController;
 use App\Domains\Inventory\Controllers\RemnantController;
+use App\Domains\Inventory\Controllers\ScrapInventoryController;
 
 Route::get('supply-chain/dashboard', [SupplyChainDashboardController::class, 'index'])->name('supply-chain.dashboard');
 
@@ -63,6 +64,13 @@ Route::prefix('inventory')
         Route::post('remnants/{remnant}/confirm', [RemnantController::class, 'confirm'])->name('remnants.confirm');
         Route::post('remnants/{remnant}/split', [RemnantController::class, 'split'])->name('remnants.split');
         Route::post('remnants/{remnant}/scrap', [RemnantController::class, 'scrap'])->name('remnants.scrap');
+
+        // Scrap Inventory & Disposal / Sale
+        Route::get('scrap', [ScrapInventoryController::class, 'index'])->name('scrap.index');
+        Route::get('scrap/disposals', [ScrapInventoryController::class, 'disposals'])->name('scrap.disposals.index');
+        Route::get('scrap/disposals/create', [ScrapInventoryController::class, 'create'])->name('scrap.disposals.create');
+        Route::post('scrap/disposals', [ScrapInventoryController::class, 'store'])->name('scrap.disposals.store');
+        Route::get('scrap/disposals/{disposal}', [ScrapInventoryController::class, 'show'])->name('scrap.disposals.show');
 
         // Stock Transfers
         Route::get('transfers/export', [StockTransferController::class, 'export'])->middleware('throttle:30,1')->name('transfers.export');

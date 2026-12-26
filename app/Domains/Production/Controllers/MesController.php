@@ -588,7 +588,7 @@ class MesController extends Controller
                         $pid = $row['product_id'];
                         $qty = $row['quantity'];
                         $prodName = \App\Domains\Inventory\Models\Product::where('id', $pid)->value('name') ?? ('#' . $pid);
-                        ProductionOrderScrap::create([
+                        $scrapRow = ProductionOrderScrap::create([
                             'tenant_id' => $tenantId,
                             'company_id' => $orderOp->company_id ?? $orderOp->order?->company_id ?? company_id(),
                             'branch_id' => $orderOp->branch_id ?? $orderOp->order?->branch_id ?? branch_id(),
@@ -600,6 +600,22 @@ class MesController extends Controller
                             'reason' => $reason,
                             'scrap_type' => 'operational_loss',
                             'source_mode' => $sourceMode,
+                            'recorded_by' => $userId,
+                            'recorded_at' => now(),
+                        ]);
+                        // Register pending scrap batch into dedicated Scrap Inventory pool
+                        $opOrderNum = $orderOp->order?->order_number ?? ('ORD-' . $orderOp->production_order_id);
+                        $opLabel = $orderOp->name ?? ('Op #' . $orderOp->id);
+                        app(\App\Domains\Inventory\Services\ScrapStockService::class)->register((int) $tenantId, [
+                            'company_id' => $scrapRow->company_id,
+                            'branch_id' => $scrapRow->branch_id,
+                            'product_id' => $pid,
+                            'origin_type' => \App\Domains\Inventory\Models\ScrapStock::ORIGIN_MES_PROCESS,
+                            'origin_id' => $scrapRow->id,
+                            'origin_reference' => $opOrderNum . ' · ' . $opLabel . ' (' . $sourceMode . ')',
+                            'source_production_order_id' => $orderOp->production_order_id,
+                            'quantity' => $qty,
+                            'reason' => $reason,
                             'recorded_by' => $userId,
                             'recorded_at' => now(),
                         ]);

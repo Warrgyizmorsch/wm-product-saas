@@ -176,6 +176,7 @@ class SalesInvoiceCreationService
                 'customer_id'     => $customerId,
                 'project_id'      => $invoiceData['project_id'] ?? null,
                 'sales_order_id'  => $invoiceData['sales_order_id'] ?? null,
+                'source_type'     => $invoiceData['source_type'] ?? null,
                 'invoice_number'  => $invoiceNumber,
                 'invoice_date'    => $invoiceData['invoice_date'] ?? now()->toDateString(),
                 'due_date'        => $invoiceData['due_date'] ?? now()->addDays(30)->toDateString(),
