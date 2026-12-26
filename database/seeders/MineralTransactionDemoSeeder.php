@@ -221,8 +221,8 @@ class MineralTransactionDemoSeeder extends Seeder
         // 3. NOVEMBER PURCHASE INVOICES & VENDOR PAYMENTS (2026-11-03 .. 2026-11-15)
         // ------------------------------------------------------------------
         $this->inBranch($rcm, $rcmDef, function () use ($tenant, $rcmDef, $whRcm, $vendUdaipur, $vendRajPack, $bankAcc, $vendorBillService, $vendorPaymentService) {
-            $rm1 = $this->product($rcmDef->id, 'Raw Material 1');
-            $rm2 = $this->product($rcmDef->id, 'Raw Material 2');
+            $rm1 = $this->product($rcmDef->id, 'Marbles lumps');
+            $rm2 = $this->product($rcmDef->id, 'Stone');
             $bag25 = $this->product($rcmDef->id, 'Empty 25 kg Bag');
             $bag50 = $this->product($rcmDef->id, 'Empty 50 kg Bag');
 
@@ -268,8 +268,8 @@ class MineralTransactionDemoSeeder extends Seeder
         });
 
         $this->inBranch($colorX, $cxB1, function () use ($tenant, $cxB1, $whCx1, $vendAlwar, $bankAcc, $vendorBillService, $vendorPaymentService) {
-            $rm1 = $this->product($cxB1->id, 'Raw Material 1');
-            $rm3 = $this->product($cxB1->id, 'Raw Material 3');
+            $rm1 = $this->product($cxB1->id, 'Marbles lumps');
+            $rm3 = $this->product($cxB1->id, 'Dolomite Lumps');
 
             $billCx1 = $vendorBillService->storeBill([
                 'vendor_id' => $vendAlwar->id,
@@ -298,7 +298,7 @@ class MineralTransactionDemoSeeder extends Seeder
         });
 
         $this->inBranch($colorX, $cxB2, function () use ($tenant, $cxB2, $whCx2, $vendBikaner, $bankAcc, $vendorBillService, $vendorPaymentService) {
-            $rm2 = $this->product($cxB2->id, 'Raw Material 2');
+            $rm2 = $this->product($cxB2->id, 'Stone');
             $bag500 = $this->product($cxB2->id, 'Empty 500 kg Jumbo Bag');
 
             $billCx2 = $vendorBillService->storeBill([
@@ -354,13 +354,13 @@ class MineralTransactionDemoSeeder extends Seeder
             $dispatchService,
             &$rcmBatchEntry1
         ) {
-            $rm1 = $this->product($rcmDef->id, 'Raw Material 1');
-            $rm2 = $this->product($rcmDef->id, 'Raw Material 2');
+            $rm1 = $this->product($rcmDef->id, 'Marbles lumps');
+            $rm2 = $this->product($rcmDef->id, 'Stone');
             $bag25 = $this->product($rcmDef->id, 'Empty 25 kg Bag');
             $bag50 = $this->product($rcmDef->id, 'Empty 50 kg Bag');
-            $fg1Pack50 = $this->product($rcmDef->id, 'Finished Good 1 (Weight: 50 kg)');
-            $fg2Pack25 = $this->product($rcmDef->id, 'Finished Good 2 (Weight: 25 kg)');
-            $fg3Pack500 = $this->product($rcmDef->id, 'Finished Good 3 (Weight: 500 kg)');
+            $fg1Pack50 = $this->product($rcmDef->id, 'Arcka (Weight: 50 kg)');
+            $fg2Pack25 = $this->product($rcmDef->id, 'Marble powder 10 microns (Weight: 25 kg)');
+            $fg3Pack500 = $this->product($rcmDef->id, 'Marble powder 500 microns (Weight: 500 kg)');
 
             // SO 1 (Nov 08) -> Produced Nov 10 -> Dispatched Nov 15 -> Customer Receipt Nov 20
             $so1 = $this->createSalesOrder($tenant->id, $rcm->id, $rcmDef->id, $custApex->id, 'SO-RCM-NOV-001', $fg1Pack50, 1.000, 4800, '2026-11-08');
@@ -459,10 +459,10 @@ class MineralTransactionDemoSeeder extends Seeder
             $dispatchService,
             &$cx1BatchEntry
         ) {
-            $rm1 = $this->product($cxB1->id, 'Raw Material 1');
-            $rm3 = $this->product($cxB1->id, 'Raw Material 3');
+            $rm1 = $this->product($cxB1->id, 'Marbles lumps');
+            $rm3 = $this->product($cxB1->id, 'Dolomite Lumps');
             $bag50 = $this->product($cxB1->id, 'Empty 50 kg Bag');
-            $fg1Pack50 = $this->product($cxB1->id, 'Finished Good 1 (Weight: 50 kg)');
+            $fg1Pack50 = $this->product($cxB1->id, 'Arcka (Weight: 50 kg)');
 
             $soCx1 = $this->createSalesOrder($tenant->id, $colorX->id, $cxB1->id, $custDeccan->id, 'SO-CX1-NOV-001', $fg1Pack50, 1.000, 4950, '2026-11-09');
 
@@ -522,10 +522,10 @@ class MineralTransactionDemoSeeder extends Seeder
             $dispatchService,
             &$fg3Cx2
         ) {
-            $rm2 = $this->product($cxB2->id, 'Raw Material 2');
+            $rm2 = $this->product($cxB2->id, 'Stone');
             $bag500 = $this->product($cxB2->id, 'Empty 500 kg Jumbo Bag');
-            $fg1Pack50 = $this->product($cxB2->id, 'Finished Good 1 (Weight: 50 kg)');
-            $fg3Pack500 = $this->product($cxB2->id, 'Finished Good 3 (Weight: 500 kg)');
+            $fg1Pack50 = $this->product($cxB2->id, 'Arcka (Weight: 50 kg)');
+            $fg3Pack500 = $this->product($cxB2->id, 'Marble powder 500 microns (Weight: 500 kg)');
             $fg3Cx2 = $fg3Pack500;
 
             $soCx2 = $this->createSalesOrder($tenant->id, $colorX->id, $cxB2->id, $custMetro->id, 'SO-CX2-NOV-001', $fg3Pack500, 1.000, 5050, '2026-11-10');

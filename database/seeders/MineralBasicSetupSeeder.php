@@ -29,9 +29,9 @@ use Illuminate\Support\Facades\DB;
  * - 2 Companies: RCM (1 Default Branch -> 3 Plants) & ColorX (Branch 1 -> 4 Plants, Branch 2 -> 3 Plants)
  * - UOMs: MT (base), Kg, NOS (empty packing bags), Bag
  * - Per-branch catalog:
- *     - 4 flat Raw Materials (Raw Material 1..4) in MT + light stock
+ *     - 4 flat Raw Materials (Marbles lumps, Stone, Dolomite Lumps, Marbles rubbles) in MT + light stock
  *     - 4 Empty Packing Bags (25 kg, 50 kg, 500 kg, 1000 kg) in NOS + light stock
- *     - 5 Finished Good Head Products in MT (dynamic child rollup, 0 direct stock)
+ *     - 5 Finished Good Head Products (Arcka, Marble powder 10 microns, Marble powder 500 microns, Dolomite 500, Dolomite 10) in MT (dynamic child rollup, 0 direct stock)
  *     - 20 Finished Good Child Packs (5 x 4 sizes: 25/50/500/1000 kg) in MT + light stock
  * - Shifts (Day Shift, Night Shift) & Base Cost Centers
  * - Zero Sales Orders, Purchase Invoices, Dispatch Orders, Invoices, or Accounting Vouchers
@@ -294,10 +294,10 @@ class MineralBasicSetupSeeder extends Seeder
     private function seedBranchCatalog(int $tenantId, int $companyId, int $branchId, int $warehouseId, string $branchCode, array $uoms): void
     {
         $rawSpecs = [
-            1 => ['name' => 'Raw Material 1', 'cost' => 1200.00, 'stock' => 50.000],
-            2 => ['name' => 'Raw Material 2', 'cost' => 1500.00, 'stock' => 40.000],
-            3 => ['name' => 'Raw Material 3', 'cost' => 1800.00, 'stock' => 30.000],
-            4 => ['name' => 'Raw Material 4', 'cost' => 2000.00, 'stock' => 25.000],
+            1 => ['name' => 'Marbles lumps', 'cost' => 1200.00, 'stock' => 50.000],
+            2 => ['name' => 'Stone', 'cost' => 1500.00, 'stock' => 40.000],
+            3 => ['name' => 'Dolomite Lumps', 'cost' => 1800.00, 'stock' => 30.000],
+            4 => ['name' => 'Marbles rubbles', 'cost' => 2000.00, 'stock' => 25.000],
         ];
 
         // 1. 4 Raw Materials (Flat, no family, UOM = MT)
@@ -357,7 +357,15 @@ class MineralBasicSetupSeeder extends Seeder
         }
 
         // 3. 5 Finished Goods x 4 Weight Variations (25, 50, 500, 1000 kg) = 20 Child SKUs in MT
+        $fgNames = [
+            1 => 'Arcka',
+            2 => 'Marble powder 10 microns',
+            3 => 'Marble powder 500 microns',
+            4 => 'Dolomite 500',
+            5 => 'Dolomite 10',
+        ];
         for ($fgIdx = 1; $fgIdx <= 5; $fgIdx++) {
+            $fgName = $fgNames[$fgIdx];
             $baseCostMt = 3000.0 + ($fgIdx * 250.0);
             $baseSellMt = 4800.0 + ($fgIdx * 350.0);
 
@@ -366,7 +374,7 @@ class MineralBasicSetupSeeder extends Seeder
                 [
                     'company_id' => $companyId,
                     'branch_id' => $branchId,
-                    'name' => "Finished Good {$fgIdx}",
+                    'name' => $fgName,
                     'type' => 'finished_good',
                     'supplier_method' => 'manufacture',
                     'item_type' => 'Goods',
@@ -393,7 +401,7 @@ class MineralBasicSetupSeeder extends Seeder
                         'company_id' => $companyId,
                         'branch_id' => $branchId,
                         'parent_id' => $head->id,
-                        'name' => "Finished Good {$fgIdx} ({$attrLabel})",
+                        'name' => "{$fgName} ({$attrLabel})",
                         'type' => 'finished_good',
                         'supplier_method' => 'both',
                         'item_type' => 'Goods',
