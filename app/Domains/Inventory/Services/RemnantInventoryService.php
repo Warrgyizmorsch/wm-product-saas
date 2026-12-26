@@ -422,6 +422,10 @@ class RemnantInventoryService
                 'recorded_at' => now(),
             ]);
 
+            // Stage 1 GL: move remnant value out of Inventory into Scrap Inventory (1205)
+            app(\App\Domains\Accounting\Services\ScrapAccountingService::class)
+                ->postRemnantScrapToInventory($remnant, $scrapCost);
+
             // Write standalone ledger entry on the remnant
             InventoryRemnantConsumption::create([
                 'tenant_id' => $remnant->tenant_id,

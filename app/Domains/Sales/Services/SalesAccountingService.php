@@ -130,7 +130,13 @@ class SalesAccountingService
                 }
 
                 $itemsSubtotalSum += $lineTaxable;
-                $resolvedSalesAcc = $this->accountResolver->resolveSalesAccount($item->product, $tenantId) ?: $defaultSalesRevenue;
+                if ($invoice->source_type === 'scrap_sale') {
+                    $resolvedSalesAcc = app(\App\Domains\Accounting\Services\SystemAccountService::class)
+                        ->get(\App\Domains\Accounting\Support\SystemAccount::SCRAP_SALE_INCOME, (int) $tenantId)
+                        ?: ($this->accountResolver->resolveSalesAccount($item->product, $tenantId) ?: $defaultSalesRevenue);
+                } else {
+                    $resolvedSalesAcc = $this->accountResolver->resolveSalesAccount($item->product, $tenantId) ?: $defaultSalesRevenue;
+                }
                 $accId = $resolvedSalesAcc->id;
 
                 if (!isset($salesBuckets[$accId])) {

@@ -25,6 +25,9 @@ class ScrapStock extends BaseModel
     public const STATUS_PARTIAL = 'partially_disposed';
     public const STATUS_DISPOSED = 'disposed';
 
+    public const CLASS_NORMAL = 'normal';
+    public const CLASS_ABNORMAL = 'abnormal';
+
     protected $fillable = [
         'tenant_id',
         'company_id',
@@ -35,6 +38,7 @@ class ScrapStock extends BaseModel
         'origin_type',
         'origin_id',
         'origin_reference',
+        'cost_classification',
         'source_production_order_id',
         'source_warehouse_id',
         'initial_qty',

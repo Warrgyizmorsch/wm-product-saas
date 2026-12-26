@@ -905,9 +905,14 @@ class InvoiceController extends Controller
         $journal = DB::transaction(function () use ($inv, $tenantId, $validated) {
             $accountsReceivable = ChartOfAccount::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('code', '1100')->first()
                 ?? ChartOfAccount::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('name', 'like', '%Accounts Receivable%')->first();
-            $salesReturnAccount = ChartOfAccount::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('code', '4030')->first()
-                ?? ChartOfAccount::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('name', 'like', '%Sales Return%')->first()
-                ?? ChartOfAccount::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('code', '4010')->first();
+            $salesReturnAccount = $inv->source_type === 'scrap_sale'
+                ? (app(\App\Domains\Accounting\Services\SystemAccountService::class)
+                    ->get(\App\Domains\Accounting\Support\SystemAccount::SCRAP_SALE_INCOME, (int) $tenantId)
+                    ?? ChartOfAccount::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('code', '4920')->first()
+                    ?? ChartOfAccount::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('code', '4010')->first())
+                : (ChartOfAccount::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('code', '4030')->first()
+                    ?? ChartOfAccount::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('name', 'like', '%Sales Return%')->first()
+                    ?? ChartOfAccount::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('code', '4010')->first());
             $cgstAccount = ChartOfAccount::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('code', '2110')->first();
             $sgstAccount = ChartOfAccount::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('code', '2120')->first();
             $igstAccount = ChartOfAccount::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('code', '2130')->first()

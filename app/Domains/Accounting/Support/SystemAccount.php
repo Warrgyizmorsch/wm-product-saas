@@ -24,6 +24,8 @@ final class SystemAccount
     public const AP = 'accounts_payable';
     public const INVENTORY = 'inventory';
     public const WORK_IN_PROGRESS = 'work_in_progress';
+    public const SCRAP_INVENTORY = 'scrap_inventory';
+    public const STOCK_RECONCILIATION_CLEARING = 'stock_reconciliation_clearing';
     public const SUSPENSE = 'suspense_account';
     // Where the year-end close moves each year's profit or loss.
     public const RESERVES_AND_SURPLUS = 'reserves_and_surplus';
@@ -54,8 +56,12 @@ final class SystemAccount
     // Income and expense
     public const SALES_REVENUE = 'sales_revenue';
     public const SALES_RETURNS = 'sales_returns_and_allowances';
+    public const SCRAP_SALE_INCOME = 'scrap_sale_income';
     public const MISC_INCOME = 'miscellaneous_income';
     public const COGS = 'cost_of_goods_sold';
+    public const ADVERTISING_MARKETING = 'advertising_and_marketing_expense';
+    public const ABNORMAL_INVENTORY_LOSS = 'abnormal_inventory_loss';
+    public const SCRAP_LOSS_EXPENSE = 'scrap_loss_expense';
     public const OTHER_EXPENSE = 'other_expense';
     public const ROUND_OFF = 'round_off';
 
@@ -116,6 +122,7 @@ final class SystemAccount
         'rcm_cgst_payable' => '2086',
         'rcm_sgst_payable' => '2087',
         'suspense_account' => '2900',
+        'stock_reconciliation_clearing' => '2910',
         'preliminary_expenses_to_be_written_off' => '1720',
         'fixed_assets' => '1500',
         'land_and_building' => '1501',
@@ -139,6 +146,7 @@ final class SystemAccount
         'stock_in_hand_raw_material' => '1202',
         'stock_in_transit' => '1203',
         'work_in_progress' => '1204',
+        'scrap_inventory' => '1205',
         'loans_and_advances' => '1400',
         'advance_to_suppliers' => '1410',
         'advance_to_employees' => '1420',
@@ -210,6 +218,8 @@ final class SystemAccount
         'other_expense' => '5900',
         'loss_on_sale_of_fixed_assets' => '5910',
         'impairment_loss' => '5920',
+        'abnormal_inventory_loss' => '5930',
+        'scrap_loss_expense' => '5940',
     ];
 
     /** The code an account was provisioned with, or null for an unknown key. */

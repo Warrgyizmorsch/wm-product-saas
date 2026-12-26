@@ -283,6 +283,12 @@ class ScrapDisposalService
                 'net_loss' => $netLoss,
             ]);
 
+            // Write-Off Memo clears Scrap Inventory immediately; Sale of Scrap clears when Draft Invoice is Posted.
+            if (!$isSold && $totalCost > 0) {
+                app(\App\Domains\Accounting\Services\ScrapAccountingService::class)
+                    ->postScrapDisposalClearing($disposal->fresh(), (string) ($disposal->reason ?? ''));
+            }
+
             return $disposal->load(['lines.product', 'lines.allocations.scrapStock', 'customer', 'invoice']);
         });
     }

@@ -142,6 +142,11 @@
                         </td>
                         <td>
                             <span class="badge {{ $badgeClass }}">{{ $stock->originLabel() }}</span>
+                            @if(($stock->cost_classification ?? 'abnormal') === 'normal')
+                                <span class="badge bg-light text-secondary border ms-1">Normal (₹0)</span>
+                            @else
+                                <span class="badge bg-soft-danger text-danger ms-1">Abnormal</span>
+                            @endif
                             <div class="fs-11 text-muted mt-1">{{ $stock->origin_reference ?? '—' }}</div>
                         </td>
                         <td class="text-end font-monospace">{{ $fmtQty($stock->initial_qty) }} {{ $uom }}</td>

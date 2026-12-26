@@ -38,6 +38,18 @@ class PostSalesInvoiceJournal
                     $invoice->status = 'Posted';
                     $invoice->save();
                 }
+
+                // If this is a Scrap Sale invoice, clear Scrap Inventory (1205) to Scrap & Spoilage Loss (5940) now.
+                if ($invoice->source_type === 'scrap_sale') {
+                    $disposal = \App\Domains\Inventory\Models\ScrapDisposal::withoutGlobalScopes()
+                        ->where('tenant_id', $invoice->tenant_id)
+                        ->where('sales_invoice_id', $invoice->id)
+                        ->first();
+                    if ($disposal) {
+                        app(\App\Domains\Accounting\Services\ScrapAccountingService::class)
+                            ->postScrapDisposalClearing($disposal);
+                    }
+                }
             } else {
                 // SalesAccountingService already logged the specific reason (missing
                 // chart of accounts, closed accounting period, etc.) — record it as a

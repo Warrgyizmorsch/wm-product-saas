@@ -28,10 +28,17 @@ class ScrapStockService
         return DB::transaction(function () use ($tenantId, $data, $qty, $productId) {
             $product = Product::withoutGlobalScopes()->where('tenant_id', $tenantId)->find($productId);
 
+            $costClass = ($data['cost_classification'] ?? ScrapStock::CLASS_ABNORMAL) === ScrapStock::CLASS_NORMAL
+                ? ScrapStock::CLASS_NORMAL
+                : ScrapStock::CLASS_ABNORMAL;
+
             $uomId = $data['uom_id'] ?? $product?->uom_id;
-            $unitCost = isset($data['unit_cost']) && $data['unit_cost'] !== null
-                ? round((float) $data['unit_cost'], 4)
-                : round((float) ($product?->cost_price ?? $product?->standard_cost ?? 0), 4);
+            // Normal (expected) scrap is tracked physically at ₹0 because its cost stays absorbed in FG/WIP.
+            $unitCost = $costClass === ScrapStock::CLASS_NORMAL
+                ? 0.0
+                : (isset($data['unit_cost']) && $data['unit_cost'] !== null
+                    ? round((float) $data['unit_cost'], 4)
+                    : round((float) ($product?->cost_price ?? $product?->standard_cost ?? 0), 4));
 
             $scrapCode = $this->generateNextCode($tenantId);
 
@@ -45,6 +52,7 @@ class ScrapStockService
                 'origin_type' => (string) ($data['origin_type'] ?? ScrapStock::ORIGIN_MES_PROCESS),
                 'origin_id' => $data['origin_id'] ?? null,
                 'origin_reference' => !empty($data['origin_reference']) ? mb_substr((string) $data['origin_reference'], 0, 120) : null,
+                'cost_classification' => $costClass,
                 'source_production_order_id' => $data['source_production_order_id'] ?? null,
                 'source_warehouse_id' => $data['source_warehouse_id'] ?? null,
                 'initial_qty' => $qty,

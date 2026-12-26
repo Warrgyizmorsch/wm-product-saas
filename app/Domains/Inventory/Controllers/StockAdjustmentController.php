@@ -133,6 +133,8 @@ class StockAdjustmentController extends Controller
 
             $adjustment = StockAdjustment::create([
                 'tenant_id' => $tenantId,
+                'company_id' => company_id() ?? auth()->user()?->company_id,
+                'branch_id' => branch_id() ?? auth()->user()?->branch_id,
                 'adjustment_number' => $adjNumber,
                 'warehouse_id' => $validated['warehouse_id'],
                 'adjustment_date' => $validated['adjustment_date'],
@@ -277,23 +279,43 @@ class StockAdjustmentController extends Controller
                 'approved_by' => Auth::id(),
             ]);
 
-            $this->postAdjustmentAccountingJournal($lockedAdj, $tenantId);
+            $journalPosted = $this->postAdjustmentAccountingJournal($lockedAdj, $tenantId);
 
             \App\Domains\Inventory\Services\InventoryNotificationService::notifyAdjustmentApproved($lockedAdj);
+
+            if (!$journalPosted) {
+                return back()->with('warning', 'Stock Adjustment Approved and inventory updated, but accounting journal could not be posted (check Posting Failures).');
+            }
 
             return back()->with('success', 'Stock Adjustment Approved and inventory updated.');
         }, 3);
     }
 
-    protected function postAdjustmentAccountingJournal(StockAdjustment $adjustment, int $tenantId): void
+    protected function postAdjustmentAccountingJournal(StockAdjustment $adjustment, int $tenantId): bool
     {
         try {
             if (!class_exists(\App\Domains\Accounting\Services\JournalService::class) || !class_exists(\App\Domains\Accounting\Services\AccountResolverService::class)) {
-                return;
+                return true;
             }
 
             $journalService = app(\App\Domains\Accounting\Services\JournalService::class);
             $accountResolver = app(\App\Domains\Accounting\Services\AccountResolverService::class);
+            $systemAccounts = app(\App\Domains\Accounting\Services\SystemAccountService::class);
+            $failures = app(\App\Domains\Accounting\Services\PostingFailureRecorder::class);
+
+            $reason = (string) ($adjustment->reason ?? 'Other');
+            $clearingAcc = $systemAccounts->get(\App\Domains\Accounting\Support\SystemAccount::STOCK_RECONCILIATION_CLEARING, $tenantId)
+                ?? $systemAccounts->get(\App\Domains\Accounting\Support\SystemAccount::SUSPENSE, $tenantId);
+            $fallbackExpense = $systemAccounts->get(\App\Domains\Accounting\Support\SystemAccount::OTHER_EXPENSE, $tenantId);
+
+            $deductionCounterKey = match ($reason) {
+                'Scrap', 'Damaged', 'Expired' => \App\Domains\Accounting\Support\SystemAccount::SCRAP_INVENTORY,
+                'Theft/Loss' => \App\Domains\Accounting\Support\SystemAccount::ABNORMAL_INVENTORY_LOSS,
+                'Stock Count Variance' => \App\Domains\Accounting\Support\SystemAccount::STOCK_RECONCILIATION_CLEARING,
+                'Sample' => \App\Domains\Accounting\Support\SystemAccount::ADVERTISING_MARKETING,
+                default => \App\Domains\Accounting\Support\SystemAccount::OTHER_EXPENSE,
+            };
+            $deductionCounterAcc = $systemAccounts->get($deductionCounterKey, $tenantId) ?? $fallbackExpense;
 
             $lines = [];
             $totalAmount = 0.0;
@@ -303,57 +325,69 @@ class StockAdjustmentController extends Controller
                 $itemAmount = (float)($item->total_amount > 0 ? $item->total_amount : ((float)$item->quantity * (float)$item->unit_cost));
                 if ($itemAmount <= 0) continue;
 
+                // Inventory side honors the product's own inventory_account (or parent variant's), falling back to 1200.
                 $inventoryAcc = $accountResolver->resolveInventoryAccount($product, $tenantId);
-                $expenseAcc = $accountResolver->resolveCogsAccount($product, $tenantId);
-
-                if (!$inventoryAcc || !$expenseAcc) {
-                    continue;
-                }
 
                 if ($item->type === 'Addition') {
-                    // Addition: Debit Inventory Asset, Credit Inventory Adjustment Gain / Cost Expense
+                    if (!$inventoryAcc || !$clearingAcc) {
+                        $failures->record($tenantId, 'StockAdjustment', $adjustment, 'Missing Inventory or Stock Reconciliation Clearing account.');
+                        return false;
+                    }
                     $lines[] = [
                         'chart_of_account_id' => $inventoryAcc->id,
                         'debit' => $itemAmount,
                         'credit' => 0,
-                        'description' => "Stock Adjustment Gain - {$adjustment->adjustment_number} (" . ($product?->name ?? 'Item') . ")",
+                        'description' => "Stock Adjustment Addition ({$reason}) - {$adjustment->adjustment_number} (" . ($product?->name ?? 'Item') . ")",
                     ];
                     $lines[] = [
-                        'chart_of_account_id' => $expenseAcc->id,
+                        'chart_of_account_id' => $clearingAcc->id,
                         'debit' => 0,
                         'credit' => $itemAmount,
-                        'description' => "Stock Adjustment Gain - {$adjustment->adjustment_number} (" . ($product?->name ?? 'Item') . ")",
+                        'description' => "Stock Reconciliation Clearing ({$reason}) - {$adjustment->adjustment_number} (" . ($product?->name ?? 'Item') . ")",
                     ];
                 } else {
-                    // Deduction: Debit Shrinkage/Loss Expense, Credit Inventory Asset
+                    if (!$inventoryAcc || !$deductionCounterAcc) {
+                        $failures->record($tenantId, 'StockAdjustment', $adjustment, "Missing Inventory or deduction account ({$deductionCounterKey}) for reason '{$reason}'.");
+                        return false;
+                    }
                     $lines[] = [
-                        'chart_of_account_id' => $expenseAcc->id,
+                        'chart_of_account_id' => $deductionCounterAcc->id,
                         'debit' => $itemAmount,
                         'credit' => 0,
-                        'description' => "Stock Adjustment Loss/Shrinkage - {$adjustment->adjustment_number} (" . ($product?->name ?? 'Item') . ")",
+                        'description' => "Stock Adjustment ({$reason}) - {$adjustment->adjustment_number} (" . ($product?->name ?? 'Item') . ")",
                     ];
                     $lines[] = [
                         'chart_of_account_id' => $inventoryAcc->id,
                         'debit' => 0,
                         'credit' => $itemAmount,
-                        'description' => "Stock Adjustment Loss/Shrinkage - {$adjustment->adjustment_number} (" . ($product?->name ?? 'Item') . ")",
+                        'description' => "Inventory Deduction ({$reason}) - {$adjustment->adjustment_number} (" . ($product?->name ?? 'Item') . ")",
                     ];
                 }
                 $totalAmount += $itemAmount;
             }
 
             if (!empty($lines) && $totalAmount > 0) {
+                $companyId = $adjustment->company_id ?? company_id() ?? auth()->user()?->company_id;
+                $branchId = $adjustment->branch_id ?? branch_id() ?? auth()->user()?->branch_id;
+
                 $journalService->postOnce($lines, [
                     'tenant_id' => $tenantId,
+                    'company_id' => $companyId,
+                    'branch_id' => $branchId,
                     'journal_date' => $adjustment->adjustment_date ?? now(),
                     'source' => defined('\App\Domains\Accounting\Models\Journal::SOURCE_INVENTORY') ? \App\Domains\Accounting\Models\Journal::SOURCE_INVENTORY : 'inventory',
                     'reference_type' => 'StockAdjustment',
                     'reference_id' => $adjustment->id,
-                    'notes' => 'Stock adjustment ' . $adjustment->adjustment_number . ' - ' . ($adjustment->reason ?? 'Manual Adjustment'),
+                    'memo' => 'Stock adjustment ' . $adjustment->adjustment_number . ' - ' . $reason,
                 ]);
             }
+
+            return true;
         } catch (\Throwable $e) {
             \Illuminate\Support\Facades\Log::warning("StockAdjustmentController: Accounting journal posting skipped: " . $e->getMessage());
+            app(\App\Domains\Accounting\Services\PostingFailureRecorder::class)
+                ->record($tenantId, 'StockAdjustment', $adjustment, $e->getMessage());
+            return false;
         }
     }
 

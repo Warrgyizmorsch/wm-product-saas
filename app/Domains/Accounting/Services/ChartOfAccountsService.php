@@ -236,6 +236,7 @@ class ChartOfAccountsService
 
             // --- Suspense / Misc. (sheet rows 100-101) ---
             ['code' => '2900', 'key' => 'suspense_account', 'name' => 'Suspense Account', 'type' => ChartOfAccount::TYPE_LIABILITY, 'subtype' => 'suspense', 'normal_balance' => ChartOfAccount::BALANCE_CREDIT, 'parent' => '2000'],
+            ['code' => '2910', 'key' => 'stock_reconciliation_clearing', 'name' => 'Stock Reconciliation Clearing', 'type' => ChartOfAccount::TYPE_LIABILITY, 'subtype' => 'suspense', 'normal_balance' => ChartOfAccount::BALANCE_CREDIT, 'parent' => '2000'],
             ['code' => '1720', 'key' => 'preliminary_expenses_to_be_written_off', 'name' => 'Preliminary Expenses (to be written off)', 'type' => ChartOfAccount::TYPE_ASSET, 'subtype' => 'current_asset', 'normal_balance' => ChartOfAccount::BALANCE_DEBIT, 'parent' => '1000'],
 
             // --- Fixed Assets (sheet rows 29-35) ---
@@ -265,6 +266,7 @@ class ChartOfAccountsService
             ['code' => '1202', 'key' => 'stock_in_hand_raw_material', 'name' => 'Stock-in-Hand - Raw Material', 'type' => ChartOfAccount::TYPE_ASSET, 'subtype' => 'current_asset', 'normal_balance' => ChartOfAccount::BALANCE_DEBIT, 'parent' => '1000'],
             ['code' => '1203', 'key' => 'stock_in_transit', 'name' => 'Stock-in-Transit', 'type' => ChartOfAccount::TYPE_ASSET, 'subtype' => 'current_asset', 'normal_balance' => ChartOfAccount::BALANCE_DEBIT, 'parent' => '1000'],
             ['code' => '1204', 'key' => 'work_in_progress', 'name' => 'Work-in-Progress', 'type' => ChartOfAccount::TYPE_ASSET, 'subtype' => 'current_asset', 'normal_balance' => ChartOfAccount::BALANCE_DEBIT, 'parent' => '1000'],
+            ['code' => '1205', 'key' => 'scrap_inventory', 'name' => 'Scrap Inventory', 'type' => ChartOfAccount::TYPE_ASSET, 'subtype' => 'current_asset', 'normal_balance' => ChartOfAccount::BALANCE_DEBIT, 'parent' => '1000'],
             ['code' => '1400', 'key' => 'loans_and_advances', 'name' => 'Loans & Advances', 'type' => ChartOfAccount::TYPE_ASSET, 'subtype' => 'loans_advances', 'normal_balance' => ChartOfAccount::BALANCE_DEBIT, 'parent' => '1000'],
             ['code' => '1410', 'key' => 'advance_to_suppliers', 'name' => 'Advance to Suppliers', 'type' => ChartOfAccount::TYPE_ASSET, 'subtype' => 'loans_advances', 'normal_balance' => ChartOfAccount::BALANCE_DEBIT, 'parent' => '1000'],
             ['code' => '1420', 'key' => 'advance_to_employees', 'name' => 'Advance to Employees', 'type' => ChartOfAccount::TYPE_ASSET, 'subtype' => 'loans_advances', 'normal_balance' => ChartOfAccount::BALANCE_DEBIT, 'parent' => '1000'],
@@ -348,6 +350,8 @@ class ChartOfAccountsService
             ['code' => '5900', 'key' => 'other_expense', 'name' => 'Other Expense', 'type' => ChartOfAccount::TYPE_EXPENSE, 'subtype' => 'indirect_expense', 'normal_balance' => ChartOfAccount::BALANCE_DEBIT, 'parent' => '5000'],
             ['code' => '5910', 'key' => 'loss_on_sale_of_fixed_assets', 'name' => 'Loss on Sale of Fixed Assets', 'type' => ChartOfAccount::TYPE_EXPENSE, 'subtype' => 'indirect_expense', 'normal_balance' => ChartOfAccount::BALANCE_DEBIT, 'parent' => '5000'],
             ['code' => '5920', 'key' => 'impairment_loss', 'name' => 'Impairment Loss', 'type' => ChartOfAccount::TYPE_EXPENSE, 'subtype' => 'indirect_expense', 'normal_balance' => ChartOfAccount::BALANCE_DEBIT, 'parent' => '5000'],
+            ['code' => '5930', 'key' => 'abnormal_inventory_loss', 'name' => 'Abnormal Inventory Loss', 'type' => ChartOfAccount::TYPE_EXPENSE, 'subtype' => 'indirect_expense', 'normal_balance' => ChartOfAccount::BALANCE_DEBIT, 'parent' => '5000'],
+            ['code' => '5940', 'key' => 'scrap_loss_expense', 'name' => 'Scrap & Spoilage Loss', 'type' => ChartOfAccount::TYPE_EXPENSE, 'subtype' => 'indirect_expense', 'normal_balance' => ChartOfAccount::BALANCE_DEBIT, 'parent' => '5000'],
         ];
 
         foreach ($children as $child) {

@@ -62,6 +62,11 @@
 ---
 
 ## 3. Deferred for Later Discussions
+- **BUG FOUND (2026-12-26) — `PostProductionConsumptionJournal` never fires for Production Material Issues:**
+  - `app/Domains/Accounting/Listeners/PostProductionConsumptionJournal.php` line 35 checks `$transaction->reference_type !== 'Production Material Issue'`.
+  - Both `ProductionMaterialService.php` and `MaterialRequestService.php` actually pass `reference_type = 'Production Order'`, and nowhere in the codebase passes `'Production Material Issue'`.
+  - Verified on live PO #15 (`TX#76`–`TX#81`): 0 Production journals posted.
+  - Decide fix timing alongside full **WIP → Finished Goods / Return / Remnant / Scrap** accounting design so the `Work-in-Progress` (`1204`) account stays balanced.
 - **Gap 2.5 — Invoice Cancel / Credit Note reversal:** Decide whether cancelling/credit-noting a linked scrap `INV-xxxx` auto-restores `scrap_stocks` via listener or uses a manual reverse action.
 - **Gap 2.7 — Accounting & Journal Entries:**
   - Stage 1 (scrap logged) & Stage 2 (`disposed` write-off vs `sold` recovery / Scrap Sales Income instead of `4010 Sales Revenue`).
