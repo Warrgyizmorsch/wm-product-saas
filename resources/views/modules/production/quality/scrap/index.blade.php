@@ -7,7 +7,12 @@
 @section('content')
     {{-- QU-05: the scrap decided on NCRs. No manual entry and no approval step (Q-3) — scrap is decided on the NCR page. --}}
     <div class="erp-single-panel bg-white">
-        <p class="text-muted fs-12 mb-3"><i class="feather-info me-1"></i>Scrap is decided on the NCR of a failed QC (or of a subcontract receipt). This list shows every unit scrapped that way.</p>
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+            <p class="text-muted fs-12 mb-0"><i class="feather-info me-1"></i>Scrap is decided on the NCR of a failed QC (or of a subcontract receipt). This list shows every unit scrapped that way.</p>
+            <a href="{{ route('inventory.scrap.index') }}" class="btn btn-sm btn-primary fw-semibold">
+                <i class="feather-trash-2 me-1"></i>Open Scrap Inventory &amp; Disposal
+            </a>
+        </div>
         <div class="table-responsive">
             <table class="table table-hover align-middle fs-13">
                 <thead class="table-light">

@@ -13,7 +13,7 @@
             <div>
                 <h4 class="fw-bold text-dark mb-1" id="formTitle">New Sale of Scrap</h4>
                 <small class="text-muted fs-12" id="formSubtitle">
-                    Directly generates a tagged Draft Sales Invoice (<code>source_type = scrap_sale</code>) without needing a Sales Order.
+                    Creates a Draft Sales Invoice automatically — no Sales Order needed.
                 </small>
             </div>
             <div class="d-flex gap-2 align-items-center">
@@ -162,7 +162,7 @@
                         </div>
                     </div>
                     <div class="alert alert-success border-0 py-2 px-3 fs-12 mb-0">
-                        <i class="feather-check-circle me-1"></i>Creates a Draft Invoice tagged <code>source_type = scrap_sale</code>. PDF, Payments, E-Invoice &amp; E-Way Bill stay inside the existing Sales Invoice screen.
+                        <i class="feather-check-circle me-1"></i>Creates a Draft Sales Invoice automatically. PDF, Payments, E-Invoice &amp; E-Way Bill are handled on the Sales Invoice screen.
                     </div>
                 </div>
 
@@ -343,7 +343,7 @@ function setMode(m) {
 
     document.getElementById('formTitle').textContent = isSold ? 'New Sale of Scrap' : 'New Scrap Disposal / Write-Off';
     document.getElementById('formSubtitle').innerHTML = isSold
-        ? 'Directly generates a tagged Draft Sales Invoice (<code>source_type = scrap_sale</code>) without needing a Sales Order.'
+        ? 'Creates a Draft Sales Invoice automatically — no Sales Order needed.'
         : 'Internal write-off memo — no customer or Sales Invoice required.';
     document.getElementById('leftHeading').innerHTML = isSold
         ? '<i class="feather-user me-1"></i>Buyer &amp; Reference'

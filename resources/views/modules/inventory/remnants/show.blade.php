@@ -195,7 +195,7 @@
                         <div class="col-md-5"><span class="fw-semibold text-muted fs-13">Source Production Order:</span></div>
                         <div class="col-md-7">
                             @if($remnant->sourceOrder)
-                                <span class="fw-bold text-dark">WO #{{ $remnant->sourceOrder->order_number }}</span>
+                                <a href="{{ route('production.orders.show', $remnant->sourceOrder->id) }}" class="fw-bold text-primary">WO #{{ $remnant->sourceOrder->order_number }}</a>
                             @else
                                 <span class="text-muted">Direct / Manual Registration</span>
                             @endif
@@ -232,7 +232,9 @@
                             <tr>
                                 <td class="text-muted">{{ $entry->performed_at?->format('d M Y, H:i') }}</td>
                                 <td>
-                                    @if($entry->event_type === 'split')
+                                    @if($entry->event_type === 'registered')
+                                        <span class="badge bg-success-subtle text-success fw-bold text-uppercase fs-10">Registered (In)</span>
+                                    @elseif($entry->event_type === 'split')
                                         <span class="badge bg-warning-subtle text-warning fw-bold text-uppercase fs-10">Physical Split</span>
                                     @elseif($entry->event_type === 'scrap')
                                         <span class="badge bg-danger-subtle text-danger fw-bold text-uppercase fs-10">Scrapped</span>
@@ -255,7 +257,7 @@
                                 </td>
                                 <td>
                                     @if($entry->productionOrder)
-                                        <span class="fw-semibold">WO #{{ $entry->productionOrder->order_number }}</span>
+                                        <a href="{{ route('production.orders.show', $entry->productionOrder->id) }}" class="fw-semibold text-primary">WO #{{ $entry->productionOrder->order_number }}</a>
                                     @else
                                         <span class="text-muted">—</span>
                                     @endif

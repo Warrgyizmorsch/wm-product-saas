@@ -12,6 +12,7 @@ class InventoryRemnantConsumption extends BaseModel
 {
     protected $table = 'inventory_remnant_consumptions';
 
+    public const EVENT_REGISTERED = 'registered';
     public const EVENT_CONSUMPTION = 'consumption';
     public const EVENT_SPLIT = 'split';
     public const EVENT_SCRAP = 'scrap';

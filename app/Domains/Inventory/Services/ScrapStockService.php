@@ -37,8 +37,8 @@ class ScrapStockService
 
             return ScrapStock::create([
                 'tenant_id' => $tenantId,
-                'company_id' => $data['company_id'] ?? company_id(),
-                'branch_id' => $data['branch_id'] ?? branch_id(),
+                'company_id' => $data['company_id'] ?? company_id() ?? auth()->user()?->company_id,
+                'branch_id' => $data['branch_id'] ?? branch_id() ?? auth()->user()?->branch_id,
                 'scrap_code' => $scrapCode,
                 'product_id' => $productId,
                 'uom_id' => $uomId,

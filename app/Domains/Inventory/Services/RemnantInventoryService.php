@@ -161,6 +161,26 @@ class RemnantInventoryService
                 'notes' => $data['notes'] ?? null,
             ]);
 
+            // Initial immutable ledger entry so Movement & Consumption Ledger always shows origin
+            InventoryRemnantConsumption::create([
+                'tenant_id' => $tenantId,
+                'remnant_id' => $remnant->id,
+                'event_type' => InventoryRemnantConsumption::EVENT_REGISTERED,
+                'production_order_id' => $remnant->source_production_order_id,
+                'production_order_operation_id' => $remnant->source_production_order_operation_id,
+                'consumed_quantity' => $canonicalQty,
+                'consumed_length' => $remnant->initial_length,
+                'remaining_quantity' => $canonicalQty,
+                'remaining_length' => $remnant->current_length,
+                'unit_cost' => $unitCost,
+                'total_cost' => round($canonicalQty * $unitCost, 4),
+                'performed_by' => $userId,
+                'performed_at' => now(),
+                'notes' => !empty($remnant->source_production_order_id)
+                    ? "Remnant registered from Production Order #{$remnant->source_production_order_id}"
+                    : ($data['notes'] ?? 'Remnant registered manually in inventory'),
+            ]);
+
             // WIP Costing Integration: Credit source order WIP balance & record in WIP History
             if (!empty($remnant->source_production_order_id)) {
                 $remnantValue = round($canonicalQty * $unitCost, 4);
