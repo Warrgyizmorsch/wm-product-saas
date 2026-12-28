@@ -1,0 +1,194 @@
+# Batch, Serial & Expiry Tracking — Audit & Locked Decisions (2026-12-28)
+
+Status: **Planning / Checkpoint (No code changed yet; `D3e` & `D5` now ready for discussion; Phase 1–4 walkthrough paused until finalized)**
+
+---
+
+## 1. Locked Core Design Decisions
+
+### A. Expiry Tracking (`track_expiry` flag on Product)
+- Add a separate product-level boolean flag: *"Does this product have an expiry date?"* (`track_expiry`).
+- Can **only** be enabled when `track_batch = true` **or** `track_serial_number = true` (otherwise there is no batch/serial group to attach expiry dates to).
+- `FIFO` / `Weighted Average` remain **valuation / costing methods only**.
+- **Default outflow order is FIFO** (`created_at ASC`) unless the user explicitly selects a batch or serial.
+- **Expiry is a UI warning & helper (NOT silent magic FEFO):**
+  - Show near-expiry / expired warnings on screens where users pick batches or serials so they can choose expiring stock first.
+  - Rename existing "FEFO" labels in UI to reflect actual behavior (**Batches & Expiry**).
+- Stop silently defaulting `expiry_date = now()->addYear()` in `StockService::recordInflow()` when `track_expiry = false`.
+- **DB for serial expiry:** add nullable `manufacturing_date` and `expiry_date` columns onto `serial_numbers` (nullable because `track_expiry = false` products have no expiry; enforced non-null in app validation when `track_expiry = true`).
+- **UX for `batch_and_serial` + `track_expiry`:** entering a common batch expiry date once auto-fills all serials in that batch, while letting the user override individual serials (e.g., 3 unique dates + 7 sharing the common batch date).
+
+### B. `StockService::recordInflow()` & Import / Migration Rules (D1)
+- **Normal flows:** strictly require `batch_number` when `track_batch = true`, and exact `serial_numbers` when `track_serial_number = true`.
+- **Remove line 412 quirk:** passing serials on an untracked product must **never** silently flip `products.track_serial_number = true`.
+- **Imports / Migrations (D1a):** never save tracked products with `null`/empty codes; warn the user that leaving them blank triggers auto-generation using distinct import prefixes (e.g., `IMP-BAT-...` / `IMP-SN-...`).
+- **Optional serials on untracked products (D1c):** if `track_serial_number = false` and serials are entered anyway, keep the flag `false` and store the serials as optional tags. On outflow, do **not** force serial entry; if unissued serials exist for that product, prompt/warn the user whether any outgoing units belong to those serials.
+
+### C. Batch Rules & `batch_and_serial` (D2)
+- `track_batch` only → batches only (no serials).
+- `track_serial_number` only → serials only (no batches).
+- `batch_and_serial` → **every serial belongs to a batch** (no orphan `batch_id = null` serials). Each batch row holds its own serial list.
+- **Default batch rule:** **1 GRN line = 1 batch** (and **1 Production Receipt = 1 batch**) with a clear UI warning and split controls (2, 3, or more batches).
+- **Specific batch chosen on outflow:** **always honored** (never overridden by FIFO). Fix `StockService::recordOutflow()` so explicit `$batchId` filters the lot query **first** (instead of picking oldest FIFO lot and decrementing `$batchId` afterward).
+- **Insufficient qty in chosen batch (D2a):** warn the user with 3 choices — pick another batch, split across multiple batches, or leave blank for automatic FIFO pick.
+- **Default serial numbering:** auto-sequential from the product's last serial number.
+
+### D. Continuous UOMs + Serial Tracking — Option C4 (`Semi-Fixed` vs `Flexible`)
+- **Discrete UOMs** (`Pcs`, `Nos`, `Roll`, `Drum`, `Box`): unchanged (`1 serial = 1 unit`).
+- **Continuous UOMs** (`Mtr`, `Cm`, `Mm`, `Ft`, `Kg`, `G`, `Ltr`, `SqM`, `SqFt`) when `track_serial_number = true`:
+  - **Semi-Fixed** (with explanatory badge on Product form): product defines editable `qty_per_serial` (e.g., `100 Mtr`). Receiving `250 Mtr` generates 3 serials: `100`, `100`, `50` (last holds remainder; future receipts never top up old partial serials). Receiving `90 Mtr` creates 1 serial (`90`).
+  - **Flexible**: no fixed base on Product. Per GRN / FG Receipt / Import:
+    - Manual serial entry with per-serial qty → no base qty required.
+    - Auto-generation → user enters a per-entry base qty (e.g., `75 Mtr`), divided automatically with remainder on the last serial.
+
+### E. Normalized Partial Serial Cuts — `serial_numbers` + `serial_number_cuts`
+- **`serial_numbers` (master / parent table only — zero child rows, zero NULL metadata hacks):**
+  - Keeps all strict `NOT NULL` columns + adds `initial_quantity` (`decimal(12,4)`, `NOT NULL`), `current_quantity` (`decimal(12,4)`, `NOT NULL`), and nullable `manufacturing_date` / `expiry_date`.
+  - Original roll `SN-001` tracks remaining balance (`100 → 70 → 50 → 0`, then becomes `Sold`/`Consumed`).
+- **New `serial_number_cuts` table (thin child rows — zero copied metadata, zero grandchildren):**
+  - `id`, `tenant_id` (`NOT NULL`), `serial_number_id` (`NOT NULL`, FK → `serial_numbers.id`)
+  - `cut_code` (`NOT NULL`, unique per tenant: `SN-001-01`, `SN-001-02`, `SN-001-03`)
+  - `quantity` (`decimal(12,4)`, `NOT NULL`)
+  - `reference_type` (`NOT NULL`, e.g. `DispatchOrder`, `Production Order`, `StockAdjustment`)
+  - `reference_id` (`NOT NULL`)
+  - `stock_transaction_id_out` (`nullable` FK → `stock_transactions.id`)
+  - `status` (`NOT NULL`, e.g. `Sold`, `Consumed`, `Returned`)
+  - `created_at`, `updated_at`
+- Full-piece sales (`100 Mtr` in 1 shot) create **no** row in `serial_number_cuts` — `SN-001` simply becomes `Sold`.
+- Proportional costing comes from `parent.purchase_rate * cut.quantity`.
+
+### F. Hybrid Partial-Cut Rule (Warehouse vs Shop Floor)
+- **Cut inside the Warehouse (before leaving store)** → **`serial_number_cuts`** via `StockService::recordOutflow()`:
+  - Applies uniformly to **Sales Dispatch**, **Production Issue** (partial from store / multi-roll), and **Stock Adjustment Deduction**.
+  - Must guard against double-counting between `serial_numbers.current_quantity`, `serial_number_cuts`, `batches.available_qty`, and `product_warehouse_stocks`.
+- **Leftover returning from the Shop Floor (after Production cuts)** → **`inventory_remnants`**:
+  - Add nullable `source_serial_number_id` FK onto `inventory_remnants` (currently only has `source_production_order_id`, `source_production_order_operation_id`, `parent_batch_id`, `parent_remnant_id`).
+  - Whole-roll return restores `SN-001` to `Available`; partial offcut goes to `inventory_remnants` with `source_serial_number_id = SN-001`.
+- **Add `serial_numbers` and nullable `remnant_id` columns to `production_order_issues`** (matching `stock_transfer_items`, `stock_adjustment_items`, and `dispatch_order_items` for serials, plus remnant origin tracking).
+- **Stock Transfers:** **whole-roll / full-piece only** for serial-tracked items (no partial serial transfers — avoids splitting parent `warehouse_id`). Partial transfers remain allowed for **batch-tracked** items.
+
+### G. Production Mode vs. Finished Product Tracking (`D3` — Revised 2026-12-28)
+> **Updated:** Supersedes the earlier phrasing tying `production_mode` to the finished product's tracking flag.
+- **Internal shop-floor `production_mode`** (`standard` / `batch` / `serial` / `batch_and_serial`) governs **WIP execution inside the factory only** — completely independent of the finished product's Inventory tracking flag.
+- **Finished product's Inventory tracking type** governs only the **final OP output / FG Receipt** (`receiveFg` → `StockService::recordInflow()`):
+  - Example: an order can run internally in `batch` mode across OP1–OP3, and if the finished good is `serial`-tracked, **FG Receipt** splits the final WIP batch into Inventory serials (prompting user, or auto-generating with warning).
+  - If the order ran internally in `serial` mode, **FG Receipt** promotes the final OP's WIP serials into Inventory `serial_numbers` and **allows optional rename**.
+- Production raw material issue follows the same optional-pick + auto-FIFO + expiry warning pattern (and unblocks serial-tracked raw materials in `StockService::recordOutflow()`).
+
+### H. Sales Dispatch Auto-Fetch Serial Button (Verified)
+- `resources/views/modules/sales/dispatches/create.blade.php` already has the 1-click **Auto** button (`.auto-fill-serials-btn`, lines 863 & 1143–1198) that fills the first `dispatchQty` serials from `sales.dispatches.available-serials` (or loaded `<select>` options).
+- **Planned change:** keep this button and mandatory confirmation; add a clear warning prompting the user to click **Auto** (or pick manually) and **confirm the selected serials match the physical units being dispatched** before submitting.
+
+### I. In-Factory WIP Batch, WIP Serial & Per-Operation Consumption Architecture (Locked 2026-12-28)
+- **New WIP batch per operation (supersedes today's single shared `ProductionBatch` across OP1–OP3):**
+  - Each operation consumes its input WIP / raw-material lots and creates a **new output WIP batch** (e.g., `PO101-OP1-B1` → consumed by OP2 → creates `PO101-OP2-B1`).
+  - **Rework uses the exact same pattern:** failed units from `OP2-B1` enter Rework and produce a new batch (e.g., `RWK1-B1`); a second rework produces `RWK2-B1` — keeping exact origin traceability for scrap, rework, and good output.
+- **Partial logs on the same operation:** logging `20` in the morning + `30` in the afternoon feeds into **1 single WIP batch** for that OP (keeping individual rows in `production_order_progress_logs`), unless `batch` / `serial` mode is active and the user explicitly splits.
+- **Batch-splitting rights tied to `production_mode`:**
+  - `standard` / discrete mode → system silently creates **1 internal WIP batch per OP** (shown read-only so the user can track stage progress; **no split / edit allowed**).
+  - `batch` / `serial` / `batch_and_serial` mode → user **can** distribute/split OP output into multiple WIP batches (strict validation: sum of splits ≤ remaining target qty).
+- **No silent overproduction (`overflowBatch` removed):**
+  - Hard-block OP output and batch splits exceeding remaining target qty (e.g., target = `30` → cannot claim `40`). Remove the silent `overflowBatch` path in `ProductionExecutionService::logProgress()`. Unused raw materials are returned or scrapped; any explicit "Extra Production" feature is deferred.
+- **BOM-driven WIP consumption:**
+  - An operation consumes a previous OP's WIP **only when the BOM / routing declares it** (`uses_previous_op_output` / `predecessorDependencies`). Parallel legs (e.g., OP1 + OP2 both from raw materials) merge in OP3 (consuming both WIPs).
+  - Show a clarifying note/warning on the BOM screen explaining this behavior.
+- **WIP Serials — Storage Option C + Lean Genealogy Option 2:**
+  - When `production_mode` includes serials, each OP generates **new WIP serials** (e.g., 50 units at OP1 + 50 at OP2 mixed into 50 new Assembly serials at OP3). Orders not in serial mode generate **0** WIP serial rows until FG Receipt (if FG is serial-tracked).
+  - **Storage Option C (locked):** Reuse `production_serial_numbers` kept **ultra-thin** (IDs, `serial_number`, `status`, timestamps — zero copied metadata), enforce DB **`UNIQUE (tenant_id, serial_number)`**, keep direct integer FK match with `production_quality_inspections.serial_number_id` & `production_ncrs.serial_number_id`. *(Explicitly rejected CSV/JSON array on `production_batches` due to lack of DB `UNIQUE`, `LIKE` false-match risk, update contention, and FK mismatch.)*
+  - **Genealogy Option 2 (batch-first, locked):** Link normal homogeneous flows via **1 batch-to-batch link row**; write individual serial-to-serial link rows **only on exceptions** (mix, split, extra consumption, scrap, QC failure, rework).
+- **Per-Operation Raw-Material Consumption Logging (`Log Progress` modal):**
+  - Add a new thin consumption ledger (e.g., `production_operation_material_consumptions`) storing `production_order_id`, `operation_id`, `progress_log_id`, `production_batch_id`, `product_id`, `quantity`, `source_type` (`inventory_batch` / `serial_number` / `serial_cut` / `remnant` / `untracked`), `source_id`, `is_auto_fifo`, `consumption_type` (`standard` / `extra` / `rework`).
+  - Modal auto-fills input materials from **BOM norms** (`BOM norm × output qty`). **Strict:** operator cannot log extra quantity inside Log Progress (must use `EXTRA USED` tab).
+  - Defaults to **FIFO** from the order's *issued* pool, with optional *"Change batch / serial / remnant"* override picker.
+  - **Pre-save remaining-balance invariant (CRITICAL):** While editing an OP's Log Progress *before* saving (e.g., logging `60 Mtr` out of issued `Batch A: 100`, `Batch B: 100`), the picker **must** still display **`Batch A: 100`, `Batch B: 100` (`200` total)**. `Batch A: 40` only appears *after* that log is saved/committed (e.g., when OP2 opens next).
+- **Material Disposition (`SCRAP`, `OFFCUT`, `RETURN`, `EXTRA USED`) Rules:**
+  - **Issued-only rule:** Consumption, `OFFCUT`, `RETURN`, and `EXTRA USED` list **only issued raw materials**. **`SCRAP`** is the **only** tab that can also include **WIP** (output batches/serials).
+  - When a raw material is batch-tracked, serial-tracked, or remnant-sourced, show a picker of **only what was issued to this order** (auto-selected when only 1 exists).
+  - `SCRAP` / `OFFCUT` / `EXTRA USED`: FIFO default if untouched, or explicit override.
+  - **`RETURN`:** **Required pick** of exact issued batch / serial / remnant (never create orphan batchless stock on return). Uncut serial roll → restores original `serial_number` to `Available`; cut piece → goes to `inventory_remnants` with `source_serial_number_id`.
+  - **`EXTRA USED` in `serial` / `batch_and_serial` mode:** Ask **All serials equally** vs **Specific serial number(s)** + **reason** (rework, mistake, defect). **No** optional scrap prompt or code inside `EXTRA USED` (users log any resulting scrap themselves in the `SCRAP` tab).
+- **Material Request Form vs. Post-Issue Source Log:**
+  - Keep the **Material Request form** material-only (no separate "request remnant" option — remnants share the same `product_id`).
+  - Record exact issue source (`Full Stock` + batch/serial, or **`Remnant: REM-...`**) on `production_order_issues` (via new nullable `remnant_id` + `serial_numbers`).
+  - Display a **`Source`** column/badge on PO **Issued Materials** (`orders/show.blade.php`) and post-issue breakdown on `material-requests/show.blade.php`.
+
+---
+
+## 2. Verified Research Findings (Current Codebase Bugs & Gaps)
+
+### FE vs BE Validation Matrix
+- **Purchase GRN Create (`grns/create.blade.php` vs `GoodsReceiptNoteService.php`):**
+  - Serial required & count ≥ `accepted_qty`: **FE only** (`L1345–1373`; BE `L149` skips if `count === 0`).
+  - Batch required: **FE only** (HTML `required`; BE doesn't require).
+  - Duplicate serials & batch sum ≤ `accepted_qty`: **Both FE & BE**.
+  - `if (isSerialTracked) ... else if (isBatchTracked)` (`L550–595`) **hides Batch inputs completely** when both flags are ON.
+  - `GoodsReceiptNoteItem` `$fillable` lacks `batch_number`, `serial_numbers`, `manufacturing_date`, `expiry_date` (`approve()` reads `null`/`[]`).
+  - `batches[]` loop (`L231`) passes `[]` for serials.
+- **Purchase GRN Edit (`grns/edit.blade.php`):** **Neither** (0 batch/serial inputs or validations).
+- **Sales Dispatch (`dispatches/create.blade.php` vs `DispatchOrderController`/`Service`):**
+  - Serial required/count/duplicates: **Both FE & BE**. Serial warehouse/status check: **BE only**.
+  - Batch required: **Neither** (defaults to FEFO auto-deduct).
+  - `DispatchOrderService::ship()` never passes `$batchId`; `StockService::recordOutflow()` ignores `$batchId` during FIFO lot selection.
+- **Stock Transfers (`transfers/create.blade.php` vs `StockTransferController`):**
+  - Serial count & batch required: **FE only** (BE `store()` marks both `nullable`). FE `L1053` misses `batch_and_serial`.
+- **Stock Adjustments (`adjustments/create.blade.php` vs `StockAdjustmentController`):**
+  - Serial required on Deduction: **FE only**. Addition serial & all batch checks: **Neither**.
+- **Opening Stock (`opening-stock.blade.php` vs `ProductController::saveOpeningStock`):**
+  - Inputs render, but **Neither FE nor BE** validates required batch, serial count, or duplicates.
+- **Production / MES / FG Receipt:**
+  - `mes/dashboard.blade.php` has 0 batch/serial refs.
+  - `orders/show.blade.php` batch/serial tabs (`L1500–1625`) are read-only; create/generate live only in `mes/operator/`.
+  - `ProductionOrderController::receiveFg()` never passes `$productionBatchNumber` / `$serialNumbers` to `ProductionExecutionService::receiveFinishedGoods()`.
+  - `ProductionMaterialService::issueMaterial()` passes no batch/serial to `StockService::recordOutflow()` (blocks serial-tracked raw materials).
+  - `ProductionMaterialService::returnMaterial()` calls `StockService::recordInflow()` with no `batch_number` and no `serial_numbers`.
+  - `BatchProductionService::resolveBatchForProgress()` reuses **1 single `ProductionBatch`** across OP1–OP3 (no per-OP batch creation, no split UI inside Log Progress).
+  - `Material Disposition` modal (`material-disposition-modal.blade.php`) has no batch/serial/remnant pickers on any of its 4 tabs (`SCRAP`, `OFFCUT`, `RETURN`, `EXTRA USED`).
+  - `operation-execution.blade.php` Rework *Materials Consumed* has no batch/serial/remnant picker.
+  - `ProductionLotTrace` is only written in 4 places (`issueMaterial`/`issueReworkMaterial` order-level `lot → order`, `BatchProductionService`, `SerialNumberService`, `receiveFinishedGoods`) — never for op-level consumption, extras, scrap, remnants, or returns.
+  - Raw materials are tracked as one order-level pool (`OperationMaterialService::poolAllocation()`, `ProductionOrderOperation::getMaterialBalance()`); only cross-assembly SFG increments `quantity_consumed`.
+
+### 2.1 Approved Stage 1 Bonus Bugs to Fix (2026-12-28)
+1. **Single-row scrap path skips `ScrapStockService` + GL** (`MesController.php:L506–889`): multi-row `scrap_rows` registers `scrap_stocks` and calls `ScrapAccountingService::postProductionScrapFromWip()`; single-row fallback (`L660–889`) does neither. Fix: unify onto the same `scrap_stocks` + GL call (or remove single-row path if unused).
+2. **`batch_id` parameter mix-up** (`MesController.php:L1085`): `saveRemnant()` stores request `batch_id` into `inventory_remnants.parent_batch_id` (*inventory* batch), while `recordOperationalScrap()` stores it into `production_order_scraps.production_batch_id` (*production* batch). Fix: split into explicit `inventory_batch_id` and `production_batch_id`.
+3. **Remnant issue logging gap** (`MaterialRequestController.php:L226–257` & `RemnantAllocationService.php:L200–252`): `MaterialRequestController::issue()` consumes remnants via `consumeRemnant()` but creates **no** `ProductionOrderIssue` row, skips incrementing `ProductionOrderReservation.quantity_issued`, skips `ProductionWipService::addMaterialCost()`, and skips `ProductionReadinessRefresher`. (`RemnantAllocationService` also skips `ProductionOrderIssue`.) Fix: add nullable `remnant_id` on `production_order_issues`, write issue row + update reservation + WIP cost + readiness from both paths (zero duplicate GL), and display `Source` column on `orders/show.blade.php` Issued Materials & post-issue breakdown on `material-requests/show.blade.php`.
+4. **`ReworkService::resolveIssuedUnitCost()` return-row math** (`ReworkService.php:L222–258`): negative `return` rows lack `batches`, so returned qty is subtracted from denominator without subtracting returned value (inflates unit cost). Fix: compute average from positive issues only or subtract actual returned value.
+5. **`BatchProductionService::recordComponentConsumptionGenealogy()` qty-only dedupe** (`BatchProductionService.php:L835–840`): skips legitimate repeat events with the same parent/child batch and identical `quantity`. Fix: dedupe by `progress_log_id` (or handle via new consumption ledger).
+
+### FEFO vs FIFO Reality Check
+- `reserveStock()` / `releaseStock()` / `getAvailableBatches()` sort by `expiry_date ASC` (**FEFO**) — even when `expiry_date` was silently defaulted to `now()->addYear()` on inflow.
+- `recordOutflow()` sorts **both** FIFO and Weighted Avg lots by `created_at ASC` (**FIFO**) — never checks `expiry_date`.
+- `serial_numbers` has no `expiry_date` column today.
+
+### Continuous UOM + Serial Reality Check
+- No UOM or dimension rule exists for `track_serial_number` today.
+- `StockService` uses `(int) $quantity` (`2.5 Mtr` → `2` serials) while `DispatchOrderController` uses `count($serials) < $qty` (`2.5 Mtr` → `3` serials).
+
+---
+
+## 3. Verified Live Table Schemas (`DESCRIBE` & Models)
+
+### Inventory & Shared Tables (`DESCRIBE`)
+- `serial_numbers`: `id`, `tenant_id`, `company_id` (null), `branch_id` (null), `product_id`, `warehouse_id`, `batch_id` (null), `serial_number`, `status` (`'Available'`), `purchase_rate` (`0.0000`), `stock_transaction_id_in` (null), `stock_transaction_id_out` (null), `material_requirement_item_id` (null).
+- `batches`: `id`, `tenant_id`, `company_id` (null), `branch_id` (null), `product_id`, `warehouse_id`, `batch_number`, `quantity`, `available_qty`, `manufacturing_date` (null), `expiry_date` (null).
+- `inventory_remnants`: links via `source_production_order_id`, `source_production_order_operation_id`, `parent_batch_id`, `parent_remnant_id` (no `source_serial_number_id` yet).
+- `stock_transfer_items`, `stock_adjustment_items`, `dispatch_order_items`: all already have `serial_numbers`.
+
+### Production & Quality Tables (`DESCRIBE` & Models)
+- `production_order_issues`: has `inventory_batch_id` (nullable), **no** `serial_numbers`, **no** `remnant_id`, **no** `operation_id`.
+- `production_order_issue_batches`: `production_order_issue_id`, `inventory_batch_id`, `quantity`, `stock_transaction_id` (order-issue time only; no `operation_id`, no `serial_number_id`).
+- `production_order_material_extras`: `production_order_operation_id` (`NOT NULL`), `rework_order_id`, `production_batch_id` (nullable), `product_id`, `quantity`, `unit_cost`, `total_cost` (no `inventory_batch_id`, `serial_number_id`, or `remnant_id`).
+- `production_order_scraps`: `production_order_operation_id` (nullable), `ncr_id`, `production_batch_id` (nullable), `product_id`, `source_mode`, measurement cols (no `inventory_batch_id`, `serial_number_id`, or `remnant_id`).
+- `production_order_progress_logs`: `operation_id`, `production_batch_id` (nullable), output/reject/scrap qtys, time/machine (no consumed raw-material lot/serial link).
+- `production_order_reservations`: order-level (`production_order_id`, `bom_item_id`, `product_id`, `warehouse_id`, `quantity_planned`, `quantity_issued`).
+- `production_lot_traces`: polymorphic `source_type`, `source_id`, `target_type`, `target_id`, `quantity`, `remarks`.
+- `production_batches`: `tenant_id`, `batch_number`, `production_order_id`, `product_id`, `planned_quantity`, `actual_quantity`, `manufactured_at`, `expiry_date`, `status`, `current_operation_id`, `source_operation_id`, `remarks`, `barcode`, `qr_code`.
+- `production_serial_numbers`: `tenant_id`, `production_order_id`, `batch_id`, `product_id`, `serial_number`, `manufactured_at`, `status`, `barcode`, `qr_code` (no `current_operation_id` yet).
+- `production_wips` / `production_wip_transactions`: track `production_batch_id` only (no serial link).
+- `production_quality_inspections` & `production_ncrs`: **already have** `batch_id` and `serial_number_id` in `$fillable` (UI/flows to finalize in `D5`).
+
+---
+
+## 4. Next Up (To Discuss & Finalize Before Phases 1–4)
+- **D3e:** Whether to keep PO Detail (`orders/show.blade.php`) batch/serial tabs read-only (managing WIP batches/serials strictly inside MES Operator Execution), or add Create / Split / Generate controls onto `orders/show.blade.php` too.
+- **D5 — Quality Checks:** Now that every OP outputs a WIP batch (+ WIP serials in serial mode), wire `batch_id` and `serial_number_id` across `inspections/create.blade.php`, `inspections/operation.blade.php`, and `inspections/show.blade.php` (plus finalize the Operation QC batch selector added earlier), and decide whether **Purchase GRN incoming QC** belongs in scope.
+- **Note:** Phase 1–4 file-by-file walkthrough has intentionally **not** been started yet — waiting until `D3e` and `D5` are finalized.
