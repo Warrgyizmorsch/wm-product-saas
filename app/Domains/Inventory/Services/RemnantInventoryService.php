@@ -619,15 +619,33 @@ class RemnantInventoryService
                 $totalPieces = max(1, (int) ($remnant->pieces ?? 1));
                 $initQty = max(0.0001, (float) ($remnant->initial_quantity ?: $remnant->current_quantity ?: 1));
                 $qtyPerPiece = $initQty / $totalPieces;
-                $rawPieces = (float) ($row['pieces'] ?? 0);
-                if ($rawPieces <= 0 || floor($rawPieces) != $rawPieces) {
-                    throw new InvalidArgumentException(
-                        "Remnant {$remnant->remnant_code}: must be selected in whole pieces (no partial piece cutting at issue/reserve)."
-                    );
+
+                // Accept canonical UOM quantity (preferred) or legacy whole pieces input.
+                $rawQty = isset($row['quantity']) ? (float) $row['quantity'] : 0.0;
+                $rawPieces = isset($row['pieces']) ? (float) $row['pieces'] : 0.0;
+
+                if ($rawQty > 0) {
+                    $calcPieces = $rawQty / $qtyPerPiece;
+                    $roundedPieces = (int) round($calcPieces);
+                    if ($roundedPieces < 1 || abs($calcPieces - $roundedPieces) > 0.01) {
+                        $stepLabel = rtrim(rtrim(number_format($qtyPerPiece, 4, '.', ''), '0'), '.');
+                        throw new InvalidArgumentException(
+                            "Remnant {$remnant->remnant_code}: quantity must be a whole-piece multiple of {$stepLabel} (1 pc)."
+                        );
+                    }
+                    $pieces = $roundedPieces;
+                    $qty = round($rawQty, 4);
+                } else {
+                    if ($rawPieces <= 0 || floor($rawPieces) != $rawPieces) {
+                        throw new InvalidArgumentException(
+                            "Remnant {$remnant->remnant_code}: must be selected in whole pieces (no partial piece cutting at issue/reserve)."
+                        );
+                    }
+                    $pieces = (int) $rawPieces;
+                    $qty = round($pieces * $qtyPerPiece, 4);
                 }
-                $pieces = (int) $rawPieces;
-                $qty = round($pieces * $qtyPerPiece, 4);
-                // If only 1 piece remains and rounding caused a tiny delta, cap cleanly to maxAvailable.
+
+                // If only a rounding delta pushes past maxAvailable, cap cleanly.
                 if ($qty > $maxAvailable && ($qty - $maxAvailable) <= 0.01) {
                     $qty = $maxAvailable;
                 }

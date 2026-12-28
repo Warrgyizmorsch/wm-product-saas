@@ -489,17 +489,27 @@
                                         elseif ($displayStatus === 'Packed')                   $lineBadge = 'info';
                                         elseif ($displayStatus === 'Dispatched')               $lineBadge = 'primary';
                                     @endphp
+                                    @php
+                                        $rowAvailRems = isset($availableRemnantsByProduct) ? ($availableRemnantsByProduct->get($item->product_id) ?? collect()) : collect();
+                                        $rowReservedRems = is_array($item->remnant_allocations) ? $item->remnant_allocations : [];
+                                        $rowReservedRemTotal = (float) collect($rowReservedRems)->sum('quantity');
+                                        $rowAvailRemTotal = (float) $rowAvailRems->sum('available_quantity');
+                                    @endphp
                                     <tr class="mr-item-row"
                                         data-item-id="{{ $item->id }}"
                                         data-product-name="{{ $item->product?->name }}"
                                         data-sku="{{ $item->product?->sku }}"
+                                        data-uom="{{ $item->product?->uom?->code ?? 'Unit' }}"
                                         data-ordered="{{ (int)$orderedQty }}"
                                         data-pending="{{ (int)$pendingQty }}"
-                                        data-reserved="{{ (int)$reservedQty }}"
+                                        data-reserved="{{ (float)$reservedQty }}"
                                         data-released="{{ (float)($item->quantity_released ?? 0) }}"
                                         data-status="{{ $item->status }}"
                                         data-is-service="{{ $isService ? '1' : '0' }}"
                                         data-warehouse-breakdown='@json($item->warehouse_breakdown ?? [])'
+                                        data-reserved-remnants='@json($rowReservedRems)'
+                                        data-reserved-rem-qty="{{ $rowReservedRemTotal }}"
+                                        data-avail-rem-qty="{{ $rowAvailRemTotal }}"
                                     >
                                         {{-- Product --}}
                                         <td class="ps-4 py-3">
@@ -814,6 +824,8 @@
                         'uomCode' => $item->product?->uom?->code ?? 'PCS',
                         'totalQtyTarget' => 'reserve-qty-input-' . $item->id,
                         'maxTotal' => (float) $pendingQty,
+                        'actionLabel' => 'Reserve',
+                        'showFullInput' => false,
                     ])
 
                     {{-- Qty to Reserve --}}
@@ -1071,11 +1083,11 @@
                                             <input type="checkbox" id="selectAllReleaseItems" class="form-check-input">
                                         </th>
                                         <th style="width: 27%;">Product</th>
-                                        <th style="width: 24%;">Sourcing Warehouse</th>
+                                        <th style="width: 22%;">Sourcing Warehouse</th>
                                         <th style="width: 9%;" class="text-end">Required</th>
                                         <th style="width: 10%;" class="text-end">Avail In Wh</th>
-                                        <th style="width: 13%;" class="text-end">Release Qty</th>
-                                        <th style="width: 12%;" class="text-center pe-3">Status</th>
+                                        <th style="width: 17%;" class="text-end">Release Qty</th>
+                                        <th style="width: 11%;" class="text-center pe-3">Status</th>
                                     </tr>
                                 </thead>
                                 <tbody id="releaseModalItemsBody">
@@ -1409,7 +1421,7 @@
 
                     let releaseQtyInputHtml = '';
                     if (isShortage) {
-                        releaseQtyInputHtml = `<input type="number" class="form-control form-control-sm text-end" value="0" disabled style="width: 80px; display: inline-block;">`;
+                        releaseQtyInputHtml = `<input type="number" class="form-control form-control-sm text-end" value="0" disabled style="width: 115px; display: inline-block;">`;
                     } else {
                         releaseQtyInputHtml = `
                             <div class="d-inline-flex flex-column align-items-end">
@@ -1424,13 +1436,24 @@
                                        data-remaining="${remainingToRelease}"
                                        data-item-id="${itemId}"
                                        step="any"
-                                       style="width: 80px; display: inline-block;">
+                                       style="width: 115px; display: inline-block;">
                                 <span class="text-muted fs-10 mt-0.5">Rem: ${remainingToRelease}</span>
                             </div>
                         `;
                     }
 
                     const isChecked = !isShortage;
+                    const uomLabel = $row.data('uom') || 'Unit';
+                    const reservedRems = $row.data('reserved-remnants') || [];
+                    const reservedRemQty = parseFloat($row.data('reserved-rem-qty')) || 0;
+                    const availRemQty = parseFloat($row.data('avail-rem-qty')) || 0;
+                    let remnantHintHtml = '';
+                    if (reservedRemQty > 0 && Array.isArray(reservedRems) && reservedRems.length > 0) {
+                        const codes = reservedRems.map(r => `#${r.remnant_id} (${r.quantity} ${uomLabel})`).join(', ');
+                        remnantHintHtml = `<div class="mt-1"><span class="badge bg-soft-info text-info border border-info-subtle fs-10 py-0.5 px-1.5" title="Internal only — not shown on customer documents"><i class="feather-scissors me-1"></i>Remnants Reserved: ${codes}</span></div>`;
+                    } else if (availRemQty > 0) {
+                        remnantHintHtml = `<div class="mt-1"><span class="text-info fs-10"><i class="feather-scissors me-1"></i>${availRemQty} ${uomLabel} available in remnants (Reserve first to include)</span></div>`;
+                    }
 
                     const rowHtml = `
                         <tr class="modal-item-row ${isShortage ? 'bg-soft-light' : ''}" data-item-id="${itemId}" data-remaining="${remainingToRelease}">
@@ -1445,6 +1468,7 @@
                                 <strong class="text-dark d-block fs-12">${productName}</strong>
                                 ${productSku ? `<span class="text-muted font-monospace fs-10">SKU: ${productSku}</span>` : ''}
                                 ${released > 0 ? `<span class="badge bg-soft-info text-info fs-10 py-0.5 px-1.5 mt-0.5">Partially Released (${released}/${ordered})</span>` : ''}
+                                ${remnantHintHtml}
                             </td>
                             <td>
                                 <select name="item_warehouses[${itemId}]" class="form-select form-select-sm fs-11 modal-warehouse-select" data-item-id="${itemId}">

@@ -309,13 +309,14 @@
         @if($remainingToReserve > 0 && $hasAnyStock)
             <x-ui.modal
                 id="reserveModal-{{ $item->id }}"
+                size="lg"
                 title="{{ __('crm.reserve_stock_title', ['product' => $item->product->name]) }}"
                 submitText="{{ __('crm.confirm_reservation') }}"
                 formAction="{{ route('sales.material-requests.reserve', $item->id) }}"
                 :centered="true"
             >
                 <div class="fs-13 text-dark">
-                    <div class="d-flex align-items-center gap-3 p-3 bg-light rounded border mb-4">
+                    <div class="d-flex align-items-center gap-3 p-3 bg-light rounded border mb-3">
                         <div class="avatar-text avatar-md bg-soft-primary text-primary">
                             <i class="feather-package"></i>
                         </div>
@@ -324,14 +325,6 @@
                             <small class="text-muted font-monospace">{{ __('crm.sku_label') }} {{ $item->product->sku }} | {{ __('crm.planned_label') }} {{ (float) $item->quantity_planned }}</small>
                         </div>
                     </div>
-
-                    @include('modules.inventory.remnants._source_picker', [
-                        'pickerId' => 'mr-reserve-' . $item->id,
-                        'remnants' => $itemRemnants,
-                        'uomCode' => $itemUomCode,
-                        'totalQtyTarget' => 'reserve-qty-input-' . $item->id,
-                        'maxTotal' => $remainingToReserve,
-                    ])
 
                     <div class="mb-3">
                         <label class="form-label fs-11 fw-bold mb-1 text-muted">{{ __('crm.select_warehouse') }}</label>
@@ -347,10 +340,23 @@
                         </select>
                     </div>
 
-                    <div class="mb-3">
-                        <label class="form-label fs-11 fw-bold mb-1 text-muted">{{ __('crm.qty_to_reserve') ?? 'Qty to Reserve' }} (Max: <span id="reserve-max-label-{{ $item->id }}" class="fw-bold text-dark">0</span>)</label>
-                        <input type="number" id="reserve-qty-input-{{ $item->id }}" name="quantity" class="form-control" step="0.0001" min="0.0001" required>
-                    </div>
+                    @if($itemRemnants->isNotEmpty())
+                        @include('modules.inventory.remnants._source_picker', [
+                            'pickerId' => 'mr-reserve-' . $item->id,
+                            'remnants' => $itemRemnants,
+                            'uomCode' => $itemUomCode,
+                            'totalQtyTarget' => 'reserve-qty-input-' . $item->id,
+                            'maxTotal' => $remainingToReserve,
+                            'actionLabel' => 'Reserve',
+                            'showFullInput' => true,
+                        ])
+                        <input type="hidden" id="reserve-qty-input-{{ $item->id }}" name="quantity" value="0">
+                    @else
+                        <div class="mb-3">
+                            <label class="form-label fs-11 fw-bold mb-1 text-muted">{{ __('crm.qty_to_reserve') ?? 'Qty to Reserve' }} (Max: <span id="reserve-max-label-{{ $item->id }}" class="fw-bold text-dark">0</span>)</label>
+                            <input type="number" id="reserve-qty-input-{{ $item->id }}" name="quantity" class="form-control" step="0.0001" min="0.0001" required>
+                        </div>
+                    @endif
                 </div>
             </x-ui.modal>
         @endif
@@ -359,13 +365,14 @@
         @if($item->quantity_reserved > 0 || ($remainingToIssue > 0 && $hasAnyStock))
             <x-ui.modal
                 id="issueModal-{{ $item->id }}"
+                size="lg"
                 title="{{ __('crm.issue_stock_title', ['product' => $item->product->name]) }}"
                 submitText="{{ __('crm.confirm_issue') }}"
                 formAction="{{ route('sales.material-requests.issue', $item->id) }}"
                 :centered="true"
             >
                 <div class="fs-13 text-dark">
-                    <div class="d-flex align-items-center gap-3 p-3 bg-light rounded border mb-4">
+                    <div class="d-flex align-items-center gap-3 p-3 bg-light rounded border mb-3">
                         <div class="avatar-text avatar-md bg-soft-success text-success">
                             <i class="feather-check-circle"></i>
                         </div>
@@ -374,14 +381,6 @@
                             <small class="text-muted font-monospace">{{ __('crm.sku_label') }} {{ $item->product->sku }} | {{ __('crm.reserved_label') }} {{ (float) $item->quantity_reserved }} | {{ __('crm.planned_label') }} {{ (float) $item->quantity_planned }}</small>
                         </div>
                     </div>
-
-                    @include('modules.inventory.remnants._source_picker', [
-                        'pickerId' => 'mr-issue-' . $item->id,
-                        'remnants' => $itemRemnants,
-                        'uomCode' => $itemUomCode,
-                        'totalQtyTarget' => 'issue-qty-input-' . $item->id,
-                        'maxTotal' => $remainingToIssue,
-                    ])
 
                     <div class="mb-3">
                         <label class="form-label fs-11 fw-bold mb-1 text-muted">{{ __('crm.select_warehouse') }}</label>
@@ -397,12 +396,25 @@
                         </select>
                     </div>
 
-                    <div class="mb-3">
-                        <label class="form-label fs-11 fw-bold mb-1 text-muted">{{ __('crm.qty_to_issue') ?? 'Qty to Issue' }} (Max: <span id="issue-max-label-{{ $item->id }}" class="fw-bold text-dark">0</span>)</label>
-                        <input type="number" id="issue-qty-input-{{ $item->id }}" name="quantity" class="form-control" step="0.0001" min="0.0001" required>
-                    </div>
+                    @if($itemRemnants->isNotEmpty())
+                        @include('modules.inventory.remnants._source_picker', [
+                            'pickerId' => 'mr-issue-' . $item->id,
+                            'remnants' => $itemRemnants,
+                            'uomCode' => $itemUomCode,
+                            'totalQtyTarget' => 'issue-qty-input-' . $item->id,
+                            'maxTotal' => $remainingToIssue,
+                            'actionLabel' => 'Issue',
+                            'showFullInput' => true,
+                        ])
+                        <input type="hidden" id="issue-qty-input-{{ $item->id }}" name="quantity" value="0">
+                    @else
+                        <div class="mb-3">
+                            <label class="form-label fs-11 fw-bold mb-1 text-muted">{{ __('crm.qty_to_issue') ?? 'Qty to Issue' }} (Max: <span id="issue-max-label-{{ $item->id }}" class="fw-bold text-dark">0</span>)</label>
+                            <input type="number" id="issue-qty-input-{{ $item->id }}" name="quantity" class="form-control" step="0.0001" min="0.0001" required>
+                        </div>
+                    @endif
 
-                    <div class="mb-3">
+                    <div class="mb-1">
                         <label class="form-label fs-11 fw-bold mb-1 text-muted">{{ __('crm.remarks') }}</label>
                         <input type="text" name="remarks" class="form-control" placeholder="{{ __('crm.issued_remarks_placeholder') }}">
                     </div>
