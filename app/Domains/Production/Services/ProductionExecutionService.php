@@ -582,14 +582,7 @@ class ProductionExecutionService
                 $reasonCode = 'excess';
             }
 
-            // QU-03 (U-1): scrap logging raises no NCR (NCRs come only from failed QC or by hand); the disposal record stays
-            app(ScrapService::class)->createScrapDisposal($order->tenant_id, [
-                'ncr_id' => null,
-                'category' => $category,
-                'reason_code' => $reasonCode,
-                'quantity' => $quantity,
-                'cost' => $scrapCost,
-            ]);
+            // Legacy production_scrap_disposals write removed; active scrap pool is scrap_stocks.
 
             // ── Idempotent stock outflow posting ──────────────────────────────
             // If stock_transaction_id is already set, the posting has occurred.

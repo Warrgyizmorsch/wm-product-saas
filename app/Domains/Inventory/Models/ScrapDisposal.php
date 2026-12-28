@@ -20,6 +20,9 @@ class ScrapDisposal extends BaseModel
     public const MODE_SOLD = 'sold';
     public const MODE_DISPOSED = 'disposed';
 
+    public const DISPATCH_PENDING = 'pending_pickup';
+    public const DISPATCH_DISPATCHED = 'dispatched';
+
     protected $fillable = [
         'tenant_id',
         'company_id',
@@ -45,12 +48,16 @@ class ScrapDisposal extends BaseModel
         'net_loss',
         'notes',
         'status',
+        'dispatch_status',
+        'dispatched_at',
+        'dispatched_by',
         'created_by',
     ];
 
     protected $casts = [
         'disposal_date' => 'date',
         'due_date' => 'date',
+        'dispatched_at' => 'datetime',
         'total_qty' => 'float',
         'total_cost' => 'float',
         'subtotal' => 'float',
@@ -72,6 +79,16 @@ class ScrapDisposal extends BaseModel
     public function creator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
+    }
+
+    public function dispatcher(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'dispatched_by');
+    }
+
+    public function isDispatched(): bool
+    {
+        return $this->dispatch_status === self::DISPATCH_DISPATCHED;
     }
 
     public function lines(): HasMany

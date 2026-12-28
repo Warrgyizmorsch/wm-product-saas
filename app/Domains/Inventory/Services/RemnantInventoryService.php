@@ -190,6 +190,8 @@ class RemnantInventoryService
                         $remnant->source_production_order_id,
                         $remnantValue
                     );
+                    app(\App\Domains\Accounting\Services\ScrapAccountingService::class)
+                        ->postRemnantRegisteredFromWip($remnant, $remnantValue);
                 }
                 $wipSvc->logMaterialTransaction(
                     (int) $remnant->source_production_order_id,
@@ -394,16 +396,9 @@ class RemnantInventoryService
             $remnant->current_length = 0.0000;
             $remnant->save();
 
-            // Standalone remnant scrap: do NOT write to production_order_scraps on the origin order
+            // Standalone remnant scrap: do NOT write to production_order_scraps or legacy production_scrap_disposals
             // (origin lineage stays on inventory_remnants.source_production_order_id with no double-reduction).
             $scrapCost = round($scrappedQty * (float) $remnant->unit_cost, 2);
-            app(\App\Domains\Production\Services\ScrapService::class)->createScrapDisposal($remnant->tenant_id, [
-                'ncr_id' => null,
-                'category' => 'raw_material',
-                'reason_code' => 'damage',
-                'quantity' => $scrappedQty,
-                'cost' => $scrapCost,
-            ]);
 
             // Register pending scrap batch into dedicated Scrap Inventory pool
             app(\App\Domains\Inventory\Services\ScrapStockService::class)->register((int) $remnant->tenant_id, [
@@ -561,6 +556,7 @@ class RemnantInventoryService
             $remnant->save();
 
             // Record immutable consumption ledger entry
+            $consumedValue = round($quantity * $remnant->unit_cost, 4);
             $consumption = InventoryRemnantConsumption::create([
                 'tenant_id' => $remnant->tenant_id,
                 'remnant_id' => $remnant->id,
@@ -572,11 +568,16 @@ class RemnantInventoryService
                 'remaining_quantity' => $remnant->current_quantity,
                 'remaining_length' => $remnant->current_length,
                 'unit_cost' => $remnant->unit_cost,
-                'total_cost' => round($quantity * $remnant->unit_cost, 4),
+                'total_cost' => $consumedValue,
                 'performed_by' => $userId,
                 'performed_at' => now(),
                 'notes' => $notes ?? "Consumed for Production Order #{$orderId}",
             ]);
+
+            if ($consumedValue > 0) {
+                app(\App\Domains\Accounting\Services\ScrapAccountingService::class)
+                    ->postRemnantConsumedToWip($remnant, $consumedValue, $orderId, (int) $consumption->id);
+            }
 
             return $consumption;
         });

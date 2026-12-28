@@ -1072,6 +1072,28 @@ class InvoiceController extends Controller
             $inv->salesOrder->refreshFulfillmentStatus();
         }
 
+        // Smart Hybrid reversal for Scrap Sale invoices:
+        // auto-restore scrap batches & reverse clearing GL only if still pending_pickup.
+        if ($inv->source_type === 'scrap_sale') {
+            $scrapDisposal = \App\Domains\Inventory\Models\ScrapDisposal::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('sales_invoice_id', $inv->id)
+                ->where('status', '!=', 'reversed')
+                ->first();
+            if ($scrapDisposal) {
+                if (!$scrapDisposal->isDispatched()) {
+                    app(\App\Domains\Inventory\Services\ScrapDisposalService::class)->restoreScrapDisposal(
+                        (int) $tenantId,
+                        (int) $scrapDisposal->id,
+                        (int) auth()->id(),
+                        "Auto-restored on Credit Note #{$journal->journal_number}"
+                    );
+                } else {
+                    session()->flash('warning', "Scrap disposal {$scrapDisposal->disposal_number} is already dispatched — restore stock manually from the disposal page if returned physically.");
+                }
+            }
+        }
+
         return redirect()->route('sales.invoices.show', $inv->id)
             ->with('success', "Financial Credit Note {$journal->journal_number} created successfully. Invoice {$inv->invoice_number} has been cancelled without altering warehouse inventory.");
     }

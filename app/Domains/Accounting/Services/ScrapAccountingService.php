@@ -27,6 +27,133 @@ class ScrapAccountingService
         private readonly PostingFailureRecorder $failures,
     ) {}
 
+    public function postRemnantRegisteredFromWip(InventoryRemnant $remnant, float $remnantValue): ?Journal
+    {
+        $amount = round($remnantValue, 2);
+        if ($amount <= 0 || empty($remnant->source_production_order_id)) {
+            return null;
+        }
+
+        $tenantId = (int) $remnant->tenant_id;
+        if ($this->journalService->activePosting($tenantId, 'RemnantRegister', $remnant->id) !== null) {
+            return null;
+        }
+
+        try {
+            $product = $remnant->product ?? Product::withoutGlobalScopes()->find($remnant->product_id);
+            $inventory = $this->accountResolver->resolveInventoryAccount($product, $tenantId);
+            $wip = $this->accountResolver->resolveAccount(
+                identifier: null,
+                tenantId: $tenantId,
+                fallbackCode: '1204',
+                fallbackType: \App\Domains\Accounting\Models\ChartOfAccount::TYPE_ASSET,
+            );
+
+            if (!$inventory || !$wip) {
+                $msg = 'Missing Inventory (1200) or Work-in-Progress (1204) account.';
+                $this->failures->record($tenantId, 'RemnantRegister', $remnant, $msg);
+                return null;
+            }
+
+            $companyId = $remnant->company_id ?? company_id() ?? auth()->user()?->company_id;
+            $branchId = $remnant->branch_id ?? branch_id() ?? auth()->user()?->branch_id;
+
+            return $this->journalService->postOnce([
+                [
+                    'chart_of_account_id' => $inventory->id,
+                    'debit' => $amount,
+                    'credit' => 0,
+                    'description' => "Remnant returned to Inventory ({$remnant->remnant_code})",
+                ],
+                [
+                    'chart_of_account_id' => $wip->id,
+                    'debit' => 0,
+                    'credit' => $amount,
+                    'description' => "Remnant cost reduced from WIP (WO #{$remnant->source_production_order_id})",
+                ],
+            ], [
+                'tenant_id' => $tenantId,
+                'company_id' => $companyId,
+                'branch_id' => $branchId,
+                'journal_date' => now(),
+                'source' => Journal::SOURCE_PRODUCTION,
+                'reference_type' => 'RemnantRegister',
+                'reference_id' => $remnant->id,
+                'memo' => "Remnant {$remnant->remnant_code} saved from WO #{$remnant->source_production_order_id}",
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning("ScrapAccountingService: remnant register journal failed: " . $e->getMessage(), [
+                'remnant_id' => $remnant->id,
+            ]);
+            $this->failures->record($tenantId, 'RemnantRegister', $remnant, $e->getMessage());
+            return null;
+        }
+    }
+
+    public function postRemnantConsumedToWip(InventoryRemnant $remnant, float $consumedValue, ?int $orderId, int $consumptionId): ?Journal
+    {
+        $amount = round($consumedValue, 2);
+        if ($amount <= 0) {
+            return null;
+        }
+
+        $tenantId = (int) $remnant->tenant_id;
+        if ($this->journalService->activePosting($tenantId, 'RemnantConsume', $consumptionId) !== null) {
+            return null;
+        }
+
+        try {
+            $product = $remnant->product ?? Product::withoutGlobalScopes()->find($remnant->product_id);
+            $inventory = $this->accountResolver->resolveInventoryAccount($product, $tenantId);
+            $wip = $this->accountResolver->resolveAccount(
+                identifier: null,
+                tenantId: $tenantId,
+                fallbackCode: '1204',
+                fallbackType: \App\Domains\Accounting\Models\ChartOfAccount::TYPE_ASSET,
+            );
+
+            if (!$inventory || !$wip) {
+                $msg = 'Missing Inventory (1200) or Work-in-Progress (1204) account.';
+                $this->failures->record($tenantId, 'RemnantConsume', $remnant, $msg);
+                return null;
+            }
+
+            $companyId = $remnant->company_id ?? company_id() ?? auth()->user()?->company_id;
+            $branchId = $remnant->branch_id ?? branch_id() ?? auth()->user()?->branch_id;
+
+            return $this->journalService->postOnce([
+                [
+                    'chart_of_account_id' => $wip->id,
+                    'debit' => $amount,
+                    'credit' => 0,
+                    'description' => "Remnant consumed in WIP ({$remnant->remnant_code}" . ($orderId ? ", WO #{$orderId}" : '') . ")",
+                ],
+                [
+                    'chart_of_account_id' => $inventory->id,
+                    'debit' => 0,
+                    'credit' => $amount,
+                    'description' => "Remnant issued from Inventory ({$remnant->remnant_code})",
+                ],
+            ], [
+                'tenant_id' => $tenantId,
+                'company_id' => $companyId,
+                'branch_id' => $branchId,
+                'journal_date' => now(),
+                'source' => Journal::SOURCE_PRODUCTION,
+                'reference_type' => 'RemnantConsume',
+                'reference_id' => $consumptionId,
+                'memo' => "Remnant {$remnant->remnant_code} consumed" . ($orderId ? " for WO #{$orderId}" : ''),
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning("ScrapAccountingService: remnant consume journal failed: " . $e->getMessage(), [
+                'remnant_id' => $remnant->id,
+                'consumption_id' => $consumptionId,
+            ]);
+            $this->failures->record($tenantId, 'RemnantConsume', $remnant, $e->getMessage());
+            return null;
+        }
+    }
+
     public function postRemnantScrapToInventory(InventoryRemnant $remnant, float $scrapCost): ?Journal
     {
         $amount = round($scrapCost, 2);
@@ -145,6 +272,69 @@ class ScrapAccountingService
                 'scrap_disposal_id' => $disposal->id,
             ]);
             $this->failures->record($tenantId, 'ScrapDisposal', $disposal, $e->getMessage());
+            return null;
+        }
+    }
+
+    public function reverseScrapDisposalClearing(ScrapDisposal $disposal, string $reasonNote = ''): ?Journal
+    {
+        $amount = round((float) $disposal->total_cost, 2);
+        if ($amount <= 0) {
+            return null;
+        }
+
+        $tenantId = (int) $disposal->tenant_id;
+        // Only reverse if the forward clearing journal was actually posted.
+        if ($this->journalService->activePosting($tenantId, 'ScrapDisposal', $disposal->id) === null) {
+            return null;
+        }
+        if ($this->journalService->activePosting($tenantId, 'ScrapDisposalReversal', $disposal->id) !== null) {
+            return null;
+        }
+
+        try {
+            $scrapLoss = $this->systemAccounts->get(SystemAccount::SCRAP_LOSS_EXPENSE, $tenantId)
+                ?? $this->systemAccounts->get(SystemAccount::OTHER_EXPENSE, $tenantId);
+            $scrapInventory = $this->systemAccounts->get(SystemAccount::SCRAP_INVENTORY, $tenantId);
+
+            if (!$scrapLoss || !$scrapInventory) {
+                $msg = 'Missing Scrap & Spoilage Loss (5940) or Scrap Inventory (1205) account.';
+                $this->failures->record($tenantId, 'ScrapDisposalReversal', $disposal, $msg);
+                return null;
+            }
+
+            $companyId = $disposal->company_id ?? company_id() ?? auth()->user()?->company_id;
+            $branchId = $disposal->branch_id ?? branch_id() ?? auth()->user()?->branch_id;
+            $label = "Scrap disposal reversed ({$disposal->disposal_number})" . ($reasonNote ? " — {$reasonNote}" : '');
+
+            return $this->journalService->postOnce([
+                [
+                    'chart_of_account_id' => $scrapInventory->id,
+                    'debit' => $amount,
+                    'credit' => 0,
+                    'description' => "Restored to Scrap Inventory ({$disposal->disposal_number})",
+                ],
+                [
+                    'chart_of_account_id' => $scrapLoss->id,
+                    'debit' => 0,
+                    'credit' => $amount,
+                    'description' => $label,
+                ],
+            ], [
+                'tenant_id' => $tenantId,
+                'company_id' => $companyId,
+                'branch_id' => $branchId,
+                'journal_date' => now(),
+                'source' => Journal::SOURCE_INVENTORY,
+                'reference_type' => 'ScrapDisposalReversal',
+                'reference_id' => $disposal->id,
+                'memo' => $label,
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning("ScrapAccountingService: disposal reversal journal failed: " . $e->getMessage(), [
+                'scrap_disposal_id' => $disposal->id,
+            ]);
+            $this->failures->record($tenantId, 'ScrapDisposalReversal', $disposal, $e->getMessage());
             return null;
         }
     }

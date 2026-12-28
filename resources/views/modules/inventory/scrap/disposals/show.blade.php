@@ -18,8 +18,20 @@
                 @else
                     <span class="badge bg-soft-danger text-danger">Disposal / Write-Off Memo</span>
                 @endif
+                @if($disposal->status === 'reversed')
+                    <span class="badge bg-soft-secondary text-secondary">Reversed / Restored</span>
+                @elseif($disposal->isDispatched())
+                    <span class="badge bg-soft-info text-info">Dispatched</span>
+                @else
+                    <span class="badge bg-soft-warning text-warning">Pending Pickup</span>
+                @endif
             </div>
-            <small class="text-muted fs-12">Recorded on {{ $disposal->disposal_date?->format('d/m/Y') }} by {{ $disposal->creator?->name ?? 'System' }}</small>
+            <small class="text-muted fs-12">
+                Recorded on {{ $disposal->disposal_date?->format('d/m/Y') }} by {{ $disposal->creator?->name ?? 'System' }}
+                @if($disposal->isDispatched() && $disposal->dispatched_at)
+                    · Dispatched {{ $disposal->dispatched_at->format('d/m/Y H:i') }}
+                @endif
+            </small>
         </div>
 
         <div class="d-flex gap-2 flex-wrap">
@@ -27,6 +39,25 @@
                 <a href="{{ route('sales.invoices.show', $disposal->invoice->id) }}" class="btn btn-sm btn-success fw-semibold">
                     <i class="feather-file-text me-1"></i>View Invoice {{ $disposal->invoice->invoice_number }} ({{ $disposal->invoice->status }})
                 </a>
+            @endif
+            <a href="{{ route('inventory.scrap.disposals.gate-pass', $disposal->id) }}" target="_blank" class="btn btn-sm btn-outline-dark">
+                <i class="feather-printer me-1"></i>Gate Pass
+            </a>
+            @if($disposal->status !== 'reversed' && !$disposal->isDispatched())
+                <form action="{{ route('inventory.scrap.disposals.dispatch', $disposal->id) }}" method="POST" class="d-inline" onsubmit="return confirm('Mark this scrap disposal as physically dispatched?');">
+                    @csrf
+                    <button type="submit" class="btn btn-sm btn-primary fw-semibold">
+                        <i class="feather-truck me-1"></i>Mark Dispatched
+                    </button>
+                </form>
+            @endif
+            @if($disposal->status !== 'reversed' && $disposal->isDispatched() && $disposal->invoice && in_array(strtolower((string) $disposal->invoice->status), ['cancelled', 'void', 'credited', 'refunded'], true))
+                <form action="{{ route('inventory.scrap.disposals.restore-stock', $disposal->id) }}" method="POST" class="d-inline" onsubmit="return confirm('Physically return the dispatched scrap batches back into Scrap Inventory?');">
+                    @csrf
+                    <button type="submit" class="btn btn-sm btn-warning fw-semibold">
+                        <i class="feather-rotate-ccw me-1"></i>Restore Stock Manually
+                    </button>
+                </form>
             @endif
             <a href="{{ route('inventory.scrap.disposals.index') }}" class="btn btn-sm btn-outline-secondary">All Disposals</a>
             <a href="{{ route('inventory.scrap.index') }}" class="btn btn-sm btn-outline-primary">Scrap Inventory Pool</a>

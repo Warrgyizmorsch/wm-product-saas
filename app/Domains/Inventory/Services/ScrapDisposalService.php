@@ -293,6 +293,50 @@ class ScrapDisposalService
         });
     }
 
+    public function restoreScrapDisposal(int $tenantId, int $disposalId, int $userId, string $reasonNote = ''): ScrapDisposal
+    {
+        return DB::transaction(function () use ($tenantId, $disposalId, $userId, $reasonNote) {
+            $disposal = ScrapDisposal::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->with('allocations')
+                ->lockForUpdate()
+                ->findOrFail($disposalId);
+
+            if ($disposal->status === 'reversed') {
+                throw new InvalidArgumentException("Disposal {$disposal->disposal_number} is already reversed.");
+            }
+
+            foreach ($disposal->allocations as $alloc) {
+                $batch = ScrapStock::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->lockForUpdate()
+                    ->find($alloc->scrap_stock_id);
+                if (!$batch) {
+                    continue;
+                }
+                $batch->disposed_qty = max(0.0, round((float) $batch->disposed_qty - (float) $alloc->quantity, 4));
+                $batch->remaining_qty = max(0.0, round((float) $batch->initial_qty - $batch->disposed_qty, 4));
+                $batch->status = $batch->disposed_qty <= 0.0001
+                    ? ScrapStock::STATUS_PENDING
+                    : ($batch->remaining_qty <= 0.0001 ? ScrapStock::STATUS_DISPOSED : ScrapStock::STATUS_PARTIAL);
+                $batch->save();
+            }
+
+            $append = trim(($disposal->notes ?? '') . "\nReversed on " . now()->format('Y-m-d H:i') . " by user #{$userId}" . ($reasonNote ? ": {$reasonNote}" : ''));
+            $disposal->update([
+                'status' => 'reversed',
+                'notes' => $append,
+            ]);
+
+            if ((float) $disposal->total_cost > 0) {
+                app(\App\Domains\Accounting\Services\ScrapAccountingService::class)
+                    ->reverseScrapDisposalClearing($disposal, $reasonNote);
+            }
+
+            return $disposal->fresh(['allocations.scrapStock', 'invoice']);
+        });
+    }
+
     public function generateNextNumber(int $tenantId): string
     {
         $prefix = 'DSP-' . now()->format('Ym') . '-';

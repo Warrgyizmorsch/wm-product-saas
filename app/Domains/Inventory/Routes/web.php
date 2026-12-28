@@ -71,6 +71,9 @@ Route::prefix('inventory')
         Route::get('scrap/disposals/create', [ScrapInventoryController::class, 'create'])->name('scrap.disposals.create');
         Route::post('scrap/disposals', [ScrapInventoryController::class, 'store'])->name('scrap.disposals.store');
         Route::get('scrap/disposals/{disposal}', [ScrapInventoryController::class, 'show'])->name('scrap.disposals.show');
+        Route::post('scrap/disposals/{disposal}/dispatch', [ScrapInventoryController::class, 'markDispatched'])->name('scrap.disposals.dispatch');
+        Route::get('scrap/disposals/{disposal}/gate-pass', [ScrapInventoryController::class, 'gatePass'])->name('scrap.disposals.gate-pass');
+        Route::post('scrap/disposals/{disposal}/restore-stock', [ScrapInventoryController::class, 'restoreReversedStock'])->name('scrap.disposals.restore-stock');
 
         // Stock Transfers
         Route::get('transfers/export', [StockTransferController::class, 'export'])->middleware('throttle:30,1')->name('transfers.export');

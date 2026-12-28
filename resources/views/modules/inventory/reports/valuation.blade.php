@@ -136,7 +136,12 @@
                 <div class="overflow-hidden flex-grow-1">
                     <span class="fs-11 fw-bold text-uppercase text-muted d-block text-truncate mb-1" title="{{ __('inventory.total_stock_valuation') }}">{{ __('inventory.total_stock_valuation') }}</span>
                     <div class="fs-16 fw-bold text-dark text-nowrap text-truncate">{!! format_currency($totalValuation) !!}</div>
-                    <span class="fs-11 text-muted d-block text-truncate mt-0.5">{{ __('inventory.total_physical_asset_value') }}</span>
+                    <span class="fs-11 text-muted d-block text-truncate mt-0.5">
+                        {{ __('inventory.total_physical_asset_value') }}
+                        @if(($remnantValuation ?? 0) > 0)
+                            · Incl. {!! format_currency($remnantValuation) !!} remnants
+                        @endif
+                    </span>
                 </div>
             </div>
         </div>
@@ -303,7 +308,16 @@
                                 @endif
                             </td>
                             <td class="text-end font-monospace fw-bold fs-13 text-dark">
-                                {{ number_format($stock->quantity, 2) }}
+                                @php
+                                    $rowRemnants = isset($remnantByKey) ? $remnantByKey->get($key) : null;
+                                    $rowRemQty = $rowRemnants ? (float) $rowRemnants->sum('current_quantity') : 0.0;
+                                    $rowRemVal = $rowRemnants ? (float) $rowRemnants->sum(fn($r) => (float) $r->current_quantity * (float) $r->unit_cost) : 0.0;
+                                    $fmtRemQty = fn($v) => floor(round((float)$v, 4)) == round((float)$v, 4) ? number_format((float)$v, 0) : rtrim(rtrim(number_format((float)$v, 4), '0'), '.');
+                                @endphp
+                                {{ $fmtRemQty($stock->quantity) }}
+                                @if($rowRemQty > 0)
+                                    <span class="d-block fs-10 fw-normal text-info">+ {{ $fmtRemQty($rowRemQty) }} remnant</span>
+                                @endif
                             </td>
                             <td class="text-end font-monospace text-muted fs-12">
                                 {!! format_currency($unitCost) !!}
@@ -316,7 +330,10 @@
                                 @endif
                             </td>
                             <td class="text-end pe-3 font-monospace fw-bold fs-13 text-primary">
-                                {!! format_currency($value) !!}
+                                {!! format_currency($value + $rowRemVal) !!}
+                                @if($rowRemVal > 0)
+                                    <span class="d-block fs-10 fw-normal text-muted">Incl. {!! format_currency($rowRemVal) !!} rem.</span>
+                                @endif
                             </td>
                         </tr>
                     @empty

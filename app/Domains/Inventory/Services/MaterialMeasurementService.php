@@ -20,14 +20,40 @@ class MaterialMeasurementService
         self::TYPE_SHEET,
     ];
 
+    private function toGrams(float $value, string $unit): float
+    {
+        return match (strtolower(trim($unit))) {
+            'mg', 'milligram', 'milligrams' => $value / 1000.0,
+            'g', 'gram', 'grams' => $value,
+            'kg', 'kilogram', 'kilograms' => $value * 1000.0,
+            'ton', 'tons', 't', 'mt', 'tonne', 'tonnes' => $value * 1000000.0,
+            'lb', 'lbs', 'pound', 'pounds' => $value * 453.59237,
+            default => throw new InvalidArgumentException("Unsupported weight unit [{$unit}]. Supported: mg, g, kg, ton, lbs."),
+        };
+    }
+
+    private function toMillimeters(float $value, ?string $unit): float
+    {
+        return match (strtolower(trim($unit ?: 'mm'))) {
+            'mm', 'millimeter', 'millimeters' => $value,
+            'cm', 'centimeter', 'centimeters' => $value * 10.0,
+            'm', 'mtr', 'meter', 'meters' => $value * 1000.0,
+            'in', 'inch', 'inches' => $value * 25.4,
+            'ft', 'foot', 'feet' => $value * 304.8,
+            default => throw new InvalidArgumentException("Unsupported dimension unit [{$unit}]. Supported: mm, cm, m/mtr, inch, ft."),
+        };
+    }
+
     /**
      * Derive canonical product UOM quantity from measurement type and physical inputs.
-     * Enforces strict type-safety and explicit V1 conversion rules.
+     * Enforces strict type-safety and explicit conversion rules.
      */
     public function calculateCanonicalQuantity(Product $product, string $measurementType, array $measurements): float
     {
         $uom = $product->uom ?? ($product->uom_id ? Uom::find($product->uom_id) : null);
         $uomCode = strtolower(trim($uom->code ?? $uom->name ?? 'pcs'));
+        $inputDimUnit = $measurements['dimension_unit'] ?? 'mm';
+        $productDimUnit = $product->dimension_unit ?: 'mm';
 
         switch ($measurementType) {
             case self::TYPE_COUNT:
@@ -45,88 +71,105 @@ class MaterialMeasurementService
                     throw new InvalidArgumentException("Weight measurement must be greater than zero.");
                 }
 
-                if (!in_array($unit, ['kg', 'g'], true)) {
-                    throw new InvalidArgumentException("Unsupported weight unit [{$unit}]. V1 supports only kg and g.");
+                $inputGrams = $this->toGrams($weight, $unit);
+
+                if (in_array($uomCode, ['mg', 'milligram', 'milligrams'], true)) {
+                    return round($inputGrams * 1000.0, 4);
+                }
+                if (in_array($uomCode, ['g', 'gram', 'grams'], true)) {
+                    return round($inputGrams, 4);
+                }
+                if (in_array($uomCode, ['kg', 'kilogram', 'kilograms'], true)) {
+                    return round($inputGrams / 1000.0, 4);
+                }
+                if (in_array($uomCode, ['ton', 'tons', 't', 'mt', 'tonne', 'tonnes'], true)) {
+                    return round($inputGrams / 1000000.0, 4);
+                }
+                if (in_array($uomCode, ['lb', 'lbs', 'pound', 'pounds'], true)) {
+                    return round($inputGrams / 453.59237, 4);
                 }
 
-                $isProductKg = in_array($uomCode, ['kg', 'kilogram', 'kilograms'], true);
-                $isProductG = in_array($uomCode, ['g', 'gram', 'grams'], true);
-
-                if (!$isProductKg && !$isProductG) {
-                    throw new InvalidArgumentException(
-                        "Product [{$product->name}] has UOM [{$uomCode}], which is not a supported weight unit (kg, g)."
-                    );
-                }
-
-                if ($isProductKg) {
-                    $canonical = ($unit === 'kg') ? $weight : ($weight / 1000.0);
-                } else {
-                    $canonical = ($unit === 'g') ? $weight : ($weight * 1000.0);
-                }
-
-                return round($canonical, 4);
+                throw new InvalidArgumentException(
+                    "Product [{$product->name}] has UOM [{$uomCode}], which is not a supported weight unit (mg, g, kg, ton, lbs)."
+                );
 
             case self::TYPE_LINEAR:
-                $lengthMm = (float) ($measurements['length'] ?? 0);
+                $lengthRaw = (float) ($measurements['length'] ?? 0);
                 $pieces = max(1, (int) ($measurements['pieces'] ?? 1));
 
-                if ($lengthMm <= 0) {
-                    throw new InvalidArgumentException("Linear measurement length must be greater than zero mm.");
+                if ($lengthRaw <= 0) {
+                    throw new InvalidArgumentException("Linear measurement length must be greater than zero.");
                 }
 
-                $totalMm = $lengthMm * $pieces;
+                $totalMm = $this->toMillimeters($lengthRaw, $inputDimUnit) * $pieces;
 
                 if (in_array($uomCode, ['mtr', 'meter', 'meters', 'm'], true)) {
                     return round($totalMm / 1000.0, 4);
                 }
-
+                if (in_array($uomCode, ['cm', 'centimeter', 'centimeters'], true)) {
+                    return round($totalMm / 10.0, 4);
+                }
                 if (in_array($uomCode, ['mm', 'millimeter', 'millimeters'], true)) {
                     return round($totalMm, 4);
                 }
+                if (in_array($uomCode, ['in', 'inch', 'inches'], true)) {
+                    return round($totalMm / 25.4, 4);
+                }
+                if (in_array($uomCode, ['ft', 'foot', 'feet'], true)) {
+                    return round($totalMm / 304.8, 4);
+                }
 
                 if (in_array($uomCode, ['pcs', 'pieces', 'pc'], true)) {
-                    $standardLength = (float) ($product->length ?? 0);
-                    if ($standardLength <= 0) {
+                    $standardLengthRaw = (float) ($product->length ?? 0);
+                    if ($standardLengthRaw <= 0) {
                         throw new InvalidArgumentException(
                             "Product [{$product->name}] is measured in Pieces but has no standard length defined."
                         );
                     }
-                    return round($totalMm / $standardLength, 4);
+                    $standardLengthMm = $this->toMillimeters($standardLengthRaw, $productDimUnit);
+                    return round($totalMm / $standardLengthMm, 4);
                 }
 
                 throw new InvalidArgumentException(
-                    "Product [{$product->name}] has UOM [{$uomCode}], which does not support linear conversion (expected Mtr, mm, or Pieces)."
+                    "Product [{$product->name}] has UOM [{$uomCode}], which does not support linear conversion (expected Mtr, cm, mm, inch, ft, or Pieces)."
                 );
 
             case self::TYPE_SHEET:
-                $lengthMm = (float) ($measurements['length'] ?? 0);
-                $widthMm = (float) ($measurements['width'] ?? 0);
+                $lengthRaw = (float) ($measurements['length'] ?? 0);
+                $widthRaw = (float) ($measurements['width'] ?? 0);
                 $pieces = max(1, (int) ($measurements['pieces'] ?? 1));
 
-                if ($lengthMm <= 0 || $widthMm <= 0) {
-                    throw new InvalidArgumentException("Sheet measurement length and width must be greater than zero mm.");
+                if ($lengthRaw <= 0 || $widthRaw <= 0) {
+                    throw new InvalidArgumentException("Sheet measurement length and width must be greater than zero.");
                 }
 
+                $lengthMm = $this->toMillimeters($lengthRaw, $inputDimUnit);
+                $widthMm = $this->toMillimeters($widthRaw, $inputDimUnit);
+                $areaM2 = ($lengthMm / 1000.0) * ($widthMm / 1000.0) * $pieces;
+
                 if (in_array($uomCode, ['sqm', 'm2', 'sq.m', 'square meter', 'square meters'], true)) {
-                    $areaM2 = ($lengthMm / 1000.0) * ($widthMm / 1000.0) * $pieces;
                     return round($areaM2, 4);
                 }
 
+                if (in_array($uomCode, ['sqft', 'sq.ft', 'square foot', 'square feet'], true)) {
+                    return round($areaM2 * 10.7639104, 4);
+                }
+
                 if (in_array($uomCode, ['pcs', 'pieces', 'pc'], true)) {
-                    $stdLength = (float) ($product->length ?? 0);
-                    $stdWidth = (float) ($product->width ?? 0);
-                    if ($stdLength <= 0 || $stdWidth <= 0) {
+                    $stdLengthRaw = (float) ($product->length ?? 0);
+                    $stdWidthRaw = (float) ($product->width ?? 0);
+                    if ($stdLengthRaw <= 0 || $stdWidthRaw <= 0) {
                         throw new InvalidArgumentException(
                             "Product [{$product->name}] is measured in Pieces but has no standard length and width defined."
                         );
                     }
-                    $standardArea = $stdLength * $stdWidth;
+                    $standardArea = $this->toMillimeters($stdLengthRaw, $productDimUnit) * $this->toMillimeters($stdWidthRaw, $productDimUnit);
                     $actualArea = $lengthMm * $widthMm * $pieces;
                     return round($actualArea / $standardArea, 4);
                 }
 
                 throw new InvalidArgumentException(
-                    "Product [{$product->name}] has UOM [{$uomCode}], which does not support sheet conversion (expected SqM or Pieces with standard dimensions)."
+                    "Product [{$product->name}] has UOM [{$uomCode}], which does not support sheet conversion (expected SqM, SqFt, or Pieces with standard dimensions)."
                 );
 
             default:

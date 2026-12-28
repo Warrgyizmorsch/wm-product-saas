@@ -289,7 +289,21 @@ class ProductController extends Controller
         $product->load(['images', 'primaryImage', 'detailImages', 'variants.images', 'variants.primaryImage', 'variants.detailImages']);
         $warehouses = $this->warehouseRepo->getActive();
 
-        return view('modules.inventory.products.show', compact('product', 'warehouses'));
+        $remnants = \App\Domains\Inventory\Models\InventoryRemnant::query()
+            ->where('tenant_id', $product->tenant_id)
+            ->where('product_id', $product->id)
+            ->whereIn('status', [
+                \App\Domains\Inventory\Models\InventoryRemnant::STATUS_AVAILABLE,
+                \App\Domains\Inventory\Models\InventoryRemnant::STATUS_PARTIALLY_RESERVED,
+                \App\Domains\Inventory\Models\InventoryRemnant::STATUS_FULLY_RESERVED,
+                \App\Domains\Inventory\Models\InventoryRemnant::STATUS_PENDING_CONFIRMATION,
+            ])
+            ->where('current_quantity', '>', 0)
+            ->with(['warehouse', 'uom', 'sourceOrder'])
+            ->latest('id')
+            ->get();
+
+        return view('modules.inventory.products.show', compact('product', 'warehouses', 'remnants'));
     }
 
     public function edit(Product $product): View

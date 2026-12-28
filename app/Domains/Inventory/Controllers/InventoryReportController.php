@@ -192,6 +192,38 @@ class InventoryReportController extends Controller
             });
         }
 
+        // Include active remnants (kept separate in DB, merged into Inventory GL)
+        $remnantQuery = \App\Domains\Inventory\Models\InventoryRemnant::query()
+            ->where('tenant_id', $tenantId)
+            ->whereIn('status', [
+                \App\Domains\Inventory\Models\InventoryRemnant::STATUS_AVAILABLE,
+                \App\Domains\Inventory\Models\InventoryRemnant::STATUS_PARTIALLY_RESERVED,
+                \App\Domains\Inventory\Models\InventoryRemnant::STATUS_FULLY_RESERVED,
+                \App\Domains\Inventory\Models\InventoryRemnant::STATUS_PENDING_CONFIRMATION,
+            ])
+            ->where('current_quantity', '>', 0);
+
+        if ($request->filled('warehouse_id')) {
+            $remnantQuery->where('warehouse_id', $request->input('warehouse_id'));
+        }
+        if ($request->filled('search')) {
+            $search = $request->input('search');
+            $remnantQuery->whereHas('product', function ($q) use ($search) {
+                $q->where('name', 'LIKE', "%{$search}%")
+                  ->orWhere('sku', 'LIKE', "%{$search}%");
+            });
+        }
+
+        $activeRemnants = $remnantQuery->get(['product_id', 'warehouse_id', 'current_quantity', 'unit_cost', 'pieces']);
+        $remnantValuation = (float) $activeRemnants->sum(fn($r) => (float) $r->current_quantity * (float) $r->unit_cost);
+        $remnantQty = (float) $activeRemnants->sum('current_quantity');
+        $remnantByKey = $activeRemnants->groupBy(fn($r) => "{$r->product_id}_{$r->warehouse_id}");
+
+        $totalValuation += $remnantValuation;
+        $rmValuation += $remnantValuation;
+        $totalQty += $remnantQty;
+        $rmQty += $remnantQty;
+
         $stocks = $query->paginate(10)->withQueryString();
         $warehouses = Warehouse::where('tenant_id', $tenantId)->get();
 
@@ -201,6 +233,9 @@ class InventoryReportController extends Controller
             'totalValuation', 
             'fgValuation', 
             'rmValuation', 
+            'remnantValuation',
+            'remnantQty',
+            'remnantByKey',
             'totalSkus', 
             'fgSkus', 
             'rmSkus', 

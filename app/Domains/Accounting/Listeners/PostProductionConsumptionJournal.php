@@ -32,7 +32,7 @@ class PostProductionConsumptionJournal
     {
         $transaction = $event->transaction;
 
-        if ($transaction->reference_type !== 'Production Material Issue' || $transaction->reference_id === null) {
+        if (!in_array($transaction->reference_type, ['Production Material Issue', 'Production Order', 'ReworkOrder'], true) || $transaction->reference_id === null) {
             return;
         }
 

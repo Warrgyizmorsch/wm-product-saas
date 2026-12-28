@@ -235,4 +235,51 @@ class ScrapInventoryController extends Controller
 
         return view('modules.inventory.scrap.disposals.show', ['disposal' => $record]);
     }
+
+    public function markDispatched(int $disposal): RedirectResponse
+    {
+        $this->checkPermission(['sales.scrap_invoices.manage', 'inventory.warehouses.manage', 'production.quality.manage']);
+
+        $tenantId = require_tenant_id();
+        $record = ScrapDisposal::where('tenant_id', $tenantId)->findOrFail($disposal);
+
+        if ($record->isDispatched()) {
+            return redirect()->back()->with('info', "Disposal {$record->disposal_number} is already marked dispatched.");
+        }
+
+        $record->update([
+            'dispatch_status' => ScrapDisposal::DISPATCH_DISPATCHED,
+            'dispatched_at' => now(),
+            'dispatched_by' => auth()->id(),
+        ]);
+
+        return redirect()->back()->with('success', "Disposal {$record->disposal_number} marked as dispatched.");
+    }
+
+    public function gatePass(int $disposal): View
+    {
+        $this->checkPermission(['sales.scrap_invoices.view', 'sales.scrap_invoices.manage', 'inventory.warehouses.manage', 'production.quality.manage']);
+
+        $tenantId = require_tenant_id();
+        $record = ScrapDisposal::query()
+            ->where('tenant_id', $tenantId)
+            ->with(['customer', 'invoice', 'creator', 'dispatcher', 'lines.product.uom', 'lines.allocations.scrapStock'])
+            ->findOrFail($disposal);
+
+        return view('modules.inventory.scrap.disposals.gate-pass', ['disposal' => $record]);
+    }
+
+    public function restoreReversedStock(int $disposal): RedirectResponse
+    {
+        $this->checkPermission(['sales.scrap_invoices.manage', 'inventory.warehouses.manage']);
+
+        $tenantId = require_tenant_id();
+        try {
+            $restored = $this->disposalService->restoreScrapDisposal($tenantId, $disposal, (int) auth()->id(), 'Manual return after invoice credit note/cancellation');
+        } catch (\Throwable $e) {
+            return redirect()->back()->with('error', $e->getMessage());
+        }
+
+        return redirect()->back()->with('success', "Scrap stock restored for {$restored->disposal_number}.");
+    }
 }

@@ -159,19 +159,37 @@
                                 }
                             }
                         @endphp
-                        <div class="d-flex gap-4 text-end mt-3 mt-md-0">
+                        @php
+                            $remnantList = $remnants ?? collect();
+                            $remnantQtyTotal = (float) $remnantList->sum('current_quantity');
+                            $remnantValueTotal = (float) $remnantList->sum(fn($r) => (float) $r->current_quantity * (float) $r->unit_cost);
+                            $remnantPiecesTotal = (int) $remnantList->sum('pieces');
+                            $fmtQty = function ($val) {
+                                $n = round((float) $val, 4);
+                                return floor($n) == $n ? number_format($n, 0) : rtrim(rtrim(number_format($n, 4), '0'), '.');
+                            };
+                        @endphp
+                        <div class="d-flex gap-4 text-end mt-3 mt-md-0 flex-wrap">
                             <div>
                                 <span class="text-muted fs-11 text-uppercase d-block">{{ __('inventory.stock_on_hand') }}</span>
                                 <h4 class="fw-bold text-dark mb-0">
-                                    {{ number_format($product->total_stock, 0) }}
+                                    {{ $fmtQty($product->total_stock) }}
                                     <span class="fs-12 fw-normal text-muted">{{ $product->uom?->code ?? 'pcs' }}</span>
                                 </h4>
+                                @if($remnantQtyTotal > 0)
+                                    <span class="fs-11 text-info d-block">
+                                        + {{ $fmtQty($remnantQtyTotal) }} {{ $product->uom?->code ?? 'pcs' }} in {{ $remnantPiecesTotal }} remnant pc{{ $remnantPiecesTotal === 1 ? '' : 's' }}
+                                    </span>
+                                @endif
                             </div>
                             <div class="border-start ps-4">
                                 <span class="text-muted fs-11 text-uppercase d-block">{{ __('inventory.asset_value') }}</span>
                                 <h4 class="fw-bold text-dark mb-0">
-                                    {{ format_currency($calculatedAssetValue) }}
+                                    {{ format_currency($calculatedAssetValue + $remnantValueTotal) }}
                                 </h4>
+                                @if($remnantValueTotal > 0)
+                                    <span class="fs-11 text-muted d-block">Incl. {{ format_currency($remnantValueTotal) }} remnants</span>
+                                @endif
                             </div>
                         </div>
                     @endif
@@ -198,6 +216,14 @@
                         <li class="nav-item" role="presentation">
                             <button class="nav-link fw-bold" id="reservations-tab" data-bs-toggle="tab" data-bs-target="#reservations-pane" type="button" role="tab" aria-controls="reservations-pane" aria-selected="false">
                                 <i class="feather-bookmark me-1"></i>{{ __('inventory.reservations') }}
+                            </button>
+                        </li>
+                        <li class="nav-item" role="presentation">
+                            <button class="nav-link fw-bold" id="remnants-tab" data-bs-toggle="tab" data-bs-target="#remnants-pane" type="button" role="tab" aria-controls="remnants-pane" aria-selected="false">
+                                <i class="feather-scissors me-1"></i>Remnants
+                                @if(($remnants ?? collect())->count() > 0)
+                                    <span class="badge bg-soft-info text-info ms-1">{{ $remnants->count() }}</span>
+                                @endif
                             </button>
                         </li>
                         @if($product->track_serial_number)
@@ -977,6 +1003,59 @@
                                         @empty
                                             <tr>
                                                 <td colspan="5" class="text-center py-4 text-muted">{{ __('inventory.no_active_reservations') }}</td>
+                                            </tr>
+                                        @endforelse
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                        <div class="tab-pane fade" id="remnants-pane" role="tabpanel" aria-labelledby="remnants-tab">
+                            <div class="d-flex justify-content-between align-items-center mb-3">
+                                <div>
+                                    <h6 class="fw-bold mb-0 text-dark">Remnants / Offcuts for this Product</h6>
+                                    <p class="text-muted fs-12 mb-0">Partial pieces held separately from full stock (included in Inventory GL valuation).</p>
+                                </div>
+                                <a href="{{ route('inventory.remnants.index', ['product_id' => $product->id]) }}" class="btn btn-sm btn-outline-primary">Open Remnants List</a>
+                            </div>
+                            <div class="table-responsive border rounded">
+                                <table class="table align-middle mb-0 fs-12">
+                                    <thead class="table-light text-muted">
+                                        <tr>
+                                            <th>Remnant Code</th>
+                                            <th>Size / Pieces</th>
+                                            <th>Warehouse / Rack</th>
+                                            <th>Source WO</th>
+                                            <th class="text-end">Canonical Qty</th>
+                                            <th class="text-end">Value</th>
+                                            <th>Status</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @forelse(($remnants ?? collect()) as $rem)
+                                            <tr>
+                                                <td>
+                                                    <a href="{{ route('inventory.remnants.show', $rem->id) }}" class="fw-bold font-monospace text-primary">{{ $rem->remnant_code }}</a>
+                                                </td>
+                                                <td>
+                                                    @if($rem->measurement_type === 'linear')
+                                                        {{ rtrim(rtrim(number_format((float)$rem->current_length, 2, '.', ''), '0'), '.') }} {{ $rem->dimension_unit ?? 'mm' }} × {{ $rem->pieces }} pc{{ $rem->pieces === 1 ? '' : 's' }}
+                                                    @elseif($rem->measurement_type === 'sheet')
+                                                        {{ rtrim(rtrim(number_format((float)$rem->current_length, 2, '.', ''), '0'), '.') }} × {{ rtrim(rtrim(number_format((float)$rem->current_width, 2, '.', ''), '0'), '.') }} {{ $rem->dimension_unit ?? 'mm' }} ({{ $rem->pieces }} pc{{ $rem->pieces === 1 ? '' : 's' }})
+                                                    @elseif($rem->measurement_type === 'weight')
+                                                        {{ rtrim(rtrim(number_format((float)$rem->weight, 4, '.', ''), '0'), '.') }} {{ $rem->weight_unit ?? 'kg' }}
+                                                    @else
+                                                        {{ $rem->pieces }} pc{{ $rem->pieces === 1 ? '' : 's' }}
+                                                    @endif
+                                                </td>
+                                                <td>{{ $rem->warehouse?->name ?? '—' }} @if($rem->warehouse_location)<span class="text-muted">({{ $rem->warehouse_location }})</span>@endif</td>
+                                                <td>{{ $rem->sourceOrder?->order_number ?? 'Manual' }}</td>
+                                                <td class="text-end font-monospace fw-bold">{{ $fmtQty($rem->current_quantity) }} {{ $rem->uom?->code ?? $product->uom?->code ?? '' }}</td>
+                                                <td class="text-end font-monospace">{{ format_currency((float)$rem->current_quantity * (float)$rem->unit_cost) }}</td>
+                                                <td><span class="badge bg-soft-info text-info text-uppercase">{{ str_replace('_', ' ', $rem->status) }}</span></td>
+                                            </tr>
+                                        @empty
+                                            <tr>
+                                                <td colspan="7" class="text-center py-4 text-muted">No active remnants recorded for this product.</td>
                                             </tr>
                                         @endforelse
                                     </tbody>
