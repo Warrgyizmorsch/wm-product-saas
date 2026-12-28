@@ -357,6 +357,19 @@ class SalesAccountingService
                 $lineCogs = round($qty * (float)$stockTx->unit_cost, 2);
             }
 
+            // 1b. Pure or mixed remnant dispatch: include exact cost from inventory_remnant_consumptions
+            if (!empty($dispatch->dispatch_number)) {
+                $remnantCogs = (float) (\App\Domains\Inventory\Models\InventoryRemnantConsumption::query()
+                    ->where('tenant_id', $tenantId)
+                    ->where('event_type', \App\Domains\Inventory\Models\InventoryRemnantConsumption::EVENT_CONSUMPTION)
+                    ->where('notes', 'like', '%Dispatch Order ' . $dispatch->dispatch_number . '%')
+                    ->whereHas('remnant', fn($q) => $q->where('product_id', $item->product_id))
+                    ->sum('total_cost') ?? 0);
+                if ($remnantCogs > 0) {
+                    $lineCogs = round($lineCogs + $remnantCogs, 2);
+                }
+            }
+
             // 2. Fallbacks if StockTransaction was not present or zero
             if ($lineCogs <= 0) {
                 $whCost = (float) (\App\Domains\Inventory\Models\ProductWarehouseStock::where('tenant_id', $tenantId)

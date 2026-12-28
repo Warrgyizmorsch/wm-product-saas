@@ -491,7 +491,11 @@
                                     @endphp
                                     @php
                                         $rowAvailRems = isset($availableRemnantsByProduct) ? ($availableRemnantsByProduct->get($item->product_id) ?? collect()) : collect();
-                                        $rowReservedRems = is_array($item->remnant_allocations) ? $item->remnant_allocations : [];
+                                        $rowReservedRems = collect(is_array($item->remnant_allocations) ? $item->remnant_allocations : [])
+                                            ->map(function ($r) use ($remnantCodesById) {
+                                                $r['remnant_code'] = $r['remnant_code'] ?? ($remnantCodesById[$r['remnant_id'] ?? 0] ?? null);
+                                                return $r;
+                                            })->values()->all();
                                         $rowReservedRemTotal = (float) collect($rowReservedRems)->sum('quantity');
                                         $rowAvailRemTotal = (float) $rowAvailRems->sum('available_quantity');
                                     @endphp
@@ -1449,7 +1453,7 @@
                     const availRemQty = parseFloat($row.data('avail-rem-qty')) || 0;
                     let remnantHintHtml = '';
                     if (reservedRemQty > 0 && Array.isArray(reservedRems) && reservedRems.length > 0) {
-                        const codes = reservedRems.map(r => `#${r.remnant_id} (${r.quantity} ${uomLabel})`).join(', ');
+                        const codes = reservedRems.map(r => `${r.remnant_code || ('#' + r.remnant_id)} (${r.quantity} ${uomLabel})`).join(', ');
                         remnantHintHtml = `<div class="mt-1"><span class="badge bg-soft-info text-info border border-info-subtle fs-10 py-0.5 px-1.5" title="Internal only — not shown on customer documents"><i class="feather-scissors me-1"></i>Remnants Reserved: ${codes}</span></div>`;
                     } else if (availRemQty > 0) {
                         remnantHintHtml = `<div class="mt-1"><span class="text-info fs-10"><i class="feather-scissors me-1"></i>${availRemQty} ${uomLabel} available in remnants (Reserve first to include)</span></div>`;

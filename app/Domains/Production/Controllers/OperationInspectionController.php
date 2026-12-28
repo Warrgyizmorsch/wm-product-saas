@@ -59,6 +59,11 @@ class OperationInspectionController extends Controller
         $waiting = app(MesExecutionService::class)->getPendingQcQuantity($orderOp->id);
         $target = (float) ($orderOp->target_produced_qty > 0 ? $orderOp->target_produced_qty : ($orderOp->order->quantity_ordered ?? 0));
 
+        $batches = \App\Domains\Production\Models\ProductionBatch::where('tenant_id', $orderOp->tenant_id)
+            ->where('production_order_id', $orderOp->production_order_id)
+            ->orderBy('id')
+            ->get(['id', 'batch_number', 'status', 'planned_quantity', 'actual_quantity']);
+
         return view('modules.production.quality.inspections.operation', [
             'orderOp' => $orderOp,
             'order' => $orderOp->order,
@@ -70,6 +75,7 @@ class OperationInspectionController extends Controller
             'planUpgrades' => $planUpgrades,
             'waiting' => $waiting,
             'target' => $target,
+            'batches' => $batches,
             'passedQty' => (float) $done->where('result', 'passed')->sum('inspected_quantity'),
             'failedQty' => (float) $done->where('result', 'failed')->sum('inspected_quantity'),
             'source' => $request->query('source'),
@@ -122,6 +128,7 @@ class OperationInspectionController extends Controller
 
         $request->validate([
             'quantity' => 'required|numeric|min:0.0001',
+            'batch_id' => 'nullable|integer',
             'remarks' => 'nullable|string|max:1000',
             'parameter_values' => 'nullable|array',
             'parameter_values.*' => 'nullable|array',
@@ -135,6 +142,7 @@ class OperationInspectionController extends Controller
         try {
             $done = $this->inspectionService->performOperationInspection($record, [
                 'quantity' => (float) $request->input('quantity'),
+                'batch_id' => $request->filled('batch_id') ? (int) $request->input('batch_id') : null,
                 'parameter_values' => (array) $request->input('parameter_values', []),
                 'inspected_plans' => (array) $request->input('inspected_plans', []),
                 'remarks' => $request->input('remarks'),

@@ -132,7 +132,9 @@ class MaterialRequirementController extends Controller
             ->get()
             ->groupBy('product_id');
 
-        return view('modules.sales.material-requirements.show', compact('delivery', 'warehouses', 'defaultWarehouseId', 'itemAllocations', 'availableRemnantsByProduct'));
+        $remnantCodesById = $availableRemnantsByProduct->flatten(1)->pluck('remnant_code', 'id');
+
+        return view('modules.sales.material-requirements.show', compact('delivery', 'warehouses', 'defaultWarehouseId', 'itemAllocations', 'availableRemnantsByProduct', 'remnantCodesById'));
     }
 
     public function updateWarehouse(Request $request, int $itemId)

@@ -173,12 +173,12 @@
                             <div>
                                 <span class="text-muted fs-11 text-uppercase d-block">{{ __('inventory.stock_on_hand') }}</span>
                                 <h4 class="fw-bold text-dark mb-0">
-                                    {{ $fmtQty($product->total_stock) }}
+                                    {{ $fmtQty((float)$product->total_stock + $remnantQtyTotal) }}
                                     <span class="fs-12 fw-normal text-muted">{{ $product->uom?->code ?? 'pcs' }}</span>
                                 </h4>
                                 @if($remnantQtyTotal > 0)
                                     <span class="fs-11 text-info d-block">
-                                        + {{ $fmtQty($remnantQtyTotal) }} {{ $product->uom?->code ?? 'pcs' }} in {{ $remnantPiecesTotal }} remnant pc{{ $remnantPiecesTotal === 1 ? '' : 's' }}
+                                        Incl. {{ $fmtQty($remnantQtyTotal) }} {{ $product->uom?->code ?? 'pcs' }} in {{ $remnantPiecesTotal }} remnant pc{{ $remnantPiecesTotal === 1 ? '' : 's' }}
                                     </span>
                                 @endif
                             </div>

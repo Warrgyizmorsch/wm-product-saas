@@ -133,6 +133,20 @@
                                    value="{{ old('quantity', $waiting > 0 ? $fmt($waiting) : '') }}" required @disabled($waiting <= 0)>
                             <div class="form-text fs-11">Up to {{ $fmt($waiting) }} waiting.</div>
                         </div>
+                        @if(isset($batches) && $batches->isNotEmpty())
+                            <div class="col-md-4">
+                                <label class="form-label fw-semibold fs-12">Batch (optional)</label>
+                                <select name="batch_id" class="form-select form-select-sm" @disabled($waiting <= 0)>
+                                    <option value="">— Any / not specified —</option>
+                                    @foreach($batches as $b)
+                                        <option value="{{ $b->id }}" @selected((int) old('batch_id', $active->batch_id) === (int) $b->id)>
+                                            {{ $b->batch_number }} ({{ ucfirst((string) $b->status) }})
+                                        </option>
+                                    @endforeach
+                                </select>
+                                <div class="form-text fs-11">Link this QC result to a production batch.</div>
+                            </div>
+                        @endif
                         @if($checklistPlans->isEmpty())
                             <div class="col-md-4">
                                 <label class="form-label fw-semibold fs-12">Result <span class="text-danger">*</span></label>
