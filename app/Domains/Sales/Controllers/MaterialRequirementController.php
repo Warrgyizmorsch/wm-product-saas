@@ -120,7 +120,19 @@ class MaterialRequirementController extends Controller
         }
 
         $itemAllocations = [];
-        return view('modules.sales.material-requirements.show', compact('delivery', 'warehouses', 'defaultWarehouseId', 'itemAllocations'));
+        $availableRemnantsByProduct = empty($productIds) ? collect() : \App\Domains\Inventory\Models\InventoryRemnant::query()
+            ->where('tenant_id', $delivery->tenant_id)
+            ->whereIn('product_id', $productIds)
+            ->whereIn('status', [
+                \App\Domains\Inventory\Models\InventoryRemnant::STATUS_AVAILABLE,
+                \App\Domains\Inventory\Models\InventoryRemnant::STATUS_PARTIALLY_RESERVED,
+            ])
+            ->where('current_quantity', '>', 0)
+            ->orderBy('id')
+            ->get()
+            ->groupBy('product_id');
+
+        return view('modules.sales.material-requirements.show', compact('delivery', 'warehouses', 'defaultWarehouseId', 'itemAllocations', 'availableRemnantsByProduct'));
     }
 
     public function updateWarehouse(Request $request, int $itemId)
@@ -144,15 +156,52 @@ class MaterialRequirementController extends Controller
         if ($item->materialRequirement) {
             $this->authorize('ship', $item->materialRequirement);
         }
+        $sourceMode = (string) $request->input('source_mode', 'full');
+        $remnantRows = is_array($request->input('remnant_rows')) ? $request->input('remnant_rows') : [];
         $qtyToReserve = (float) $request->input('quantity_reserve');
 
-        if ($qtyToReserve <= 0) {
+        if ($qtyToReserve <= 0 && empty($remnantRows)) {
             return back()->with('error', 'Reserve quantity must be greater than 0.');
         }
 
         try {
-            $this->deliveryService->reserveQty($item, $qtyToReserve);
-            return back()->with('success', "Successfully reserved {$qtyToReserve} unit(s).");
+            $totalReserved = 0.0;
+            if (in_array($sourceMode, ['remnants', 'both'], true) && !empty($remnantRows)) {
+                $tenantId = (int) ($item->materialRequirement?->tenant_id ?? require_tenant_id());
+                $remSvc = app(\App\Domains\Inventory\Services\RemnantInventoryService::class);
+                $remTotal = \Illuminate\Support\Facades\DB::transaction(function () use ($remSvc, $tenantId, $item, $remnantRows) {
+                    $normalized = $remSvc->validateRemnantSelectionRows($tenantId, (int) $item->product_id, $remnantRows, true);
+                    $sum = 0.0;
+                    $existingAllocs = is_array($item->remnant_allocations) ? $item->remnant_allocations : [];
+                    foreach ($normalized as $row) {
+                        $remSvc->reserveRemnant($row['remnant']->id, $row['quantity'], $row['length']);
+                        $existingAllocs[] = [
+                            'remnant_id' => (int) $row['remnant']->id,
+                            'quantity'   => (float) $row['quantity'],
+                            'length'     => $row['length'],
+                        ];
+                        $sum = round($sum + $row['quantity'], 4);
+                    }
+                    if ($sum > 0) {
+                        $item->quantity_reserved = round((float) $item->quantity_reserved + $sum, 4);
+                        $item->remnant_allocations = $existingAllocs;
+                        $item->save();
+                    }
+                    return $sum;
+                });
+                $totalReserved = round($totalReserved + $remTotal, 4);
+            }
+
+            $fullQty = $sourceMode === 'both'
+                ? max(0.0, round($qtyToReserve - $totalReserved, 4))
+                : ($sourceMode === 'full' ? $qtyToReserve : 0.0);
+
+            if ($fullQty > 0) {
+                $this->deliveryService->reserveQty($item, $fullQty);
+                $totalReserved = round($totalReserved + $fullQty, 4);
+            }
+
+            return back()->with('success', "Successfully reserved {$totalReserved} unit(s).");
         } catch (\Exception $e) {
             return back()->with('error', $e->getMessage());
         }

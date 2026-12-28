@@ -385,12 +385,57 @@ class InventoryReportController extends Controller
                         $escapeFormula($stock->product->sku ?? '-'),
                         $escapeFormula($stock->warehouse->name ?? 'N/A'),
                         $method === 'FIFO' ? 'FIFO' : 'Weighted Average',
-                        number_format($stock->quantity, 2, '.', ''),
+                        number_format($stock->quantity, 4, '.', ''),
                         number_format($displayUnitCost, 2, '.', ''),
                         number_format($displayVal, 2, '.', ''),
                     ]);
                 }
             });
+
+            // Include active remnants so CSV totals match on-screen Valuation Report
+            $remnantQuery = \App\Domains\Inventory\Models\InventoryRemnant::query()
+                ->with(['product', 'warehouse'])
+                ->where('tenant_id', $tenantId)
+                ->whereIn('status', [
+                    \App\Domains\Inventory\Models\InventoryRemnant::STATUS_AVAILABLE,
+                    \App\Domains\Inventory\Models\InventoryRemnant::STATUS_PARTIALLY_RESERVED,
+                    \App\Domains\Inventory\Models\InventoryRemnant::STATUS_FULLY_RESERVED,
+                    \App\Domains\Inventory\Models\InventoryRemnant::STATUS_PENDING_CONFIRMATION,
+                ])
+                ->where('current_quantity', '>', 0);
+
+            if (request()->filled('warehouse_id')) {
+                $remnantQuery->where('warehouse_id', request()->input('warehouse_id'));
+            }
+            if (request()->filled('search')) {
+                $search = request()->input('search');
+                $remnantQuery->whereHas('product', function ($q) use ($search) {
+                    $q->where('name', 'LIKE', "%{$search}%")
+                      ->orWhere('sku', 'LIKE', "%{$search}%");
+                });
+            }
+
+            foreach ($remnantQuery->get() as $rem) {
+                $remQty = (float) $rem->current_quantity;
+                $remUnitCost = (float) $rem->unit_cost;
+                $remVal = $remQty * $remUnitCost;
+                $totalQty += $remQty;
+                $totalValuation += $remVal;
+
+                $displayUnitCost = function_exists('convert_from_base') ? convert_from_base($remUnitCost) : $remUnitCost;
+                $displayVal = function_exists('convert_from_base') ? convert_from_base($remVal) : $remVal;
+
+                fputcsv($handle, [
+                    $index++,
+                    $escapeFormula(($rem->product->name ?? 'N/A') . ' [Remnant ' . $rem->remnant_code . ']'),
+                    $escapeFormula($rem->product->sku ?? '-'),
+                    $escapeFormula($rem->warehouse->name ?? 'N/A'),
+                    'Remnant',
+                    number_format($remQty, 4, '.', ''),
+                    number_format($displayUnitCost, 2, '.', ''),
+                    number_format($displayVal, 2, '.', ''),
+                ]);
+            }
 
             // Summary Totals Footer Row
             $displayTotalValuation = function_exists('convert_from_base') ? convert_from_base($totalValuation) : $totalValuation;

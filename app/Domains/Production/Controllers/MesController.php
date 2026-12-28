@@ -606,7 +606,7 @@ class MesController extends Controller
                         // Register pending scrap batch into dedicated Scrap Inventory pool
                         $opOrderNum = $orderOp->order?->order_number ?? ('ORD-' . $orderOp->production_order_id);
                         $opLabel = $orderOp->name ?? ('Op #' . $orderOp->id);
-                        app(\App\Domains\Inventory\Services\ScrapStockService::class)->register((int) $tenantId, [
+                        $scrapStock = app(\App\Domains\Inventory\Services\ScrapStockService::class)->register((int) $tenantId, [
                             'company_id' => $scrapRow->company_id,
                             'branch_id' => $scrapRow->branch_id,
                             'product_id' => $pid,
@@ -619,6 +619,7 @@ class MesController extends Controller
                             'recorded_by' => $userId,
                             'recorded_at' => now(),
                         ]);
+                        app(\App\Domains\Accounting\Services\ScrapAccountingService::class)->postProductionScrapFromWip($scrapStock);
                         if ($pid === (int) $outputPid) {
                             $orderOp->quantity_scrapped += $qty;
                             $orderOp->save();

@@ -2,7 +2,7 @@
 
 namespace App\Domains\Production\Controllers;
 
-use App\Domains\Production\Models\ProductionScrapDisposal;
+use App\Domains\Production\Models\ProductionOrderScrap;
 use App\Domains\Production\Repositories\ProductionQualityRepositoryInterface;
 use App\Http\Controllers\Controller;
 
@@ -18,7 +18,7 @@ class ScrapController extends Controller
 
     public function index()
     {
-        $this->authorize('view', ProductionScrapDisposal::class);
+        $this->authorize('view', ProductionOrderScrap::class);
         $scraps = $this->qualityRepository->paginateNcrScraps(require_tenant_id(), 10)->withQueryString();
 
         return view('modules.production.quality.scrap.index', compact('scraps'));

@@ -1859,45 +1859,8 @@ class ReportingService
      */
     private function resolveScrapDisposalStatuses(int $tenantId, \Illuminate\Support\Collection $scraps): array
     {
-        if ($scraps->isEmpty()) {
-            return [];
-        }
-
-        $ncrIds = $scraps->pluck('ncr_id')->filter()->unique()->values();
-        $orderIds = $scraps->whereNull('ncr_id')->pluck('production_order_id')->filter()->unique()->values();
-
-        $ncrsByOrderProduct = collect();
-        if ($orderIds->isNotEmpty()) {
-            $ncrsByOrderProduct = \App\Domains\Production\Models\ProductionNcr::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->whereIn('production_order_id', $orderIds)
-                ->get()
-                ->keyBy(fn ($n) => $n->production_order_id . '|' . ($n->product_id ?? 0));
-            $ncrIds = $ncrIds->merge($ncrsByOrderProduct->pluck('id'))->unique()->values();
-        }
-
-        $disposalsByNcr = $ncrIds->isEmpty()
-            ? collect()
-            : \App\Domains\Production\Models\ProductionScrapDisposal::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->whereIn('ncr_id', $ncrIds)
-                ->get()
-                ->keyBy('ncr_id');
-
-        $statuses = [];
-        foreach ($scraps as $scrap) {
-            $ncrId = $scrap->ncr_id;
-            if (!$ncrId) {
-                $ncr = $ncrsByOrderProduct->get($scrap->production_order_id . '|' . ($scrap->product_id ?? 0));
-                $ncrId = $ncr?->id;
-            }
-            $disposal = $ncrId ? $disposalsByNcr->get($ncrId) : null;
-            if ($disposal) {
-                $statuses[$scrap->id] = $disposal->status;
-            }
-        }
-
-        return $statuses;
+        // Legacy production_scrap_disposals table dropped; callers fall back to stock-posted status.
+        return [];
     }
 }
 

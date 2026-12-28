@@ -176,7 +176,25 @@ class ProductController extends Controller
         $this->authorize('viewAny', Product::class);
         $products = $this->productRepo->getPaginatedProducts($request->all(), 10);
         $accountsData = $this->productRepo->getAccountsData();
-        return view('modules.inventory.products.index', array_merge(compact('products'), $accountsData));
+
+        $tenantId = tenant_id() ?? current_tenant_id() ?? auth()->user()?->tenant_id;
+        $productIds = $products->pluck('id')->all();
+        $remnantTotals = empty($productIds) ? collect() : \App\Domains\Inventory\Models\InventoryRemnant::query()
+            ->where('tenant_id', $tenantId)
+            ->whereIn('product_id', $productIds)
+            ->whereIn('status', [
+                \App\Domains\Inventory\Models\InventoryRemnant::STATUS_AVAILABLE,
+                \App\Domains\Inventory\Models\InventoryRemnant::STATUS_PARTIALLY_RESERVED,
+                \App\Domains\Inventory\Models\InventoryRemnant::STATUS_FULLY_RESERVED,
+                \App\Domains\Inventory\Models\InventoryRemnant::STATUS_PENDING_CONFIRMATION,
+            ])
+            ->where('current_quantity', '>', 0)
+            ->selectRaw('product_id, SUM(current_quantity) as total_qty, SUM(pieces) as total_pieces')
+            ->groupBy('product_id')
+            ->get()
+            ->keyBy('product_id');
+
+        return view('modules.inventory.products.index', array_merge(compact('products', 'remnantTotals'), $accountsData));
     }
 
     public function create(): View

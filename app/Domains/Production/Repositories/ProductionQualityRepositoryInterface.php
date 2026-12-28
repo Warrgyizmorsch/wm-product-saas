@@ -6,7 +6,6 @@ use App\Domains\Production\Models\ProductionQualityInspection;
 use App\Domains\Production\Models\ProductionNcr;
 use App\Domains\Production\Models\ProductionCapa;
 use App\Domains\Production\Models\ProductionReworkOrder;
-use App\Domains\Production\Models\ProductionScrapDisposal;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 
 interface ProductionQualityRepositoryInterface
@@ -33,15 +32,9 @@ interface ProductionQualityRepositoryInterface
 
     public function createReworkOrder(array $data): ProductionReworkOrder;
 
-    public function paginateScrapDisposals(array $filters = [], int $perPage = 15): LengthAwarePaginator;
-
     public function paginateNcrScraps(int $tenantId, int $perPage = 15): LengthAwarePaginator;
 
-    public function createScrapDisposal(array $data): ProductionScrapDisposal;
-
     public function findReworkOrder(int $id): ?ProductionReworkOrder;
-
-    public function findScrapDisposal(int $id): ?ProductionScrapDisposal;
 
     public function findCapa(int $id): ?ProductionCapa;
 

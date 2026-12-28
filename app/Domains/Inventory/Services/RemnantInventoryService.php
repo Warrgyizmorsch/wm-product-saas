@@ -574,12 +574,90 @@ class RemnantInventoryService
                 'notes' => $notes ?? "Consumed for Production Order #{$orderId}",
             ]);
 
-            if ($consumedValue > 0) {
+            if ($consumedValue > 0 && !empty($orderId)) {
                 app(\App\Domains\Accounting\Services\ScrapAccountingService::class)
                     ->postRemnantConsumedToWip($remnant, $consumedValue, $orderId, (int) $consumption->id);
             }
 
             return $consumption;
         });
+    }
+
+    /**
+     * Validate & normalize Option 4 remnant rows with strict whole-piece rule
+     * for linear / sheet / count remnants (weight remnants allow decimals).
+     *
+     * @return array<int, array{remnant: InventoryRemnant, quantity: float, length: ?float, pieces: int}>
+     */
+    public function validateRemnantSelectionRows(int $tenantId, int $productId, array $rows, bool $forReserve = false): array
+    {
+        $normalized = [];
+        $groupedQty = [];
+
+        foreach ($rows as $row) {
+            $remnantId = (int) ($row['remnant_id'] ?? 0);
+            if ($remnantId <= 0) {
+                continue;
+            }
+            $remnant = InventoryRemnant::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('product_id', $productId)
+                ->lockForUpdate()
+                ->find($remnantId);
+
+            if (!$remnant) {
+                throw new InvalidArgumentException("Remnant #{$remnantId} was not found for this product.");
+            }
+            if (!in_array($remnant->status, [InventoryRemnant::STATUS_AVAILABLE, InventoryRemnant::STATUS_PARTIALLY_RESERVED, InventoryRemnant::STATUS_FULLY_RESERVED], true)) {
+                throw new InvalidArgumentException("Remnant {$remnant->remnant_code} is not available (status: {$remnant->status}).");
+            }
+
+            $isPieceBased = in_array($remnant->measurement_type, [InventoryRemnant::TYPE_LINEAR, InventoryRemnant::TYPE_SHEET, InventoryRemnant::TYPE_COUNT], true);
+            $maxAvailable = $forReserve ? (float) $remnant->available_quantity : (float) $remnant->current_quantity;
+
+            if ($isPieceBased) {
+                $totalPieces = max(1, (int) ($remnant->pieces ?? 1));
+                $initQty = max(0.0001, (float) ($remnant->initial_quantity ?: $remnant->current_quantity ?: 1));
+                $qtyPerPiece = $initQty / $totalPieces;
+                $rawPieces = (float) ($row['pieces'] ?? 0);
+                if ($rawPieces <= 0 || floor($rawPieces) != $rawPieces) {
+                    throw new InvalidArgumentException(
+                        "Remnant {$remnant->remnant_code}: must be selected in whole pieces (no partial piece cutting at issue/reserve)."
+                    );
+                }
+                $pieces = (int) $rawPieces;
+                $qty = round($pieces * $qtyPerPiece, 4);
+                // If only 1 piece remains and rounding caused a tiny delta, cap cleanly to maxAvailable.
+                if ($qty > $maxAvailable && ($qty - $maxAvailable) <= 0.01) {
+                    $qty = $maxAvailable;
+                }
+                $length = $remnant->measurement_type === InventoryRemnant::TYPE_LINEAR && $remnant->current_length !== null
+                    ? round(min((float) $remnant->current_length, ((float) ($remnant->initial_length ?: $remnant->current_length) / $totalPieces) * $pieces), 4)
+                    : null;
+            } else {
+                $pieces = 0;
+                $qty = round((float) ($row['quantity'] ?? 0), 4);
+                $length = null;
+                if ($qty <= 0) {
+                    continue;
+                }
+            }
+
+            $groupedQty[$remnant->id] = round(($groupedQty[$remnant->id] ?? 0.0) + $qty, 4);
+            if ($groupedQty[$remnant->id] > ($maxAvailable + 0.0001)) {
+                throw new InvalidArgumentException(
+                    "Remnant {$remnant->remnant_code}: requested qty ({$groupedQty[$remnant->id]}) exceeds available ({$maxAvailable})."
+                );
+            }
+
+            $normalized[] = [
+                'remnant'  => $remnant,
+                'quantity' => $qty,
+                'length'   => $length,
+                'pieces'   => $pieces,
+            ];
+        }
+
+        return $normalized;
     }
 }

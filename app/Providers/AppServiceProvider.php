@@ -881,7 +881,7 @@ class AppServiceProvider extends ServiceProvider
             \App\Domains\Production\Policies\QualityManagementPolicy::class
         );
         \Illuminate\Support\Facades\Gate::policy(
-            \App\Domains\Production\Models\ProductionScrapDisposal::class,
+            \App\Domains\Production\Models\ProductionOrderScrap::class,
             \App\Domains\Production\Policies\QualityManagementPolicy::class
         );
         \Illuminate\Support\Facades\Gate::policy(

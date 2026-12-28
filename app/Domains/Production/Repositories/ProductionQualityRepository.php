@@ -6,7 +6,6 @@ use App\Domains\Production\Models\ProductionQualityInspection;
 use App\Domains\Production\Models\ProductionNcr;
 use App\Domains\Production\Models\ProductionCapa;
 use App\Domains\Production\Models\ProductionReworkOrder;
-use App\Domains\Production\Models\ProductionScrapDisposal;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 
 class ProductionQualityRepository implements ProductionQualityRepositoryInterface
@@ -122,17 +121,6 @@ class ProductionQualityRepository implements ProductionQualityRepositoryInterfac
         return ProductionReworkOrder::create($data);
     }
 
-    public function paginateScrapDisposals(array $filters = [], int $perPage = 15): LengthAwarePaginator
-    {
-        $query = ProductionScrapDisposal::with(['ncr.order.product', 'disposer']);
-
-        if (!empty($filters['status'])) {
-            $query->where('status', $filters['status']);
-        }
-
-        return $query->orderBy('id', 'desc')->paginate($perPage);
-    }
-
     /** QU-05: Quality → Scrap lists the scrap decided on NCRs */
     public function paginateNcrScraps(int $tenantId, int $perPage = 15): LengthAwarePaginator
     {
@@ -141,11 +129,6 @@ class ProductionQualityRepository implements ProductionQualityRepositoryInterfac
             ->with(['order.product', 'operation', 'product', 'ncr'])
             ->orderBy('id', 'desc')
             ->paginate($perPage);
-    }
-
-    public function createScrapDisposal(array $data): ProductionScrapDisposal
-    {
-        return ProductionScrapDisposal::create($data);
     }
 
     public function findReworkOrder(int $id): ?ProductionReworkOrder
@@ -161,11 +144,6 @@ class ProductionQualityRepository implements ProductionQualityRepositoryInterfac
             'issues.batches.stockTransaction',
             'issues.user',
         ])->find($id);
-    }
-
-    public function findScrapDisposal(int $id): ?ProductionScrapDisposal
-    {
-        return ProductionScrapDisposal::with(['ncr.order.product', 'disposer'])->find($id);
     }
 
     public function findCapa(int $id): ?ProductionCapa

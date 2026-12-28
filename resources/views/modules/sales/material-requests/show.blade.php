@@ -299,11 +299,14 @@
             $totalAvailableStock = \App\Domains\Inventory\Models\ProductWarehouseStock::where('tenant_id', $slip->tenant_id)
                 ->where('product_id', $item->product_id)
                 ->sum('available_qty');
+            $itemRemnants = isset($availableRemnantsByProduct) ? ($availableRemnantsByProduct->get($item->product_id) ?? collect()) : collect();
+            $hasAnyStock = $totalAvailableStock > 0 || $itemRemnants->isNotEmpty();
+            $itemUomCode = $item->uom?->code ?? $item->product?->uom?->code ?? 'PCS';
             $shortageQty = max(0.0, $remainingToIssue - $item->quantity_reserved);
         @endphp
 
         <!-- Reserve Modal -->
-        @if($remainingToReserve > 0 && $totalAvailableStock > 0)
+        @if($remainingToReserve > 0 && $hasAnyStock)
             <x-ui.modal
                 id="reserveModal-{{ $item->id }}"
                 title="{{ __('crm.reserve_stock_title', ['product' => $item->product->name]) }}"
@@ -321,6 +324,14 @@
                             <small class="text-muted font-monospace">{{ __('crm.sku_label') }} {{ $item->product->sku }} | {{ __('crm.planned_label') }} {{ (float) $item->quantity_planned }}</small>
                         </div>
                     </div>
+
+                    @include('modules.inventory.remnants._source_picker', [
+                        'pickerId' => 'mr-reserve-' . $item->id,
+                        'remnants' => $itemRemnants,
+                        'uomCode' => $itemUomCode,
+                        'totalQtyTarget' => 'reserve-qty-input-' . $item->id,
+                        'maxTotal' => $remainingToReserve,
+                    ])
 
                     <div class="mb-3">
                         <label class="form-label fs-11 fw-bold mb-1 text-muted">{{ __('crm.select_warehouse') }}</label>
@@ -345,7 +356,7 @@
         @endif
 
         <!-- Issue Modal -->
-        @if($item->quantity_reserved > 0 || ($remainingToIssue > 0 && $totalAvailableStock > 0))
+        @if($item->quantity_reserved > 0 || ($remainingToIssue > 0 && $hasAnyStock))
             <x-ui.modal
                 id="issueModal-{{ $item->id }}"
                 title="{{ __('crm.issue_stock_title', ['product' => $item->product->name]) }}"
@@ -363,6 +374,14 @@
                             <small class="text-muted font-monospace">{{ __('crm.sku_label') }} {{ $item->product->sku }} | {{ __('crm.reserved_label') }} {{ (float) $item->quantity_reserved }} | {{ __('crm.planned_label') }} {{ (float) $item->quantity_planned }}</small>
                         </div>
                     </div>
+
+                    @include('modules.inventory.remnants._source_picker', [
+                        'pickerId' => 'mr-issue-' . $item->id,
+                        'remnants' => $itemRemnants,
+                        'uomCode' => $itemUomCode,
+                        'totalQtyTarget' => 'issue-qty-input-' . $item->id,
+                        'maxTotal' => $remainingToIssue,
+                    ])
 
                     <div class="mb-3">
                         <label class="form-label fs-11 fw-bold mb-1 text-muted">{{ __('crm.select_warehouse') }}</label>

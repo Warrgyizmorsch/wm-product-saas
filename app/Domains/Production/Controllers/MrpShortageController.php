@@ -111,11 +111,14 @@ class MrpShortageController extends Controller
         $totalResults = 0;
         $totalPages = 1;
 
+        $includeRemnants = $request->boolean('include_remnants', false);
+
         if (!empty($demandInputs)) {
             $calculationResult = $this->mrpShortageService->calculateShortages(
                 $demandInputs,
                 $tenantId,
-                $selectedWarehouseId
+                $selectedWarehouseId,
+                $includeRemnants
             );
 
             $allConsolidated = $calculationResult['consolidated'] ?? [];
@@ -133,6 +136,7 @@ class MrpShortageController extends Controller
             'defaultWarehouseId',
             'pendingMrs',
             'selectedWarehouseId',
+            'includeRemnants',
             'calculationResult',
             'currentPage',
             'totalPages',
@@ -153,7 +157,8 @@ class MrpShortageController extends Controller
             'mr_ids',
             'product_id',
             'quantity',
-            'warehouse_id'
+            'warehouse_id',
+            'include_remnants',
         ]);
 
         return redirect()->route('inventory.mrp-shortage.index', array_filter($params));

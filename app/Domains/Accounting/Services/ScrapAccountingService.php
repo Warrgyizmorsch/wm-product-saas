@@ -7,6 +7,8 @@ use App\Domains\Accounting\Support\SystemAccount;
 use App\Domains\Inventory\Models\InventoryRemnant;
 use App\Domains\Inventory\Models\Product;
 use App\Domains\Inventory\Models\ScrapDisposal;
+use App\Domains\Inventory\Models\ScrapStock;
+use App\Domains\Production\Models\ProductionOrderReceipt;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -335,6 +337,191 @@ class ScrapAccountingService
                 'scrap_disposal_id' => $disposal->id,
             ]);
             $this->failures->record($tenantId, 'ScrapDisposalReversal', $disposal, $e->getMessage());
+            return null;
+        }
+    }
+
+    public function postMaterialReturnToInventory(
+        int $tenantId,
+        ?int $companyId,
+        ?int $branchId,
+        int $productId,
+        int $orderId,
+        int $issueId,
+        float $returnCost
+    ): ?Journal {
+        $amount = round($returnCost, 2);
+        if ($amount <= 0) {
+            return null;
+        }
+
+        if ($this->journalService->activePosting($tenantId, 'ProductionMaterialReturn', $issueId) !== null) {
+            return null;
+        }
+
+        try {
+            $product = Product::withoutGlobalScopes()->find($productId);
+            $inventory = $this->accountResolver->resolveInventoryAccount($product, $tenantId);
+            $wip = $this->accountResolver->resolveAccount(
+                identifier: null,
+                tenantId: $tenantId,
+                fallbackCode: '1204',
+                fallbackType: \App\Domains\Accounting\Models\ChartOfAccount::TYPE_ASSET,
+            );
+
+            if (!$inventory || !$wip) {
+                Log::warning('ScrapAccountingService: missing Inventory/WIP account for material return', ['issue_id' => $issueId]);
+                return null;
+            }
+
+            return $this->journalService->postOnce([
+                [
+                    'chart_of_account_id' => $inventory->id,
+                    'debit' => $amount,
+                    'credit' => 0,
+                    'description' => "Material returned to Inventory from WO #{$orderId}",
+                ],
+                [
+                    'chart_of_account_id' => $wip->id,
+                    'debit' => 0,
+                    'credit' => $amount,
+                    'description' => "Material return reducing WIP (WO #{$orderId})",
+                ],
+            ], [
+                'tenant_id' => $tenantId,
+                'company_id' => $companyId ?? company_id() ?? auth()->user()?->company_id,
+                'branch_id' => $branchId ?? branch_id() ?? auth()->user()?->branch_id,
+                'journal_date' => now(),
+                'source' => Journal::SOURCE_PRODUCTION,
+                'reference_type' => 'ProductionMaterialReturn',
+                'reference_id' => $issueId,
+                'memo' => "Material returned from Production Order #{$orderId}",
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('ScrapAccountingService: material return journal failed: ' . $e->getMessage(), ['issue_id' => $issueId]);
+            return null;
+        }
+    }
+
+    public function postProductionScrapFromWip(ScrapStock $scrapStock): ?Journal
+    {
+        if ($scrapStock->cost_classification === ScrapStock::CLASS_NORMAL) {
+            return null;
+        }
+
+        $amount = round((float) $scrapStock->initial_qty * (float) $scrapStock->unit_cost, 2);
+        if ($amount <= 0) {
+            return null;
+        }
+
+        $tenantId = (int) $scrapStock->tenant_id;
+        if ($this->journalService->activePosting($tenantId, 'ProductionScrapWip', $scrapStock->id) !== null) {
+            return null;
+        }
+
+        try {
+            $scrapInventory = $this->systemAccounts->get(SystemAccount::SCRAP_INVENTORY, $tenantId);
+            $wip = $this->accountResolver->resolveAccount(
+                identifier: null,
+                tenantId: $tenantId,
+                fallbackCode: '1204',
+                fallbackType: \App\Domains\Accounting\Models\ChartOfAccount::TYPE_ASSET,
+            );
+
+            if (!$scrapInventory || !$wip) {
+                $this->failures->record($tenantId, 'ProductionScrapWip', $scrapStock, 'Missing Scrap Inventory (1205) or WIP (1204) account.');
+                return null;
+            }
+
+            return $this->journalService->postOnce([
+                [
+                    'chart_of_account_id' => $scrapInventory->id,
+                    'debit' => $amount,
+                    'credit' => 0,
+                    'description' => "Abnormal production scrap ({$scrapStock->scrap_code})",
+                ],
+                [
+                    'chart_of_account_id' => $wip->id,
+                    'debit' => 0,
+                    'credit' => $amount,
+                    'description' => "Abnormal scrap removed from WIP ({$scrapStock->scrap_code})",
+                ],
+            ], [
+                'tenant_id' => $tenantId,
+                'company_id' => $scrapStock->company_id ?? company_id() ?? auth()->user()?->company_id,
+                'branch_id' => $scrapStock->branch_id ?? branch_id() ?? auth()->user()?->branch_id,
+                'journal_date' => now(),
+                'source' => Journal::SOURCE_PRODUCTION,
+                'reference_type' => 'ProductionScrapWip',
+                'reference_id' => $scrapStock->id,
+                'memo' => "Production scrap {$scrapStock->scrap_code} moved from WIP to Scrap Inventory",
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('ScrapAccountingService: production scrap journal failed: ' . $e->getMessage(), ['scrap_stock_id' => $scrapStock->id]);
+            $this->failures->record($tenantId, 'ProductionScrapWip', $scrapStock, $e->getMessage());
+            return null;
+        }
+    }
+
+    public function postFinishedGoodsReceiptFromWip(ProductionOrderReceipt $receipt, float $totalCost): ?Journal
+    {
+        $amount = round($totalCost, 2);
+        if ($amount <= 0) {
+            return null;
+        }
+
+        $tenantId = (int) $receipt->tenant_id;
+        if ($this->journalService->activePosting($tenantId, 'ProductionFgReceipt', $receipt->id) !== null) {
+            return null;
+        }
+
+        try {
+            $product = Product::withoutGlobalScopes()->find($receipt->product_id);
+            $fgAccount = $this->accountResolver->resolveInventoryAccount($product, $tenantId)
+                ?? $this->accountResolver->resolveAccount(
+                    identifier: null,
+                    tenantId: $tenantId,
+                    fallbackCode: '1201',
+                    fallbackType: \App\Domains\Accounting\Models\ChartOfAccount::TYPE_ASSET,
+                );
+            $wip = $this->accountResolver->resolveAccount(
+                identifier: null,
+                tenantId: $tenantId,
+                fallbackCode: '1204',
+                fallbackType: \App\Domains\Accounting\Models\ChartOfAccount::TYPE_ASSET,
+            );
+
+            if (!$fgAccount || !$wip) {
+                $this->failures->record($tenantId, 'ProductionFgReceipt', $receipt, 'Missing Finished Goods (1201) or WIP (1204) account.');
+                return null;
+            }
+
+            return $this->journalService->postOnce([
+                [
+                    'chart_of_account_id' => $fgAccount->id,
+                    'debit' => $amount,
+                    'credit' => 0,
+                    'description' => "Finished goods received from WO #{$receipt->production_order_id}",
+                ],
+                [
+                    'chart_of_account_id' => $wip->id,
+                    'debit' => 0,
+                    'credit' => $amount,
+                    'description' => "WIP cleared on FG receipt (WO #{$receipt->production_order_id})",
+                ],
+            ], [
+                'tenant_id' => $tenantId,
+                'company_id' => $receipt->company_id ?? company_id() ?? auth()->user()?->company_id,
+                'branch_id' => $receipt->branch_id ?? branch_id() ?? auth()->user()?->branch_id,
+                'journal_date' => now(),
+                'source' => Journal::SOURCE_PRODUCTION,
+                'reference_type' => 'ProductionFgReceipt',
+                'reference_id' => $receipt->id,
+                'memo' => "Finished goods receipt for Production Order #{$receipt->production_order_id}",
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('ScrapAccountingService: FG receipt journal failed: ' . $e->getMessage(), ['receipt_id' => $receipt->id]);
+            $this->failures->record($tenantId, 'ProductionFgReceipt', $receipt, $e->getMessage());
             return null;
         }
     }

@@ -249,12 +249,19 @@
                                 @if($product->item_type === 'Service')
                                     <span class="text-muted">N/A</span>
                                 @else
+                                    @php
+                                        $fmtStock = fn($v) => floor(round((float)$v, 4)) == round((float)$v, 4) ? number_format((float)$v, 0) : rtrim(rtrim(number_format((float)$v, 4), '0'), '.');
+                                        $remInfo = isset($remnantTotals) ? $remnantTotals->get($product->id) : null;
+                                    @endphp
                                     <span class="fw-bold {{ $product->total_stock <= $product->reorder_point ? 'text-danger' : 'text-success' }}">
-                                        {{ number_format($product->total_stock, 0) }}
+                                        {{ $fmtStock($product->total_stock) }}
                                     </span>
                                     <small class="text-muted">/ {{ $product->uom?->code ?? 'pcs' }}</small>
                                     @if($product->total_stock <= $product->reorder_point)
                                         <i class="feather-alert-triangle text-danger ms-1" title="Below Reorder Point ({{ number_format($product->reorder_point, 0) }})"></i>
+                                    @endif
+                                    @if($remInfo && (float) $remInfo->total_qty > 0)
+                                        <div class="fs-10 text-info">+ {{ $fmtStock($remInfo->total_qty) }} remnant ({{ (int) $remInfo->total_pieces }} pc{{ (int) $remInfo->total_pieces === 1 ? '' : 's' }})</div>
                                     @endif
                                 @endif
                             </td>

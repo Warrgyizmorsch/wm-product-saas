@@ -285,7 +285,7 @@ class NcrDecisionService
         ]);
 
         // Register pending scrap batch into dedicated Scrap Inventory pool
-        app(\App\Domains\Inventory\Services\ScrapStockService::class)->register((int) $ncr->tenant_id, [
+        $scrapStock = app(\App\Domains\Inventory\Services\ScrapStockService::class)->register((int) $ncr->tenant_id, [
             'company_id' => $scrap->company_id,
             'branch_id' => $scrap->branch_id,
             'product_id' => (int) $scrap->product_id,
@@ -298,6 +298,9 @@ class NcrDecisionService
             'recorded_by' => $userId,
             'recorded_at' => now(),
         ]);
+
+        // Abnormal production scrap moves cost from WIP (1204) to Scrap Inventory (1205); normal scrap is ₹0.
+        app(\App\Domains\Accounting\Services\ScrapAccountingService::class)->postProductionScrapFromWip($scrapStock);
 
         if ($op) {
             $op->quantity_scrapped = round((float) $op->quantity_scrapped + $qty, 4);

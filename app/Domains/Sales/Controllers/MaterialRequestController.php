@@ -124,7 +124,20 @@ class MaterialRequestController extends Controller
                   ->where('status', '!=', 'Cancelled');
             })->get();
 
-        return view('modules.sales.material-requests.show', compact('slip', 'items', 'warehouses', 'existingPrItems'));
+        $productIds = $items->pluck('product_id')->unique()->values()->all();
+        $availableRemnantsByProduct = empty($productIds) ? collect() : \App\Domains\Inventory\Models\InventoryRemnant::query()
+            ->where('tenant_id', $tenantId)
+            ->whereIn('product_id', $productIds)
+            ->whereIn('status', [
+                \App\Domains\Inventory\Models\InventoryRemnant::STATUS_AVAILABLE,
+                \App\Domains\Inventory\Models\InventoryRemnant::STATUS_PARTIALLY_RESERVED,
+            ])
+            ->where('current_quantity', '>', 0)
+            ->orderBy('id')
+            ->get()
+            ->groupBy('product_id');
+
+        return view('modules.sales.material-requests.show', compact('slip', 'items', 'warehouses', 'existingPrItems', 'availableRemnantsByProduct'));
     }
 
     public function reserve(Request $request, int $itemId)
@@ -137,19 +150,51 @@ class MaterialRequestController extends Controller
             'inventory.products.update',
         ], $tenantId);
 
-        $request->validate([
-            'quantity'     => 'required|numeric|min:0.0001',
-            'warehouse_id' => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('warehouses', 'id')->where('tenant_id', $tenantId)],
-        ]);
+        $sourceMode = (string) $request->input('source_mode', 'full');
+        $remnantRows = is_array($request->input('remnant_rows')) ? $request->input('remnant_rows') : [];
+
+        if ($sourceMode !== 'remnants') {
+            $request->validate([
+                'quantity'     => 'required|numeric|min:0.0001',
+                'warehouse_id' => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('warehouses', 'id')->where('tenant_id', $tenantId)],
+            ]);
+        }
 
         try {
-            $reserved = $this->requestService->reserve(
-                $tenantId,
-                $itemId,
-                (float) $request->input('quantity'),
-                $request->input('warehouse_id')
-            );
-            return redirect()->back()->with('success', "Reserved {$reserved} units successfully.");
+            $totalReserved = 0.0;
+            if (in_array($sourceMode, ['remnants', 'both'], true) && !empty($remnantRows)) {
+                $item = ProductionRequisitionSlipItem::where('tenant_id', $tenantId)->findOrFail($itemId);
+                $remSvc = app(\App\Domains\Inventory\Services\RemnantInventoryService::class);
+                $remTotal = \Illuminate\Support\Facades\DB::transaction(function () use ($remSvc, $tenantId, $item, $remnantRows) {
+                    $normalized = $remSvc->validateRemnantSelectionRows($tenantId, (int) $item->product_id, $remnantRows, true);
+                    $sum = 0.0;
+                    foreach ($normalized as $row) {
+                        $remSvc->reserveRemnant($row['remnant']->id, $row['quantity'], $row['length']);
+                        $sum = round($sum + $row['quantity'], 4);
+                    }
+                    if ($sum > 0) {
+                        $item->increment('quantity_reserved', $sum);
+                    }
+                    return $sum;
+                });
+                $totalReserved = round($totalReserved + $remTotal, 4);
+            }
+
+            $fullQty = $sourceMode === 'both'
+                ? max(0.0, round((float) $request->input('quantity') - $totalReserved, 4))
+                : ($sourceMode === 'full' ? (float) $request->input('quantity') : 0.0);
+
+            if ($fullQty > 0) {
+                $reserved = $this->requestService->reserve(
+                    $tenantId,
+                    $itemId,
+                    $fullQty,
+                    $request->input('warehouse_id')
+                );
+                $totalReserved = round($totalReserved + $reserved, 4);
+            }
+
+            return redirect()->back()->with('success', "Reserved {$totalReserved} units successfully.");
         } catch (InvalidArgumentException $e) {
             return redirect()->back()->with('error', $e->getMessage());
         }
@@ -165,21 +210,68 @@ class MaterialRequestController extends Controller
             'inventory.products.update',
         ], $tenantId);
 
-        $request->validate([
-            'quantity'     => 'required|numeric|min:0.0001',
-            'warehouse_id' => 'nullable|integer',
-            'remarks'      => 'nullable|string',
-        ]);
+        $sourceMode = (string) $request->input('source_mode', 'full');
+        $remnantRows = is_array($request->input('remnant_rows')) ? $request->input('remnant_rows') : [];
+
+        if ($sourceMode !== 'remnants') {
+            $request->validate([
+                'quantity'     => 'required|numeric|min:0.0001',
+                'warehouse_id' => 'nullable|integer',
+                'remarks'      => 'nullable|string',
+            ]);
+        }
 
         try {
-            $issued = $this->requestService->issue(
-                $tenantId,
-                $itemId,
-                (float) $request->input('quantity'),
-                $request->input('warehouse_id'),
-                $request->input('remarks')
-            );
-            return redirect()->back()->with('success', "Issued {$issued} units successfully.");
+            $totalIssued = 0.0;
+            if (in_array($sourceMode, ['remnants', 'both'], true) && !empty($remnantRows)) {
+                $item = ProductionRequisitionSlipItem::with('slip')->where('tenant_id', $tenantId)->findOrFail($itemId);
+                $remSvc = app(\App\Domains\Inventory\Services\RemnantInventoryService::class);
+                $orderId = $item->slip?->production_order_id ? (int) $item->slip->production_order_id : null;
+                $remarks = $request->input('remarks');
+
+                $remTotal = \Illuminate\Support\Facades\DB::transaction(function () use ($remSvc, $tenantId, $item, $remnantRows, $orderId, $remarks) {
+                    $normalized = $remSvc->validateRemnantSelectionRows($tenantId, (int) $item->product_id, $remnantRows, false);
+                    $sum = 0.0;
+                    foreach ($normalized as $row) {
+                        $remSvc->consumeRemnant(
+                            $row['remnant']->id,
+                            $row['quantity'],
+                            $row['length'],
+                            $orderId,
+                            null,
+                            (int) auth()->id(),
+                            $remarks
+                        );
+                        $sum = round($sum + $row['quantity'], 4);
+                    }
+                    if ($sum > 0) {
+                        $item->increment('quantity_issued', $sum);
+                        if ((float) $item->quantity_reserved > 0) {
+                            $item->quantity_reserved = max(0.0, round((float) $item->quantity_reserved - $sum, 4));
+                            $item->save();
+                        }
+                    }
+                    return $sum;
+                });
+                $totalIssued = round($totalIssued + $remTotal, 4);
+            }
+
+            $fullQty = $sourceMode === 'both'
+                ? max(0.0, round((float) $request->input('quantity') - $totalIssued, 4))
+                : ($sourceMode === 'full' ? (float) $request->input('quantity') : 0.0);
+
+            if ($fullQty > 0) {
+                $issued = $this->requestService->issue(
+                    $tenantId,
+                    $itemId,
+                    $fullQty,
+                    $request->input('warehouse_id'),
+                    $request->input('remarks')
+                );
+                $totalIssued = round($totalIssued + $issued, 4);
+            }
+
+            return redirect()->back()->with('success', "Issued {$totalIssued} units successfully.");
         } catch (InvalidArgumentException $e) {
             return redirect()->back()->with('error', $e->getMessage());
         }

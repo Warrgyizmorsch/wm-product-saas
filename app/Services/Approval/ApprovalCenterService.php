@@ -28,7 +28,6 @@ use App\Domains\Inventory\Models\StockTransfer;
 use App\Domains\Production\Models\ProductionBom;
 use App\Domains\Production\Models\ProductionEco;
 use App\Domains\Production\Models\ProductionPlan;
-use App\Domains\Production\Models\ProductionScrapDisposal;
 use App\Domains\Production\Models\Routing;
 use App\Domains\Purchase\Models\PurchaseOrder;
 use App\Domains\Purchase\Models\PurchaseRequisition;
@@ -216,33 +215,7 @@ class ApprovalCenterService
                 }
             }
 
-            // Quality Scrap Disposal Approvals
-            if ($canApproveScrap) {
-                $scrapCount = ProductionScrapDisposal::query()->where('status', 'pending_approval')->count();
-                $totalActionableCount += $scrapCount;
-
-                if ($scrapCount > 0) {
-                    $scraps = ProductionScrapDisposal::query()
-                        ->where('status', 'pending_approval')
-                        ->orderBy('created_at', 'asc')
-                        ->take(self::MAX_HEADER_ITEMS)
-                        ->get();
-
-                    foreach ($scraps as $scrap) {
-                        $subtitle = $scrap->category ? "Category: {$scrap->category} ({$scrap->quantity} units)" : 'Approval required';
-                        $candidateItems[] = [
-                            'module' => 'Production',
-                            'type' => 'Scrap Disposal',
-                            'title' => "Scrap #{$scrap->id}",
-                            'subtitle' => $subtitle,
-                            'url' => Route::has('production.quality.scrap.index') ? route('production.quality.scrap.index') : url('/production/quality/scrap'),
-                            'icon' => 'feather-trash-2',
-                            'time' => $scrap->created_at?->diffForHumans(),
-                            'created_at' => $scrap->created_at?->toIso8601String(),
-                        ];
-                    }
-                }
-            }
+            // Legacy production_scrap_disposals approvals removed (table dropped).
 
             // Engineering Change Order Approvals
             if ($canApproveEco) {

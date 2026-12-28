@@ -54,7 +54,7 @@ class MrpShortageService
      * @param int|null $defaultWarehouseId
      * @return array Calculated tree, consolidated shortages, and summary metrics.
      */
-    public function calculateShortages(array $demandInputs, int $tenantId, ?int $defaultWarehouseId = null): array
+    public function calculateShortages(array $demandInputs, int $tenantId, ?int $defaultWarehouseId = null, bool $includeRemnants = false): array
     {
         $treeNodes = [];
         $consolidatedShortages = [];
@@ -78,6 +78,7 @@ class MrpShortageService
             'on_hand_consumed' => [],
             'po_items_consumed' => [],
             'wo_orders_consumed' => [],
+            'include_remnants' => $includeRemnants,
         ];
 
         // Sort demand inputs chronologically by required_date before processing
@@ -172,10 +173,11 @@ class MrpShortageService
         $visited[$product->id] = true;
 
         // 1. Fetch current on-hand stock snapshot
-        $stockSnapshot = $this->getInventorySnapshot($tenantId, $product->id, $warehouseId);
+        $stockSnapshot = $this->getInventorySnapshot($tenantId, $product->id, $warehouseId, (bool) ($supplyTracker['include_remnants'] ?? false));
         $onHand = $stockSnapshot['on_hand'];
         $reserved = $stockSnapshot['reserved'];
         $totalAvailableStock = $stockSnapshot['available'];
+        $remnantQty = (float) ($stockSnapshot['remnant_qty'] ?? 0.0);
 
         // Compute unconsumed on-hand available stock for this product
         $alreadyConsumedStock = $supplyTracker['on_hand_consumed'][$product->id] ?? 0.0;
@@ -355,6 +357,7 @@ class MrpShortageService
                     'on_hand_qty' => $onHand,
                     'reserved_qty' => $reserved,
                     'available_qty' => $totalAvailableStock,
+                    'remnant_qty' => $remnantQty,
                     'open_po_supply_qty' => $openPoQty,
                     'open_wo_supply_qty' => $openWoQty,
                     'total_usable_supply_qty' => $usableSupply,
@@ -560,7 +563,7 @@ class MrpShortageService
     /**
      * Get snapshot of stock, reserved stock, and net available stock for a product across warehouses.
      */
-    public function getInventorySnapshot(int $tenantId, int $productId, ?int $warehouseId = null): array
+    public function getInventorySnapshot(int $tenantId, int $productId, ?int $warehouseId = null, bool $includeRemnants = false): array
     {
         $query = ProductWarehouseStock::query()
             ->where('tenant_id', $tenantId)
@@ -595,25 +598,27 @@ class MrpShortageService
             }
         }
 
-        // Include compatible available remnants
-        $remnantAvail = (float) \App\Domains\Inventory\Models\InventoryRemnant::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('product_id', $productId)
-            ->whereIn('status', [
-                \App\Domains\Inventory\Models\InventoryRemnant::STATUS_AVAILABLE,
-                \App\Domains\Inventory\Models\InventoryRemnant::STATUS_PARTIALLY_RESERVED,
-            ])
-            ->when($warehouseId, fn($q) => $q->where('warehouse_id', $warehouseId))
-            ->selectRaw('SUM(current_quantity - reserved_quantity) as total_avail')
-            ->value('total_avail') ?? 0.0;
+        $remnantAvail = 0.0;
+        if ($includeRemnants) {
+            $remnantAvail = max(0.0, (float) (\App\Domains\Inventory\Models\InventoryRemnant::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('product_id', $productId)
+                ->whereIn('status', [
+                    \App\Domains\Inventory\Models\InventoryRemnant::STATUS_AVAILABLE,
+                    \App\Domains\Inventory\Models\InventoryRemnant::STATUS_PARTIALLY_RESERVED,
+                ])
+                ->when($warehouseId, fn($q) => $q->where('warehouse_id', $warehouseId))
+                ->selectRaw('SUM(current_quantity - reserved_quantity) as total_avail')
+                ->value('total_avail') ?? 0.0));
+        }
 
-        $onHand += $remnantAvail;
-        $available = max(0.0, $onHand - $reserved);
+        $available = max(0.0, $onHand - $reserved) + $remnantAvail;
 
         return [
             'on_hand' => $onHand,
             'reserved' => $reserved,
             'available' => $available,
+            'remnant_qty' => $remnantAvail,
             'breakdown' => $breakdown,
         ];
     }

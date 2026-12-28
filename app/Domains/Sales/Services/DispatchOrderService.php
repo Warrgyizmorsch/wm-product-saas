@@ -558,29 +558,82 @@ class DispatchOrderService
             foreach ($dispatch->items as $item) {
                 $mrItem = $item->material_requirement_item_id ? MaterialRequirementItem::find($item->material_requirement_item_id) : null;
                 $qtyToDispatch = (float) ($item->quantity_dispatched ?? $item->quantity_ordered);
+                $fullStockQty = $qtyToDispatch;
 
-                // Release reserved stock and fulfill active DispatchOrder reservations via StockService
-                StockService::releaseDispatchReservations(
-                    $tenantId,
-                    (int) $item->product_id,
-                    (int) $item->warehouse_id,
-                    $qtyToDispatch,
-                    (int) $dispatch->id
-                );
+                // Consume any remnant reservations recorded on this MR item first
+                if ($mrItem && !empty($mrItem->remnant_allocations) && is_array($mrItem->remnant_allocations)) {
+                    $remSvc = app(\App\Domains\Inventory\Services\RemnantInventoryService::class);
+                    $remainingAllocs = [];
+                    $needFromRem = $qtyToDispatch;
 
-                $snRaw = $item->serial_numbers ?? '';
-                $serialNumbers = is_array($snRaw) ? $snRaw : array_values(array_filter(array_map('trim', preg_split('/[\r\n,;]+/', (string)$snRaw))));
+                    foreach ($mrItem->remnant_allocations as $alloc) {
+                        $allocQty = (float) ($alloc['quantity'] ?? 0);
+                        $allocRemId = (int) ($alloc['remnant_id'] ?? 0);
+                        if ($needFromRem <= 0.0001 || $allocRemId <= 0 || $allocQty <= 0) {
+                            if ($allocQty > 0.0001) {
+                                $remainingAllocs[] = $alloc;
+                            }
+                            continue;
+                        }
 
-                // Physical Stock Outflow Deduction
-                StockService::recordOutflow(
-                    $tenantId,
-                    (int) $item->product_id,
-                    (int) $item->warehouse_id,
-                    $qtyToDispatch,
-                    'DispatchOrder',
-                    (int) $dispatch->id,
-                    $serialNumbers
-                );
+                        $take = min($needFromRem, $allocQty);
+                        $takeLen = isset($alloc['length']) && $alloc['length'] !== null && $allocQty > 0
+                            ? round((float) $alloc['length'] * ($take / $allocQty), 4)
+                            : null;
+
+                        $remSvc->consumeRemnant(
+                            $allocRemId,
+                            $take,
+                            $takeLen,
+                            null,
+                            null,
+                            auth()->id(),
+                            "Dispatched via Dispatch Order {$dispatch->dispatch_number}"
+                        );
+
+                        $needFromRem = max(0.0, round($needFromRem - $take, 4));
+                        $fullStockQty = max(0.0, round($fullStockQty - $take, 4));
+
+                        $left = round($allocQty - $take, 4);
+                        if ($left > 0.0001) {
+                            $remainingAllocs[] = [
+                                'remnant_id' => $allocRemId,
+                                'quantity'   => $left,
+                                'length'     => isset($alloc['length']) && $alloc['length'] !== null
+                                    ? max(0.0, round((float) $alloc['length'] - (float) $takeLen, 4))
+                                    : null,
+                            ];
+                        }
+                    }
+
+                    $mrItem->remnant_allocations = empty($remainingAllocs) ? null : $remainingAllocs;
+                    $mrItem->save();
+                }
+
+                // Release reserved stock and deduct physical full stock ONLY for the non-remnant portion
+                if ($fullStockQty > 0.0001) {
+                    StockService::releaseDispatchReservations(
+                        $tenantId,
+                        (int) $item->product_id,
+                        (int) $item->warehouse_id,
+                        $fullStockQty,
+                        (int) $dispatch->id
+                    );
+
+                    $snRaw = $item->serial_numbers ?? '';
+                    $serialNumbers = is_array($snRaw) ? $snRaw : array_values(array_filter(array_map('trim', preg_split('/[\r\n,;]+/', (string)$snRaw))));
+
+                    // Physical Stock Outflow Deduction
+                    StockService::recordOutflow(
+                        $tenantId,
+                        (int) $item->product_id,
+                        (int) $item->warehouse_id,
+                        $fullStockQty,
+                        'DispatchOrder',
+                        (int) $dispatch->id,
+                        $serialNumbers
+                    );
+                }
 
                 $item->update(['status' => 'Shipped']);
 

@@ -807,6 +807,15 @@
                         </div>
                     </div>
 
+                    {{-- Shared Option 4 Remnant Source Picker --}}
+                    @include('modules.inventory.remnants._source_picker', [
+                        'pickerId' => 'so-reserve-' . $item->id,
+                        'remnants' => isset($availableRemnantsByProduct) ? ($availableRemnantsByProduct->get($item->product_id) ?? collect()) : collect(),
+                        'uomCode' => $item->product?->uom?->code ?? 'PCS',
+                        'totalQtyTarget' => 'reserve-qty-input-' . $item->id,
+                        'maxTotal' => (float) $pendingQty,
+                    ])
+
                     {{-- Qty to Reserve --}}
                     <div class="odoo-form-group mb-0">
                         <label class="odoo-form-label" for="reserve-qty-input-{{ $item->id }}">

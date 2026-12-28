@@ -114,11 +114,6 @@ class ProductionNcr extends BaseModel
         return $this->hasOne(ProductionCapa::class, 'ncr_id');
     }
 
-    public function scrapDisposal(): HasOne
-    {
-        return $this->hasOne(ProductionScrapDisposal::class, 'ncr_id');
-    }
-
     public function batch(): BelongsTo
     {
         return $this->belongsTo(ProductionBatch::class, 'batch_id');

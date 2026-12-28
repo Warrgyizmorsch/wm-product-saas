@@ -97,9 +97,15 @@
                                 {{ __('crm.scope') }} <strong>{{ __('crm.all_pending_mrs') }} ({{ $pendingMrs->count() }})</strong> | {{ __('crm.showing') }} <strong>{{ count($consolidated) }}</strong> {{ __('crm.of') }} <strong>{{ $totalResults }}</strong> {{ __('crm.items_count_label') }} ({{ __('crm.page') }} {{ $currentPage }} {{ __('crm.of') }} {{ $totalPages }})
                             </span>
                         </div>
-                        <div class="d-flex align-items-center gap-2">
+                        <div class="d-flex align-items-center gap-2 flex-wrap">
+                            <div class="form-check form-switch mb-0 me-2" title="When ON, available remnants are added to available stock. Verify piece sizes before skipping a PR.">
+                                <input class="form-check-input" type="checkbox" role="switch" id="includeRemnantsToggle"
+                                       {{ !empty($includeRemnants) ? 'checked' : '' }}
+                                       onchange="const u = new URL(window.location.href); u.searchParams.set('include_remnants', this.checked ? '1' : '0'); u.searchParams.delete('page'); window.location.href = u.toString();">
+                                <label class="form-check-label fs-11 fw-bold text-muted text-uppercase" for="includeRemnantsToggle">Include Remnants</label>
+                            </div>
                             <label class="form-label fs-11 fw-bold text-muted text-uppercase mb-0 text-nowrap">{{ __('crm.filter_store') }}</label>
-                            <select class="form-select form-select-sm erp-premium-select bg-white shadow-sm" style="min-width: 220px;" onchange="window.location.href='{{ route('inventory.mrp-shortage.index') }}?warehouse_id=' + this.value">
+                            <select class="form-select form-select-sm erp-premium-select bg-white shadow-sm" style="min-width: 220px;" onchange="const u = new URL(window.location.href); u.searchParams.set('warehouse_id', this.value); u.searchParams.delete('page'); window.location.href = u.toString();">
                                 <option value="">{{ __('crm.all_warehouses_consolidated') }}</option>
                                 @foreach($warehouses as $wh)
                                     <option value="{{ $wh->id }}" {{ $selectedWarehouseId == $wh->id ? 'selected' : '' }}>
@@ -166,6 +172,9 @@
                                         <td class="text-center text-muted fs-11">{{ number_format($row['reserved_qty'], 2) }} {{ $row['uom_code'] }}</td>
                                         <td class="text-center fw-semibold fs-11 {{ $row['available_qty'] <= 0 ? 'text-danger' : 'text-dark' }}">
                                             {{ number_format($row['available_qty'], 2) }} {{ $row['uom_code'] }}
+                                            @if(!empty($includeRemnants) && ($row['remnant_qty'] ?? 0) > 0)
+                                                <div class="fs-10 fw-normal text-info">incl. {{ rtrim(rtrim(number_format((float)$row['remnant_qty'], 4, '.', ''), '0'), '.') }} from remnants</div>
+                                            @endif
                                         </td>
                                         <td class="text-center fs-11">
                                             @if(($row['pr_approved_qty'] ?? 0) > 0)

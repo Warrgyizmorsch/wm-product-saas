@@ -127,14 +127,8 @@ class ProductionOrderScrap extends BaseModel
 
     public function getDisposalAttribute()
     {
-        if ($this->ncr_id) {
-            $disposal = ProductionScrapDisposal::where('ncr_id', $this->ncr_id)->first();
-            if ($disposal) {
-                return $disposal;
-            }
-        }
-        $ncr = $this->ncr_attribute ?? $this->ncr;
-        return $ncr ? \App\Domains\Production\Models\ProductionScrapDisposal::where('ncr_id', $ncr->id)->first() : null;
+        // Legacy production_scrap_disposals table dropped; active pool is scrap_stocks.
+        return null;
     }
 
     /**

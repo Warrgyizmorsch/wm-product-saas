@@ -436,6 +436,17 @@ class ProductionMaterialService
             // Deduct material cost from Work-in-Progress (WIP) & log WIP History
             $wipSvc = app(ProductionWipService::class);
             $wipSvc->deductMaterialCost($res->production_order_id, $returnCost);
+            if ($returnCost > 0) {
+                app(\App\Domains\Accounting\Services\ScrapAccountingService::class)->postMaterialReturnToInventory(
+                    (int) $res->tenant_id,
+                    $issue->company_id ? (int) $issue->company_id : null,
+                    $issue->branch_id ? (int) $issue->branch_id : null,
+                    (int) $res->product_id,
+                    (int) $res->production_order_id,
+                    (int) $issue->id,
+                    (float) $returnCost
+                );
+            }
             $res->loadMissing('product');
             $wipSvc->logMaterialTransaction(
                 (int) $res->production_order_id,

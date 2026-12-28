@@ -906,6 +906,9 @@ class ProductionExecutionService
                 ]);
             }
 
+            app(\App\Domains\Accounting\Services\ScrapAccountingService::class)
+                ->postFinishedGoodsReceiptFromWip($receipt, round($quantity * $unitCost, 2));
+
             app(ProductionEventService::class)->writeEvent($order->tenant_id, [
                 'production_order_id' => $order->id,
                 'event_type' => 'Finished Goods Received',
