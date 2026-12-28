@@ -183,12 +183,16 @@
 
         @php
             // Calculate total gross taxable value for Pro-Rata apportionment
-            $grossTaxableValue = 0;
+            $grossSubtotal = 0;
             foreach ($bill->items as $bItem) {
-                $grossTaxableValue += ((float)$bItem->quantity * (float)$bItem->unit_rate);
+                $grossSubtotal += ((float)$bItem->quantity * (float)$bItem->unit_rate);
             }
+            $grossTaxableValue = $grossSubtotal;
             $hasProRataFreight = (float)$bill->freight_amount > 0 && ($bill->freight_allocation_method ?? 'by_amount') !== 'none';
             $isProRata = $hasProRataFreight && in_array($bill->freight_terms, ['to_be_billed', 'prepaid']);
+            $orderDiscountRatio = ($bill->discount_amount > 0 && $bill->discount_type === 'order_wise' && $grossSubtotal > 0)
+                ? min(1.0, max(0.0, (float)$bill->discount_amount / $grossSubtotal))
+                : 0.0;
             if ($bill->discount_amount > 0 && $bill->discount_type === 'order_wise') {
                 $grossTaxableValue = max(0.01, $grossTaxableValue - (float)$bill->discount_amount);
             }
@@ -222,14 +226,17 @@
                             $qty = (float)$item->quantity;
                             $rate = (float)$item->unit_rate;
                             $lineSub = $qty * $rate;
+                            $lineNetSub = ($bill->discount_type === 'order_wise')
+                                ? max(0, $lineSub * (1 - $orderDiscountRatio))
+                                : $lineSub;
 
                             $itemFreightShare = 0;
                             if ($isProRata && $grossTaxableValue > 0) {
-                                $ratio = $lineSub / $grossTaxableValue;
+                                $ratio = $lineNetSub / $grossTaxableValue;
                                 $itemFreightShare = (float)$bill->freight_amount * $ratio;
                             }
 
-                            $lineTaxableBase = $lineSub + $itemFreightShare;
+                            $lineTaxableBase = $lineNetSub + $itemFreightShare;
                             $taxRate = (float)($item->tax_percentage ?? 0);
                             $lineTax = $lineTaxableBase * ($taxRate / 100);
                             $lineTotal = (float)$item->total_amount;

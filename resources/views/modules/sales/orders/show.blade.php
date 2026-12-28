@@ -489,11 +489,21 @@
         $taxMode = $order->effective_tax_mode ?? 'exclusive';
 
         foreach ($order->items as $it) {
-            $lineGross = ($it->quantity * $it->unit_price);
-            $grossSubtotal += $lineGross;
+            $grossSubtotal += ($it->quantity * $it->unit_price);
             $totalItemDiscount += $it->discount;
-            if ($order->tax_type === 'item_wise_tax') {
-                $lineTaxable = max(0, $lineGross - $it->discount);
+        }
+        $effectiveDiscount = ($order->discount_type === 'order_wise') ? (float) $order->discount : $totalItemDiscount;
+        $orderDiscountRatio = ($order->discount_type === 'order_wise' && $grossSubtotal > 0)
+            ? min(1.0, max(0.0, $effectiveDiscount / $grossSubtotal))
+            : 0.0;
+
+        if ($order->tax_type === 'item_wise_tax') {
+            foreach ($order->items as $it) {
+                $lineGross = ($it->quantity * $it->unit_price);
+                $lineTaxable = ($order->discount_type === 'order_wise')
+                    ? max(0, $lineGross * (1 - $orderDiscountRatio))
+                    : max(0, $lineGross - $it->discount);
+
                 if ($taxMode === 'inclusive') {
                     $lineBase = ($it->tax_rate > 0) ? round($lineTaxable / (1 + ($it->tax_rate / 100)), 4) : $lineTaxable;
                     $itemsTaxAmount += ($lineTaxable - $lineBase);
@@ -502,7 +512,8 @@
                 }
             }
         }
-        $effectiveDiscount = ($order->discount_type === 'order_wise') ? (float) $order->discount : $totalItemDiscount;
+
+        $freightAmount = ($order->freight_terms === 'To Be Billed') ? (float) ($order->freight_amount ?: $order->shipping_charges ?: 0) : 0;
 
         if ($taxMode === 'inclusive') {
             if ($order->tax_type === 'order_wise_tax') {
@@ -512,7 +523,9 @@
             } elseif ($order->tax_type === 'without_tax') {
                 $itemsTaxAmount = 0;
             }
-            $itemsTaxAmount = round($itemsTaxAmount, 2);
+            $itemsTaxAmount = ($order->tax !== null && $freightAmount <= 0)
+                ? round((float) $order->tax, 2)
+                : round($itemsTaxAmount, 2);
             $taxableBase = max(0, ($grossSubtotal - $effectiveDiscount) - $itemsTaxAmount);
             $itemsTotalInclGst = max(0, $grossSubtotal - $effectiveDiscount);
         } else {
@@ -522,11 +535,11 @@
             } elseif ($order->tax_type === 'without_tax') {
                 $itemsTaxAmount = 0;
             }
-            $itemsTaxAmount = round($itemsTaxAmount, 2);
+            $itemsTaxAmount = ($order->tax !== null && $freightAmount <= 0)
+                ? round((float) $order->tax, 2)
+                : round($itemsTaxAmount, 2);
             $itemsTotalInclGst = $taxableBase + $itemsTaxAmount;
         }
-
-        $freightAmount = ($order->freight_terms === 'To Be Billed') ? (float) ($order->freight_amount ?: $order->shipping_charges ?: 0) : 0;
         $adjustment = (float) $order->adjustment;
         $grandTotal = (float) ($order->total_amount ?? ($itemsTotalInclGst + $freightAmount + $adjustment));
         $gstType = $order->gst_type ?? 'cgst_sgst';

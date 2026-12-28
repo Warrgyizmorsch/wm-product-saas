@@ -626,6 +626,9 @@
                 }
 
                 var itemsTaxableValue = Math.max(0, grossSubtotal - discountAmount);
+                var orderDiscountRatio = (discType === 'order_wise' && grossSubtotal > 0)
+                    ? Math.min(1, Math.max(0, discountAmount / grossSubtotal))
+                    : 0;
 
                 // Second Pass: Row-by-Row Calculation with Freight Share & Tax
                 var itemTaxesTotal = 0;
@@ -642,6 +645,8 @@
                         var discPct = parseFloat(row.find('.item-disc-percent').val()) || 0;
                         lineDisc = lineSub * (discPct / 100);
                         row.find('.item-disc-amount-display').text('₹' + lineDisc.toFixed(2));
+                    } else if (discType === 'order_wise') {
+                        lineDisc = lineSub * orderDiscountRatio;
                     }
 
                     var lineNetSub = Math.max(0, lineSub - lineDisc);

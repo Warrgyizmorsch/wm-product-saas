@@ -106,13 +106,9 @@ class VendorBillService
 
                 $lineSubtotal = $qty * $price;
                 $lineDisc = ($discountType === 'item_wise') ? ($lineSubtotal * ($discPct / 100)) : 0;
-                $lineNetSubtotal = max(0, $lineSubtotal - $lineDisc);
-
-                $lineTax = ($taxType === 'item_wise_tax') ? ($lineNetSubtotal * ($taxRate / 100)) : 0;
 
                 $subtotal += $lineSubtotal;
                 $sumItemDiscounts += $lineDisc;
-                $sumItemTaxes += $lineTax;
 
                 $itemsData[] = [
                     'item'            => $item,
@@ -122,8 +118,9 @@ class VendorBillService
                     'disc_amt'        => $lineDisc,
                     'tax_rate'        => $taxRate,
                     'line_subtotal'   => $lineSubtotal,
-                    'line_tax'        => $lineTax,
-                    'line_total'      => $lineNetSubtotal + $lineTax,
+                    'net_subtotal'    => max(0, $lineSubtotal - $lineDisc),
+                    'line_tax'        => 0.0,
+                    'line_total'      => 0.0,
                 ];
             }
 
@@ -136,6 +133,22 @@ class VendorBillService
             }
 
             $grossBeforeTax = max(0, $subtotal - $discountAmount);
+            $orderDiscountRatio = ($discountType === 'order_wise' && $subtotal > 0)
+                ? min(1.0, max(0.0, $discountAmount / $subtotal))
+                : 0.0;
+
+            foreach ($itemsData as &$row) {
+                $row['net_subtotal'] = ($discountType === 'order_wise')
+                    ? max(0, $row['line_subtotal'] * (1 - $orderDiscountRatio))
+                    : max(0, $row['line_subtotal'] - $row['disc_amt']);
+                $row['line_tax'] = ($taxType === 'item_wise_tax')
+                    ? ($row['net_subtotal'] * ($row['tax_rate'] / 100))
+                    : 0.0;
+                $row['line_total'] = $row['net_subtotal'] + $row['line_tax'];
+                $sumItemTaxes += $row['line_tax'];
+            }
+            unset($row);
+
             $totalQtySum = array_sum(array_column($itemsData, 'qty'));
 
             $freightTaxMethod = $validated['freight_tax_method'] ?? 'highest_rate';
@@ -158,7 +171,7 @@ class VendorBillService
                 if ($freightTaxMethod === 'pro_rata' && $grossBeforeTax > 0) {
                     $freightTaxAmount = 0.0;
                     foreach ($itemsData as $itemInfo) {
-                        $itemNetSub = max(0, $itemInfo['line_subtotal'] - $itemInfo['disc_amt']);
+                        $itemNetSub = $itemInfo['net_subtotal'];
                         $ratio = $itemNetSub / $grossBeforeTax;
                         $itemFreightShare = $freightAmount * $ratio;
                         $itemTaxRate = ($taxType === 'item_wise_tax') ? $itemInfo['tax_rate'] : $orderTaxPercent;
@@ -235,7 +248,7 @@ class VendorBillService
                 $productId = $item['product_id'] ?? $poItem?->product_id;
                 $product = $productId ? ($productsById[$productId] ?? null) : null;
 
-                $itemNetSub = max(0, $row['line_subtotal'] - $row['disc_amt']);
+                $itemNetSub = $row['net_subtotal'];
                 $freightShare = 0.0;
                 if ($hasFreightRevaluation) {
                     if ($freightAllocationMethod === 'by_quantity' && $totalQtySum > 0) {
@@ -381,7 +394,7 @@ class VendorBillService
                 $poItem = $po ? $po->items->firstWhere('id', $item['purchase_order_item_id'] ?? null) : null;
                 $productId = $item['product_id'] ?? $poItem?->product_id;
 
-                $itemNetSub = max(0, $row['line_subtotal'] - $row['disc_amt']);
+                $itemNetSub = $row['net_subtotal'];
                 $itemTaxRate = ($taxType === 'order_wise_tax') ? $orderTaxPercent : $row['tax_rate'];
 
                 $itemFreightShare = 0.0;

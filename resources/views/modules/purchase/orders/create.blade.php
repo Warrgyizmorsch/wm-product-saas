@@ -699,6 +699,7 @@
                 let totalSgst = 0.00;
                 let totalIgst = 0.00;
 
+                // Pass 1: Compute subtotal and item-wise discounts
                 $('#poItemsTable tbody tr.item-row').each(function() {
                     const $row = $(this);
                     const qty = parseFloat($row.find('.qty-input').val()) || 0;
@@ -708,18 +709,39 @@
                     $row.find('.amount-input').val(amount.toFixed(2));
                     subtotal += amount;
 
-                    // Row Discount calculations
-                    let rowDiscount = 0.00;
                     if (discType === 'item_wise') {
                         const discPercent = parseFloat($row.find('.disc-percent-input').val()) || 0;
-                        rowDiscount = amount * (discPercent / 100);
+                        const rowDiscount = amount * (discPercent / 100);
                         $row.find('.disc-amount-input').val(rowDiscount.toFixed(2));
                         totalItemDiscount += rowDiscount;
                     } else {
                         $row.find('.disc-amount-input').val('0.00');
                     }
+                });
 
-                    const taxableAmount = amount - rowDiscount;
+                // Resolve order-level discount and proportional distribution ratio
+                let finalDiscount = 0.00;
+                if (discType === 'item_wise') {
+                    finalDiscount = totalItemDiscount;
+                    $('#summaryDiscount').val(finalDiscount.toFixed(2));
+                } else if (discType === 'order_wise') {
+                    finalDiscount = parseFloat($('#summaryDiscount').val()) || 0.00;
+                } else {
+                    finalDiscount = 0.00;
+                    $('#summaryDiscount').val('0.00');
+                }
+
+                const orderDiscountRatio = (discType === 'order_wise' && subtotal > 0)
+                    ? Math.min(1, Math.max(0, finalDiscount / subtotal))
+                    : 0;
+
+                // Pass 2: Compute item-wise taxes on net taxable amount (after item & proportional order discount)
+                $('#poItemsTable tbody tr.item-row').each(function() {
+                    const $row = $(this);
+                    const amount = parseFloat($row.find('.amount-input').val()) || 0;
+                    const rowDiscount = (discType === 'item_wise') ? (parseFloat($row.find('.disc-amount-input').val()) || 0) : 0;
+                    const orderDiscountShare = (discType === 'order_wise') ? (amount * orderDiscountRatio) : 0;
+                    const taxableAmount = Math.max(0, amount - rowDiscount - orderDiscountShare);
 
                     // Row Tax calculations
                     let rowTax = 0.00;
@@ -773,18 +795,6 @@
                 // Update subtotal
                 $('#summarySubtotal').val(subtotal.toFixed(2));
                 $('#summaryItemsSubtotalText').val(subtotal.toFixed(2));
-
-                // Resolve discount
-                let finalDiscount = 0.00;
-                if (discType === 'item_wise') {
-                    finalDiscount = totalItemDiscount;
-                    $('#summaryDiscount').val(finalDiscount.toFixed(2));
-                } else if (discType === 'order_wise') {
-                    finalDiscount = parseFloat($('#summaryDiscount').val()) || 0.00;
-                } else {
-                    finalDiscount = 0.00;
-                    $('#summaryDiscount').val('0.00');
-                }
 
                 const grossTotal = Math.max(0, subtotal - finalDiscount);
                 $('#summaryGrossText').val(grossTotal.toFixed(2));

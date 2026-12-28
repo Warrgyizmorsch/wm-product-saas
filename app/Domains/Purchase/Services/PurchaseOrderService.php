@@ -23,21 +23,14 @@ class PurchaseOrderService
 
             $calculatedSubtotal = 0;
             $calculatedItemDiscount = 0;
-            $calculatedItemTax = 0;
 
             foreach ($validated['items'] as $item) {
                 $qty = (float)$item['quantity'];
                 $price = convert_to_base((float)($item['unit_price'] ?? $item['rate'] ?? 0));
                 $disc = convert_to_base((float)($item['discount'] ?? $item['discount_amount'] ?? 0));
-                $taxRate = (float)($item['tax_rate'] ?? $item['tax_percent'] ?? 0);
 
-                $lineSubtotal = $qty * $price;
-                $calculatedSubtotal += $lineSubtotal;
+                $calculatedSubtotal += ($qty * $price);
                 $calculatedItemDiscount += $disc;
-
-                $lineTaxable = max(0, $lineSubtotal - $disc);
-                $lineTax = $lineTaxable * ($taxRate / 100);
-                $calculatedItemTax += $lineTax;
             }
 
             $discountType = $validated['discount_type'] ?? 'without_discount';
@@ -62,6 +55,25 @@ class PurchaseOrderService
             }
 
             $grossTotal = max(0, $subtotal - $discountAmount);
+            $orderDiscountRatio = ($discountType === 'order_wise' && $subtotal > 0)
+                ? min(1.0, max(0.0, $discountAmount / $subtotal))
+                : 0.0;
+
+            $calculatedItemTax = 0;
+            if ($taxType === 'item_wise_tax') {
+                foreach ($validated['items'] as $item) {
+                    $qty = (float)$item['quantity'];
+                    $price = convert_to_base((float)($item['unit_price'] ?? $item['rate'] ?? 0));
+                    $disc = convert_to_base((float)($item['discount'] ?? $item['discount_amount'] ?? 0));
+                    $taxRate = (float)($item['tax_rate'] ?? $item['tax_percent'] ?? 0);
+
+                    $lineGross = $qty * $price;
+                    $lineTaxable = ($discountType === 'order_wise')
+                        ? max(0, $lineGross * (1 - $orderDiscountRatio))
+                        : max(0, $lineGross - $disc);
+                    $calculatedItemTax += $lineTaxable * ($taxRate / 100);
+                }
+            }
 
             if ($taxType === 'order_wise_tax') {
                 $taxAmount = (float)($validated['tax_amount'] ?? 0);
@@ -126,11 +138,15 @@ class PurchaseOrderService
                 $qty = (float)$item['quantity'];
                 $price = convert_to_base((float)($item['unit_price'] ?? $item['rate'] ?? 0));
                 $disc = convert_to_base((float)($item['discount'] ?? $item['discount_amount'] ?? 0));
-                $lineSubtotal = ($qty * $price) - $disc;
+                $lineGross = $qty * $price;
+                $lineSubtotal = $lineGross - $disc;
+                $lineTaxable = ($discountType === 'order_wise')
+                    ? max(0, $lineGross * (1 - $orderDiscountRatio))
+                    : max(0, $lineSubtotal);
 
                 if ($taxType === 'item_wise_tax') {
                     $taxRate = (float)($item['tax_rate'] ?? $item['tax_percent'] ?? 0);
-                    $lineTax = $lineSubtotal * ($taxRate / 100);
+                    $lineTax = $lineTaxable * ($taxRate / 100);
                     $cgstPct = ($gstType === 'cgst_sgst') ? round($taxRate / 2, 4) : 0;
                     $sgstPct = ($gstType === 'cgst_sgst') ? round($taxRate / 2, 4) : 0;
                     $igstPct = ($gstType === 'igst') ? $taxRate : 0;
@@ -222,19 +238,14 @@ class PurchaseOrderService
             if (isset($validated['items']) && is_array($validated['items'])) {
                 $calculatedSubtotal = 0;
                 $calculatedItemDiscount = 0;
-                $calculatedItemTax = 0;
 
                 foreach ($validated['items'] as $item) {
                     $qty = (float)($item['quantity'] ?? 0);
                     $price = convert_to_base((float)($item['unit_price'] ?? $item['rate'] ?? 0));
                     $disc = convert_to_base((float)($item['discount'] ?? $item['discount_amount'] ?? 0));
-                    $taxRate = ($taxType === 'without_tax') ? 0 : (float)($item['tax_rate'] ?? $item['tax_percent'] ?? 0);
 
-                    $lineAmt = $qty * $price;
-                    $calculatedSubtotal += $lineAmt;
+                    $calculatedSubtotal += ($qty * $price);
                     $calculatedItemDiscount += $disc;
-                    $lineTaxable = max(0, $lineAmt - $disc);
-                    $calculatedItemTax += ($taxType === 'without_tax') ? 0 : ($lineTaxable * ($taxRate / 100));
                 }
 
                 $subtotal = $calculatedSubtotal;
@@ -248,6 +259,25 @@ class PurchaseOrderService
                 }
 
                 $grossTotal = max(0, $subtotal - $discountAmount);
+                $orderDiscountRatio = ($discountType === 'order_wise' && $subtotal > 0)
+                    ? min(1.0, max(0.0, $discountAmount / $subtotal))
+                    : 0.0;
+
+                $calculatedItemTax = 0;
+                if ($taxType === 'item_wise_tax') {
+                    foreach ($validated['items'] as $item) {
+                        $qty = (float)($item['quantity'] ?? 0);
+                        $price = convert_to_base((float)($item['unit_price'] ?? $item['rate'] ?? 0));
+                        $disc = convert_to_base((float)($item['discount'] ?? $item['discount_amount'] ?? 0));
+                        $taxRate = (float)($item['tax_rate'] ?? $item['tax_percent'] ?? 0);
+
+                        $lineGross = $qty * $price;
+                        $lineTaxable = ($discountType === 'order_wise')
+                            ? max(0, $lineGross * (1 - $orderDiscountRatio))
+                            : max(0, $lineGross - $disc);
+                        $calculatedItemTax += $lineTaxable * ($taxRate / 100);
+                    }
+                }
 
                 if ($taxType === 'order_wise_tax') {
                     $taxAmount = (float)($validated['tax_amount'] ?? 0);
@@ -301,11 +331,15 @@ class PurchaseOrderService
                     $qty = (float)$item['quantity'];
                     $price = convert_to_base((float)($item['unit_price'] ?? $item['rate'] ?? 0));
                     $disc = convert_to_base((float)($item['discount'] ?? $item['discount_amount'] ?? 0));
-                    $lineSubtotal = ($qty * $price) - $disc;
+                    $lineGross = $qty * $price;
+                    $lineSubtotal = $lineGross - $disc;
+                    $lineTaxable = ($discountType === 'order_wise')
+                        ? max(0, $lineGross * (1 - $orderDiscountRatio))
+                        : max(0, $lineSubtotal);
 
                     if ($taxType === 'item_wise_tax') {
                         $taxRate = (float)($item['tax_rate'] ?? $item['tax_percent'] ?? 0);
-                        $lineTax = $lineSubtotal * ($taxRate / 100);
+                        $lineTax = $lineTaxable * ($taxRate / 100);
                         $cgstPct = ($gstType === 'cgst_sgst') ? round($taxRate / 2, 4) : 0;
                         $sgstPct = ($gstType === 'cgst_sgst') ? round($taxRate / 2, 4) : 0;
                         $igstPct = ($gstType === 'igst') ? $taxRate : 0;
