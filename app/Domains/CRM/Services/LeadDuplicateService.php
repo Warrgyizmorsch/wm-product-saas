@@ -17,7 +17,9 @@ class LeadDuplicateService
         // v2: the cached graph holds only integer maps (no per-lead meta), and is
         // stored compressed. The old graph (~430 bytes per lead) overflowed the
         // database cache row above ~37k leads and needed 200+ MB to build.
-        $cacheKey = "tenant_{$tenantId}_dup_graph_v2";
+        $companyId = company_id() ?? 'all';
+        $branchId = branch_id() ?? 'all';
+        $cacheKey = "tenant_{$tenantId}_company_{$companyId}_branch_{$branchId}_dup_graph_v2";
 
         $cached = Cache::get($cacheKey);
         if (is_string($cached) && ($decoded = @gzuncompress(base64_decode($cached))) !== false) {

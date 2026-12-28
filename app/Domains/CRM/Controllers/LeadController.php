@@ -59,7 +59,9 @@ class LeadController extends Controller
         $leadStatuses = \App\Domains\CRM\Models\LeadStatus::getOrderedStatuses($tenantId);
 
         $authUser = auth()->user();
-        $cacheKey = "tenant_{$tenantId}_user_" . ($authUser ? $authUser->id : 'guest') . "_lead_status_counts";
+        $companyId = company_id() ?? 'all';
+        $branchId = branch_id() ?? 'all';
+        $cacheKey = "tenant_{$tenantId}_company_{$companyId}_branch_{$branchId}_user_" . ($authUser ? $authUser->id : 'guest') . "_lead_status_counts";
 
         $statusCounts = \Illuminate\Support\Facades\Cache::remember(
             $cacheKey,
