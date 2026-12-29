@@ -558,18 +558,24 @@ class ProductionMaterialService
                 $push('remnant', (int) $iss->remnant_id, "Remnant: {$code}", $qty, null);
                 continue;
             }
+            $hasBatch = false;
+            $snSuffix = (!empty($iss->serial_numbers) && is_array($iss->serial_numbers))
+                ? ' [' . implode(', ', array_slice($iss->serial_numbers, 0, 4)) . (count($iss->serial_numbers) > 4 ? ', +' . (count($iss->serial_numbers) - 4) : '') . ']'
+                : '';
             if ($iss->batches->isNotEmpty() && $qty > 0) {
+                $hasBatch = true;
                 foreach ($iss->batches as $ib) {
                     $bNo = $ib->inventoryBatch?->batch_number ?? ('Batch #' . $ib->inventory_batch_id);
                     $exp = $ib->inventoryBatch?->expiry_date?->format('Y-m-d');
-                    $push('inventory_batch', (int) $ib->inventory_batch_id, "Batch: {$bNo}", (float) $ib->quantity, $exp);
+                    $push('inventory_batch', (int) $ib->inventory_batch_id, "Batch: {$bNo}{$snSuffix}", (float) $ib->quantity, $exp);
                 }
             } elseif ($iss->inventory_batch_id) {
+                $hasBatch = true;
                 $bNo = $iss->inventoryBatch?->batch_number ?? ('Batch #' . $iss->inventory_batch_id);
                 $exp = $iss->inventoryBatch?->expiry_date?->format('Y-m-d');
-                $push('inventory_batch', (int) $iss->inventory_batch_id, "Batch: {$bNo}", $qty, $exp);
+                $push('inventory_batch', (int) $iss->inventory_batch_id, "Batch: {$bNo}{$snSuffix}", $qty, $exp);
             }
-            if (!empty($iss->serial_numbers) && is_array($iss->serial_numbers) && $qty > 0) {
+            if (!$hasBatch && !empty($iss->serial_numbers) && is_array($iss->serial_numbers) && $qty > 0) {
                 $prod = \App\Domains\Inventory\Models\Product::withoutGlobalScopes()->find($productId);
                 $isCont = \App\Domains\Inventory\Services\StockService::isContinuousUom($prod);
                 $perSerialQty = $isCont ? round($qty / count($iss->serial_numbers), 4) : 1.0;

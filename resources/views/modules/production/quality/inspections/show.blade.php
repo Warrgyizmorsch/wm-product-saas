@@ -77,7 +77,8 @@
                         ->leftJoin('production_serial_numbers as psn', 'psn.id', '=', 'pqis.production_serial_number_id')
                         ->leftJoin('serial_numbers as sn', 'sn.id', '=', 'pqis.inventory_serial_number_id')
                         ->where('pqis.inspection_id', $inspection->id)
-                        ->get()->map(fn ($r) => $r->serial_number ?? null)->filter()->all();
+                        ->select('psn.serial_number as wip_sn', 'sn.serial_number as fg_sn')
+                        ->get()->map(fn ($r) => $r->fg_sn ?: $r->wip_sn)->filter()->values()->all();
                 @endphp
                 @if(!empty($showBatchNames) || !empty($showSerialNames))
                     <div class="fs-11 text-dark mt-1 font-monospace">

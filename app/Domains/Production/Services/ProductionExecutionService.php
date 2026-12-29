@@ -824,10 +824,20 @@ class ProductionExecutionService
             if ($fgProduct && $fgProduct->track_serial_number) {
                 if (empty($resolvedSerials)) {
                     // Promote final OP WIP serials (with optional rename map), else auto-generate per C4
+                    $finalOpId = ProductionOrderOperation::where('production_order_id', $order->id)
+                        ->whereIn('id', ProductionSerialNumber::where('tenant_id', $order->tenant_id)
+                            ->where('production_order_id', $order->id)
+                            ->where('product_id', $order->product_id)
+                            ->whereNotIn('status', [ProductionSerialNumber::STATUS_SCRAPPED, ProductionSerialNumber::STATUS_PRODUCED])
+                            ->whereNotNull('current_operation_id')
+                            ->select('current_operation_id'))
+                        ->orderByDesc('sequence')
+                        ->value('id');
                     $wipSerials = ProductionSerialNumber::where('tenant_id', $order->tenant_id)
                         ->where('production_order_id', $order->id)
                         ->where('product_id', $order->product_id)
                         ->whereNotIn('status', [ProductionSerialNumber::STATUS_SCRAPPED, ProductionSerialNumber::STATUS_PRODUCED])
+                        ->when($finalOpId, fn ($q) => $q->where('current_operation_id', $finalOpId))
                         ->orderBy('id')
                         ->limit((int) ceil($quantity))
                         ->get();

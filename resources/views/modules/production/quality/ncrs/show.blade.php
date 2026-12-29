@@ -105,6 +105,42 @@
                     </div>
                 </div>
 
+                @php
+                    $ncrBatchNames = \Illuminate\Support\Facades\DB::table('production_ncr_batches as pncrb')
+                        ->join('production_batches as pb', 'pb.id', '=', 'pncrb.batch_id')
+                        ->where('pncrb.ncr_id', $ncr->id)
+                        ->pluck('pb.batch_number')->all();
+                    if (empty($ncrBatchNames) && $ncr->batch_id) {
+                        $bn = \App\Domains\Production\Models\ProductionBatch::where('id', $ncr->batch_id)->value('batch_number');
+                        if ($bn) $ncrBatchNames[] = $bn;
+                    }
+                    $ncrSerialNames = \Illuminate\Support\Facades\DB::table('production_ncr_serials as pncrs')
+                        ->leftJoin('production_serial_numbers as psn', 'psn.id', '=', 'pncrs.production_serial_number_id')
+                        ->leftJoin('serial_numbers as sn', 'sn.id', '=', 'pncrs.inventory_serial_number_id')
+                        ->where('pncrs.ncr_id', $ncr->id)
+                        ->select('psn.serial_number as wip_sn', 'sn.serial_number as fg_sn')
+                        ->get()->map(fn ($r) => $r->fg_sn ?: $r->wip_sn)->filter()->values()->all();
+                    if (empty($ncrSerialNames) && $ncr->serial_number_id) {
+                        $sn = \App\Domains\Production\Models\ProductionSerialNumber::where('id', $ncr->serial_number_id)->value('serial_number');
+                        if ($sn) $ncrSerialNames[] = $sn;
+                    }
+                @endphp
+                @if(!empty($ncrBatchNames) || !empty($ncrSerialNames))
+                    <div class="row erp-form-row mb-2">
+                        <div class="col-md-4">
+                            <span class="fw-semibold text-muted fs-13">Batch / Serial:</span>
+                        </div>
+                        <div class="col-md-8 font-monospace fs-12">
+                            @if(!empty($ncrBatchNames))
+                                <span class="badge bg-light text-dark border me-1">Batch: {{ implode(', ', $ncrBatchNames) }}</span>
+                            @endif
+                            @if(!empty($ncrSerialNames))
+                                <span class="badge bg-soft-primary text-primary border">Serial: {{ implode(', ', $ncrSerialNames) }}</span>
+                            @endif
+                        </div>
+                    </div>
+                @endif
+
                 <div class="row erp-form-row mb-2">
                     <div class="col-md-4">
                         <span class="fw-semibold text-muted fs-13">Production Order:</span>

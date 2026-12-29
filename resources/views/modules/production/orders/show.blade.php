@@ -3805,10 +3805,20 @@
                             @endif
                             @if($order->product->track_serial_number)
                                 @php
+                                    $finalWipOpId = \App\Domains\Production\Models\ProductionOrderOperation::where('production_order_id', $order->id)
+                                        ->whereIn('id', \App\Domains\Production\Models\ProductionSerialNumber::where('tenant_id', $order->tenant_id)
+                                            ->where('production_order_id', $order->id)
+                                            ->where('product_id', $order->product_id)
+                                            ->whereNotIn('status', [\App\Domains\Production\Models\ProductionSerialNumber::STATUS_SCRAPPED, \App\Domains\Production\Models\ProductionSerialNumber::STATUS_PRODUCED])
+                                            ->whereNotNull('current_operation_id')
+                                            ->select('current_operation_id'))
+                                        ->orderByDesc('sequence')
+                                        ->value('id');
                                     $fgWipSerials = \App\Domains\Production\Models\ProductionSerialNumber::where('tenant_id', $order->tenant_id)
                                         ->where('production_order_id', $order->id)
                                         ->where('product_id', $order->product_id)
                                         ->whereNotIn('status', [\App\Domains\Production\Models\ProductionSerialNumber::STATUS_SCRAPPED, \App\Domains\Production\Models\ProductionSerialNumber::STATUS_PRODUCED])
+                                        ->when($finalWipOpId, fn ($q) => $q->where('current_operation_id', $finalWipOpId))
                                         ->orderBy('id')->limit(50)->get(['id', 'serial_number']);
                                 @endphp
                                 @if($fgWipSerials->isNotEmpty())

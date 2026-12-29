@@ -747,6 +747,10 @@
 
                 @if(!empty($batchQueue['active']))
                     <x-ui.odoo-form-ui type="select" label="Production Batch" name="production_batch_id">
+                        @php $hasOwnBatch = collect($batchQueue['active'])->contains(fn ($it) => (int) ($it['batch']->source_operation_id ?? 0) === (int) $op->id); @endphp
+                        @if(!$hasOwnBatch && !$op->isEntryOperation())
+                            <option value="" selected>Auto-create new WIP batch for OP-{{ $op->sequence }}</option>
+                        @endif
                         @foreach($batchQueue['active'] as $item)
                             <option value="{{ $item['batch']->id }}">
                                 Batch #{{ $item['batch']->batch_number }} (Remaining:

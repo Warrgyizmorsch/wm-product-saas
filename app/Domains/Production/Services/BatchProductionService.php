@@ -26,11 +26,12 @@ class BatchProductionService
         float $plannedQty,
         string $status = ProductionBatch::STATUS_PLANNED,
         ?string $expiryDate = null,
-        ?string $remarks = null
+        ?string $remarks = null,
+        bool $allowInternalSystem = false
     ): ProductionBatch {
-        return DB::transaction(function () use ($tenantId, $orderId, $productId, $plannedQty, $status, $expiryDate, $remarks) {
+        return DB::transaction(function () use ($tenantId, $orderId, $productId, $plannedQty, $status, $expiryDate, $remarks, $allowInternalSystem) {
             $order = \App\Domains\Production\Models\ProductionOrder::find($orderId);
-            if ($order && ($order->production_mode ?? 'standard') === 'standard') {
+            if (!$allowInternalSystem && $order && ($order->production_mode ?? 'standard') === 'standard') {
                 throw new \InvalidArgumentException('Manual batch creation is not allowed in standard production mode.');
             }
             if ($order && $productId === $order->product_id) {
@@ -381,7 +382,8 @@ class BatchProductionService
                     $plannedForNewBatch,
                     ProductionBatch::STATUS_IN_PROGRESS,
                     null,
-                    "WIP batch for OP{$operation->sequence} ({$operation->name})"
+                    "WIP batch for OP{$operation->sequence} ({$operation->name})",
+                    true
                 );
                 $newBatch->current_operation_id = $operation->id;
                 $newBatch->source_operation_id = $operation->id;
@@ -411,7 +413,8 @@ class BatchProductionService
                 max($quantityProduced, $targetQty),
                 ProductionBatch::STATUS_IN_PROGRESS,
                 null,
-                "WIP batch for OP{$operation->sequence} ({$operation->name})"
+                "WIP batch for OP{$operation->sequence} ({$operation->name})",
+                true
             );
             $newOpBatch->current_operation_id = $operation->id;
             $newOpBatch->source_operation_id = $operation->id;

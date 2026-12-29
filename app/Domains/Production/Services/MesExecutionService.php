@@ -853,6 +853,10 @@ class MesExecutionService
                         ? \App\Domains\Production\Models\ProductionBatch::find($batchId)
                         : app(BatchProductionService::class)->resolveBatchForProgress($schedOp->order, $orderOp, null, $produced);
                     if ($resolvedBatch) {
+                        if (!$progressLog->production_batch_id) {
+                            $progressLog->update(['production_batch_id' => $resolvedBatch->id]);
+                        }
+                        $batchId = $resolvedBatch->id;
                         $execSvc = app(ProductionExecutionService::class);
                         $execSvc->recordOperationMaterialConsumptions(
                             $schedOp->order,
