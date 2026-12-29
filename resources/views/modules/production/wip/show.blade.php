@@ -275,7 +275,7 @@
                                 @endif
                                 @if(isset($issuedMaterials) && $issuedMaterials->isNotEmpty())
                                     <button type="button" class="btn btn-sm btn-outline-info" data-bs-toggle="modal" data-bs-target="#issuedMaterialsModal">
-                                        <i class="feather-package me-1"></i>Issued Materials ({{ format_currency($issuedMaterials->sum('value')) }})
+                                        <i class="feather-package me-1"></i>Issued Materials (Net: {{ format_currency($materialSummary['net_material'] ?? $issuedMaterials->sum('value')) }})
                                     </button>
                                 @endif
                             </div>
@@ -340,7 +340,7 @@
                     @endif
                     @if(isset($issuedMaterials) && $issuedMaterials->isNotEmpty())
                         <button type="button" class="btn btn-sm btn-outline-info" data-bs-toggle="modal" data-bs-target="#issuedMaterialsModal">
-                            <i class="feather-package me-1"></i>Issued Materials ({{ format_currency($issuedMaterials->sum('value')) }})
+                            <i class="feather-package me-1"></i>Issued Materials (Net: {{ format_currency($materialSummary['net_material'] ?? $issuedMaterials->sum('value')) }})
                         </button>
                     @endif
                 </div>
@@ -485,12 +485,25 @@
             @endif
 
             @if(isset($issuedMaterials) && $issuedMaterials->isNotEmpty())
-                <x-ui.modal id="issuedMaterialsModal" title="Issued Materials to Order WIP — Total: {{ format_currency($issuedMaterials->sum('value')) }}" size="xl" class="text-start">
+                <x-ui.modal id="issuedMaterialsModal" title="Issued Materials to Order WIP — Net: {{ format_currency($materialSummary['net_material'] ?? $issuedMaterials->sum('value')) }}" size="xl" class="text-start">
+                    @if(isset($materialSummary))
+                        <div class="d-flex flex-wrap gap-3 align-items-center bg-light border rounded px-3 py-2 mb-3 fs-12">
+                            <span>Gross Issued: <strong class="font-monospace text-dark">{{ format_currency($materialSummary['gross_issued']) }}</strong></span>
+                            <span class="text-muted">−</span>
+                            <span>Returned: <strong class="font-monospace text-danger">{{ format_currency($materialSummary['returned']) }}</strong></span>
+                            <span class="text-muted">−</span>
+                            <span>Offcuts / Remnants: <strong class="font-monospace text-info">{{ format_currency($materialSummary['remnant_credit']) }}</strong></span>
+                            <span class="text-muted">−</span>
+                            <span>Abnormal Scrap: <strong class="font-monospace text-danger">{{ format_currency($materialSummary['abnormal_scrap_credit']) }}</strong></span>
+                            <span class="text-muted">=</span>
+                            <span>Net Material: <strong class="font-monospace text-primary">{{ format_currency($materialSummary['net_material']) }}</strong></span>
+                        </div>
+                    @endif
                     <div class="table-responsive">
                         <table class="table table-sm table-bordered align-middle fs-12 mb-0">
                             <thead class="bg-light fs-11">
                                 <tr>
-                                    <th>Issued At</th>
+                                    <th>Date / Time</th>
                                     <th>Material</th>
                                     <th>Source (Batch / Serial / Remnant)</th>
                                     <th>Type</th>
@@ -521,8 +534,40 @@
                                             @endif
                                         </td>
                                         <td><span class="badge bg-light text-dark border text-uppercase fs-10">{{ $iss['issue_type'] }}</span></td>
-                                        <td class="text-end font-monospace">{{ rtrim(rtrim(number_format($iss['quantity'], 4, '.', ''), '0'), '.') }}</td>
-                                        <td class="text-end fw-semibold font-monospace">{{ format_currency($iss['value']) }}</td>
+                                        <td class="text-end font-monospace {{ $iss['quantity'] < 0 ? 'text-danger' : '' }}">{{ rtrim(rtrim(number_format($iss['quantity'], 4, '.', ''), '0'), '.') }}</td>
+                                        <td class="text-end fw-semibold font-monospace {{ $iss['value'] < 0 ? 'text-danger' : '' }}">{{ $iss['value'] < 0 ? '-' . format_currency(abs($iss['value'])) : format_currency($iss['value']) }}</td>
+                                    </tr>
+                                @endforeach
+                                @foreach(($materialDeductions['remnants'] ?? collect()) as $rem)
+                                    <tr class="table-info bg-opacity-10">
+                                        <td class="text-muted font-monospace fs-11">{{ $rem['at'] ? \Carbon\Carbon::parse($rem['at'])->format('d/m/Y H:i') : '—' }}</td>
+                                        <td>
+                                            <span class="fw-semibold text-dark">{{ $rem['product_name'] }}</span>
+                                            <div class="fs-10 text-muted font-monospace">{{ $rem['sku'] }}</div>
+                                        </td>
+                                        <td class="fs-11 font-monospace">
+                                            <a href="{{ route('inventory.remnants.show', $rem['id']) }}" target="_blank" class="badge bg-soft-info text-info text-decoration-none">{{ $rem['code'] }}</a>
+                                            <span class="text-muted ms-1">({{ $rem['source_mode'] }})</span>
+                                        </td>
+                                        <td><span class="badge bg-soft-info text-info border border-info-subtle text-uppercase fs-10">Offcut Saved</span></td>
+                                        <td class="text-end font-monospace text-danger">-{{ rtrim(rtrim(number_format($rem['qty'], 4, '.', ''), '0'), '.') }}</td>
+                                        <td class="text-end fw-semibold font-monospace text-danger">-{{ format_currency($rem['value']) }}</td>
+                                    </tr>
+                                @endforeach
+                                @foreach(($materialDeductions['abnormal_scraps'] ?? collect()) as $scr)
+                                    <tr>
+                                        <td class="text-muted font-monospace fs-11">{{ $scr['at'] ? \Carbon\Carbon::parse($scr['at'])->format('d/m/Y H:i') : '—' }}</td>
+                                        <td>
+                                            <span class="fw-semibold text-dark">{{ $scr['product_name'] }}</span>
+                                            <div class="fs-10 text-muted font-monospace">{{ $scr['sku'] }}</div>
+                                        </td>
+                                        <td class="fs-11 font-monospace text-muted">
+                                            <span class="badge bg-soft-danger text-danger me-1">{{ $scr['code'] }}</span>
+                                            <span class="fs-10">{{ $scr['reason'] ?: 'See Order → Scrap & Rework' }}</span>
+                                        </td>
+                                        <td><span class="badge bg-soft-danger text-danger border border-danger-subtle text-uppercase fs-10">Abnormal Scrap</span></td>
+                                        <td class="text-end font-monospace text-danger">-{{ rtrim(rtrim(number_format($scr['qty'], 4, '.', ''), '0'), '.') }}</td>
+                                        <td class="text-end fw-semibold font-monospace text-danger">-{{ format_currency($scr['value']) }}</td>
                                     </tr>
                                 @endforeach
                             </tbody>

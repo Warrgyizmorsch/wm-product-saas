@@ -4,11 +4,13 @@ namespace App\Domains\Production\Models;
 
 use App\Core\Database\BaseModel;
 use App\Domains\Inventory\Models\Product;
+use App\Domains\Inventory\Models\ScrapStock;
 use App\Domains\Inventory\Models\StockTransaction;
 use App\Models\Concerns\BelongsToBranch;
 use App\Models\Concerns\BelongsToCompany;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class ProductionOrderScrap extends BaseModel
 {
@@ -114,19 +116,21 @@ class ProductionOrderScrap extends BaseModel
         return $this->belongsTo(ProductionNcr::class, 'ncr_id');
     }
 
+    public function scrapStock(): HasOne
+    {
+        return $this->hasOne(ScrapStock::class, 'origin_id')
+            ->whereIn('origin_type', [ScrapStock::ORIGIN_MES_PROCESS, ScrapStock::ORIGIN_PRODUCTION_NCR]);
+    }
+
     public function getNcrAttribute()
     {
-        if ($this->ncr_id && $this->relationLoaded('ncr')) {
+        if (!$this->ncr_id) {
+            return null;
+        }
+        if ($this->relationLoaded('ncr')) {
             return $this->getRelation('ncr');
         }
-        if ($this->ncr_id) {
-            return ProductionNcr::find($this->ncr_id);
-        }
-        return \App\Domains\Production\Models\ProductionNcr::where('production_order_id', $this->production_order_id)
-            ->where('production_order_operation_id', $this->production_order_operation_id)
-            ->where('disposition_type', 'scrap')
-            ->latest()
-            ->first();
+        return ProductionNcr::find($this->ncr_id);
     }
 
     public function getDisposalAttribute()

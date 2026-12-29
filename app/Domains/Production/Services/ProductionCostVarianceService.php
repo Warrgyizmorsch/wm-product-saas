@@ -2,6 +2,8 @@
 
 namespace App\Domains\Production\Services;
 
+use App\Domains\Inventory\Models\InventoryRemnant;
+use App\Domains\Inventory\Models\ScrapStock;
 use App\Domains\Production\Models\ProductionOrder;
 use App\Domains\Production\Models\ProductionOrderOperation;
 use App\Domains\Production\Models\ProductionScheduleOperation;
@@ -40,11 +42,21 @@ class ProductionCostVarianceService
             $plannedMaterialCost += ((float) $res->quantity_planned * $this->resolveProductUnitCost($res->product));
         }
 
-        $actualMaterialCost = 0.0;
+        $grossIssuedMaterialCost = 0.0;
+        $returnedMaterialCost = 0.0;
         foreach ($order->issues as $iss) {
-            // Negative issues (returns) naturally deduct from the sum
-            $actualMaterialCost += ((float) $iss->quantity_issued * $this->resolveProductUnitCost($iss->product));
+            $lineCost = (float) $iss->quantity_issued * $this->resolveProductUnitCost($iss->product);
+            if ($lineCost < 0) {
+                $returnedMaterialCost += abs($lineCost);
+            } else {
+                $grossIssuedMaterialCost += $lineCost;
+            }
         }
+
+        $deductions = $this->getMaterialDeductions($order);
+        $remnantCredit = (float) $deductions['remnants']->sum('value');
+        $abnormalScrapCredit = (float) $deductions['abnormal_scraps']->sum('value');
+        $actualMaterialCost = $grossIssuedMaterialCost - $returnedMaterialCost - $remnantCredit - $abnormalScrapCredit;
 
         // 2. Routing Operations Costs (Labor & Machine; Overhead ON HOLD = 0.0 per RT-17; Subcontract L/M = 0.0 per SF-1)
         $plannedLaborCost = 0.0;
@@ -89,6 +101,15 @@ class ProductionCostVarianceService
                 'planned'  => $plannedMaterialCost,
                 'actual'   => $actualMaterialCost,
                 'variance' => $actualMaterialCost - $plannedMaterialCost,
+            ],
+            'material_breakdown' => [
+                'gross_issued' => round($grossIssuedMaterialCost, 4),
+                'returned' => round($returnedMaterialCost, 4),
+                'remnant_credit' => round($remnantCredit, 4),
+                'abnormal_scrap_credit' => round($abnormalScrapCredit, 4),
+                'net_material' => round($actualMaterialCost, 4),
+                'remnants' => $deductions['remnants'],
+                'abnormal_scraps' => $deductions['abnormal_scraps'],
             ],
             'labor' => [
                 'planned'  => $plannedLaborCost,
@@ -136,12 +157,21 @@ class ProductionCostVarianceService
             'progressLogs.machine',
         ]);
 
-        // 1. Group material issues by date Y-m-d
+        // 1. Group material issues + WIP deductions (offcuts/remnants & abnormal MES scrap) by date Y-m-d
         $dailyMaterialCost = [];
         foreach ($order->issues as $iss) {
             $date = $iss->issued_at ? $iss->issued_at->format('Y-m-d') : ($iss->created_at ? $iss->created_at->format('Y-m-d') : now()->format('Y-m-d'));
             $cost = (float) $iss->quantity_issued * $this->resolveProductUnitCost($iss->product);
             $dailyMaterialCost[$date] = ($dailyMaterialCost[$date] ?? 0.0) + $cost;
+        }
+        $deductions = $this->getMaterialDeductions($order);
+        foreach ($deductions['remnants'] as $rem) {
+            $date = $rem['date'];
+            $dailyMaterialCost[$date] = ($dailyMaterialCost[$date] ?? 0.0) - (float) $rem['value'];
+        }
+        foreach ($deductions['abnormal_scraps'] as $scr) {
+            $date = $scr['date'];
+            $dailyMaterialCost[$date] = ($dailyMaterialCost[$date] ?? 0.0) - (float) $scr['value'];
         }
 
         // 2. Group progress logs by date Y-m-d
@@ -255,6 +285,76 @@ class ProductionCostVarianceService
         usort($history, fn($a, $b) => strcmp($b['date'], $a['date']));
 
         return $history;
+    }
+
+    /**
+     * Collect WIP material deductions not represented in production_order_issues:
+     * saved remnants/offcuts and abnormal MES process scrap moved to Scrap Inventory.
+     *
+     * Note: normal scrap stays inside WIP cost (no GL credit), and remnant_scrap /
+     * production_ncr are excluded to prevent double-deduction against saved remnants or FG/WIP NCRs.
+     */
+    public function getMaterialDeductions(ProductionOrder $order): array
+    {
+        $remnants = InventoryRemnant::where('tenant_id', $order->tenant_id)
+            ->where('source_production_order_id', $order->id)
+            ->with(['product:id,name,sku,unit_cost,cost_price', 'warehouse:id,name'])
+            ->orderBy('created_at')
+            ->orderBy('id')
+            ->get()
+            ->map(function (InventoryRemnant $rem) {
+                $unitCost = (float) ($rem->unit_cost ?? 0) > 0
+                    ? (float) $rem->unit_cost
+                    : $this->resolveProductUnitCost($rem->product);
+                $qty = (float) ($rem->initial_quantity ?? 0);
+                return [
+                    'id' => $rem->id,
+                    'code' => $rem->remnant_code,
+                    'product_name' => $rem->product?->name ?? ("Product #{$rem->product_id}"),
+                    'sku' => $rem->product?->sku ?? '',
+                    'warehouse_name' => $rem->warehouse?->name ?? '—',
+                    'source_mode' => $rem->source_mode ?? 'from_pool',
+                    'qty' => $qty,
+                    'unit_cost' => round($unitCost, 4),
+                    'value' => round($qty * $unitCost, 4),
+                    'at' => $rem->created_at,
+                    'date' => $rem->created_at ? $rem->created_at->format('Y-m-d') : now()->format('Y-m-d'),
+                    'notes' => $rem->notes,
+                ];
+            });
+
+        $abnormalScraps = ScrapStock::where('tenant_id', $order->tenant_id)
+            ->where('source_production_order_id', $order->id)
+            ->where('origin_type', ScrapStock::ORIGIN_MES_PROCESS)
+            ->where('cost_classification', '!=', ScrapStock::CLASS_NORMAL)
+            ->with(['product:id,name,sku,unit_cost,cost_price'])
+            ->orderBy('recorded_at')
+            ->orderBy('id')
+            ->get()
+            ->map(function (ScrapStock $scr) {
+                $unitCost = (float) ($scr->unit_cost ?? 0) > 0
+                    ? (float) $scr->unit_cost
+                    : $this->resolveProductUnitCost($scr->product);
+                $qty = (float) ($scr->initial_qty ?? 0);
+                $at = $scr->recorded_at ?? $scr->created_at;
+                return [
+                    'id' => $scr->id,
+                    'code' => $scr->scrap_code,
+                    'product_name' => $scr->product?->name ?? ("Product #{$scr->product_id}"),
+                    'sku' => $scr->product?->sku ?? '',
+                    'qty' => $qty,
+                    'unit_cost' => round($unitCost, 4),
+                    'value' => round($qty * $unitCost, 4),
+                    'at' => $at,
+                    'date' => $at ? $at->format('Y-m-d') : now()->format('Y-m-d'),
+                    'reason' => $scr->reason,
+                ];
+            });
+
+        return [
+            'remnants' => $remnants,
+            'abnormal_scraps' => $abnormalScraps,
+        ];
     }
 
     private function resolveProductUnitCost(?object $product): float

@@ -341,12 +341,10 @@
                                                             <i class="feather-lock"></i> {{ __('production.log_progress') }}
                                                         </button>
                                                     @elseif(($order->isReleased() || $order->isInProgress()) && $op->status !== 'completed')
-                                                        <button type="button"
-                                                            class="btn btn-sm btn-outline-primary py-1 px-2 fs-11 d-inline-flex align-items-center gap-1"
-                                                            data-bs-toggle="modal" data-bs-target="#progressModal"
-                                                            onclick="var selectEl = document.getElementById('op_select_id'); if (selectEl) { selectEl.value = '{{ $op->id }}'; selectEl.dispatchEvent(new Event('change')); if (window.jQuery && jQuery().select2) { $(selectEl).trigger('change'); } }">
+                                                        <a href="{{ route('production.mes.operator.execution', $op->id) }}"
+                                                            class="btn btn-sm btn-outline-primary py-1 px-2 fs-11 d-inline-flex align-items-center gap-1">
                                                             <i class="feather-edit-3"></i> {{ __('production.log_progress') }}
-                                                        </button>
+                                                        </a>
                                                     @else
                                                         —
                                                     @endif

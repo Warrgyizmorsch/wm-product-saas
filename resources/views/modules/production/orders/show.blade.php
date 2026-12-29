@@ -2197,7 +2197,27 @@
                         {{-- Tab 5: Material Issues --}}
                         <div class="tab-pane fade {{ $activeTab === 'vtab-issues' ? 'show active' : '' }}" id="vtab-issues"
                             role="tabpanel" aria-labelledby="vtab-issues-tab">
-                            <h5 class="fw-bold text-dark mb-3">{{ __('production.material_issues_log') }}</h5>
+                            @php
+                                $matBreakdown = $costs['material_breakdown'] ?? null;
+                                $savedRemnants = $matBreakdown['remnants'] ?? collect();
+                                $abnScraps = $matBreakdown['abnormal_scraps'] ?? collect();
+                            @endphp
+                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                                <h5 class="fw-bold text-dark mb-0">{{ __('production.material_issues_log') }}</h5>
+                                @if($matBreakdown && ($matBreakdown['gross_issued'] > 0 || $matBreakdown['returned'] > 0 || $matBreakdown['remnant_credit'] > 0 || $matBreakdown['abnormal_scrap_credit'] > 0))
+                                    <div class="d-flex flex-wrap gap-2 align-items-center bg-light border rounded px-3 py-1.5 fs-12">
+                                        <span>Gross: <strong class="font-monospace text-dark">{{ format_currency($matBreakdown['gross_issued']) }}</strong></span>
+                                        <span class="text-muted">−</span>
+                                        <span>Returned: <strong class="font-monospace text-danger">{{ format_currency($matBreakdown['returned']) }}</strong></span>
+                                        <span class="text-muted">−</span>
+                                        <span>Offcuts: <strong class="font-monospace text-info">{{ format_currency($matBreakdown['remnant_credit']) }}</strong></span>
+                                        <span class="text-muted">−</span>
+                                        <span>Scrap: <a href="#vtab-scrap" onclick="document.getElementById('vtab-scrap-tab')?.click();return false;" class="font-monospace fw-bold text-danger text-decoration-underline">{{ format_currency($matBreakdown['abnormal_scrap_credit']) }}</a></span>
+                                        <span class="text-muted">=</span>
+                                        <span>Net: <strong class="font-monospace text-primary">{{ format_currency($matBreakdown['net_material']) }}</strong></span>
+                                    </div>
+                                @endif
+                            </div>
                             <div class="table-responsive">
                                 <table class="erp-thin-table">
                                     <thead>
@@ -2255,16 +2275,39 @@
                                                 <td class="text-muted">{{ $iss->remarks ?? '—' }}</td>
                                             </tr>
                                         @empty
-                                            <tr>
-                                                <td colspan="9" class="text-center py-5 text-muted">
-                                                    <i
-                                                        class="feather-info fs-20 d-block mb-2"></i>{{ __('production.no_issues_logged') }}
-                                                </td>
-                                            </tr>
+                                            @if($savedRemnants->isEmpty())
+                                                <tr>
+                                                    <td colspan="9" class="text-center py-5 text-muted">
+                                                        <i
+                                                            class="feather-info fs-20 d-block mb-2"></i>{{ __('production.no_issues_logged') }}
+                                                    </td>
+                                                </tr>
+                                            @endif
                                         @endforelse
+                                        @foreach($savedRemnants as $rem)
+                                            <tr class="bg-soft-info">
+                                                <td class="text-muted">{{ $rem['at']?->format('Y-m-d H:i') ?? '—' }}</td>
+                                                <td class="fw-bold text-dark font-monospace fs-12">{{ $rem['sku'] ?: '—' }}</td>
+                                                <td>{{ $rem['product_name'] }}</td>
+                                                <td class="text-muted">{{ $rem['warehouse_name'] }}</td>
+                                                <td class="text-center fw-bold text-danger">-{{ qty_format($rem['qty']) }}</td>
+                                                <td class="fs-11">
+                                                    <a href="{{ route('inventory.remnants.show', $rem['id']) }}" target="_blank" class="badge bg-soft-info text-info border border-info-subtle text-decoration-none font-monospace">{{ $rem['code'] }}</a>
+                                                    <div class="text-muted fs-10 mt-0.5">{{ $rem['source_mode'] }} · -{{ format_currency($rem['value']) }}</div>
+                                                </td>
+                                                <td><span class="badge bg-light text-info border border-info">Offcut Saved</span></td>
+                                                <td class="text-muted">—</td>
+                                                <td class="text-muted">{{ $rem['notes'] ?: 'Reusable offcut credited back to inventory' }}</td>
+                                            </tr>
+                                        @endforeach
                                     </tbody>
                                 </table>
                             </div>
+                            @if($abnScraps->isNotEmpty())
+                                <div class="fs-12 text-muted mt-2">
+                                    <i class="feather-info me-1"></i>Abnormal scrap deduction of <strong class="text-danger font-monospace">-{{ format_currency($matBreakdown['abnormal_scrap_credit'] ?? 0) }}</strong> ({{ $abnScraps->count() }} record(s)) is also deducted from Net Material. View details under <a href="#vtab-scrap" onclick="document.getElementById('vtab-scrap-tab')?.click();return false;" class="fw-semibold">Scrap &amp; Rework</a>.
+                                </div>
+                            @endif
                         </div>
 
                         {{-- Tab 6: Progress Logs --}}
@@ -2493,7 +2536,24 @@
                                                 </tr>
                                             </thead>
                                             <tbody>
+                                                @php
+                                                    $scrapIdsForOrder = $order->scraps->pluck('id')->all();
+                                                    $scrapStocksByOrigin = !empty($scrapIdsForOrder)
+                                                        ? \App\Domains\Inventory\Models\ScrapStock::where('tenant_id', $order->tenant_id)
+                                                            ->whereIn('origin_type', [
+                                                                \App\Domains\Inventory\Models\ScrapStock::ORIGIN_MES_PROCESS,
+                                                                \App\Domains\Inventory\Models\ScrapStock::ORIGIN_PRODUCTION_NCR,
+                                                            ])
+                                                            ->whereIn('origin_id', $scrapIdsForOrder)
+                                                            ->get()
+                                                            ->keyBy('origin_id')
+                                                        : collect();
+                                                @endphp
                                                 @forelse($order->scraps as $scr)
+                                                    @php
+                                                        $sStock = $scrapStocksByOrigin->get($scr->id);
+                                                        $sNcr = $scr->ncr_id ? $scr->ncr : null;
+                                                    @endphp
                                                     <tr>
                                                         <td class="text-muted">{{ $scr->recorded_at->format('m-d H:i') }}</td>
                                                         <td>
@@ -2504,6 +2564,16 @@
                                                                     {{ $scr->operation->operation_number }}
                                                                 </div>
                                                             @endif
+                                                            <div class="d-flex flex-wrap gap-1 mt-1">
+                                                                @if($sNcr)
+                                                                    <a href="{{ route('production.ncrs.show', $sNcr->id) }}" target="_blank" class="badge bg-soft-danger text-danger border border-danger-subtle text-decoration-none font-monospace fs-10">{{ $sNcr->ncr_number }}</a>
+                                                                @elseif($scr->scrap_type)
+                                                                    <span class="badge bg-light text-secondary border fs-10">{{ str_replace('_', ' ', ucfirst($scr->scrap_type)) }}</span>
+                                                                @endif
+                                                                @if($scr->source_mode && !$sNcr)
+                                                                    <span class="badge bg-soft-secondary text-secondary fs-10 font-monospace">{{ $scr->source_mode }}</span>
+                                                                @endif
+                                                            </div>
                                                         </td>
                                                         <td class="text-center">
                                                             @if($scr->measurement_type === 'linear' && $scr->length)
@@ -2523,41 +2593,31 @@
                                                                 <div class="text-muted fs-10 font-monospace">{{ number_format($scr->quantity, 3) }} {{ $scr->product?->uom?->code ?? 'KG' }}</div>
                                                             @else
                                                                 <div class="fw-bold text-danger">{{ number_format($scr->quantity, 2) }} {{ $scr->product?->uom?->code ?? '' }}</div>
-                                                                @if($scr->pieces)
+                                                                @if(($scr->pieces ?? 0) > 1)
                                                                     <div class="text-muted fs-11">({{ $scr->pieces }} pcs)</div>
                                                                 @endif
                                                             @endif
                                                         </td>
                                                         <td class="text-muted fs-12">{{ $scr->reason ?? '—' }}</td>
                                                         <td>
-                                                            @php
-                                                                $scrRes = $order->reservations->where('product_id', $scr->product_id)->first();
-                                                                $totalDemand = $scrRes ? ((float) $scrRes->quantity_planned + (float) ($scrRes->quantity_additional_requested ?? 0)) : 0;
-                                                            @endphp
-                                                            @if($scr->disposal)
-                                                                @if($scr->disposal->status === 'approved')
-                                                                    <span class="badge bg-success text-white">{{ __('production.approved') }}</span>
-                                                                @elseif($scr->disposal->status === 'pending_approval')
-                                                                    <span class="badge bg-warning text-dark">{{ __('production.pending_approval') }}</span>
-                                                                @else
-                                                                    <span
-                                                                        class="badge bg-secondary text-white">{{ ucfirst($scr->disposal->status) }}</span>
-                                                                @endif
-                                                            @elseif($scrRes && $scrRes->quantity_issued >= $totalDemand && $totalDemand > 0)
-                                                                <span
-                                                                    class="badge bg-soft-success text-success border border-success-subtle fw-semibold fs-11">
-                                                                    <i class="feather-check-circle me-1"></i> {{ __('production.store_request_fulfilled') }}
-                                                                </span>
-                                                            @elseif($scrRes && $scrRes->quantity_issued > 0)
-                                                                <span
-                                                                    class="badge bg-soft-info text-info border border-info-subtle fw-semibold fs-11">
-                                                                    <i class="feather-pie-chart me-1"></i> {{ __('production.store_request_partially_fulfilled') }}
-                                                                </span>
+                                                            @if($sStock)
+                                                                @php
+                                                                    $sBadge = match($sStock->status) {
+                                                                        \App\Domains\Inventory\Models\ScrapStock::STATUS_DISPOSED => 'bg-soft-success text-success border border-success-subtle',
+                                                                        \App\Domains\Inventory\Models\ScrapStock::STATUS_PARTIAL => 'bg-soft-info text-info border border-info-subtle',
+                                                                        default => 'bg-soft-warning text-warning border border-warning-subtle',
+                                                                    };
+                                                                    $sVal = round((float) $sStock->initial_qty * (float) $sStock->unit_cost, 2);
+                                                                @endphp
+                                                                <span class="badge {{ $sBadge }} fw-semibold fs-11">{{ $sStock->statusLabel() }}</span>
+                                                                <div class="fs-10 font-monospace mt-1">
+                                                                    <a href="{{ route('inventory.scrap.index') }}" target="_blank" class="text-primary text-decoration-none">{{ $sStock->scrap_code }}</a>
+                                                                </div>
+                                                                <div class="fs-10 text-muted mt-0.5">
+                                                                    {{ ucfirst($sStock->cost_classification ?? 'abnormal') }} · {{ format_currency($sVal) }}
+                                                                </div>
                                                             @else
-                                                                <span
-                                                                    class="badge bg-soft-warning text-warning border border-warning-subtle fw-semibold fs-11">
-                                                                    <i class="feather-clock me-1"></i> {{ __('production.store_request_raised') }}
-                                                                </span>
+                                                                <span class="badge bg-light text-secondary border fw-semibold fs-11">Logged</span>
                                                             @endif
                                                         </td>
                                                     </tr>
@@ -2981,7 +3041,18 @@
                                             ] as $row)
                                                 @php $rowCost = $costs[$row['key']] ?? ['planned' => 0.0, 'actual' => 0.0, 'variance' => 0.0]; @endphp
                                                 <tr>
-                                                    <td class="fw-bold text-dark">{{ $row['label'] }}</td>
+                                                    <td class="fw-bold text-dark">
+                                                        {{ $row['label'] }}
+                                                        @if($row['key'] === 'material' && !empty($costs['material_breakdown']) && ($costs['material_breakdown']['returned'] > 0 || $costs['material_breakdown']['remnant_credit'] > 0 || $costs['material_breakdown']['abnormal_scrap_credit'] > 0))
+                                                            @php $mb = $costs['material_breakdown']; @endphp
+                                                            <div class="fw-normal text-muted fs-10 font-monospace mt-0.5">
+                                                                Gross {{ format_currency($mb['gross_issued']) }}
+                                                                @if($mb['returned'] > 0) − Ret {{ format_currency($mb['returned']) }} @endif
+                                                                @if($mb['remnant_credit'] > 0) − Offcut {{ format_currency($mb['remnant_credit']) }} @endif
+                                                                @if($mb['abnormal_scrap_credit'] > 0) − Scrap {{ format_currency($mb['abnormal_scrap_credit']) }} @endif
+                                                            </div>
+                                                        @endif
+                                                    </td>
                                                     <td class="text-end">{{ format_currency($rowCost['planned'], 4) }}</td>
                                                     <td class="text-end">{{ format_currency($rowCost['actual'], 4) }}</td>
                                                     <td

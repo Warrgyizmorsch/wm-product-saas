@@ -283,6 +283,21 @@ class WipController extends Controller
                 ];
             });
 
+        $materialDeductions = $wip->order
+            ? app(\App\Domains\Production\Services\ProductionCostVarianceService::class)->getMaterialDeductions($wip->order)
+            : ['remnants' => collect(), 'abnormal_scraps' => collect()];
+        $grossIssuedVal = round((float) $issuedMaterials->where('value', '>', 0)->sum('value'), 4);
+        $returnedVal = round(abs((float) $issuedMaterials->where('value', '<', 0)->sum('value')), 4);
+        $remnantCreditVal = round((float) $materialDeductions['remnants']->sum('value'), 4);
+        $abnormalScrapCreditVal = round((float) $materialDeductions['abnormal_scraps']->sum('value'), 4);
+        $materialSummary = [
+            'gross_issued' => $grossIssuedVal,
+            'returned' => $returnedVal,
+            'remnant_credit' => $remnantCreditVal,
+            'abnormal_scrap_credit' => $abnormalScrapCreditVal,
+            'net_material' => round($grossIssuedVal - $returnedVal - $remnantCreditVal - $abnormalScrapCreditVal, 4),
+        ];
+
         // Per-operation & rework cost breakdown inside the single order WIP
         $txByRoutingOp = $wip->transactions
             ->whereIn('transaction_type', ['progress_logged', 'operation_completed'])
@@ -518,7 +533,7 @@ class WipController extends Controller
             'rework_numbers' => $reworkOrderNumbers,
         ];
 
-        return view('modules.production.wip.show', compact('wip', 'warehouses', 'timeLogs', 'revisionHistories', 'canAdjustTime', 'wipAuditCosts', 'wipCostSummary', 'issuedMaterials', 'operationBreakdown', 'batchBreakdown'));
+        return view('modules.production.wip.show', compact('wip', 'warehouses', 'timeLogs', 'revisionHistories', 'canAdjustTime', 'wipAuditCosts', 'wipCostSummary', 'issuedMaterials', 'materialDeductions', 'materialSummary', 'operationBreakdown', 'batchBreakdown'));
     }
 
     public function transfer(Request $request, int $id)

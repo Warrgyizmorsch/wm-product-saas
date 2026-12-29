@@ -34,11 +34,14 @@ class ScrapStockService
 
             $uomId = $data['uom_id'] ?? $product?->uom_id;
             // Normal (expected) scrap is tracked physically at ₹0 because its cost stays absorbed in FG/WIP.
+            $fallbackProductCost = (float) ($product?->unit_cost ?? 0) > 0
+                ? (float) $product->unit_cost
+                : (float) ($product?->cost_price ?? $product?->standard_cost ?? 0);
             $unitCost = $costClass === ScrapStock::CLASS_NORMAL
                 ? 0.0
                 : (isset($data['unit_cost']) && $data['unit_cost'] !== null
                     ? round((float) $data['unit_cost'], 4)
-                    : round((float) ($product?->cost_price ?? $product?->standard_cost ?? 0), 4));
+                    : round($fallbackProductCost, 4));
 
             $scrapCode = $this->generateNextCode($tenantId);
 

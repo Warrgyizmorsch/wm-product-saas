@@ -284,6 +284,25 @@ class NcrDecisionService
             'recorded_at' => now(),
         ]);
 
+        // Resolve unit cost: prefer product cost, else order active WIP per-unit cost so manufactured NCR scrap isn't ₹0.
+        $scrapProduct = \App\Domains\Inventory\Models\Product::withoutGlobalScopes()
+            ->where('tenant_id', $ncr->tenant_id)
+            ->find($scrap->product_id);
+        $resolvedUnitCost = (float) ($scrapProduct?->unit_cost ?? 0) > 0
+            ? (float) $scrapProduct->unit_cost
+            : (float) ($scrapProduct?->cost_price ?? 0);
+        if ($resolvedUnitCost <= 0.0) {
+            $orderWip = ProductionWip::where('tenant_id', $ncr->tenant_id)
+                ->where('production_order_id', $order->id)
+                ->orderByRaw('CASE WHEN production_batch_id IS NULL THEN 0 ELSE 1 END')
+                ->orderBy('id')
+                ->first();
+            if ($orderWip && (float) $orderWip->total_value > 0) {
+                $denom = max((float) ($order->quantity_ordered ?? 0), $qty, 1.0);
+                $resolvedUnitCost = round((float) $orderWip->total_value / $denom, 4);
+            }
+        }
+
         // Register pending scrap batch into dedicated Scrap Inventory pool
         $scrapStock = app(\App\Domains\Inventory\Services\ScrapStockService::class)->register((int) $ncr->tenant_id, [
             'company_id' => $scrap->company_id,
@@ -294,13 +313,31 @@ class NcrDecisionService
             'origin_reference' => $ncr->ncr_number . ' / ' . ($order->order_number ?? ('ORD-' . $order->id)),
             'source_production_order_id' => $order->id,
             'quantity' => $qty,
+            'unit_cost' => $resolvedUnitCost > 0 ? $resolvedUnitCost : null,
             'reason' => mb_substr($reason, 0, 255),
             'recorded_by' => $userId,
             'recorded_at' => now(),
         ]);
 
         // Abnormal production scrap moves cost from WIP (1204) to Scrap Inventory (1205); normal scrap is ₹0.
-        app(\App\Domains\Accounting\Services\ScrapAccountingService::class)->postProductionScrapFromWip($scrapStock);
+        $scrapJournal = app(\App\Domains\Accounting\Services\ScrapAccountingService::class)->postProductionScrapFromWip($scrapStock);
+        if ($scrapJournal && $scrapStock->cost_classification !== \App\Domains\Inventory\Models\ScrapStock::CLASS_NORMAL) {
+            $scrapCost = round((float) $scrapStock->initial_qty * (float) $scrapStock->unit_cost, 4);
+            if ($scrapCost > 0) {
+                $wipSvc = app(\App\Domains\Production\Services\ProductionWipService::class);
+                $wipSvc->deductMaterialCost((int) $order->id, $scrapCost);
+                $wipSvc->logMaterialTransaction(
+                    (int) $order->id,
+                    'material_scrapped',
+                    $qty,
+                    -$scrapCost,
+                    $op?->id,
+                    "NCR scrap ({$ncr->ncr_number}, {$scrapStock->scrap_code}): {$reason}",
+                    $userId,
+                    $ncr->batch_id ? (int) $ncr->batch_id : null
+                );
+            }
+        }
 
         if ($op) {
             $op->quantity_scrapped = round((float) $op->quantity_scrapped + $qty, 4);
