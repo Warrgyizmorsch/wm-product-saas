@@ -260,6 +260,9 @@ class GoodsReceiptNoteController extends Controller
                 'unit_rate' => round(convert_from_base($netUnitRate), 4),
                 'track_serial_number' => $isSerial,
                 'track_batch' => (bool)($first->product?->track_batch ?? false),
+                'is_continuous_uom' => \App\Domains\Inventory\Services\StockService::isContinuousUom($first->product),
+                'serial_sizing_mode' => $first->product?->serial_sizing_mode ?? 'flexible',
+                'qty_per_serial' => $first->product?->qty_per_serial ? (float) $first->product->qty_per_serial : null,
                 'next_serial_start' => $nextStart,
                 'existing_serials' => $existingSerials,
             ];
@@ -391,6 +394,7 @@ class GoodsReceiptNoteController extends Controller
             'items.*.manufacturing_date' => 'nullable|date',
             'items.*.expiry_date' => 'nullable|date',
             'items.*.serial_numbers' => 'nullable|string',
+            'items.*.serial_base_qty' => 'nullable|numeric|min:0.0001',
             'items.*.batches' => 'nullable|array',
             'items.*.batches.*.batch_number' => 'nullable|string',
             'items.*.batches.*.received_qty' => 'nullable|numeric|min:0.0001',

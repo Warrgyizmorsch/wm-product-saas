@@ -607,6 +607,16 @@
                     `;
                 }
                 if (isSerialTracked) {
+                    var isContinuous = Boolean(item.is_continuous_uom);
+                    var sizingMode = item.serial_sizing_mode || 'flexible';
+                    var qtyPerSerial = parseFloat(item.qty_per_serial || 0);
+                    var initExpected = isContinuous
+                        ? (sizingMode === 'semi_fixed' && qtyPerSerial > 0 ? Math.ceil(defaultAcc / qtyPerSerial) : 1)
+                        : Math.round(defaultAcc);
+                    var badgeInitLabel = isContinuous
+                        ? ('0 / ' + initExpected + ' Serial(s) — auto-gen if blank')
+                        : ('0 / ' + initExpected + ' Serials');
+
                     trackingSectionHtml += `
                         <div class="col-md-7">
                             <div class="d-flex align-items-center justify-content-between mb-1.5">
@@ -615,21 +625,26 @@
                                 </label>
                                 <div class="d-flex align-items-center gap-2">
                                     <span class="badge bg-soft-warning text-warning fs-11 serial-count-badge" id="serial_count_badge_${idx}">
-                                        0 / ${Math.round(defaultAcc)} Serials
+                                        ${badgeInitLabel}
                                     </span>
                                     <button type="button" class="btn btn-xs btn-soft-primary fw-semibold btn-auto-serial" 
-                                            data-idx="${idx}" data-product-id="${item.product_id}" data-product="${item.product_name}" data-prefix="${defaultPrefix}" data-start="${item.next_serial_start || 1001}" data-count="${Math.round(defaultAcc)}">
+                                            data-idx="${idx}" data-product-id="${item.product_id}" data-product="${item.product_name}" data-prefix="${defaultPrefix}" data-start="${item.next_serial_start || 1001}" data-count="${initExpected}">
                                         <i class="feather-zap me-1"></i>Auto-Generate
                                     </button>
                                 </div>
                             </div>
                             <textarea class="form-control form-control-sm fs-12 text-dark font-monospace serial-textarea" 
-                                      name="items[${idx}][serial_numbers]" id="serial_input_${idx}" data-idx="${idx}" data-product-id="${item.product_id}" rows="2"
-                                      placeholder="Scan barcodes or enter serial numbers separated by comma or new line..."></textarea>
+                                      name="items[${idx}][serial_numbers]" id="serial_input_${idx}" data-idx="${idx}" data-product-id="${item.product_id}"
+                                      data-is-continuous="${isContinuous ? '1' : '0'}" data-sizing-mode="${sizingMode}" data-qty-per-serial="${qtyPerSerial || ''}" rows="2"
+                                      placeholder="${isContinuous ? 'Leave blank to auto-generate per sizing rule, or enter serials manually...' : 'Scan barcodes or enter serial numbers separated by comma or new line...'}"></textarea>
+                            ${isContinuous && sizingMode === 'flexible' ? `
+                            <div class="d-flex flex-wrap gap-2 mt-1 align-items-center">
+                                <input type="number" step="0.0001" min="0.0001" name="items[${idx}][serial_base_qty]" data-idx="${idx}" class="form-control form-control-sm font-monospace serial-base-qty-input" style="width: 190px;" placeholder="Base qty/serial (Flexible)">
+                                <span class="fs-10 text-muted">Continuous UOM (Flexible): leave serials blank + set base qty to auto-generate.</span>
+                            </div>` : (isContinuous ? `
+                            <div class="fs-10 text-info mt-1"><i class="feather-info me-1"></i>Semi-Fixed: ${qtyPerSerial || 'full qty'} / serial (remainder on last). Leave blank to auto-generate.</div>` : '')}
                             <div id="serial_dup_msg_${idx}" class="mt-1" style="display: none;"></div>
-                            <span class="fs-10 text-muted">Each scanned barcode or comma/newline registers 1 unique Serial Number${isBatchTracked ? ' (linked to the batch above)' : ''}.</span>
-                        </div>
-                    `;
+                            <span class="fs-10 text-muted">${isContinuous ? 'Optional manual override' : 'Each scanned barcode or comma/newline registers 1 unique Serial Number'}${isBatchTracked ? ' (or fill per batch when splitting batches)' : ''}.</span>
                         </div>
                     `;
                 }
@@ -1097,11 +1112,16 @@
             var batchCount = container.children('.batch-split-row').length;
             var nextNum = (batchCount + 1).toString().padStart(2, '0');
             var batchNo = 'BAT-' + prodCode.replace(/[^a-zA-Z0-9]/g, '') + '-' + nextNum;
-
             var defaultMfg = new Date().toISOString().split('T')[0];
-            var nextYear = new Date();
-            nextYear.setFullYear(nextYear.getFullYear() + 1);
-            var defaultExp = nextYear.toISOString().split('T')[0];
+            // Inherit common expiry date from primary batch row (auto-fill, overridable per row)
+            var primaryExp = container.find('.batch-split-row:first input[name$="[expiry_date]"]').val() || '';
+            var isAlsoSerial = $('#serial_input_' + idx).length > 0;
+
+            var serialBoxHtml = isAlsoSerial ? `
+                        <div class="col-12 mt-1">
+                            <label class="fs-10 text-primary mb-0 fw-semibold">Serial Numbers for this Batch (comma/newline; optional per-serial override)</label>
+                            <textarea class="form-control form-control-sm font-monospace fs-11 batch-serial-textarea" data-idx="${idx}" name="items[${idx}][batches][${batchCount}][serial_numbers]" rows="1" placeholder="SN-001, SN-002..."></textarea>
+                        </div>` : '';
 
             var newRowHtml = `
                 <div class="batch-split-row border p-2 rounded-3 bg-white shadow-xs mt-2" data-batch-idx="${batchCount}">
@@ -1132,20 +1152,39 @@
                         <div class="col-md-3">
                             <label class="fs-10 text-muted mb-0 fw-semibold">Expiry Date</label>
                             <input type="date" 
-                                   class="form-control form-control-sm text-dark fs-11" 
+                                   class="form-control form-control-sm text-dark fs-11 batch-expiry-input" 
                                    name="items[${idx}][batches][${batchCount}][expiry_date]" 
-                                   value="${defaultExp}">
+                                   value="${primaryExp}">
                         </div>
                         <div class="col-md-1 text-center pt-3">
                             <button type="button" class="btn btn-xs btn-link text-danger remove-batch-subrow-btn p-0 border-0" title="Remove Batch Line">
                                 <i class="feather-trash-2 fs-14"></i>
                             </button>
                         </div>
+                        ${serialBoxHtml}
                     </div>
                 </div>
             `;
 
             container.append(newRowHtml);
+            // If primary batch row exists and this item is batch+serial, also ensure row 0 has its own per-batch serial box
+            if (isAlsoSerial && !container.find('.batch-split-row:first textarea[name$="[serial_numbers]"]').length) {
+                container.find('.batch-split-row:first .row:first').append(`
+                    <div class="col-12 mt-1">
+                        <label class="fs-10 text-primary mb-0 fw-semibold">Serial Numbers for this Batch (comma/newline)</label>
+                        <textarea class="form-control form-control-sm font-monospace fs-11 batch-serial-textarea" data-idx="${idx}" name="items[${idx}][batches][0][serial_numbers]" rows="1" placeholder="SN-001, SN-002..."></textarea>
+                    </div>
+                `);
+            }
+        });
+
+        // Auto-propagate primary batch expiry to blank sibling batch rows (user can still override each row)
+        $(document).on('change', '.batch-split-row:first input[name$="[expiry_date]"]', function () {
+            var val = $(this).val();
+            if (!val) return;
+            $(this).closest('.d-grid').find('.batch-split-row:not(:first) input[name$="[expiry_date]"]').each(function () {
+                if (!$(this).val()) $(this).val(val);
+            });
         });
 
         $(document).on('click', '.remove-batch-subrow-btn', function() {
@@ -1256,13 +1295,12 @@
             $('.grn-item-row').each(function() {
                 var row = $(this);
                 var idx = row.data('idx');
-                var accVal = Math.round(parseFloat(row.find('.cell-accepted').text()) || 0);
+                var accVal = parseFloat(row.find('.cell-accepted').text()) || 0;
                 var serialTextarea = $('#serial_input_' + idx);
                 var prodId = serialTextarea.data('product-id') || row.find('.product-select-dropdown').val() || row.find('input[name$="[product_id]"]').val();
 
                 if (serialTextarea.length && accVal > 0) {
-                    var text = serialTextarea.val() || '';
-                    var items = text.split(/[\r\n,]+/).map(s => s.trim()).filter(s => s.length > 0);
+                    var items = collectLineSerials(idx);
                     
                     var counts = {};
                     var internalDups = [];
@@ -1325,18 +1363,23 @@
             $('.grn-item-row').each(function() {
                 var row = $(this);
                 var idx = row.data('idx');
-                var accVal = Math.round(parseFloat(row.find('.cell-accepted').text()) || 0);
+                var accVal = parseFloat(row.find('.cell-accepted').text()) || 0;
                 var serialTextarea = $('#serial_input_' + idx);
                 
                 if (serialTextarea.length && accVal > 0) {
-                    var text = serialTextarea.val() || '';
-                    var items = text.split(/[\r\n,]+/).map(s => s.trim()).filter(s => s.length > 0);
+                    var isContinuous = String(serialTextarea.attr('data-is-continuous') || '0') === '1';
+                    var items = collectLineSerials(idx);
                     var uniqueSerials = [...new Set(items)];
-                    if (uniqueSerials.length < accVal) {
+                    var requiredCount = getExpectedSerialCount(idx, accVal);
+                    // Continuous UOMs allow blank serials (auto-generated on backend per Option C4)
+                    if (isContinuous && uniqueSerials.length === 0) {
+                        return;
+                    }
+                    if (!isContinuous && uniqueSerials.length < requiredCount) {
                         hasSerialError = true;
                         if (firstSerialErrorIdx === null) {
                             firstSerialErrorIdx = idx;
-                            serialRequiredCount = accVal;
+                            serialRequiredCount = requiredCount;
                             serialEnteredCount = uniqueSerials.length;
                         }
                     }
@@ -1377,15 +1420,53 @@
 
         var serialCheckTimers = {};
 
-        $(document).on('input change', '.serial-textarea', function() {
-            var textarea = $(this);
-            var idx = textarea.data('idx');
+        function collectLineSerials(idx) {
+            var all = [];
+            var mainTa = $('#serial_input_' + idx);
+            if (mainTa.length) {
+                (mainTa.val() || '').split(/[\r\n,;]+/).forEach(function (s) {
+                    s = s.trim();
+                    if (s.length > 0) all.push(s);
+                });
+            }
+            $('.batch-serial-textarea[data-idx="' + idx + '"], textarea[name^="items[' + idx + '][batches]["][name$="[serial_numbers]"]').each(function () {
+                ($(this).val() || '').split(/[\r\n,;]+/).forEach(function (s) {
+                    s = s.trim();
+                    if (s.length > 0) all.push(s);
+                });
+            });
+            return all;
+        }
+
+        function getExpectedSerialCount(idx, accVal) {
+            var ta = $('#serial_input_' + idx);
+            var isContinuous = String(ta.attr('data-is-continuous') || '0') === '1';
+            if (!isContinuous) {
+                return Math.round(accVal);
+            }
+            var mode = ta.attr('data-sizing-mode') || 'flexible';
+            var chunk = 0;
+            if (mode === 'semi_fixed') {
+                chunk = parseFloat(ta.attr('data-qty-per-serial') || '0');
+            } else {
+                chunk = parseFloat($('input[name="items[' + idx + '][serial_base_qty]"]').val() || '0');
+            }
+            if (chunk > 0) {
+                return Math.max(1, Math.ceil((accVal - 0.0001) / chunk));
+            }
+            return accVal > 0 ? 1 : 0;
+        }
+
+        function refreshLineSerialStatus(idx) {
+            var textarea = $('#serial_input_' + idx);
+            if (!textarea.length) return;
             var row = $('tr.grn-item-row[data-idx="' + idx + '"]');
             var prodId = textarea.data('product-id') || row.find('.product-select-dropdown').val() || row.find('input[name$="[product_id]"]').val();
-            var text = textarea.val();
-            var accVal = Math.round(parseFloat(row.find('.cell-accepted').text()) || 0);
+            var accRaw = parseFloat(row.find('.cell-accepted').text()) || 0;
+            var isContinuous = String(textarea.attr('data-is-continuous') || '0') === '1';
+            var accVal = getExpectedSerialCount(idx, accRaw);
 
-            var items = text.split(/[\r\n,]+/).map(s => s.trim()).filter(s => s.length > 0);
+            var items = collectLineSerials(idx);
             var uniqueSerials = [...new Set(items)];
             var count = uniqueSerials.length;
 
@@ -1426,6 +1507,10 @@
                         badge.removeClass('bg-soft-success text-success bg-soft-danger text-danger')
                              .addClass('bg-soft-warning text-warning')
                              .text(count + ' / ' + accVal + ' Serials Entered');
+                    } else if (isContinuous) {
+                        badge.removeClass('bg-soft-success text-success bg-soft-danger text-danger')
+                             .addClass('bg-soft-warning text-warning')
+                             .text('0 / ' + accVal + ' Serial(s) — auto-gen if blank');
                     } else {
                         badge.removeClass('bg-soft-success text-success bg-soft-danger text-danger')
                              .addClass('bg-soft-warning text-warning')
@@ -1455,6 +1540,16 @@
                     });
                 }, 350);
             }
+        }
+
+        $(document).on('input change', '.serial-textarea, .batch-serial-textarea, .serial-base-qty-input', function() {
+            var el = $(this);
+            var idx = el.data('idx');
+            if (idx === undefined) {
+                var m = (el.attr('name') || '').match(/^items\[(\d+)\]/);
+                if (m) idx = m[1];
+            }
+            if (idx !== undefined) refreshLineSerialStatus(idx);
         });
 
         $(document).on('input change', '.input-receive, .input-reject, .input-unit-rate', function() {

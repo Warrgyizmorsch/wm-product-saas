@@ -837,6 +837,35 @@ class MesExecutionService
                     'remarks' => $data['remarks'] ?? null,
                 ]);
 
+                // Wire consumption_overrides & output_splits cleanly on completeOperation() too (Gap 4)
+                if ($produced > 0 && $schedOp->order && !$isReworkOp) {
+                    $splits = (array) ($data['output_splits'] ?? []);
+                    if (!empty($splits)) {
+                        if (($schedOp->order->production_mode ?? 'standard') === 'standard') {
+                            throw new InvalidArgumentException('Batch splitting is disabled on standard-mode production orders.');
+                        }
+                        $splitSum = array_sum(array_map(fn ($sp) => max(0.0, (float) ($sp['quantity'] ?? 0)), $splits));
+                        if ($splitSum > ($produced + 0.0001)) {
+                            throw new InvalidArgumentException("Total split batch quantity ({$splitSum}) cannot exceed logged output ({$produced}).");
+                        }
+                    }
+                    $resolvedBatch = $batchId
+                        ? \App\Domains\Production\Models\ProductionBatch::find($batchId)
+                        : app(BatchProductionService::class)->resolveBatchForProgress($schedOp->order, $orderOp, null, $produced);
+                    if ($resolvedBatch) {
+                        $execSvc = app(ProductionExecutionService::class);
+                        $execSvc->recordOperationMaterialConsumptions(
+                            $schedOp->order,
+                            $orderOp,
+                            $progressLog,
+                            $resolvedBatch,
+                            $produced,
+                            (array) ($data['consumption_overrides'] ?? [])
+                        );
+                        $execSvc->generateWipSerialsIfNeeded($schedOp->order, $orderOp, $resolvedBatch, $produced);
+                    }
+                }
+
                 // QF-02: units still waiting for QC (this log's output included) keep the operation open too
                 $waitingForQc = $isQcRequired ? $this->getPendingQcQuantity($orderOp->id) : 0.0;
                 if ($isTargetReached && $isQcRequired && $waitingForQc > 0.0001 && !empty($data['force_complete'])) {

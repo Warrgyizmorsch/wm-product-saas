@@ -584,6 +584,17 @@ class ProductService
                     if ($qty != $oldQty) {
                         if ($qty > $oldQty) {
                             $diff = $qty - $oldQty;
+                            if ($product->track_batch && empty(trim((string) $batchNumber))) {
+                                throw \Illuminate\Validation\ValidationException::withMessages(['batch_number' => "Product '{$product->name}' is batch-tracked and requires a batch number."]);
+                            }
+                            if ($product->track_serial_number) {
+                                if (empty($serialNumbers)) {
+                                    throw \Illuminate\Validation\ValidationException::withMessages(['serial_numbers' => "Product '{$product->name}' is serial-tracked and requires serial number(s)."]);
+                                }
+                                if (count($serialNumbers) !== count(array_unique($serialNumbers))) {
+                                    throw \Illuminate\Validation\ValidationException::withMessages(['serial_numbers' => "Duplicate serial numbers provided for '{$product->name}'."]);
+                                }
+                            }
                             StockService::recordInflow(
                                 $tenantId,
                                 $product->id,

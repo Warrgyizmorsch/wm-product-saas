@@ -286,7 +286,7 @@
                                 <option value="" disabled {{ old('uom_id') ? '' : 'selected' }}>{{ __('inventory.select_unit') }}</option>
                                 <option value="__add_unit__" class="fw-bold text-primary">{{ __('inventory.add_new_unit') }}</option>
                                 @foreach($uoms as $uom)
-                                    <option value="{{ $uom->id }}" data-uom-category="{{ strtolower($uom->category ?? 'goods') }}" {{ old('uom_id') == $uom->id ? 'selected' : '' }}>{{ $uom->name }} ({{ $uom->code }})</option>
+                                    <option value="{{ $uom->id }}" data-uom-category="{{ strtolower($uom->category ?? 'goods') }}" data-uom-code="{{ strtolower($uom->code ?? '') }}" data-uom-name="{{ strtolower($uom->name ?? '') }}" {{ old('uom_id') == $uom->id ? 'selected' : '' }}>{{ $uom->name }} ({{ $uom->code }})</option>
                                 @endforeach
                             </x-ui.odoo-form-ui>
 
@@ -437,15 +437,15 @@
                                     <div class="flex-grow-1">
                                         <div class="form-check form-check-inline mt-1">
                                             <input class="form-check-input" type="checkbox" name="track_serial_number" id="trackSerial" value="1">
-                                            <label class="form-check-label" for="trackSerial">{{ __('inventory.track_serials') }}</label>
+                                            <label class="form-check-label ms-2" for="trackSerial">{{ __('inventory.track_serials') }}</label>
                                         </div>
                                         <div class="form-check form-check-inline mt-1 ms-3">
                                             <input class="form-check-input" type="checkbox" name="track_batch" id="trackBatch" value="1">
-                                            <label class="form-check-label" for="trackBatch">{{ __('inventory.track_batches') }}</label>
+                                            <label class="form-check-label ms-2" for="trackBatch">{{ __('inventory.track_batches') }}</label>
                                         </div>
                                         <div class="form-check form-check-inline mt-1 ms-3">
                                             <input class="form-check-input" type="checkbox" name="track_expiry" id="trackExpiry" value="1" disabled>
-                                            <label class="form-check-label text-muted" id="trackExpiryLabel" for="trackExpiry">Has Expiry Date</label>
+                                            <label class="form-check-label ms-2 text-muted" id="trackExpiryLabel" for="trackExpiry">Has Expiry Date</label>
                                         </div>
                                         <div class="fs-11 text-muted mt-1">Expiry warnings require Batch or Serial tracking. Default outflow order is FIFO.</div>
                                         <div id="serialSizingWrap" class="mt-2 p-2 rounded border bg-light d-none">
@@ -453,11 +453,11 @@
                                             <div class="d-flex flex-wrap gap-3 align-items-center">
                                                 <div class="form-check m-0">
                                                     <input class="form-check-input" type="radio" name="serial_sizing_mode" id="sizingFlexible" value="flexible" checked>
-                                                    <label class="form-check-label fs-12" for="sizingFlexible">Flexible <span class="text-muted fs-11">(enter per GRN/receipt)</span></label>
+                                                    <label class="form-check-label fs-12 ms-2" for="sizingFlexible">Flexible <span class="text-muted fs-11">(enter per GRN/receipt)</span></label>
                                                 </div>
                                                 <div class="form-check m-0">
                                                     <input class="form-check-input" type="radio" name="serial_sizing_mode" id="sizingSemiFixed" value="semi_fixed">
-                                                    <label class="form-check-label fs-12" for="sizingSemiFixed">Semi-Fixed <span class="badge bg-soft-info text-info fs-10 ms-1" title="e.g. 250 Mtr @ 100 generates 100, 100, 50; future receipts never top up old partials">remainder allowed</span></label>
+                                                    <label class="form-check-label fs-12 ms-2" for="sizingSemiFixed">Semi-Fixed <span class="badge bg-soft-info text-info fs-10 ms-1" title="e.g. 250 Mtr @ 100 generates 100, 100, 50; future receipts never top up old partials">remainder allowed</span></label>
                                                 </div>
                                                 <input type="number" step="0.0001" min="0.0001" name="qty_per_serial" id="qtyPerSerialInput" class="form-control form-control-sm d-none" style="width: 150px;" placeholder="Qty / serial">
                                             </div>
@@ -466,6 +466,7 @@
                                 </div>
                                 <script>
                                     (function () {
+                                        const continuousUoms = @json(\App\Domains\Inventory\Services\StockService::CONTINUOUS_UOM_CODES);
                                         const sn = document.getElementById('trackSerial');
                                         const bt = document.getElementById('trackBatch');
                                         const ex = document.getElementById('trackExpiry');
@@ -474,14 +475,34 @@
                                         const sf = document.getElementById('sizingSemiFixed');
                                         const fl = document.getElementById('sizingFlexible');
                                         const qp = document.getElementById('qtyPerSerialInput');
+                                        function isContinuousSelected() {
+                                            const uomSel = document.querySelector('select[name="uom_id"]');
+                                            if (!uomSel || !uomSel.value || uomSel.value === '__add_unit__') return false;
+                                            const opt = uomSel.options[uomSel.selectedIndex];
+                                            if (!opt) return false;
+                                            const code = (opt.dataset.uomCode || '').trim().toLowerCase();
+                                            const name = (opt.dataset.uomName || '').trim().toLowerCase();
+                                            if (code || name) return continuousUoms.includes(code) || continuousUoms.includes(name);
+                                            const m = (opt.textContent || '').match(/\(([^)]+)\)/);
+                                            return m ? continuousUoms.includes(m[1].trim().toLowerCase()) : false;
+                                        }
                                         function sync() {
                                             const any = (sn && sn.checked) || (bt && bt.checked);
                                             if (ex) { ex.disabled = !any; if (!any) ex.checked = false; }
                                             if (exL) exL.classList.toggle('text-muted', !any);
-                                            if (sz) sz.classList.toggle('d-none', !(sn && sn.checked));
-                                            if (qp) qp.classList.toggle('d-none', !(sn && sn.checked && sf && sf.checked));
+                                            const showSizing = Boolean(sn && sn.checked && isContinuousSelected());
+                                            if (sz) sz.classList.toggle('d-none', !showSizing);
+                                            if (qp) qp.classList.toggle('d-none', !(showSizing && sf && sf.checked));
                                         }
                                         [sn, bt, sf, fl].forEach(el => el && el.addEventListener('change', sync));
+                                        const uomSelInit = document.querySelector('select[name="uom_id"]');
+                                        if (uomSelInit) uomSelInit.addEventListener('change', sync);
+                                        document.addEventListener('DOMContentLoaded', function () {
+                                            if (window.jQuery) {
+                                                window.jQuery(document).on('change', 'select[name="uom_id"]', sync);
+                                            }
+                                            sync();
+                                        });
                                         sync();
                                     })();
                                 </script>

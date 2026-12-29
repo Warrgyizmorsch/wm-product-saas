@@ -251,7 +251,30 @@
                                 </td>
                                 <td class="text-center fw-semibold">{{ (float) $item->quantity_planned }} {{ $item->uom?->code ?? $item->product?->uom?->code ?? 'PCS' }}</td>
                                 <td class="text-center text-primary fw-semibold">{{ (float) $item->quantity_reserved }} {{ $item->uom?->code ?? $item->product?->uom?->code ?? 'PCS' }}</td>
-                                <td class="text-center text-success fw-bold">{{ (float) $item->quantity_issued }} {{ $item->uom?->code ?? $item->product?->uom?->code ?? 'PCS' }}</td>
+                                <td class="text-center text-success fw-bold">
+                                    {{ (float) $item->quantity_issued }} {{ $item->uom?->code ?? $item->product?->uom?->code ?? 'PCS' }}
+                                    @if((float) $item->quantity_issued > 0 && $slip->production_order_id)
+                                        @php
+                                            $mrProdIssues = \App\Domains\Production\Models\ProductionOrderIssue::where('tenant_id', $slip->tenant_id)
+                                                ->where('production_order_id', $slip->production_order_id)
+                                                ->where('product_id', $item->product_id)
+                                                ->where('quantity_issued', '>', 0)
+                                                ->with(['remnant:id,remnant_code', 'inventoryBatch:id,batch_number'])
+                                                ->get();
+                                        @endphp
+                                        @if($mrProdIssues->isNotEmpty())
+                                            <div class="d-flex flex-wrap gap-1 justify-content-center mt-1">
+                                                @foreach($mrProdIssues as $mpi)
+                                                    @if($mpi->remnant_id)
+                                                        <span class="badge bg-soft-info text-info fs-10">Remnant: {{ $mpi->remnant?->remnant_code ?? ('#' . $mpi->remnant_id) }}</span>
+                                                    @else
+                                                        <span class="badge bg-light text-dark border fs-10">Full Stock{{ $mpi->inventoryBatch ? ' · ' . $mpi->inventoryBatch->batch_number : '' }}</span>
+                                                    @endif
+                                                @endforeach
+                                            </div>
+                                        @endif
+                                    @endif
+                                </td>
                                 <td class="text-center text-muted fw-semibold">
                                     <span id="avail-stock-label-{{ $item->id }}">{{ (float) $totalAvailableStock }}</span> {{ $item->uom?->code ?? $item->product?->uom?->code ?? 'PCS' }}
                                 </td>

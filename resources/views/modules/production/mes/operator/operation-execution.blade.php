@@ -802,6 +802,15 @@
                         </div>
                     </div>
                 @endif
+                @if(($order->production_mode ?? 'standard') !== 'standard')
+                    <div class="border rounded p-2 bg-light mt-2 fs-11">
+                        <div class="d-flex justify-content-between align-items-center">
+                            <span class="fw-semibold text-dark"><i class="feather-git-branch text-primary me-1"></i>Output Batch Split <span class="text-muted fw-normal">(optional)</span></span>
+                            <button type="button" class="btn btn-xs btn-outline-primary py-0 px-1.5 fs-10" onclick="const w=document.getElementById('exec_output_splits_box'); const i=parseInt(w.dataset.idx||'0',10); w.dataset.idx=i+1; w.classList.remove('d-none'); const d=document.createElement('div'); d.className='d-flex gap-1.5 mt-1'; d.innerHTML=`<input type='number' step='0.0001' min='0.0001' name='output_splits[${i}][quantity]' class='form-control form-control-sm font-monospace' style='width:95px' placeholder='Qty'><input type='text' name='output_splits[${i}][remarks]' class='form-control form-control-sm' placeholder='Batch note'><button type='button' class='btn btn-sm btn-outline-danger px-1.5' onclick='this.parentElement.remove()'>&times;</button>`; w.appendChild(d);">+ Split</button>
+                        </div>
+                        <div id="exec_output_splits_box" data-idx="0" class="d-none"></div>
+                    </div>
+                @endif
                 @if($op->isRework())
                     @php
                         $execIssuedMats = $order->reservations()->with(['product.uom', 'uom'])->where('quantity_issued', '>', 0)->get();

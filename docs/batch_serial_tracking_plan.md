@@ -1,6 +1,6 @@
 # Batch, Serial & Expiry Tracking — Audit & Locked Decisions (2026-12-28)
 
-Status: **All Design Decisions Locked — Ready for Phase 1–4 Sign-Off (No code changed yet)**
+Status: **Phases 1–4 Implemented (Core BE + Migrations + Primary UIs Done; Partial UI Gaps, Skipped Items & Live Browser Testing Logged in Section 6)**
 
 ---
 
@@ -248,3 +248,63 @@ Layer 1 (Outer): Operation / WIP       ← read-only when opened from MES / shop
 - **4b. Standalone QC & Show (`create.blade.php`, `show.blade.php`):** add batch/serial pickers for order-level/final QC; show batch/serial details & `batch_number` on `show.blade.php`.
 - **4c. NCRs (`NcrController`, `ncrs/create.blade.php`, auto-NCR carry-over):** auto-NCRs inherit WIP batch(es) & serial(s); manual NCRs stay completed-order/final-FG only with optional FG batch/serial pickers.
 - **4d. Checks:** `php -l`, `php artisan migrate`, `php artisan view:clear`, route/cache checks, targeted self-checks on critical invariants (FIFO + explicit `$batchId`, pre-save remaining balance, `serial_number_cuts` no double-counting, `standard`-mode split block, remnant issue logging, multi-batch/multi-serial QC → NCR).
+
+---
+
+## 6. Post-Implementation Audit — Status, Skipped Items, Partial Gaps & Risks (2026-12-29)
+
+Migrations executed (`DONE` on `astra_erp_db`):
+- `2026_12_29_100000_add_batch_serial_expiry_and_wip_tracking_schema` (plus live FK `pome_prod_sn_fk` verified)
+- `2026_12_29_101500_add_tracking_columns_to_goods_receipt_note_items`
+
+Verified: **37/37 modified PHP files passed `php -l`**, `view:clear` & `route:clear` succeeded, **32/32 transactional invariant assertions passed** (rolled back cleanly).
+
+### Implementation Status Matrix
+- **1A Expiry (`track_expiry`, FIFO default, no `now()->addYear()`, `serial_numbers` mfg/expiry):** ⚠️ **Partial** — DB, `StockService`, Product create/edit, and `lang/en/inventory.php` done. Still remaining: `lang/bg/inventory.php` & `lang/hi/inventory.php`, JS lines `497`/`519` in `dispatches/create.blade.php` (still overwrite dropdown with FEFO text on AJAX load), and GRN **common batch expiry auto-fill + per-serial unique expiry override** UI.
+- **1B `D1`, `D1a` (`IMP-BAT-`/`IMP-SN-`), `D1c` (optional serials):** ⚠️ **Partial** — `StockService` BE done & verified. Still remaining: outflow UI prompt/warning offering optional pick of unissued serials when `track_serial_number = false`.
+- **1C `D2` (`batch_and_serial`, explicit `$batchId`, `D2a`):** ⚠️ **Partial** — `StockService` & `DispatchOrderService` BE done & verified; `grns/create.blade.php` renders both Batch & Serial. Still remaining: per-batch serial inputs when splitting 1 GRN line into 2+ batches, and inline 3-choice `D2a` modal/UI on insufficient batch qty (currently returns clear validation error message).
+- **1D `C4` Continuous UOM (`Semi-Fixed` / `Flexible`):** ⚠️ **Partial** — DB, Product form, `StockService::generateSerialAllocations()`, and partial cut BE done & verified. Still remaining: GRN / FG Receipt UI fields for per-entry **Flexible base qty** and **per-serial custom qty**.
+- **1E–1F `serial_number_cuts` + Hybrid Rule + Whole-Piece Transfers:** ✅ **Done** (verified in MySQL transaction).
+- **1G `D3` Revised (`production_mode` decoupled from FG) & FG Receipt:** ⚠️ **Partial** — `receiveFinishedGoods()`, `receiveFg()`, and `#receiptModal` done. Still remaining: structured **per-serial rename** UI (currently one override textarea) and **Final OP FG batch/serial split** controls inside Log Progress.
+- **1H Dispatch `Auto` button warning:** ✅ **Done** (`Confirm physical match` badge added beside `.auto-fill-serials-btn`).
+- **1I Per-OP WIP Batches, Guards, No `overflowBatch`, Option C + Option 2, Pre-Save Balance:** ⚠️ **Partial** — BE + `batch-production.blade.php` + `operation-execution.blade.php` override picker (pre-save committed balances) + `orders/show.blade.php` `Source` column done. Still remaining: `MesExecutionService::completeOperation()` forwarding `consumption_overrides`/`output_splits`, `output_splits[]` UI inputs in Log Progress modal, **BOM screen WIP-flow note**, and **`material-requests/show.blade.php` post-issue source badge column**.
+- **1I Material Disposition (`SCRAP`, `OFFCUT`, `RETURN`, `EXTRA USED`):** ⚠️ **Partial** — `RETURN` (required batch/serial/remnant) and `EXTRA USED` (source lot/remnant + `All serials` vs `Specific serial(s)`, **no** scrap prompt) done. Still remaining: source lot/serial/remnant dropdowns in **`SCRAP`** and **`OFFCUT`** tab HTML panels (`MesController` BE already accepts them).
+- **2 Opening Stock FE/BE extra guards:** ❌ **Not done** — `opening-stock.blade.php` & `ProductService::saveOpeningStock()` untouched (rely on `StockService::recordInflow()` throwing on missing batch/serial).
+- **2.1 All 5 Stage 1 Bonus Bugs:** ✅ **Done** (`MesController` single-row scrap GL + explicit `inventory_batch_id`/`production_batch_id`, `MaterialRequestController` + `RemnantAllocationService` remnant `ProductionOrderIssue`/reservation/WIP cost/readiness, `ReworkService::resolveIssuedUnitCost()` positive-only average, `BatchProductionService::recordComponentConsumptionGenealogy()` dedupe fix).
+- **4 `D3e` (PO Detail read-only + WIP split guards):** ✅ **Done** (`orders/show.blade.php` tabs read-only; `BatchProductionController` & `BatchProductionService` block `standard`-mode splits/merges & pre-production creation; `batch-production.blade.php` hides Split button in `standard` mode).
+- **4 `D5` (3-layer QC & NCRs; GRN QC out of scope):** ✅ **Done** (pending live browser verification). Note: `inspections/operation.blade.php` supports multi-batch & multi-serial checkboxes + FIFO warning; standalone `inspections/create.blade.php` has single optional batch + serial dropdowns for order/final QC.
+
+### Follow-Up Update: All 7 Partial Gaps Closed (2026-12-29)
+- **Gap 1 (Dispatch JS FEFO wording):** Updated `dispatches/create.blade.php` lines `497`/`519` to FIFO + expiry warnings (no silent FEFO wording).
+- **Gap 2 (GRN UI depth):** `grns/create.blade.php` now adds **per-batch serial textareas** when splitting `batch_and_serial` lines, **primary-row expiry auto-propagation** to sibling batch rows (overridable per row), and **Flexible `serial_base_qty`** input wired into `GoodsReceiptNoteService::storeGrn()` (`StockService::generateSerialAllocations()`).
+- **Gap 3 (`D1c` / `D2a` UI polish):** `dispatches/create.blade.php` now shows an inline 3-choice `D2a` warning when a chosen batch has `available_qty < dispatchQty`, and a non-blocking `D1c` hint badge when optional unissued serials exist on an untracked product.
+- **Gap 4 (`completeOperation()`):** `MesExecutionService::completeOperation()` now enforces `output_splits` rules and calls `ProductionExecutionService::recordOperationMaterialConsumptions()` (made `public`) with `consumption_overrides`.
+- **Gap 5 (Log Progress splits & FG rename pairs):** `operation-execution.blade.php` adds optional `+ Split` (`output_splits[]`) hidden in `standard` mode; `#receiptModal` in `orders/show.blade.php` shows structured `WIP SN → FG SN` rename inputs (`serial_renames[...]`) when final OP WIP serials exist.
+- **Gap 6 (`SCRAP` / `OFFCUT` source pickers):** `material-disposition-modal.blade.php` now renders issued-lot & issued-remnant dropdowns inside `SCRAP` and `OFFCUT` panels, persisted in both single-row and multi-row paths of `MesController`.
+- **Gap 7 (Small omissions):** Added FE/BE batch/serial guards in `opening-stock.blade.php` & `ProductService::saveOpeningStock()` (Single branch; Variant branch relies on `StockService::recordInflow()`), WIP-flow rule note on `bom/create.blade.php` & `bom/edit.blade.php`, post-issue `Full Stock`/`Remnant: REM-...` badges on `sales/material-requests/show.blade.php`, and updated `FEFO` keys in `lang/bg/inventory.php` & `lang/hi/inventory.php`.
+- **Remaining:** Live E2E QA in progress — see **`docs/e2e_qa_testing_guide.md`** for exact step log, `GA-*` live test records, Bugs `#1`–`#16` fixed, open Bug `#17`, `PRO#16 OP#42` submit check, and resume checkpoint (2026-12-29).
+
+### Risks to Keep in Mind
+- Two new migrations ran directly against live `astra_erp_db`.
+- `StockService::recordInflow()` and `StockService::recordOutflow()` now enforce stricter batch/serial rules — any existing seeders or legacy callers passing tracked products without batch/serial codes will throw `ValidationException` instead of saving null codes.
+- Pre-existing `ProductionOrderIssue` rows created before this change have `serial_numbers = null` and `remnant_id = null` (displayed as `Full Stock`).
+- Auto-selecting serials FIFO on a QC **fail** can tag the wrong physical unit if an inspector ignores the warning.
+
+### End-to-End Manual Test Flow
+1. **Product Setup (`/inventory/products/create` & edit):** Create/edit (a) `batch` only + `track_expiry` OFF, (b) `batch_and_serial` + `track_expiry` ON, (c) continuous UOM (`Mtr`) + `serial` + `Semi-Fixed` (`100 Mtr`). Verify `Has Expiry Date` disables when both Batch & Serial are unchecked. Check menu says **Batches & Expiry** (no `FEFO`).
+2. **Purchase GRN (`/purchase/grns/create` & edit):** Receive `batch_and_serial` item — confirm **both** Batch and Serial sections appear; test duplicate serial rejection; test saving Draft GRN → Edit → Approve keeps batch/serials.
+3. **Stock Transfer & Adjustment (`/inventory/transfers/create`, `/inventory/adjustments/create`):** Verify `batch_and_serial` validates both batch & serial; test **partial serial transfer** is blocked; test partial Adjustment Deduction creates a `serial_number_cuts` row without duplicating stock.
+4. **Sales Dispatch (`/sales/dispatches/create`):** Confirm **Confirm physical match** badge beside **Auto**; test explicit batch selection (and insufficient-batch error); test dispatching partial continuous-UOM serial (`30` from `100 Mtr` roll → roll drops to `70 Mtr`, stays `Available`, creates cut `SN-...-01`). *(Note: watch for JS FEFO wording on lines 497/519.)*
+5. **Production Issue + Remnant Issue (`/inventory/material-requests/{id}` & `/production/orders/{id}`):** Issue both full stock and a remnant → verify PO **Issued Materials** tab shows `Full Stock` (with batch/serial) and `Remnant: REM-...`, and `reservation.quantity_issued` + WIP `material_cost` update.
+6. **Production WIP & Log Progress (`/production/mes/...`):**
+   - On a `standard`-mode order: confirm Split button is hidden on `batch-production.blade.php` and hitting `split`/`create` is rejected server-side; confirm OP1 & OP2 each get their own read-only WIP batch.
+   - On a `batch`/`serial`-mode order with 2 issued raw-material lots (`A: 100`, `B: 100`): open **Log Progress**, expand *"Change batch / serial / remnant"*, verify pre-save balance shows **full committed qty (`100`/`100`)**, log `60` on FIFO → reopen next log and verify `A: 40`, `B: 100`. Verify logging above remaining target is hard-blocked (no overflow batch).
+7. **Material Disposition (`SCRAP`, `OFFCUT`, `RETURN`, `EXTRA USED`):**
+   - On `RETURN`: verify tracked item requires picking exact issued batch/serial/remnant.
+   - On `EXTRA USED` (serial mode): verify `All serials equally` vs `Specific serial(s)` renders (and **no** scrap prompt appears).
+   - On `SCRAP` (single-row / multi-row): verify `scrap_stocks` row + GL entry post.
+8. **3-Layer QC, NCR & FG Receipt (`/production/quality/operation-inspection/{op}`, `/production/ncrs/create`, `/production/orders/{id}`):**
+   - Verify `standard` QC shows read-only WIP strip; `batch` QC shows checkboxes (`1`/some/all); `serial` QC shows serial checkboxes + FIFO warning.
+   - Fail a QC record → confirm auto-raised NCR inherits batch(es) & serial(s).
+   - Check `/production/ncrs/create` only lists completed/closed orders + optional FG batch/serial pickers.
+   - Run **Receive FG** (`#receiptModal`) on a batch/serial-tracked FG and verify Inventory batch/serials populate cleanly.

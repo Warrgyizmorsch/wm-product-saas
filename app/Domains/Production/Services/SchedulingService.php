@@ -1385,6 +1385,7 @@ class SchedulingService
     {
         $overlapping = $bookings->filter(
             fn($b) =>
+            $b->planned_start && $b->planned_finish &&
             $b->planned_start->lt($wEnd) && $b->planned_finish->gt($wStart)
         )->sortBy('planned_start');
 

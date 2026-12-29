@@ -265,31 +265,7 @@ class ProductionExecutionService
             // Record per-OP raw-material consumption ledger (BOM norm × $produced, FIFO default with optional overrides)
             if ($produced > 0) {
                 $this->recordOperationMaterialConsumptions($order, $op, $log, $batch, $produced, $consumptionOverrides);
-
-                // Option C ultra-thin WIP serials: generate only when order production_mode uses serials
-                $mode = (string) ($order->production_mode ?? 'standard');
-                if (in_array($mode, ['serial', 'batch_and_serial'], true) && !$op->isRework()) {
-                    $intCount = (int) round($produced);
-                    if ($intCount > 0) {
-                        $prefix = 'WIP-' . preg_replace('/[^A-Za-z0-9]/', '', (string) $order->order_number) . '-OP' . $op->sequence . '-';
-                        $existingCnt = ProductionSerialNumber::withoutGlobalScopes()
-                            ->where('tenant_id', $order->tenant_id)
-                            ->where('serial_number', 'like', $prefix . '%')
-                            ->count();
-                        $serials = app(SerialNumberService::class)->generateSerials(
-                            (int) $order->tenant_id,
-                            (int) $order->id,
-                            (int) ($op->source_product_id ?? $order->product_id),
-                            $intCount,
-                            $prefix,
-                            $existingCnt + 1,
-                            $batch->id
-                        );
-                        foreach ($serials as $sn) {
-                            $sn->update(['current_operation_id' => $op->id]);
-                        }
-                    }
-                }
+                $this->generateWipSerialsIfNeeded($order, $op, $batch, $produced);
             }
 
             // Record physical SFG consumption for cross-assembly dependencies (Rule 7 & Rule 8, F-03)
@@ -986,7 +962,40 @@ class ProductionExecutionService
      * Record per-OP raw-material consumptions strictly at BOM norm × $produced (zero extra qty allowed here).
      * Uses explicit lot/serial/remnant overrides when given, otherwise FIFO across the order's issued pool.
      */
-    private function recordOperationMaterialConsumptions(
+    public function generateWipSerialsIfNeeded(
+        ProductionOrder $order,
+        ProductionOrderOperation $op,
+        ProductionBatch $batch,
+        float $produced
+    ): void {
+        $mode = (string) ($order->production_mode ?? 'standard');
+        if (!in_array($mode, ['serial', 'batch_and_serial'], true) || $op->isRework()) {
+            return;
+        }
+        $intCount = (int) round($produced);
+        if ($intCount <= 0) {
+            return;
+        }
+        $prefix = 'WIP-' . preg_replace('/[^A-Za-z0-9]/', '', (string) $order->order_number) . '-OP' . $op->sequence . '-';
+        $existingCnt = ProductionSerialNumber::withoutGlobalScopes()
+            ->where('tenant_id', $order->tenant_id)
+            ->where('serial_number', 'like', $prefix . '%')
+            ->count();
+        $serials = app(SerialNumberService::class)->generateSerials(
+            (int) $order->tenant_id,
+            (int) $order->id,
+            (int) ($op->source_product_id ?? $order->product_id),
+            $intCount,
+            $prefix,
+            $existingCnt + 1,
+            $batch->id
+        );
+        foreach ($serials as $sn) {
+            $sn->update(['current_operation_id' => $op->id]);
+        }
+    }
+
+    public function recordOperationMaterialConsumptions(
         ProductionOrder $order,
         ProductionOrderOperation $op,
         ProductionOrderProgressLog $log,

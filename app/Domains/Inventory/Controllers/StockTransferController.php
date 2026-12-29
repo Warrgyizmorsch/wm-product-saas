@@ -212,7 +212,8 @@ class StockTransferController extends Controller
                         referenceType: 'StockTransfer',
                         referenceId: $transfer->id,
                         referenceItemId: $transferItem->id,
-                        selectedSerials: $serialArray ?? []
+                        selectedSerials: $serialArray ?? [],
+                        batchId: !empty($item['batch_id']) ? (int) $item['batch_id'] : null
                     );
                 }
 
@@ -249,6 +250,17 @@ class StockTransferController extends Controller
             }
 
             foreach ($lockedTransfer->items as $item) {
+                // Release the transfer reservation first so batch/warehouse available_qty isn't double-decremented
+                StockService::releaseStock(
+                    tenantId: $tenantId,
+                    productId: $item->product_id,
+                    warehouseId: $lockedTransfer->from_warehouse_id,
+                    qty: (float) $item->quantity,
+                    referenceType: 'StockTransfer',
+                    referenceId: $lockedTransfer->id,
+                    referenceItemId: $item->id
+                );
+
                 // Record stock outflow from source warehouse
                 StockService::recordOutflow(
                     tenantId: $tenantId,

@@ -126,6 +126,7 @@ class DispatchOrderController extends Controller
             'sku' => $p->sku ?: '',
             'track_serial_number' => (bool) $p->track_serial_number,
             'track_batch' => (bool) $p->track_batch,
+            'is_continuous_uom' => \App\Domains\Inventory\Services\StockService::isContinuousUom($p),
         ])->values()->all();
 
         $autoCode = Transporter::nextAutoCode((int) $tenantId);
@@ -193,9 +194,18 @@ class DispatchOrderController extends Controller
             $query->orderByRaw("CASE WHEN material_requirement_item_id = {$mrItemId} THEN 0 ELSE 1 END");
         }
 
-        $serials = $query->orderBy('serial_number')->pluck('serial_number');
+        $rows = $query->orderBy('serial_number')->get(['serial_number', 'current_quantity']);
+        $serials = $rows->pluck('serial_number')->values();
+        $serialQuantities = [];
+        foreach ($rows as $r) {
+            $serialQuantities[$r->serial_number] = (float) ($r->current_quantity ?? 1.0);
+        }
 
-        return response()->json(['success' => true, 'serials' => $serials]);
+        return response()->json([
+            'success' => true,
+            'serials' => $serials,
+            'serial_quantities' => $serialQuantities,
+        ]);
     }
 
     public function getAvailableBatches(Request $request): JsonResponse
@@ -297,11 +307,23 @@ class DispatchOrderController extends Controller
                 $rawSn = $itemData['serial_numbers'] ?? '';
                 $serials = is_array($rawSn) ? $rawSn : array_values(array_filter(array_map('trim', preg_split('/[\r\n,;]+/', (string)$rawSn))));
                 $qty = (float) $itemData['quantity'];
-                if (count($serials) < $qty) {
-                    return redirect()->back()->withInput()->with('error', "Product '{$product->name}' is serial-tracked. Please enter all " . (int)$qty . " serial number(s) (currently entered: " . count($serials) . ").");
+                $isCont = \App\Domains\Inventory\Services\StockService::isContinuousUom($product);
+                if (empty($serials)) {
+                    return redirect()->back()->withInput()->with('error', "Product '{$product->name}' is serial-tracked. Please select serial number(s).");
                 }
                 if (count(array_unique($serials)) !== count($serials)) {
                     return redirect()->back()->withInput()->with('error', "Duplicate serial numbers are not allowed for product '{$product->name}'.");
+                }
+                if ($isCont) {
+                    $covered = (float) \App\Domains\Inventory\Models\SerialNumber::where('tenant_id', $tenantId)
+                        ->where('product_id', $product->id)
+                        ->whereIn('serial_number', $serials)
+                        ->sum('current_quantity');
+                    if ($covered + 0.0001 < $qty) {
+                        return redirect()->back()->withInput()->with('error', "Product '{$product->name}' selected roll(s) only cover {$covered} (requested {$qty}). Select additional roll(s).");
+                    }
+                } elseif (count($serials) < $qty) {
+                    return redirect()->back()->withInput()->with('error', "Product '{$product->name}' is serial-tracked. Please enter all " . (int)$qty . " serial number(s) (currently entered: " . count($serials) . ").");
                 }
 
                 $validSerials = \App\Domains\Inventory\Models\SerialNumber::query()

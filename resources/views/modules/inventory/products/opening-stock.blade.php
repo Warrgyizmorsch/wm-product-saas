@@ -407,6 +407,41 @@
     /* ── Initial grand total ─────────────────────────────────────────────── */
     recalcGrand();
 
+    /* ── Client-side batch/serial validation (mirrors BE saveOpeningStock) ─ */
+    document.getElementById('openingStockForm')?.addEventListener('submit', function (e) {
+        const trackBatch = @json((bool) $product->track_batch);
+        const trackSerial = @json((bool) $product->track_serial_number);
+        if (!trackBatch && !trackSerial) return;
+        const rows = document.querySelectorAll('#stock-lines-body .stock-line-row');
+        const seenAll = new Set();
+        let err = null;
+        rows.forEach(function (row) {
+            if (err) return;
+            const qty = parseFloat(row.querySelector('.qty-input')?.value) || 0;
+            if (qty <= 0) return;
+            if (trackBatch) {
+                const bn = (row.querySelector('.batch-input')?.value || '').trim();
+                if (!bn) err = 'Batch number is required for every line with quantity > 0.';
+            }
+            if (!err && trackSerial) {
+                const raw = (row.querySelector('.serials-input')?.value || '').trim();
+                const sns = raw ? raw.split(/[\r\n,;]+/).map(s => s.trim()).filter(Boolean) : [];
+                if (sns.length === 0) err = 'Serial number(s) are required for every line with quantity > 0.';
+                else if (new Set(sns).size !== sns.length) err = 'Duplicate serial numbers entered on the same line.';
+                else {
+                    for (const sn of sns) {
+                        if (seenAll.has(sn)) { err = `Duplicate serial number '${sn}' across lines.`; break; }
+                        seenAll.add(sn);
+                    }
+                }
+            }
+        });
+        if (err) {
+            e.preventDefault();
+            alert('Validation Error: ' + err);
+        }
+    });
+
 })();
 </script>
 @endpush

@@ -361,6 +361,7 @@ return array (
   'inventory_stock_transfers' => 'Inventory / Stock Transfers',
   'stock_transfers_create' => 'Inventory / Stock Transfers / Create',
   'stock_transfers_details' => 'Inventory / Stock Transfers / Details',
+  'back_to_transfers' => 'Back to Transfers',
   'new_transfer' => 'New Transfer',
   'all_transfers' => 'All Transfers',
   'draft' => 'Draft',

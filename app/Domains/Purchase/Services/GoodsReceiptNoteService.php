@@ -144,6 +144,15 @@ class GoodsReceiptNoteService
                     $serialNumbers = preg_split('/[\r\n,;]+/', (string)$snRaw);
                 }
                 $serialNumbers = array_values(array_filter(array_map('trim', $serialNumbers)));
+                $serialBaseQty = !empty($item['serial_base_qty']) ? (float) $item['serial_base_qty'] : null;
+                $serialMeta = [];
+                if ($product && $product->track_serial_number && empty($serialNumbers) && empty($item['batches']) && StockService::isContinuousUom($product)) {
+                    $gen = StockService::generateSerialAllocations($product, $qtyAccepted, $serialBaseQty, strtoupper(preg_replace('/[^A-Za-z0-9]/', '', (string) ($product->sku ?: 'SN'))) . '-', $tenantId);
+                    foreach ($gen as $g) {
+                        $serialNumbers[] = $g['serial_number'];
+                        $serialMeta[$g['serial_number']] = ['quantity' => $g['quantity']];
+                    }
+                }
 
                 // Validate that serial numbers are not duplicated internally or already present in inventory
                 if ($product && $product->track_serial_number && count($serialNumbers) > 0) {
@@ -216,6 +225,7 @@ class GoodsReceiptNoteService
                             throw new \Exception("Total batch allocation quantity ({$sumBatchQty}) cannot exceed accepted item quantity ({$qtyAccepted}) for product '{$prodName}'.");
                         }
                         $seenBatchSerials = [];
+                        $allRecordedBatchSerials = [];
                         foreach ($item['batches'] as $b) {
                             $bQty = (float)($b['received_qty'] ?? 0);
                             if ($bQty <= 0) continue;
@@ -227,9 +237,20 @@ class GoodsReceiptNoteService
                                 ? $bSnRaw
                                 : preg_split('/[\r\n,;]+/', (string) $bSnRaw);
                             $bSerials = array_values(array_filter(array_map('trim', $bSerials)));
+                            $bSerialMeta = [];
                             // If single batch row and no per-batch serials passed, reuse line-level serials
                             if (empty($bSerials) && count($item['batches']) === 1 && !empty($serialNumbers)) {
                                 $bSerials = $serialNumbers;
+                                $bSerialMeta = $serialMeta;
+                            }
+                            // Option C4: auto-generate continuous-UOM serials per batch when left blank
+                            if ($product && $product->track_serial_number && empty($bSerials) && StockService::isContinuousUom($product)) {
+                                $genPrefix = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', (string) ($product->sku ?: 'SN'))) . '-';
+                                $gen = StockService::generateSerialAllocations($product, $bQty, $serialBaseQty, $genPrefix, $tenantId);
+                                foreach ($gen as $g) {
+                                    $bSerials[] = $g['serial_number'];
+                                    $bSerialMeta[$g['serial_number']] = ['quantity' => $g['quantity']];
+                                }
                             }
                             if ($product && $product->track_serial_number) {
                                 $bDup = array_intersect($seenBatchSerials, $bSerials);
@@ -237,6 +258,7 @@ class GoodsReceiptNoteService
                                     throw new \Exception("Duplicate serial numbers across batches for '{$product->name}': " . implode(', ', $bDup));
                                 }
                                 $seenBatchSerials = array_merge($seenBatchSerials, $bSerials);
+                                $allRecordedBatchSerials = array_merge($allRecordedBatchSerials, $bSerials);
                             }
 
                             StockService::recordInflow(
@@ -250,8 +272,13 @@ class GoodsReceiptNoteService
                                 $bNo ?: null,
                                 $bSerials,
                                 $bMfg,
-                                $bExp
+                                $bExp,
+                                $bSerialMeta,
+                                $serialBaseQty
                             );
+                        }
+                        if (!empty($allRecordedBatchSerials) && empty($grnItem->serial_numbers)) {
+                            $grnItem->update(['serial_numbers' => $allRecordedBatchSerials]);
                         }
                     } else {
                         StockService::recordInflow(
@@ -265,7 +292,9 @@ class GoodsReceiptNoteService
                             $batchNumber,
                             $serialNumbers,
                             $mfgDate,
-                            ($product?->track_expiry && $expiryDate) ? $expiryDate : null
+                            ($product?->track_expiry && $expiryDate) ? $expiryDate : null,
+                            $serialMeta,
+                            $serialBaseQty
                         );
                     }
                 }

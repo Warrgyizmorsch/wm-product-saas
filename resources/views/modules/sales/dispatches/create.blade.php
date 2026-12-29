@@ -489,20 +489,21 @@
                 $select.select2('destroy');
             }
 
-            batchSelect.innerHTML = '<option value="">Loading FEFO batches...</option>';
+            batchSelect.innerHTML = '<option value="">Loading FIFO batches...</option>';
 
             fetch(`{{ route('sales.dispatches.available-batches') }}?product_id=${productId}&warehouse_id=${warehouseId}`)
                 .then(res => res.json())
                 .then(data => {
-                    batchSelect.innerHTML = '<option value="">-- Auto-Deduct Nearest Expiry Batch (FEFO Rule) --</option>';
+                    batchSelect.innerHTML = '<option value="">-- Auto-Deduct Oldest Batch (FIFO; check expiry warnings) --</option>';
                     if (data.batches && data.batches.length) {
                         data.batches.forEach((b, index) => {
-                            const badge = index === 0 ? '⚡ Earliest Expiry' : '';
-                            const expTag = b.is_expired ? `🚨 EXPIRED (${b.expiry_date})` : (b.is_expiring_soon ? `⚠️ Exp: ${b.expiry_date}` : `Exp: ${b.expiry_date}`);
+                            const badge = index === 0 ? '⚡ Oldest (FIFO)' : '';
+                            const expTag = !b.expiry_date ? 'No Expiry' : (b.is_expired ? `🚨 EXPIRED (${b.expiry_date})` : (b.is_expiring_soon ? `⚠️ Exp: ${b.expiry_date}` : `Exp: ${b.expiry_date}`));
                             const whLabel = b.warehouse_name ? ` in ${b.warehouse_name}` : '';
                             const optText = `${b.batch_number} (${expTag}) [Available: ${b.available_qty}${whLabel}] ${badge}`;
                             const opt = document.createElement('option');
                             opt.value = b.batch_number;
+                            opt.dataset.available = b.available_qty;
                             opt.textContent = optText;
                             batchSelect.appendChild(opt);
                         });
@@ -514,14 +515,47 @@
                         theme: 'bootstrap-5',
                         width: '100%'
                     });
+
+                    // D2a inline insufficient-batch warning (pick another / split / blank FIFO)
+                    $select.off('change.d2a').on('change.d2a', function () {
+                        const opt = this.options[this.selectedIndex];
+                        const avail = opt && opt.dataset ? parseFloat(opt.dataset.available) : NaN;
+                        const $tr = $(`#dispatch_row_${lineIdx}`).length ? $(`#dispatch_row_${lineIdx}`) : $select.closest('tr');
+                        const need = parseFloat($tr.find('.dispatch-qty-input').val()) || 0;
+                        let $warn = $(`#batch_d2a_warn_${lineIdx}`);
+                        if (!$warn.length) {
+                            $warn = $(`<div id="batch_d2a_warn_${lineIdx}" class="text-danger fs-11 fw-semibold mt-1" style="display:none;"></div>`);
+                            $select.closest('td').append($warn);
+                        }
+                        if (!isNaN(avail) && need > avail + 0.0001) {
+                            $warn.html(`<i class="feather-alert-triangle me-1"></i>Batch only has ${avail} available (${need} requested). Pick another batch, split across rows, or leave blank for automatic FIFO.`).show();
+                        } else {
+                            $warn.hide();
+                        }
+                    });
                 })
                 .catch(() => {
-                    batchSelect.innerHTML = '<option value="">-- Auto-Deduct Nearest Expiry Batch --</option>';
+                    batchSelect.innerHTML = '<option value="">-- Auto-Deduct Oldest Batch (FIFO) --</option>';
                     $select.select2({
                         theme: 'bootstrap-5',
                         width: '100%'
                     });
                 });
+
+            // D1c: check optional serials on untracked products (informational prompt only, never blocks)
+            if (!document.getElementById(`serial_select_${lineIdx}`)) {
+                fetch(`{{ route('sales.dispatches.available-serials') }}?product_id=${productId}&warehouse_id=${warehouseId}`)
+                    .then(r => r.json())
+                    .then(d => {
+                        const cnt = (d.serials || []).length;
+                        let $optHint = $(`#opt_serial_hint_${lineIdx}`);
+                        if (cnt > 0 && !$optHint.length) {
+                            $(`#dispatch_row_${lineIdx} td:first`).append(
+                                `<div id="opt_serial_hint_${lineIdx}" class="badge bg-soft-info text-info fs-10 mt-1 d-inline-block" title="Serial tracking is OFF, but ${cnt} unissued optional serial(s) exist for this product."><i class="feather-info me-1"></i>${cnt} optional serial(s) exist (not mandatory)</div>`
+                            );
+                        }
+                    }).catch(() => {});
+            }
         }
 
         function fetchSerialsForLine(productId, warehouseId, lineIdx, preselectedSerials = []) {
@@ -548,13 +582,24 @@
                 success: function(data) {
                     serialSelect.innerHTML = '';
                     const availableSerials = (data && data.serials) ? data.serials : [];
+                    const serialQtys = (data && data.serial_quantities) ? data.serial_quantities : {};
+                    const isContinuous = String($select.attr('data-is-continuous') || '0') === '1';
 
                     // Combine availableSerials with preselectedSerials
                     const allSerials = [...new Set([...preselectedSerials, ...availableSerials])];
 
-                    // Smart selection: preselectedSerials first, then fill from availableSerials up to dispatchQty
+                    // Smart selection: preselectedSerials first, then fill from availableSerials up to dispatchQty (or qty coverage for continuous UOMs)
                     let toSelect = [...preselectedSerials];
-                    if (toSelect.length < dispatchQty) {
+                    if (isContinuous) {
+                        let covered = toSelect.reduce((sum, sn) => sum + (parseFloat(serialQtys[sn]) || 0), 0);
+                        for (const sn of availableSerials) {
+                            if (covered >= qtyVal - 0.0001) break;
+                            if (!toSelect.includes(sn)) {
+                                toSelect.push(sn);
+                                covered += (parseFloat(serialQtys[sn]) || 0);
+                            }
+                        }
+                    } else if (toSelect.length < dispatchQty) {
                         for (const sn of availableSerials) {
                             if (toSelect.length >= dispatchQty) break;
                             if (!toSelect.includes(sn)) {
@@ -569,9 +614,13 @@
                         allSerials.forEach(sn => {
                             const isPreselected = toSelect.includes(sn);
                             const isReserved = preselectedSerials.includes(sn);
+                            const snQty = serialQtys[sn] !== undefined ? parseFloat(serialQtys[sn]) : 1;
                             const opt = document.createElement('option');
                             opt.value = sn;
-                            opt.textContent = isReserved ? `${sn} (Reserved)` : sn;
+                            opt.dataset.qty = String(snQty);
+                            opt.textContent = isContinuous
+                                ? `${sn} (${snQty})${isReserved ? ' (Reserved)' : ''}`
+                                : (isReserved ? `${sn} (Reserved)` : sn);
                             if (isPreselected) {
                                 opt.selected = true;
                             }
@@ -781,6 +830,7 @@
                 const pMeta = productsList.find(p => p.id == item.product_id);
                 const isSerial = Boolean(item.track_serial_number || (pMeta && pMeta.track_serial_number));
                 const isBatch = Boolean(item.track_batch || (pMeta && pMeta.track_batch));
+                const isContinuous = Boolean(item.is_continuous_uom || (pMeta && pMeta.is_continuous_uom));
 
                 const initialQty = parseFloat(item.dispatch_qty) || 0;
                 let defaultSerials = '';
@@ -877,6 +927,7 @@
                                             data-index="${index}"
                                             data-product-id="${item.product_id}"
                                             data-mr-item-id="${item.material_requirement_item_id || item.id || ''}"
+                                            data-is-continuous="${isContinuous ? '1' : '0'}"
                                             style="width: 100%;"
                                         ></select>
                                     </div>
@@ -916,6 +967,7 @@
                 const pMeta = productsList.find(p => p.id == item.product_id);
                 const isSerial = Boolean(item.track_serial_number || (pMeta && pMeta.track_serial_number));
                 const isBatch = Boolean(item.track_batch || (pMeta && pMeta.track_batch));
+                const isContinuous = Boolean(item.is_continuous_uom || (pMeta && pMeta.is_continuous_uom));
 
                 if (isSerial) {
                     const preselected = (item.reserved_serials && Array.isArray(item.reserved_serials)) ? item.reserved_serials : [];
@@ -962,13 +1014,36 @@
             }
 
             const qtyVal = (overrideQty !== null && !isNaN(overrideQty)) ? overrideQty : parseFloat($tr.find('.dispatch-qty-input').val());
-            const dispatchQty = Math.round(!isNaN(qtyVal) ? qtyVal : 0);
+            const isContinuous = String($target.attr('data-is-continuous') || '0') === '1';
+            const dispatchQty = isContinuous ? (!isNaN(qtyVal) ? qtyVal : 0) : Math.round(!isNaN(qtyVal) ? qtyVal : 0);
 
             const $badge = $(`#serial_badge_${idx}`);
             const $err = $(`#serial_error_${idx}`).length ? $(`#serial_error_${idx}`) : $target.siblings('.serial-error-msg');
             const $s2Container = $target.next('.select2-container').find('.select2-selection');
 
             if ($badge.length) {
+                if (isContinuous && ($target.is('select') || $target.hasClass('serial-multi-select'))) {
+                    let coveredQty = 0;
+                    $target.find('option:selected').each(function () {
+                        coveredQty += parseFloat($(this).attr('data-qty') || '0') || 0;
+                    });
+                    if (dispatchQty > 0 && coveredQty + 0.0001 >= dispatchQty) {
+                        $badge.removeClass('bg-soft-primary text-primary bg-soft-danger text-danger bg-soft-warning text-warning')
+                              .addClass('bg-soft-success text-success border border-success border-opacity-25')
+                              .html(`<i class="feather-check-circle me-1"></i>${enteredCount} roll(s) · ${coveredQty} / ${dispatchQty} covered`);
+                        $target.removeClass('is-invalid border-danger');
+                        $s2Container.removeClass('border-danger border-warning').addClass('border-success');
+                        $err.hide().empty();
+                        return true;
+                    }
+                    $badge.removeClass('bg-soft-primary text-primary bg-soft-success text-success')
+                          .addClass('bg-soft-warning text-warning border border-warning border-opacity-25')
+                          .html(`<i class="feather-alert-circle me-1"></i>${coveredQty} / ${dispatchQty} covered`);
+                    $target.addClass('is-invalid border-danger');
+                    $s2Container.removeClass('border-success').addClass('border-warning');
+                    $err.html(`<i class="feather-alert-circle me-1"></i>${enteredCount === 0 ? 'Select roll(s)' : 'Need more roll qty'}`).show();
+                    return false;
+                }
                 if (enteredCount === dispatchQty && dispatchQty > 0) {
                     $badge.removeClass('bg-soft-primary text-primary bg-soft-danger text-danger bg-soft-warning text-warning')
                           .addClass('bg-soft-success text-success border border-success border-opacity-25')
@@ -1150,16 +1225,27 @@
             const dispatchQty = Math.round(!isNaN(qtyVal) ? qtyVal : 1);
 
             if ($select.length) {
+                const isContinuous = String($select.attr('data-is-continuous') || '0') === '1';
                 const availableOptions = [];
                 $select.find('option').each(function() {
                     const val = $(this).val();
                     if (val && !$(this).is(':disabled')) {
-                        availableOptions.push(val);
+                        availableOptions.push({ val: val, qty: parseFloat($(this).attr('data-qty') || '1') || 0 });
                     }
                 });
 
                 if (availableOptions.length > 0) {
-                    const toSelect = availableOptions.slice(0, dispatchQty);
+                    let toSelect = [];
+                    if (isContinuous) {
+                        let covered = 0;
+                        for (const opt of availableOptions) {
+                            if (covered >= (!isNaN(qtyVal) ? qtyVal : 0) - 0.0001) break;
+                            toSelect.push(opt.val);
+                            covered += opt.qty;
+                        }
+                    } else {
+                        toSelect = availableOptions.slice(0, dispatchQty).map(o => o.val);
+                    }
                     $select.val(toSelect).trigger('change');
                 } else {
                     const prodId = $(this).data('product-id');

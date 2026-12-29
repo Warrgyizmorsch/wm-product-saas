@@ -3804,8 +3804,27 @@
                                 </div>
                             @endif
                             @if($order->product->track_serial_number)
-                                <label class="form-label fs-11 mb-0.5">FG Serial Numbers (comma/newline; leave blank to promote WIP serials or auto-generate)</label>
-                                <textarea name="serial_numbers" rows="2" class="form-control form-control-sm font-monospace" placeholder="Optional override/rename serial numbers..."></textarea>
+                                @php
+                                    $fgWipSerials = \App\Domains\Production\Models\ProductionSerialNumber::where('tenant_id', $order->tenant_id)
+                                        ->where('production_order_id', $order->id)
+                                        ->where('product_id', $order->product_id)
+                                        ->whereNotIn('status', [\App\Domains\Production\Models\ProductionSerialNumber::STATUS_SCRAPPED, \App\Domains\Production\Models\ProductionSerialNumber::STATUS_PRODUCED])
+                                        ->orderBy('id')->limit(50)->get(['id', 'serial_number']);
+                                @endphp
+                                @if($fgWipSerials->isNotEmpty())
+                                    <label class="form-label fs-11 mb-1">Promote / Rename WIP Serials → Inventory FG Serials</label>
+                                    <div class="d-flex flex-column gap-1 mb-2" style="max-height: 140px; overflow-y: auto;">
+                                        @foreach($fgWipSerials as $ws)
+                                            <div class="d-flex align-items-center gap-2 fs-11 font-monospace">
+                                                <span class="text-muted text-nowrap" style="min-width: 140px;">{{ $ws->serial_number }} →</span>
+                                                <input type="text" name="serial_renames[{{ $ws->serial_number }}]" value="{{ $ws->serial_number }}" class="form-control form-control-sm font-monospace">
+                                            </div>
+                                        @endforeach
+                                    </div>
+                                @else
+                                    <label class="form-label fs-11 mb-0.5">FG Serial Numbers (comma/newline; leave blank to auto-generate)</label>
+                                    <textarea name="serial_numbers" rows="2" class="form-control form-control-sm font-monospace" placeholder="Optional manual serial numbers..."></textarea>
+                                @endif
                             @endif
                         </div>
                     @endif

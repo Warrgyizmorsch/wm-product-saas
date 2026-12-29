@@ -59,6 +59,7 @@ class DispatchOrderService
                     'fully_dispatched' => $remainingQty <= 0,
                     'track_serial_number' => $trackSerial,
                     'track_batch' => $trackBatch,
+                    'is_continuous_uom' => StockService::isContinuousUom($item->product),
                     'reserved_serials' => $reservedSerials,
                 ];
             })->filter(fn ($i) => $i['remaining_qty'] > 0)->values();
@@ -139,6 +140,7 @@ class DispatchOrderService
                     'fully_dispatched' => $remainingQty <= 0,
                     'track_serial_number' => $trackSerial,
                     'track_batch' => $trackBatch,
+                    'is_continuous_uom' => StockService::isContinuousUom($item->product),
                     'reserved_serials' => $reservedSerials,
                 ];
             })->filter(fn ($i) => $i['remaining_qty'] > 0)->values();
@@ -363,7 +365,20 @@ class DispatchOrderService
                 }
 
                 if ($netNewReservation > 0) {
-                    // Reserve additional unreserved stock
+                    $snRawRes = $item->serial_numbers ?? '';
+                    $resSerials = is_array($snRawRes) ? $snRawRes : array_values(array_filter(array_map('trim', preg_split('/[\r\n,;]+/', (string) $snRawRes))));
+                    $resBatchId = null;
+                    if (!empty($item->batch_number)) {
+                        $resBatchId = \App\Domains\Inventory\Models\Batch::where('tenant_id', $tenantId)
+                            ->where('product_id', (int) $item->product_id)
+                            ->where('warehouse_id', (int) $item->warehouse_id)
+                            ->where('batch_number', trim((string) $item->batch_number))
+                            ->value('id');
+                    } elseif (!empty($item->batch_id)) {
+                        $resBatchId = (int) $item->batch_id;
+                    }
+
+                    // Reserve additional unreserved stock (honoring user's chosen batch & serials)
                     StockService::reserveStock(
                         $tenantId,
                         (int) $item->product_id,
@@ -371,7 +386,10 @@ class DispatchOrderService
                         $netNewReservation,
                         'DispatchOrder',
                         (int) $dispatch->id,
-                        (int) $item->id
+                        (int) $item->id,
+                        null,
+                        $resSerials,
+                        $resBatchId ? (int) $resBatchId : null
                     );
                 } else {
                     // Create active StockReservation record for DO without adding duplicate warehouse reserved_qty
@@ -612,14 +630,6 @@ class DispatchOrderService
 
                 // Release reserved stock and deduct physical full stock ONLY for the non-remnant portion
                 if ($fullStockQty > 0.0001) {
-                    StockService::releaseDispatchReservations(
-                        $tenantId,
-                        (int) $item->product_id,
-                        (int) $item->warehouse_id,
-                        $fullStockQty,
-                        (int) $dispatch->id
-                    );
-
                     $snRaw = $item->serial_numbers ?? '';
                     $serialNumbers = is_array($snRaw) ? $snRaw : array_values(array_filter(array_map('trim', preg_split('/[\r\n,;]+/', (string)$snRaw))));
 
@@ -633,6 +643,16 @@ class DispatchOrderService
                     } elseif (!empty($item->batch_id)) {
                         $explicitBatchId = (int) $item->batch_id;
                     }
+
+                    StockService::releaseDispatchReservations(
+                        $tenantId,
+                        (int) $item->product_id,
+                        (int) $item->warehouse_id,
+                        $fullStockQty,
+                        (int) $dispatch->id,
+                        $serialNumbers,
+                        $explicitBatchId ? (int) $explicitBatchId : null
+                    );
 
                     // Physical Stock Outflow Deduction (honors explicit batch if selected)
                     StockService::recordOutflow(

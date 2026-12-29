@@ -63,6 +63,17 @@
 
     $defaultTab = $scrapMats->isEmpty() ? 'offcut' : 'scrap';
     $firstMat = $scrappableMats->first();
+    $matSvcDisp = app(\App\Domains\Production\Services\ProductionMaterialService::class);
+    $issuedLotsByProd = [];
+    if ($order) {
+        foreach ($reservations as $rv) {
+            $issuedLotsByProd[(int) $rv->product_id] = $matSvcDisp->getIssuedLotBalances((int) $order->tenant_id, (int) $order->id, (int) $rv->product_id);
+        }
+    }
+    $opWipSerialsDisp = \App\Domains\Production\Models\ProductionSerialNumber::where('tenant_id', $order?->tenant_id ?? 0)
+        ->where('production_order_id', $order?->id ?? 0)
+        ->where('current_operation_id', $op->id)
+        ->orderBy('id')->get(['id', 'serial_number']);
 @endphp
 
 <x-ui.modal id="{{ $modalId }}" :title="$modalTitle" size="lg" :centered="true" class="text-start">
@@ -202,6 +213,34 @@
                     </div>
 
                     <div class="col-12">
+                        <div class="row g-2 mb-2">
+                            <div class="col-md-6">
+                                <label class="form-label fs-11 fw-bold text-uppercase text-muted mb-1">Issued Source Lot <span class="text-muted fw-normal">(FIFO if blank)</span></label>
+                                <select name="inventory_batch_id" class="form-select form-select-sm" data-no-search data-no-ajax>
+                                    <option value="">— Auto FIFO —</option>
+                                    @foreach($issuedLotsByProd as $lots)
+                                        @foreach($lots as $lt)
+                                            @if($lt['source_type'] === 'inventory_batch')
+                                                <option value="{{ $lt['source_id'] }}">{{ $lt['label'] }} (rem: {{ $fmtQ($lt['remaining']) }})</option>
+                                            @endif
+                                        @endforeach
+                                    @endforeach
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label fs-11 fw-bold text-uppercase text-muted mb-1">Issued Remnant <span class="text-muted fw-normal">(optional)</span></label>
+                                <select name="remnant_id" class="form-select form-select-sm" data-no-search data-no-ajax>
+                                    <option value="">— None —</option>
+                                    @foreach($issuedLotsByProd as $lots)
+                                        @foreach($lots as $lt)
+                                            @if($lt['source_type'] === 'remnant')
+                                                <option value="{{ $lt['source_id'] }}">{{ $lt['label'] }} (rem: {{ $fmtQ($lt['remaining']) }})</option>
+                                            @endif
+                                        @endforeach
+                                    @endforeach
+                                </select>
+                            </div>
+                        </div>
                         <div class="p-2 rounded bg-light border fs-11 font-monospace" id="disp_scrap_info_{{ $modalId }}">{{ $scrapMats->first()['scrap_info'] }}</div>
                         <div class="text-danger fs-11 fw-semibold mt-1 d-none" id="disp_scrap_err_{{ $modalId }}"></div>
                     </div>
@@ -288,6 +327,32 @@
                     </div>
 
                     <div class="col-md-6">
+                        <label class="form-label fs-11 fw-bold text-uppercase text-muted mb-1">Source Issued Lot <span class="text-muted fw-normal">(optional)</span></label>
+                        <select name="inventory_batch_id" class="form-select form-select-sm" data-no-search data-no-ajax>
+                            <option value="">— Auto / Not specified —</option>
+                            @foreach($issuedLotsByProd as $lots)
+                                @foreach($lots as $lt)
+                                    @if($lt['source_type'] === 'inventory_batch')
+                                        <option value="{{ $lt['source_id'] }}">{{ $lt['label'] }} (rem: {{ $fmtQ($lt['remaining']) }})</option>
+                                    @endif
+                                @endforeach
+                            @endforeach
+                        </select>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label fs-11 fw-bold text-uppercase text-muted mb-1">Source Issued Serial / Remnant <span class="text-muted fw-normal">(optional)</span></label>
+                        <select name="remnant_id" class="form-select form-select-sm" data-no-search data-no-ajax>
+                            <option value="">— None —</option>
+                            @foreach($issuedLotsByProd as $lots)
+                                @foreach($lots as $lt)
+                                    @if($lt['source_type'] === 'remnant')
+                                        <option value="{{ $lt['source_id'] }}">{{ $lt['label'] }} (rem: {{ $fmtQ($lt['remaining']) }})</option>
+                                    @endif
+                                @endforeach
+                            @endforeach
+                        </select>
+                    </div>
+                    <div class="col-md-6">
                         <x-ui.odoo-form-ui type="input" label="Rack / bin (optional)" name="warehouse_location" placeholder="e.g. Rack B-03" />
                     </div>
                     <div class="col-md-6">
@@ -327,19 +392,6 @@
                     <div class="col-12">
                         <div class="p-2 rounded bg-light border fs-11 font-monospace" id="disp_return_balance_{{ $modalId }}">—</div>
                     </div>
-                    @php
-                        $matSvcDisp = app(\App\Domains\Production\Services\ProductionMaterialService::class);
-                        $issuedLotsByProd = [];
-                        if ($order) {
-                            foreach ($reservations as $rv) {
-                                $issuedLotsByProd[(int) $rv->product_id] = $matSvcDisp->getIssuedLotBalances((int) $order->tenant_id, (int) $order->id, (int) $rv->product_id);
-                            }
-                        }
-                        $opWipSerialsDisp = \App\Domains\Production\Models\ProductionSerialNumber::where('tenant_id', $order?->tenant_id ?? 0)
-                            ->where('production_order_id', $order?->id ?? 0)
-                            ->where('current_operation_id', $op->id)
-                            ->orderBy('id')->get(['id', 'serial_number']);
-                    @endphp
                     <div class="col-md-6">
                         <label class="form-label fs-11 fw-bold text-uppercase text-muted mb-1">Issued Batch / Remnant Source <span class="text-muted fw-normal">(required for tracked items)</span></label>
                         <select name="inventory_batch_id" class="form-select form-select-sm" data-no-search data-no-ajax>

@@ -529,7 +529,7 @@ class ProductionMaterialService
             ->where('tenant_id', $tenantId)
             ->where('production_order_id', $orderId)
             ->where('product_id', $productId)
-            ->with(['batches.batch', 'inventoryBatch', 'remnant'])
+            ->with(['batches.inventoryBatch', 'inventoryBatch', 'remnant'])
             ->orderBy('issued_at', 'asc')
             ->orderBy('id', 'asc')
             ->get();
@@ -560,8 +560,8 @@ class ProductionMaterialService
             }
             if ($iss->batches->isNotEmpty() && $qty > 0) {
                 foreach ($iss->batches as $ib) {
-                    $bNo = $ib->batch?->batch_number ?? ('Batch #' . $ib->inventory_batch_id);
-                    $exp = $ib->batch?->expiry_date?->format('Y-m-d');
+                    $bNo = $ib->inventoryBatch?->batch_number ?? ('Batch #' . $ib->inventory_batch_id);
+                    $exp = $ib->inventoryBatch?->expiry_date?->format('Y-m-d');
                     $push('inventory_batch', (int) $ib->inventory_batch_id, "Batch: {$bNo}", (float) $ib->quantity, $exp);
                 }
             } elseif ($iss->inventory_batch_id) {
@@ -570,13 +570,16 @@ class ProductionMaterialService
                 $push('inventory_batch', (int) $iss->inventory_batch_id, "Batch: {$bNo}", $qty, $exp);
             }
             if (!empty($iss->serial_numbers) && is_array($iss->serial_numbers) && $qty > 0) {
+                $prod = \App\Domains\Inventory\Models\Product::withoutGlobalScopes()->find($productId);
+                $isCont = \App\Domains\Inventory\Services\StockService::isContinuousUom($prod);
+                $perSerialQty = $isCont ? round($qty / count($iss->serial_numbers), 4) : 1.0;
                 $snRows = \App\Domains\Inventory\Models\SerialNumber::withoutGlobalScopes()
                     ->where('tenant_id', $tenantId)
                     ->where('product_id', $productId)
                     ->whereIn('serial_number', $iss->serial_numbers)
                     ->get();
                 foreach ($snRows as $sn) {
-                    $push('serial_number', (int) $sn->id, "SN: {$sn->serial_number}", max(1.0, (float) ($sn->initial_quantity ?? 1.0)), $sn->expiry_date?->format('Y-m-d'));
+                    $push('serial_number', (int) $sn->id, "SN: {$sn->serial_number}", $perSerialQty, $sn->expiry_date?->format('Y-m-d'));
                 }
             }
         }

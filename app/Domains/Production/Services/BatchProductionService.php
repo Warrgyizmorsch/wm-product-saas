@@ -30,6 +30,9 @@ class BatchProductionService
     ): ProductionBatch {
         return DB::transaction(function () use ($tenantId, $orderId, $productId, $plannedQty, $status, $expiryDate, $remarks) {
             $order = \App\Domains\Production\Models\ProductionOrder::find($orderId);
+            if ($order && ($order->production_mode ?? 'standard') === 'standard') {
+                throw new \InvalidArgumentException('Manual batch creation is not allowed in standard production mode.');
+            }
             if ($order && $productId === $order->product_id) {
                 $sumActivePlanned = ProductionBatch::where('tenant_id', $tenantId)
                     ->where('production_order_id', $orderId)
