@@ -209,7 +209,19 @@ class ProductionMaterialService
                 $unitCost = (float) ($res->product?->unit_cost ?? $res->product?->cost_price ?? 0.0);
                 $materialCost = round($quantity * $unitCost, 4);
             }
-            app(ProductionWipService::class)->addMaterialCost($res->production_order_id, $materialCost);
+            $wipSvc = app(ProductionWipService::class);
+            $wipSvc->addMaterialCost($res->production_order_id, $materialCost);
+            $wipSvc->logMaterialTransaction(
+                (int) $res->production_order_id,
+                'material_issued',
+                (float) $quantity,
+                $materialCost,
+                null,
+                "Issued {$quantity} of " . ($res->product?->name ?? "Product #{$res->product_id}")
+                    . ($issue->inventory_batch_id ? " [Batch #{$issue->inventory_batch_id}]" : '')
+                    . ($issue->remnant_id ? " [Remnant #{$issue->remnant_id}]" : ''),
+                $userId
+            );
 
             app(ProductionEventService::class)->writeEvent($res->tenant_id, [
                 'production_order_id' => $res->production_order_id,
@@ -359,7 +371,17 @@ class ProductionMaterialService
             // Capitalize in WIP on parent production order.
             // Do NOT add issued material cost to $rework->actual_cost: rework only counts material actually CONSUMED.
             if ($rework->original_production_order_id) {
-                app(ProductionWipService::class)->addMaterialCost($rework->original_production_order_id, $materialCost);
+                $wipSvc = app(ProductionWipService::class);
+                $wipSvc->addMaterialCost($rework->original_production_order_id, $materialCost);
+                $wipSvc->logMaterialTransaction(
+                    (int) $rework->original_production_order_id,
+                    'material_issued',
+                    (float) $quantity,
+                    $materialCost,
+                    null,
+                    "Rework issue ({$rework->rework_number}): {$quantity} of {$product->name}",
+                    $userId ?? auth()->id()
+                );
             }
 
             app(ProductionEventService::class)->writeEvent($rework->tenant_id, [

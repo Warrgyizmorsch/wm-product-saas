@@ -221,19 +221,40 @@ Execution mode: **Hybrid** (1× live Chrome UI verification per unique screen/fl
   - `purchase/grns/edit.blade.php`: no Draft GRNs in DB (`GRN#1..5` are Approved); not live-loaded.
   - `production/mes/batch-production.blade.php`: no standalone route/include reference found (`@include`/route search returned 0 hits); verify if unused legacy view.
 
+- **Step 9 — Single-WIP-Per-Order Consolidation, FG Receipt GL & Rework QC Live Test:** ✅ **PASS**
+  - **Root causes fixed:**
+    1. `ProductionWipService::getOrCreateWipForBatchOperation()` / `initializeWipForOrder()` / `transferWip()` / `evaluateAndExecuteWipTransfers()` (+ fallback creators in `DeliveryChallanRepository` & `SubcontractReceiptService`) previously spawned extra `production_wips` rows per batch/stage (`PRO#16: 3`, `PRO#17: 3`, `PRO#18: 4`). Refactored to **strictly 1 master `production_wips` row per Production Order (`production_batch_id = NULL`)**, preserving batch identity on `production_wip_transactions.production_batch_id`.
+    2. `reconcileOrderWipCards()` previously summed/compounded `labor_cost`/`machine_cost`/`overhead_cost`/`total_value` across duplicate cards on **every `GET /production/wip` load** (inflating `PRO#16` to `₹364.64`, `PRO#17` to `₹1,451.54`, `PRO#18` to `₹467.10`). Removed all page-load cost mutations; verified 2× idempotent runs produce zero drift.
+    3. `ProductionExecutionService::receiveFinishedGoods()` previously read `->first()` (`WIP#19`, leaving `WIP#22` un-cleared with phantom `Receive Completed FG (1)`) and used `product->unit_cost = 0` (skipping FG Receipt GL). Now clears the single master order WIP, pro-rates accrued `total_value` when product `unit_cost`/`cost_price` is `0`, updates FG stock cost, logs `converted_to_finished_goods` (`cost_added = -fgCost`), and posts `ProductionFgReceipt`.
+    4. `ProductionMaterialService::issueMaterial()` & `issueReworkMaterial()` now log `material_issued` `ProductionWipTransaction` rows.
+    5. `WipController::show()` + `wip/show.blade.php` + `wip/index.blade.php`: added **`Operation & Rework Cost Breakdown`**, **`Issued Materials to Order WIP`** (with serial-only `stock_transactions` fallback — verified `₹450.00` on `WIP#19` and `₹1,500.00` net on `WIP#14`), and **`Batch`** column in `Transaction History`. Fixed `operation_id`/`quantity` column names in `WipController::show()`.
+    6. `ReworkService::syncFromMesOperation()`: always updates single master order WIP and auto-opens a draft Re-Inspection via `QualityInspectionService::openOperationInspection()` when reworked units return to a QC-required operation.
+  - **Live DB repair (`scratch/repair_wips_16_17_18.php` + `fix_serial_issue_wip_tx_and_verify.php`):**
+    - **`PRO#16` (`WIP#13`):** `1` row (`mat=100`, `lab=23.3816`, `mach=15.3847`, `oh=28.4901`, **`tot=₹167.2564`**).
+    - **`PRO#17` (`WIP#14`):** `1` row (`mat=1400`, `lab=5.9729`, `mach=3.9300`, `oh=7.2778`, **`tot=₹1,417.1807`**).
+    - **`PRO#18` (`WIP#19`):** `1` row (`av=0, comp=0, tot=₹0.00, completed`), FG stock `P#152 WH#5` cost = **`₹452.94`**, **`J#27` (`JNL-202612-00019`, `Dr=452.94 Cr=452.94 OK`)**.
+    - Orders with `>1` WIP row: **`0`**. Tenant journals balanced: **`23 / 23` (`0` unbalanced)**.
+  - **Live Chrome verification (fresh `flash` + fresh `Gemini Helium (Low)`, 0 JS errors):**
+    - `/production/wip`: `ORD-2026-000018` shows `1 Order WIP · 2 Batches`, `0.00` / `0.00` / `₹0.00`, **NO `Receive Completed FG` button**; `ORD-2026-000016` = `₹167.26`; `ORD-2026-000017` = `₹1,417.18`.
+    - `/production/wip/19` & `/production/wip/13`: all 3 sections render cleanly (`Batch` col, `MATERIAL ISSUED`, `CONVERTED TO FINISHED GOODS -₹452.94`, `OP-010`/`OP-030` rows).
+    - `/production/quality/rework/1` (`RWK-6B2B5EA1C726F`, `PRO#9`): completed final `1` unit (`No material consumed (0)`) → **`COMPLETED` (`10/10`)**, logged `rework_pending_qc` on single `WIP#7`, and **auto-opened `INSP-20261229-0007` (`#23`, `draft`)** on `/production/quality/operations/20/inspection` (`Waiting for QC: 10`).
+
 ---
 
-## E2E Run Complete (2026-12-29) — Uncommitted Bugs Fixed After `3ca95b52`
-- **Bugs `#17`–`#23` fixed (9 modified files, uncommitted — commit only when user asks):**
-  - `app/Domains/Production/Services/ProductionMaterialService.php` (Bug #17)
-  - `app/Domains/Production/Services/BatchProductionService.php` (Bug #18)
-  - `app/Domains/Production/Services/MesExecutionService.php` (Bug #19)
-  - `app/Domains/Production/Services/ProductionExecutionService.php` (Bug #23)
-  - `resources/views/modules/production/quality/inspections/show.blade.php` (Bug #20)
-  - `resources/views/modules/production/quality/ncrs/show.blade.php` (Bug #21)
-  - `resources/views/modules/production/mes/operator/operation-execution.blade.php` (Bug #22)
-  - `resources/views/modules/production/orders/show.blade.php` (Bug #23)
-  - `docs/e2e_qa_testing_guide.md` (live log)
+## E2E Run Complete (2026-12-29) — Uncommitted Single-WIP & Rework QC Fixes After `0330e998`
+- **Commit `0330e998`** already holds Bugs `#17`–`#23` + prior guide.
+- **Uncommitted changes from Step 9 (not committed — commit only when user asks):**
+  - `app/Domains/Production/Services/ProductionWipService.php`
+  - `app/Domains/Production/Services/ProductionExecutionService.php`
+  - `app/Domains/Production/Services/MesExecutionService.php`
+  - `app/Domains/Production/Services/ProductionMaterialService.php`
+  - `app/Domains/Production/Services/ReworkService.php`
+  - `app/Domains/Production/Repositories/DeliveryChallanRepository.php`
+  - `app/Domains/Production/Services/SubcontractReceiptService.php`
+  - `app/Domains/Production/Controllers/WipController.php`
+  - `resources/views/modules/production/wip/show.blade.php`
+  - `resources/views/modules/production/wip/index.blade.php`
+  - `docs/e2e_qa_testing_guide.md`
 - **Browser routing rule:** Brain = High; simple read-only sweeps = fresh `flash`; complex forms/modals = fresh `Gemini Helium (Low)`; **NEVER reuse bloated subagents across unrelated tasks**; **NEVER launch `Gemini Helium (Medium)` without explicit user permission**. Never use `evaluate_script`. Only touch `127.0.0.1:8000` tab.
 
 ---
@@ -253,7 +274,10 @@ Execution mode: **Hybrid** (1× live Chrome UI verification per unique screen/fl
 | `production/bom/create.blade.php` | ✅ PASS | ⏳ Read-only only | `WIP Flow Rule` alert visible |
 | `production/bom/edit.blade.php` | ✅ PASS (`/20/edit` Draft) | — | `WIP Flow Rule` visible; `403` on frozen `BOM#19` expected |
 | `production/orders/show.blade.php` | ✅ PASS (`#14`, `#16`, `#17`, `#18`) | ✅ PASS (`PRO#18` `#receiptModal`) | Bug #23 fixed & live-verified at `1440×900` |
-| `production/mes/batch-production.blade.php` | ⏭ N/A (unreferenced view) | — | 0 `@include`/route matches found |
+| `production/mes/operator/batch-production.blade.php` | ✅ PASS (`#42`, `#44`, `#46`, `#47`) | ✅ PASS | Included at `operation-execution.blade.php:654`; Split hidden on `standard` |
+| `production/wip/index.blade.php` | ✅ PASS (`/production/wip`) | — | Shows `1 Order WIP · N Batch(es)`, no phantom `Receive FG` on `PRO#18` |
+| `production/wip/show.blade.php` | ✅ PASS (`/13`, `/14`, `/19`) | — | Breakdown + Issued Materials + `Batch` col in History |
+| `production/quality/rework/show.blade.php` | ✅ PASS (`/rework/1`) | ✅ PASS (`10/10` → `INSP-20261229-0007`) | Rework completion auto-opens Re-Inspection draft |
 | `production/mes/operator/operation-execution.blade.php` | ✅ PASS (`#42`, `#44`, `#46`, `#47`) | ✅ PASS | Bugs #16, #22 fixed & live-verified |
 | `production/partials/material-disposition-modal.blade.php` | ✅ PASS (`#44`) | ✅ BE PASS (all 4 tabs + neg guard) | `EXTRA#2`, `SCRAP#11`, `REM-202612-00007`, `RETURN` `GA-BS-005` |
 | `production/quality/inspections/operation.blade.php` | ✅ PASS | ✅ PASS (`QI#17–22`) | Bugs #18, #19 fixed; standard & B+S+E live-tested |

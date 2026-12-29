@@ -189,7 +189,7 @@ class WipController extends Controller
         $timeLogService->processExpiredAutoPauses($tenantId);
 
         $wip = ProductionWip::where('tenant_id', $tenantId)
-            ->with(['order.operations.workCenter', 'order.operations.scheduleOperation', 'product', 'currentRoutingOperation', 'currentWorkCenter', 'currentMachine', 'transactions.fromOperation', 'transactions.toOperation', 'transactions.operator'])
+            ->with(['order.operations.workCenter', 'order.operations.scheduleOperation', 'product', 'currentRoutingOperation', 'currentWorkCenter', 'currentMachine', 'transactions.fromOperation', 'transactions.toOperation', 'transactions.operator', 'transactions.batch'])
             ->findOrFail($id);
 
         $warehouses = Warehouse::where('tenant_id', $tenantId)->orderByDesc('is_default')->get();
@@ -211,16 +211,105 @@ class WipController extends Controller
             && $wip->order
             && $timeLogService->canAdjustOrder($wip->order);
 
-        $totalOrderWipCost = (float) ProductionWip::where('tenant_id', $tenantId)
-            ->where('production_order_id', $wip->production_order_id)
-            ->sum('total_value');
-        $totalOrderReworkCost = (float) \App\Domains\Production\Models\ProductionReworkOrder::where('tenant_id', $tenantId)
-            ->where('original_production_order_id', $wip->production_order_id)
-            ->sum('actual_cost');
-        $reworkOrderNumbers = \App\Domains\Production\Models\ProductionReworkOrder::where('tenant_id', $tenantId)
-            ->where('original_production_order_id', $wip->production_order_id)
-            ->pluck('rework_number')
-            ->all();
+        $orderId = (int) $wip->production_order_id;
+
+        // Per-issue material ledger shown inside the single order WIP
+        $issueStockTxns = \Illuminate\Support\Facades\DB::table('stock_transactions')
+            ->where('tenant_id', $tenantId)
+            ->where('reference_type', 'Production Material Issue')
+            ->where('reference_id', $orderId)
+            ->get(['id', 'product_id', 'quantity', 'total_value', 'unit_cost']);
+        $usedFallbackTxnIds = [];
+
+        $issuedMaterials = \App\Domains\Production\Models\ProductionOrderIssue::where('tenant_id', $tenantId)
+            ->where('production_order_id', $orderId)
+            ->with(['product:id,name,sku,unit_cost,cost_price', 'inventoryBatch:id,batch_number', 'remnant:id,remnant_code,unit_cost', 'batches.stockTransaction:id,total_value'])
+            ->orderBy('issued_at')
+            ->orderBy('id')
+            ->get()
+            ->map(function ($iss) use ($issueStockTxns, &$usedFallbackTxnIds) {
+                $seen = [];
+                $val = 0.0;
+                foreach ($iss->batches as $b) {
+                    $tx = $b->stockTransaction;
+                    if ($tx && !isset($seen[$tx->id])) {
+                        $seen[$tx->id] = true;
+                        $usedFallbackTxnIds[$tx->id] = true;
+                        $val += (float) ($tx->total_value ?? 0.0);
+                    }
+                }
+                if ($val <= 0 && $iss->remnant_id && $iss->remnant) {
+                    $val = (float) $iss->quantity_issued * (float) ($iss->remnant->unit_cost ?? 0);
+                }
+                if ($val <= 0) {
+                    $match = $issueStockTxns->first(function ($st) use ($iss, $usedFallbackTxnIds) {
+                        return !isset($usedFallbackTxnIds[$st->id])
+                            && (int) $st->product_id === (int) $iss->product_id
+                            && abs((float) $st->quantity - (float) $iss->quantity_issued) < 0.0001;
+                    });
+                    if ($match) {
+                        $usedFallbackTxnIds[$match->id] = true;
+                        $val = (float) ($match->total_value ?? 0.0);
+                    }
+                }
+                if ($val <= 0) {
+                    $uCost = (float) ($iss->product?->unit_cost ?? $iss->product?->cost_price ?? 0.0);
+                    $val = (float) $iss->quantity_issued * $uCost;
+                }
+                return [
+                    'id' => $iss->id,
+                    'issued_at' => $iss->issued_at,
+                    'product_name' => $iss->product?->name ?? ("Product #{$iss->product_id}"),
+                    'sku' => $iss->product?->sku ?? '',
+                    'quantity' => (float) $iss->quantity_issued,
+                    'value' => round($val, 4),
+                    'issue_type' => $iss->issue_type ?? 'production',
+                    'batch_number' => $iss->inventoryBatch?->batch_number,
+                    'remnant_code' => $iss->remnant?->remnant_code,
+                    'serials' => is_array($iss->serial_numbers) ? $iss->serial_numbers : [],
+                    'rework_order_id' => $iss->rework_order_id,
+                ];
+            });
+
+        // Per-operation & rework cost breakdown inside the single order WIP
+        $txByRoutingOp = $wip->transactions
+            ->whereIn('transaction_type', ['progress_logged', 'operation_completed'])
+            ->groupBy('from_operation_id');
+        $consByOp = \Illuminate\Support\Facades\DB::table('production_operation_material_consumptions')
+            ->where('tenant_id', $tenantId)
+            ->where('production_order_id', $orderId)
+            ->selectRaw('operation_id, sum(quantity) as qty')
+            ->groupBy('operation_id')
+            ->pluck('qty', 'operation_id');
+        $reworksById = \App\Domains\Production\Models\ProductionReworkOrder::where('tenant_id', $tenantId)
+            ->where('original_production_order_id', $orderId)
+            ->get()
+            ->keyBy('id');
+
+        $operationBreakdown = ($wip->order?->operations ?? collect())->sortBy('sequence')->values()->map(function ($op) use ($txByRoutingOp, $consByOp, $reworksById) {
+            $rw = $op->rework_order_id ? $reworksById->get($op->rework_order_id) : null;
+            $txs = $rw ? collect() : ($txByRoutingOp->get($op->routing_operation_id) ?? collect());
+            $cost = $rw ? (float) $rw->actual_cost : (float) $txs->sum('cost_added');
+            $batchLabels = $txs->map(fn ($t) => $t->batch?->batch_number)->filter()->unique()->values()->all();
+            return [
+                'id' => $op->id,
+                'operation_number' => $op->operation_number,
+                'name' => $op->name,
+                'is_rework' => (bool) $op->rework_order_id,
+                'rework_number' => $rw?->rework_number,
+                'work_center' => $op->workCenter?->name ?? '—',
+                'status' => $op->status,
+                'quantity_produced' => (float) ($op->quantity_produced ?? 0),
+                'time_minutes' => round((float) ($op->setup_time_actual ?? 0) + (float) ($op->processing_time_actual ?? 0), 2),
+                'material_consumed_qty' => round((float) ($consByOp->get($op->id) ?? 0), 4),
+                'cost' => round($cost, 4),
+                'batches' => $batchLabels,
+            ];
+        });
+
+        $totalOrderWipCost = (float) $wip->total_value;
+        $totalOrderReworkCost = (float) $reworksById->sum('actual_cost');
+        $reworkOrderNumbers = $reworksById->pluck('rework_number')->all();
         $wipAuditCosts = [
             'original_total' => max(0.0, round($totalOrderWipCost - $totalOrderReworkCost, 4)),
             'rework_total' => round($totalOrderReworkCost, 4),
@@ -228,7 +317,7 @@ class WipController extends Controller
             'rework_numbers' => $reworkOrderNumbers,
         ];
 
-        return view('modules.production.wip.show', compact('wip', 'warehouses', 'timeLogs', 'revisionHistories', 'canAdjustTime', 'wipAuditCosts'));
+        return view('modules.production.wip.show', compact('wip', 'warehouses', 'timeLogs', 'revisionHistories', 'canAdjustTime', 'wipAuditCosts', 'issuedMaterials', 'operationBreakdown'));
     }
 
     public function transfer(Request $request, int $id)

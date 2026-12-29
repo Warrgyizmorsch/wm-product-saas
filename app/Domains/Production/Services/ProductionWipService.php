@@ -16,8 +16,8 @@ use InvalidArgumentException;
 class ProductionWipService
 {
     /**
-     * Get or initialize a batch-and-operation-specific WIP record.
-     * Scope: tenant_id + production_order_id + production_batch_id + current_routing_operation_id
+     * Always returns the single order-level WIP record for a Production Order.
+     * Per-operation/batch traceability is recorded on production_wip_transactions (via production_batch_id).
      */
     public function getOrCreateWipForBatchOperation(
         int $orderId,
@@ -25,107 +25,7 @@ class ProductionWipService
         int $operationId,
         ?int $userId = null
     ): ProductionWip {
-        return DB::transaction(function () use ($orderId, $batchId, $operationId, $userId) {
-            $order = ProductionOrder::findOrFail($orderId);
-
-            $orderOp = ProductionOrderOperation::where('production_order_id', $orderId)
-                ->where('id', $operationId)
-                ->first();
-
-            if (!$orderOp) {
-                $orderOp = ProductionOrderOperation::where('production_order_id', $orderId)
-                    ->where('routing_operation_id', $operationId)
-                    ->first();
-            }
-
-            $routingOpId = $orderOp ? $orderOp->routing_operation_id : $operationId;
-            $workCenterId = $orderOp ? $orderOp->work_center_id : null;
-            $machineId = $orderOp ? $orderOp->machine_id : null;
-
-            $existing = ProductionWip::where('tenant_id', $order->tenant_id)
-                ->where('production_order_id', $orderId)
-                ->where('production_batch_id', $batchId)
-                ->where('current_routing_operation_id', $routingOpId)
-                ->lockForUpdate()
-                ->first();
-
-            if ($existing) {
-                return $existing;
-            }
-
-            $batch = \App\Domains\Production\Models\ProductionBatch::where('tenant_id', $order->tenant_id)->find($batchId);
-            $validBatchId = $batch ? $batch->id : null;
-
-            $targetOp = ProductionOrderOperation::where('tenant_id', $order->tenant_id)
-                ->where('production_order_id', $order->id)
-                ->where(function ($q) use ($routingOpId) {
-                    $q->where('routing_operation_id', $routingOpId)
-                      ->orWhere('id', $routingOpId);
-                })
-                ->first();
-
-            $plannedQty = $batch ? (float) $batch->planned_quantity : (float) $order->quantity_ordered;
-            if ($targetOp && (float) $targetOp->target_produced_qty > 0) {
-                $plannedQty = $batch ? min((float) $batch->planned_quantity, (float) $targetOp->target_produced_qty) : (float) $targetOp->target_produced_qty;
-            }
-
-            $wip = ProductionWip::create([
-                'tenant_id' => $order->tenant_id,
-                'company_id' => $order->company_id ?? company_id(),
-                'branch_id' => $order->branch_id ?? branch_id(),
-                'production_order_id' => $order->id,
-                'production_batch_id' => $validBatchId,
-                'product_id' => $batch ? $batch->product_id : $order->product_id,
-                'current_routing_operation_id' => $routingOpId,
-                'current_schedule_operation_id' => null,
-                'current_work_center_id' => $workCenterId,
-                'current_machine_id' => $machineId,
-                'quantity' => $plannedQty,
-                'available_quantity' => 0.0000,
-                'completed_quantity' => 0.0000,
-                'rejected_quantity' => 0.0000,
-                'scrap_quantity' => 0.0000,
-                'rework_quantity' => 0.0000,
-                'status' => 'active',
-                'material_cost' => 0.0000,
-                'labor_cost' => 0.0000,
-                'machine_cost' => 0.0000,
-                'overhead_cost' => 0.0000,
-                'total_value' => 0.0000,
-                'started_at' => now(),
-                'last_moved_at' => now(),
-                'created_by' => $userId,
-            ]);
-
-            ProductionWipTransaction::create([
-                'tenant_id' => $wip->tenant_id,
-                'wip_id' => $wip->id,
-                'production_order_id' => $order->id,
-                'production_batch_id' => $batchId,
-                'from_operation_id' => null,
-                'to_operation_id' => $routingOpId,
-                'from_work_center_id' => null,
-                'to_work_center_id' => $workCenterId,
-                'machine_id' => $machineId,
-                'operator_id' => $userId,
-                'transaction_type' => 'created',
-                'quantity' => $plannedQty,
-                'good_quantity' => 0.0000,
-                'rejected_quantity' => 0.0000,
-                'scrap_quantity' => 0.0000,
-                'rework_quantity' => 0.0000,
-                'cost_before' => 0.0000,
-                'cost_added' => 0.0000,
-                'cost_after' => 0.0000,
-                'remarks' => 'WIP record created for batch operation.',
-                'transaction_at' => now(),
-                'created_by' => $userId,
-            ]);
-
-            $this->reconcileOrderWipCards($order->id);
-
-            return $wip;
-        });
+        return $this->initializeWipForOrder($orderId, $userId, null);
     }
 
     /**
@@ -150,18 +50,18 @@ class ProductionWipService
                 throw new InvalidArgumentException("Cannot initialize WIP: The Production Order has no routing operations.");
             }
 
-            if ($batchId) {
-                return $this->getOrCreateWipForBatchOperation($orderId, $batchId, $firstOp->routing_operation_id ?? $firstOp->id, $userId);
-            }
-
-            // Check if WIP already exists for this order/batch combination
+            // Single WIP record per Production Order (production_batch_id is always NULL on the master WIP row).
             $existing = ProductionWip::where('tenant_id', $order->tenant_id)
                 ->where('production_order_id', $orderId)
-                ->whereNull('production_batch_id')
-                ->where('current_routing_operation_id', $firstOp->routing_operation_id)
+                ->orderByRaw('CASE WHEN production_batch_id IS NULL THEN 0 ELSE 1 END')
+                ->orderBy('id')
+                ->lockForUpdate()
                 ->first();
 
             if ($existing) {
+                if ($existing->production_batch_id !== null) {
+                    $existing->update(['production_batch_id' => null]);
+                }
                 return $existing;
             }
 
@@ -307,9 +207,10 @@ class ProductionWipService
         float $runMins,
         ?string $remarks = null,
         ?int $userId = null,
-        bool $isOperationCompleted = false
+        bool $isOperationCompleted = false,
+        ?int $batchId = null
     ): void {
-        DB::transaction(function () use ($wipId, $orderOpId, $goodQty, $rejectedQty, $scrapQty, $setupMins, $runMins, $remarks, $userId, $isOperationCompleted) {
+        DB::transaction(function () use ($wipId, $orderOpId, $goodQty, $rejectedQty, $scrapQty, $setupMins, $runMins, $remarks, $userId, $isOperationCompleted, $batchId) {
             $wip = ProductionWip::lockForUpdate()->findOrFail($wipId);
             $orderOp = ProductionOrderOperation::with(['workCenter', 'routingOperation'])->findOrFail($orderOpId);
 
@@ -413,12 +314,17 @@ class ProductionWipService
                 $finalRemarks = $defaultRemarks;
             }
 
-            // Log Transaction
+            // Log Transaction (records per-batch & per-operation trace inside the single order WIP)
+            $opLabel = trim(($orderOp->operation_number ? $orderOp->operation_number . ' · ' : '') . ($orderOp->name ?? ''));
+            if ($finalRemarks === $defaultRemarks && $opLabel !== '') {
+                $finalRemarks = "{$defaultRemarks} ({$opLabel})";
+            }
+
             ProductionWipTransaction::create([
                 'tenant_id' => $wip->tenant_id,
                 'wip_id' => $wip->id,
                 'production_order_id' => $wip->production_order_id,
-                'production_batch_id' => $wip->production_batch_id,
+                'production_batch_id' => $batchId ?? $wip->production_batch_id,
                 'from_operation_id' => $orderOp ? $orderOp->routing_operation_id : null,
                 'to_operation_id' => null,
                 'from_work_center_id' => $orderOp->work_center_id,
@@ -619,7 +525,7 @@ class ProductionWipService
             }
 
             $toRoutingOpId = $toOrderOp->routing_operation_id ?: $toOpId;
-            $destWip = $batchId ? $this->getOrCreateWipForBatchOperation($wip->production_order_id, $batchId, $toOrderOp->id, $userId) : $wip;
+            $destWip = $wip; // Single WIP per order — never spawn extra batch/stage WIP rows
 
             $fromOp = RoutingOperation::find($fromOpId) ?: $fromOrderOp?->routingOperation;
             $toOp = RoutingOperation::find($toOpId) ?: $toOrderOp?->routingOperation;
@@ -969,14 +875,9 @@ class ProductionWipService
                     continue;
                 }
 
-                // Get batch-and-operation-specific WIP records
-                $sourceWip = $batchId
-                    ? $this->getOrCreateWipForBatchOperation($sourceOp->production_order_id, $batchId, $sourceRoutingOpId, $userId)
-                    : ProductionWip::where('tenant_id', $tenantId)->where('production_order_id', $sourceOp->production_order_id)->first();
-
-                $destWip = $batchId
-                    ? $this->getOrCreateWipForBatchOperation($sourceOp->production_order_id, $batchId, $nextRoutingOpId, $userId)
-                    : $sourceWip;
+                // Single order-level WIP card; batch identity is preserved on each ProductionWipTransaction row
+                $sourceWip = $this->initializeWipForOrder($sourceOp->production_order_id, $userId, null);
+                $destWip = $sourceWip;
 
                 foreach ($chunks as $chunkQty) {
                     $sourceOp->quantity_transferred_out = round((float) $sourceOp->quantity_transferred_out + $chunkQty, 4);
@@ -1317,9 +1218,13 @@ class ProductionWipService
             return;
         }
 
-        // Update existing WIP only; materials issued before WIP creation are backfilled by initializeWipForOrder().
+        // Update existing master order WIP only; materials issued before WIP creation are backfilled by initializeWipForOrder().
         DB::transaction(function () use ($orderId, $cost) {
-            $wip = ProductionWip::lockForUpdate()->where('production_order_id', $orderId)->first();
+            $wip = ProductionWip::lockForUpdate()
+                ->where('production_order_id', $orderId)
+                ->orderByRaw('CASE WHEN production_batch_id IS NULL THEN 0 ELSE 1 END')
+                ->orderBy('id')
+                ->first();
             if ($wip) {
                 $wip->material_cost = round((float) $wip->material_cost + $cost, 4);
                 $wip->total_value = round((float) $wip->total_value + $cost, 4);
@@ -1334,17 +1239,21 @@ class ProductionWipService
     public function deductMaterialCost(int $orderId, float $cost): void
     {
         DB::transaction(function () use ($orderId, $cost) {
-            $wip = ProductionWip::lockForUpdate()->where('production_order_id', $orderId)->first();
+            $wip = ProductionWip::lockForUpdate()
+                ->where('production_order_id', $orderId)
+                ->orderByRaw('CASE WHEN production_batch_id IS NULL THEN 0 ELSE 1 END')
+                ->orderBy('id')
+                ->first();
             if ($wip) {
-                $wip->material_cost = max(0.0000, $wip->material_cost - $cost);
-                $wip->total_value = max(0.0000, $wip->total_value - $cost);
+                $wip->material_cost = max(0.0000, round((float) $wip->material_cost - $cost, 4));
+                $wip->total_value = max(0.0000, round((float) $wip->total_value - $cost, 4));
                 $wip->save();
             }
         });
     }
 
     /**
-     * Record a material disposition event (return, offcut saved, scrap, extra/rework consumed) in WIP History.
+     * Record a material disposition event (issued, return, offcut saved, scrap, extra/rework consumed) in WIP History.
      */
     public function logMaterialTransaction(
         int $orderId,
@@ -1353,9 +1262,13 @@ class ProductionWipService
         float $costDelta = 0.0,
         ?int $operationId = null,
         ?string $remarks = null,
-        ?int $userId = null
+        ?int $userId = null,
+        ?int $batchId = null
     ): void {
-        $wip = ProductionWip::where('production_order_id', $orderId)->first();
+        $wip = ProductionWip::where('production_order_id', $orderId)
+            ->orderByRaw('CASE WHEN production_batch_id IS NULL THEN 0 ELSE 1 END')
+            ->orderBy('id')
+            ->first();
         if (!$wip) {
             return;
         }
@@ -1367,7 +1280,7 @@ class ProductionWipService
             'tenant_id' => $wip->tenant_id,
             'wip_id' => $wip->id,
             'production_order_id' => $wip->production_order_id,
-            'production_batch_id' => $wip->production_batch_id,
+            'production_batch_id' => $batchId,
             'from_operation_id' => $op?->routing_operation_id,
             'to_operation_id' => $op?->routing_operation_id,
             'from_work_center_id' => $op?->work_center_id,
@@ -1537,8 +1450,9 @@ class ProductionWipService
     }
 
     /**
-     * Reconcile Main Order WIP card and Batch stage WIP cards for a Production Order.
-     * Ensures transferred-out upstream stage cards do not retain duplicate active quantities.
+     * Reconcile the single master WIP card for a Production Order.
+     * NEVER sums/compounds cost fields across duplicate cards on page load (root cause of prior cost inflation).
+     * Reconciles quantities, status, and merges any legacy duplicate rows onto the single order WIP row.
      */
     public function reconcileOrderWipCards(int $orderId): void
     {
@@ -1547,48 +1461,33 @@ class ProductionWipService
             return;
         }
 
-        // Align batch WIP records to their batch target product ID and consolidate duplicate batch cards
-        $batchWipsByBatch = ProductionWip::where('tenant_id', $order->tenant_id)
+        $allWips = ProductionWip::where('tenant_id', $order->tenant_id)
             ->where('production_order_id', $orderId)
-            ->whereNotNull('production_batch_id')
-            ->get()
-            ->groupBy('production_batch_id');
+            ->orderByRaw('CASE WHEN production_batch_id IS NULL THEN 0 ELSE 1 END')
+            ->orderBy('id')
+            ->get();
 
-        foreach ($batchWipsByBatch as $bId => $cards) {
-            if ($cards->count() > 1) {
-                $canonical = $cards->sortByDesc(fn($c) => $c->currentRoutingOperation?->sequence ?? 0)->first();
-                $duplicates = $cards->reject(fn($c) => $c->id === $canonical->id);
-
-                $canonical->update([
-                    'material_cost' => $cards->sum('material_cost'),
-                    'labor_cost' => $cards->sum('labor_cost'),
-                    'machine_cost' => $cards->sum('machine_cost'),
-                    'overhead_cost' => $cards->sum('overhead_cost'),
-                    'total_value' => $cards->sum('total_value'),
-                ]);
-
-                foreach ($duplicates as $dup) {
-                    $dup->update([
-                        'status' => 'transferred',
-                        'available_quantity' => 0.0000,
-                        'completed_quantity' => 0.0000,
-                    ]);
-                }
-            }
+        if ($allWips->isEmpty()) {
+            return;
         }
 
-        ProductionWip::where('tenant_id', $order->tenant_id)
-            ->where('production_order_id', $orderId)
-            ->whereNotNull('production_batch_id')
-            ->with('batch')
-            ->get()
-            ->each(function ($wip) {
-                if ($wip->batch && $wip->batch->product_id && (int) $wip->product_id !== (int) $wip->batch->product_id) {
-                    $wip->update(['product_id' => $wip->batch->product_id]);
-                }
-            });
+        $master = $allWips->first();
+        if ($master->production_batch_id !== null) {
+            $master->update(['production_batch_id' => null]);
+        }
 
-        // Reconcile final FG operation WIP cards if final operation or entire order is completed (never count rework ops)
+        // One-time cleanup if legacy duplicate WIP rows still exist: move their history FKs onto master and drop extras.
+        if ($allWips->count() > 1) {
+            $extraIds = $allWips->skip(1)->pluck('id')->all();
+            ProductionWipTransaction::where('tenant_id', $order->tenant_id)
+                ->whereIn('wip_id', $extraIds)
+                ->update(['wip_id' => $master->id]);
+            \App\Domains\Production\Models\ProductionOperationTimeLog::where('tenant_id', $order->tenant_id)
+                ->whereIn('production_wip_id', $extraIds)
+                ->update(['production_wip_id' => $master->id]);
+            ProductionWip::whereIn('id', $extraIds)->delete();
+        }
+
         $finalFgOp = ProductionOrderOperation::where('tenant_id', $order->tenant_id)
             ->where('production_order_id', $orderId)
             ->whereNull('rework_order_id')
@@ -1605,201 +1504,45 @@ class ProductionWipService
             ->orderBy('sequence', 'desc')
             ->first();
 
-        if ($finalFgOp) {
-            $isOrderOrFinalOpCompleted = ($finalFgOp->status === ProductionOrderOperation::STATUS_COMPLETED)
-                || in_array($order->status, ['completed', 'closed'])
-                || !$order->operations()->whereNull('rework_order_id')->whereNotIn('status', [
-                    ProductionOrderOperation::STATUS_COMPLETED,
-                    ProductionOrderOperation::STATUS_SKIPPED,
-                    ProductionOrderOperation::STATUS_CANCELLED,
-                ])->exists();
+        $totalOrderReceipts = (float) \App\Domains\Production\Models\ProductionOrderReceipt::where('tenant_id', $order->tenant_id)
+            ->where('production_order_id', $order->id)
+            ->sum('quantity_received');
 
-            ProductionWip::where('tenant_id', $order->tenant_id)
-                ->where('production_order_id', $orderId)
-                ->get()
-                ->each(function ($wip) use ($finalFgOp, $order, $isOrderOrFinalOpCompleted) {
-                    if ($wip->status === 'transferred') {
-                        $wip->update([
-                            'completed_quantity' => 0.0000,
-                            'available_quantity' => 0.0000,
-                        ]);
-                        return;
-                    }
+        $finalFgProduced = (float) ($finalFgOp?->quantity_produced ?? 0);
+        $isOrderOrFinalOpCompleted = ($finalFgOp && $finalFgOp->status === ProductionOrderOperation::STATUS_COMPLETED)
+            || in_array($order->status, ['completed', 'closed'], true)
+            || !$order->operations()->whereNull('rework_order_id')->whereNotIn('status', [
+                ProductionOrderOperation::STATUS_COMPLETED,
+                ProductionOrderOperation::STATUS_SKIPPED,
+                ProductionOrderOperation::STATUS_CANCELLED,
+            ])->exists();
 
-                    if ($wip->production_batch_id === null) {
-                        $sumBatchPlanned = \App\Domains\Production\Models\ProductionBatch::where('tenant_id', $order->tenant_id)
-                            ->where('production_order_id', $order->id)
-                            ->whereNotIn('status', ['cancelled'])
-                            ->sum('planned_quantity');
+        $unreceivedFg = max(0.0000, round($finalFgProduced - $totalOrderReceipts, 4));
+        $orderedQty = (float) $order->quantity_ordered;
+        $scrappedQty = (float) ($order->quantity_scrapped ?? $master->scrap_quantity ?? 0);
 
-                        $unallocatedQty = max(0.0000, (float) $order->quantity_ordered - (float) $sumBatchPlanned);
-                        if ($unallocatedQty <= 0) {
-                            $wip->update([
-                                'completed_quantity' => 0.0000,
-                                'available_quantity' => 0.0000,
-                                'quantity' => 0.0000,
-                                'status' => 'completed',
-                            ]);
-                            return;
-                        }
-                    }
-
-                    $isFgWip = ($wip->product_id === null || (int) $wip->product_id === (int) $order->product_id)
-                        && ($wip->batch === null || (int) $wip->batch->product_id === (int) $order->product_id);
-
-                    if (!$isFgWip) {
-                        $wip->update([
-                            'completed_quantity' => 0.0000,
-                        ]);
-                        return;
-                    }
-
-                    $isAtFinalStage = $finalFgOp && $wip->current_routing_operation_id !== null && (
-                        (int) $wip->current_routing_operation_id === (int) $finalFgOp->id
-                        || ($finalFgOp->routing_operation_id !== null && (int) $wip->current_routing_operation_id === (int) $finalFgOp->routing_operation_id)
-                    );
-
-                    $isWipCompleted = ($isOrderOrFinalOpCompleted && $isAtFinalStage);
-
-                    $batchPlanned = $wip->batch ? (float) $wip->batch->planned_quantity : (float) $order->quantity_ordered;
-                    $finalFgProduced = (float) ($finalFgOp->quantity_produced ?? 0);
-
-                    $alreadyReceivedThisWip = (float) ProductionWipTransaction::where('tenant_id', $order->tenant_id)
-                        ->where('wip_id', $wip->id)
-                        ->where('transaction_type', 'converted_to_finished_goods')
-                        ->sum('quantity');
-
-                    $totalOrderReceipts = (float) \App\Domains\Production\Models\ProductionOrderReceipt::where('tenant_id', $order->tenant_id)
-                        ->where('production_order_id', $order->id)
-                        ->sum('quantity_received');
-
-                    $totalTxConverted = (float) ProductionWipTransaction::where('tenant_id', $order->tenant_id)
-                        ->where('production_order_id', $order->id)
-                        ->where('transaction_type', 'converted_to_finished_goods')
-                        ->sum('quantity');
-
-                    $untrackedOrderReceipts = max(0.0000, $totalOrderReceipts - $totalTxConverted);
-                    $alreadyReceived = $alreadyReceivedThisWip + ($wip->production_batch_id === null ? $untrackedOrderReceipts : 0.0000);
-
-                    if ($isAtFinalStage) {
-                        if ($wip->production_batch_id) {
-                            $batchLogQty = (float) \App\Domains\Production\Models\ProductionOrderProgressLog::where('tenant_id', $order->tenant_id)
-                                ->where('production_order_id', $order->id)
-                                ->where('production_batch_id', $wip->production_batch_id)
-                                ->where('operation_id', $finalFgOp->id)
-                                ->sum('quantity_produced');
-
-                            if ($batchLogQty > 0) {
-                                $completedProduced = min($batchPlanned, $batchLogQty);
-                            } elseif ($wip->batch && $wip->batch->status === \App\Domains\Production\Models\ProductionBatch::STATUS_COMPLETED) {
-                                $completedProduced = min($batchPlanned, (float) ($wip->batch->actual_quantity > 0 ? $wip->batch->actual_quantity : $batchPlanned));
-                            } else {
-                                $completedProduced = 0.0000;
-                            }
-                        } else {
-                            $completedProduced = ($finalFgProduced > 0) ? min($batchPlanned, $finalFgProduced) : ($isOrderOrFinalOpCompleted ? $batchPlanned : 0.0000);
-                        }
-
-                        $unreceivedQty = max(0.0000, $completedProduced - $alreadyReceived);
-
-                        if ($isWipCompleted) {
-                            $wip->update([
-                                'product_id' => $order->product_id,
-                                'current_routing_operation_id' => $finalFgOp->routing_operation_id ?? $wip->current_routing_operation_id,
-                                'current_work_center_id' => $finalFgOp->work_center_id ?? $wip->current_work_center_id,
-                                'completed_quantity' => $unreceivedQty,
-                                'available_quantity' => $unreceivedQty,
-                                'status' => 'completed',
-                            ]);
-                        } else {
-                            $newStatus = ($wip->status === 'completed') ? 'active' : $wip->status;
-                            $wip->update([
-                                'completed_quantity' => $unreceivedQty,
-                                'status' => $newStatus,
-                            ]);
-                        }
-                    } else {
-                        // Intermediate stages never produce Finished Goods for warehouse receipt
-                        $wip->update([
-                            'completed_quantity' => 0.0000,
-                        ]);
-                    }
-                });
+        if ($isOrderOrFinalOpCompleted) {
+            $newCompleted = $unreceivedFg;
+            $newAvailable = $unreceivedFg;
+            $newStatus = 'completed';
+        } else {
+            $newCompleted = $unreceivedFg;
+            $newAvailable = max(0.0000, round($orderedQty - $totalOrderReceipts - $scrappedQty, 4));
+            $newStatus = ($master->status === 'completed') ? 'active' : $master->status;
         }
 
-        // 1. Reconcile Main Order (unbatched) WIP card
-        $mainWip = ProductionWip::where('tenant_id', $order->tenant_id)
-            ->where('production_order_id', $orderId)
-            ->whereNull('production_batch_id')
-            ->first();
-
-        if (empty($isOrderOrFinalOpCompleted) && $mainWip) {
-            $sumBatchPlanned = \App\Domains\Production\Models\ProductionBatch::where('tenant_id', $order->tenant_id)
-                ->where('production_order_id', $orderId)
-                ->where('product_id', $order->product_id)
-                ->whereNotIn('status', ['cancelled'])
-                ->sum('planned_quantity');
-
-            $unallocatedQty = max(0.0000, (float) $order->quantity_ordered - (float) $sumBatchPlanned);
-            $newStatus = ($unallocatedQty <= 0) ? 'completed' : ($mainWip->status === 'completed' ? 'active' : $mainWip->status);
-
-            $mainWip->update([
-                'available_quantity' => $unallocatedQty,
-                'quantity' => $unallocatedQty,
-                'status' => $newStatus,
-            ]);
+        $updates = [
+            'product_id' => $order->product_id,
+            'quantity' => $orderedQty,
+            'completed_quantity' => $newCompleted,
+            'available_quantity' => $newAvailable,
+            'status' => $newStatus,
+        ];
+        if ($isOrderOrFinalOpCompleted && $finalFgOp) {
+            $updates['current_routing_operation_id'] = $finalFgOp->routing_operation_id ?? $master->current_routing_operation_id;
+            $updates['current_work_center_id'] = $finalFgOp->work_center_id ?? $master->current_work_center_id;
         }
-
-        // 2. Reconcile Batch Stage WIP Cards
-        $batches = \App\Domains\Production\Models\ProductionBatch::where('tenant_id', $order->tenant_id)
-            ->where('production_order_id', $orderId)
-            ->get();
-
-        foreach ($batches as $batch) {
-            $batchWips = ProductionWip::where('tenant_id', $order->tenant_id)
-                ->where('production_order_id', $orderId)
-                ->where('production_batch_id', $batch->id)
-                ->get();
-
-            if ($batchWips->isEmpty()) {
-                continue;
-            }
-
-            // Find all transferred transactions for this batch
-            $transferredTxs = ProductionWipTransaction::where('tenant_id', $order->tenant_id)
-                ->where('production_order_id', $orderId)
-                ->where('production_batch_id', $batch->id)
-                ->where('transaction_type', 'transferred')
-                ->get();
-
-            $transferredFromOpIds = $transferredTxs->pluck('from_operation_id')->filter()->unique()->toArray();
-
-            // Find the highest sequence operation card for this batch
-            $highestOpSeq = -1;
-            $latestWip = null;
-
-            foreach ($batchWips as $wip) {
-                $opSeq = $wip->currentRoutingOperation?->sequence ?? 0;
-                if ($opSeq >= $highestOpSeq) {
-                    $highestOpSeq = $opSeq;
-                    $latestWip = $wip;
-                }
-            }
-
-            foreach ($batchWips as $wip) {
-                $opId = $wip->current_routing_operation_id;
-                $isTransferredOut = in_array($opId, $transferredFromOpIds) && ($latestWip && $wip->id !== $latestWip->id);
-
-                if ($isTransferredOut) {
-                    if ((float) $wip->available_quantity > 0.0001 || $wip->status === 'active') {
-                        $wip->update([
-                            'available_quantity' => 0.0000,
-                            'status' => 'transferred',
-                        ]);
-                    }
-                }
-            }
-        }
+        $master->update($updates);
     }
 
     /**

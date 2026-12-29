@@ -434,14 +434,11 @@ class ReworkService
             }
         }
 
-        // Update WIP cost and restore/re-QC produced units
-        $targetBatchId = $rework->batch_id;
-        $wip = ($targetBatchId && \App\Domains\Production\Models\ProductionBatch::where('tenant_id', $rework->tenant_id)->where('id', $targetBatchId)->exists())
-            ? \App\Domains\Production\Models\ProductionWip::where('production_order_id', $rework->original_production_order_id)->where('production_batch_id', $targetBatchId)->first()
-            : null;
-        if (!$wip) {
-            $wip = \App\Domains\Production\Models\ProductionWip::where('production_order_id', $rework->original_production_order_id)->first();
-        }
+        // Always update the single master order-level WIP record
+        $wip = \App\Domains\Production\Models\ProductionWip::where('production_order_id', $rework->original_production_order_id)
+            ->orderByRaw('CASE WHEN production_batch_id IS NULL THEN 0 ELSE 1 END')
+            ->orderBy('id')
+            ->first();
 
         $originalOp = $rework->production_order_operation_id
             ? ProductionOrderOperation::with('routingOperation')->find($rework->production_order_operation_id)
@@ -476,6 +473,7 @@ class ReworkService
                     'recorded_by' => $userId ?? auth()->id() ?? 1,
                     'recorded_at' => now(),
                 ]);
+                app(QualityInspectionService::class)->openOperationInspection($originalOp->fresh(), $userId ?? auth()->id());
                 \App\Domains\Production\Models\ProductionWipTransaction::create([
                     'tenant_id' => $wip->tenant_id,
                     'wip_id' => $wip->id,

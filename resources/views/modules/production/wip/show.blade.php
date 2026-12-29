@@ -251,6 +251,118 @@
                 </div>
             @endif
 
+            {{-- Per-Operation & Rework Breakdown (Single Order WIP) --}}
+            @if(isset($operationBreakdown) && $operationBreakdown->isNotEmpty())
+                <div class="col-12">
+                    <div class="card border-0 shadow-sm">
+                        <div class="card-header bg-transparent border-bottom pt-4 pb-3 d-flex justify-content-between align-items-center">
+                            <h5 class="fw-bold mb-0"><i class="feather-layers text-primary me-2"></i>Operation &amp; Rework Cost Breakdown</h5>
+                            <span class="fs-11 text-muted">Order WIP tracks all operations &amp; batches inside one record</span>
+                        </div>
+                        <div class="card-body p-0">
+                            <div class="table-responsive">
+                                <x-ui.odoo-form-ui type="table">
+                                    <thead>
+                                        <tr>
+                                            <th>Operation</th>
+                                            <th>Work Center</th>
+                                            <th>Batches</th>
+                                            <th>Status</th>
+                                            <th class="text-end">Qty Prod.</th>
+                                            <th class="text-end">Mat. Consumed</th>
+                                            <th class="text-end">Time (min)</th>
+                                            <th class="text-end">Logged Cost</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach($operationBreakdown as $opRow)
+                                            <tr>
+                                                <td>
+                                                    <span class="fw-semibold text-dark font-monospace">{{ $opRow['operation_number'] }}</span>
+                                                    <span class="text-muted ms-1">{{ $opRow['name'] }}</span>
+                                                    @if($opRow['is_rework'])
+                                                        <span class="badge bg-soft-danger text-danger ms-1 fs-10">REWORK {{ $opRow['rework_number'] }}</span>
+                                                    @endif
+                                                </td>
+                                                <td class="text-muted">{{ $opRow['work_center'] }}</td>
+                                                <td>
+                                                    @forelse($opRow['batches'] as $bn)
+                                                        <span class="badge bg-soft-primary text-primary font-monospace fs-10 me-1">{{ $bn }}</span>
+                                                    @empty
+                                                        <span class="text-muted">—</span>
+                                                    @endforelse
+                                                </td>
+                                                <td><span class="badge bg-light text-dark border text-uppercase fs-10">{{ str_replace('_', ' ', $opRow['status']) }}</span></td>
+                                                <td class="text-end font-monospace">{{ rtrim(rtrim(number_format($opRow['quantity_produced'], 4, '.', ''), '0'), '.') }}</td>
+                                                <td class="text-end font-monospace">{{ $opRow['material_consumed_qty'] > 0 ? rtrim(rtrim(number_format($opRow['material_consumed_qty'], 4, '.', ''), '0'), '.') : '—' }}</td>
+                                                <td class="text-end font-monospace">{{ $opRow['time_minutes'] > 0 ? number_format($opRow['time_minutes'], 2) : '—' }}</td>
+                                                <td class="text-end fw-semibold font-monospace">{{ format_currency($opRow['cost']) }}</td>
+                                            </tr>
+                                        @endforeach
+                                    </tbody>
+                                </x-ui.odoo-form-ui>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            @endif
+
+            {{-- Issued Materials Ledger --}}
+            @if(isset($issuedMaterials) && $issuedMaterials->isNotEmpty())
+                <div class="col-12">
+                    <div class="card border-0 shadow-sm">
+                        <div class="card-header bg-transparent border-bottom pt-4 pb-3 d-flex justify-content-between align-items-center">
+                            <h5 class="fw-bold mb-0"><i class="feather-package text-info me-2"></i>Issued Materials to Order WIP</h5>
+                            <span class="fw-bold text-primary fs-13">Total Issued: {{ format_currency($issuedMaterials->sum('value')) }}</span>
+                        </div>
+                        <div class="card-body p-0">
+                            <div class="table-responsive">
+                                <x-ui.odoo-form-ui type="table">
+                                    <thead>
+                                        <tr>
+                                            <th>Issued At</th>
+                                            <th>Material</th>
+                                            <th>Source (Batch / Serial / Remnant)</th>
+                                            <th>Type</th>
+                                            <th class="text-end">Qty</th>
+                                            <th class="text-end">Value</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach($issuedMaterials as $iss)
+                                            <tr>
+                                                <td class="text-muted font-monospace fs-11">{{ $iss['issued_at'] ? \Carbon\Carbon::parse($iss['issued_at'])->format('d/m/Y H:i') : '—' }}</td>
+                                                <td>
+                                                    <span class="fw-semibold text-dark">{{ $iss['product_name'] }}</span>
+                                                    <div class="fs-10 text-muted font-monospace">{{ $iss['sku'] }}</div>
+                                                </td>
+                                                <td class="fs-11 font-monospace text-muted">
+                                                    @if($iss['remnant_code'])
+                                                        <span class="badge bg-soft-warning text-warning me-1">{{ $iss['remnant_code'] }}</span>
+                                                    @endif
+                                                    @if($iss['batch_number'])
+                                                        <span class="badge bg-soft-primary text-primary me-1">{{ $iss['batch_number'] }}</span>
+                                                    @endif
+                                                    @if(!empty($iss['serials']))
+                                                        {{ implode(', ', $iss['serials']) }}
+                                                    @endif
+                                                    @if(!$iss['remnant_code'] && !$iss['batch_number'] && empty($iss['serials']))
+                                                        Full Stock
+                                                    @endif
+                                                </td>
+                                                <td><span class="badge bg-light text-dark border text-uppercase fs-10">{{ $iss['issue_type'] }}</span></td>
+                                                <td class="text-end font-monospace">{{ rtrim(rtrim(number_format($iss['quantity'], 4, '.', ''), '0'), '.') }}</td>
+                                                <td class="text-end fw-semibold font-monospace">{{ format_currency($iss['value']) }}</td>
+                                            </tr>
+                                        @endforeach
+                                    </tbody>
+                                </x-ui.odoo-form-ui>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            @endif
+
             {{-- WIP Transactions History Logs --}}
             <div class="col-12">
                 <div class="card border-0 shadow-sm">
@@ -265,6 +377,7 @@
                                     <tr>
                                         <th>{{ __('production.transaction_at') }}</th>
                                         <th>{{ __('production.transaction_type') }}</th>
+                                        <th>Batch</th>
                                         <th>{{ __('production.from_stage') }}</th>
                                         <th>{{ __('production.to_stage') }}</th>
                                         <th class="text-end">{{ __('production.quantity') }}</th>
@@ -285,6 +398,7 @@
                                                                     'operation_completed' => 'bg-soft-success text-success',
                                                                     'transferred' => 'bg-soft-warning text-warning',
                                                                     'converted_to_finished_goods' => 'bg-success text-white',
+                                                                    'material_issued' => 'bg-soft-primary text-primary',
                                                                     'material_returned' => 'bg-soft-secondary text-dark',
                                                                     'material_offcut_saved' => 'bg-soft-info text-info',
                                                                     'material_scrapped' => 'bg-soft-danger text-danger',
@@ -294,6 +408,13 @@
                                                             @endphp
                                         <span
                                                                 class="badge {{ $badgeClass }}">{{ strtoupper(str_replace('_', ' ', $tx->transaction_type)) }}</span>
+                                                        </td>
+                                                        <td class="font-monospace fs-11">
+                                                            @if($tx->batch)
+                                                                <span class="badge bg-soft-primary text-primary">{{ $tx->batch->batch_number }}</span>
+                                                            @else
+                                                                <span class="text-muted">—</span>
+                                                            @endif
                                                         </td>
                                                         <td>
                                                             <span
@@ -336,7 +457,7 @@
                                                     </tr>
                                     @empty
                                         <tr>
-                                            <td colspan="7" class="text-center py-5 text-muted">
+                                            <td colspan="8" class="text-center py-5 text-muted">
                                                 {{ __('production.no_transactions_for_wip') }}
                                             </td>
                                         </tr>

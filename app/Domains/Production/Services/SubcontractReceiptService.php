@@ -348,7 +348,7 @@ class SubcontractReceiptService
                     'company_id' => $op->order?->company_id,
                     'branch_id' => $op->order?->branch_id,
                     'production_order_id' => $op->production_order_id,
-                    'production_batch_id' => $batchId,
+                    'production_batch_id' => null,
                     'product_id' => $op->order?->product_id,
                     'current_routing_operation_id' => $op->routing_operation_id,
                     'quantity' => $op->order?->quantity_ordered ?? 0,

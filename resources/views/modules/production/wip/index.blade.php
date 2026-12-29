@@ -373,7 +373,8 @@
                                         {{ $order->order_number ?? 'Order #' . $orderId }}
                                     </a>
                                     <div class="fs-10 text-muted">
-                                        <span class="badge bg-soft-primary text-primary fs-10">{{ $totalBatches }} WIP {{ Str::plural('Card', $totalBatches) }}</span>
+                                        @php $pipeCount = ($orderBatchPipelinesMap[$orderId] ?? collect())->count(); @endphp
+                                        <span class="badge bg-soft-primary text-primary fs-10">1 Order WIP{{ $pipeCount > 0 ? " · {$pipeCount} " . Str::plural('Batch', $pipeCount) : '' }}</span>
                                     </div>
                                 </td>
                                 <td>
@@ -594,7 +595,7 @@
                                             <h6 class="fs-12 text-uppercase fw-bold text-dark mb-0">
                                                 <i class="feather-grid me-1 text-primary"></i> Work Center Breakdown for {{ $order->order_number ?? 'Order #' . $orderId }}
                                             </h6>
-                                            <span class="fs-11 text-muted">{{ $totalBatches }} Sub-Cards across {{ $summaries->count() }} Work Centers</span>
+                                            <span class="fs-11 text-muted">{{ $totalBatches }} Order WIP {{ Str::plural('Record', $totalBatches) }}</span>
                                         </div>
 
                                         @foreach($summaries as $s)

@@ -123,7 +123,7 @@ class DeliveryChallanRepository implements DeliveryChallanRepositoryInterface
                                 'company_id' => $companyId,
                                 'branch_id' => $branchId,
                                 'production_order_id' => $orderId,
-                                'production_batch_id' => $batchId,
+                                'production_batch_id' => null,
                                 'product_id' => $item['product_id'] ?? $order?->product_id,
                                 'current_routing_operation_id' => $op?->routing_operation_id,
                                 'current_work_center_id' => $op?->work_center_id,

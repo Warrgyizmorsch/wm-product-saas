@@ -1033,13 +1033,11 @@ class MesExecutionService
                         true
                     );
                 } else {
-                    $batchId = $data['production_batch_id'] ?? \App\Domains\Production\Models\ProductionBatch::where('tenant_id', $opTenantId)->where('production_order_id', $schedOp->production_order_id)->value('id');
-                    $wip = $batchId ? app(ProductionWipService::class)->getOrCreateWipForBatchOperation(
+                    $wip = app(ProductionWipService::class)->initializeWipForOrder(
                         $schedOp->production_order_id,
-                        $batchId,
-                        $orderOp->routing_operation_id,
-                        $operatorId
-                    ) : \App\Domains\Production\Models\ProductionWip::where('production_order_id', $schedOp->production_order_id)->first();
+                        $operatorId,
+                        null
+                    );
                     if ($wip) {
                         app(ProductionWipService::class)->completeWipOperation(
                             $wip->id,
@@ -1051,7 +1049,8 @@ class MesExecutionService
                             $runMinutes,
                             $data['remarks'] ?? null,
                             $operatorId,
-                            $isTargetReached
+                            $isTargetReached,
+                            $batchId
                         );
                     }
 
