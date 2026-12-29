@@ -797,13 +797,17 @@ class MesController extends Controller
 
             $createdRemnantCode = null;
             DB::transaction(function () use ($tenantId, $orderOp, $qty, $reason, $batchId, $productId, $product, $userId, $isOutputProduct, $scrapType, $sourceMode, $scrapWarehouseId, $storageLocation, $measurementType, $request, $saveAsOffcut, $offcutType, &$createdRemnantCode) {
-                ProductionOrderScrap::create([
+                $scrapRow = ProductionOrderScrap::create([
                     'tenant_id' => $tenantId,
                     'company_id' => $orderOp->company_id ?? $orderOp->order?->company_id ?? company_id(),
                     'branch_id' => $orderOp->branch_id ?? $orderOp->order?->branch_id ?? branch_id(),
                     'production_order_id' => $orderOp->production_order_id,
                     'production_order_operation_id' => $orderOp->id,
-                    'production_batch_id' => $batchId,
+                    'production_batch_id' => $request->filled('production_batch_id') ? (int) $request->input('production_batch_id') : $batchId,
+                    'inventory_batch_id' => $request->filled('inventory_batch_id') ? (int) $request->input('inventory_batch_id') : null,
+                    'serial_number_id' => $request->filled('serial_number_id') ? (int) $request->input('serial_number_id') : null,
+                    'remnant_id' => $request->filled('remnant_id') ? (int) $request->input('remnant_id') : null,
+                    'production_serial_number_id' => $request->filled('production_serial_number_id') ? (int) $request->input('production_serial_number_id') : null,
                     'product_id' => $productId,
                     'quantity' => $qty,
                     'reason' => $reason,
@@ -821,6 +825,24 @@ class MesController extends Controller
                     'recorded_by' => $userId,
                     'recorded_at' => now(),
                 ]);
+
+                // Bonus Bug #1 fix: single-row path also registers scrap_stocks & posts WIP -> Scrap Inventory GL
+                $opOrderNum = $orderOp->order?->order_number ?? ('ORD-' . $orderOp->production_order_id);
+                $opLabel = $orderOp->name ?? ('Op #' . $orderOp->id);
+                $scrapStock = app(\App\Domains\Inventory\Services\ScrapStockService::class)->register((int) $tenantId, [
+                    'company_id' => $scrapRow->company_id,
+                    'branch_id' => $scrapRow->branch_id,
+                    'product_id' => (int) $productId,
+                    'origin_type' => \App\Domains\Inventory\Models\ScrapStock::ORIGIN_MES_PROCESS,
+                    'origin_id' => $scrapRow->id,
+                    'origin_reference' => $opOrderNum . ' · ' . $opLabel . ' (' . $sourceMode . ')',
+                    'source_production_order_id' => $orderOp->production_order_id,
+                    'quantity' => $qty,
+                    'reason' => $reason,
+                    'recorded_by' => $userId,
+                    'recorded_at' => now(),
+                ]);
+                app(\App\Domains\Accounting\Services\ScrapAccountingService::class)->postProductionScrapFromWip($scrapStock);
 
                 // ONLY increment operation output scrap when the scrapped item is the output component/product itself!
                 if ($isOutputProduct) {
@@ -901,6 +923,12 @@ class MesController extends Controller
             'quantity' => 'required|numeric|min:0.0001',
             'reason' => 'required|string|max:500',
             'production_batch_id' => 'nullable|integer',
+            'inventory_batch_id' => 'nullable|integer',
+            'serial_number_id' => 'nullable|integer',
+            'remnant_id' => 'nullable|integer',
+            'extra_serial_scope' => 'nullable|string|in:all,specific',
+            'production_serial_number_ids' => 'nullable|array',
+            'production_serial_number_ids.*' => 'integer',
         ]);
 
         try {
@@ -928,17 +956,49 @@ class MesController extends Controller
                     );
                 }
 
-                \App\Domains\Production\Models\ProductionOrderMaterialExtra::create([
-                    'tenant_id' => $tenantId,
-                    'production_order_id' => $orderOp->production_order_id,
-                    'production_order_operation_id' => $orderOp->id,
-                    'production_batch_id' => !empty($data['production_batch_id']) ? (int) $data['production_batch_id'] : null,
-                    'product_id' => (int) $data['product_id'],
-                    'quantity' => round((float) $data['quantity'], 4),
-                    'reason' => trim($data['reason']),
-                    'recorded_by' => auth()->id(),
-                    'recorded_at' => now(),
-                ]);
+                $prodBatchId = !empty($data['production_batch_id']) ? (int) $data['production_batch_id'] : null;
+                $invBatchId = !empty($data['inventory_batch_id']) ? (int) $data['inventory_batch_id'] : null;
+                $snId = !empty($data['serial_number_id']) ? (int) $data['serial_number_id'] : null;
+                $remId = !empty($data['remnant_id']) ? (int) $data['remnant_id'] : null;
+                $totalExtraQty = round((float) $data['quantity'], 4);
+                $scope = $data['extra_serial_scope'] ?? 'all';
+                $targetProdSnIds = array_values(array_filter(array_map('intval', (array) ($data['production_serial_number_ids'] ?? []))));
+
+                if ($scope === 'specific' && !empty($targetProdSnIds)) {
+                    $perSnQty = round($totalExtraQty / count($targetProdSnIds), 4);
+                    foreach ($targetProdSnIds as $prodSnId) {
+                        \App\Domains\Production\Models\ProductionOrderMaterialExtra::create([
+                            'tenant_id' => $tenantId,
+                            'production_order_id' => $orderOp->production_order_id,
+                            'production_order_operation_id' => $orderOp->id,
+                            'production_batch_id' => $prodBatchId,
+                            'inventory_batch_id' => $invBatchId,
+                            'serial_number_id' => $snId,
+                            'remnant_id' => $remId,
+                            'production_serial_number_id' => $prodSnId,
+                            'product_id' => (int) $data['product_id'],
+                            'quantity' => $perSnQty,
+                            'reason' => trim($data['reason']),
+                            'recorded_by' => auth()->id(),
+                            'recorded_at' => now(),
+                        ]);
+                    }
+                } else {
+                    \App\Domains\Production\Models\ProductionOrderMaterialExtra::create([
+                        'tenant_id' => $tenantId,
+                        'production_order_id' => $orderOp->production_order_id,
+                        'production_order_operation_id' => $orderOp->id,
+                        'production_batch_id' => $prodBatchId,
+                        'inventory_batch_id' => $invBatchId,
+                        'serial_number_id' => $snId,
+                        'remnant_id' => $remId,
+                        'product_id' => (int) $data['product_id'],
+                        'quantity' => $totalExtraQty,
+                        'reason' => trim($data['reason']),
+                        'recorded_by' => auth()->id(),
+                        'recorded_at' => now(),
+                    ]);
+                }
 
                 app(\App\Domains\Production\Services\ProductionWipService::class)->logMaterialTransaction(
                     (int) $orderOp->production_order_id,
@@ -1083,7 +1143,9 @@ class MesController extends Controller
                 'pieces' => (int) ($request->input('pieces') ?? 1),
                 'warehouse_id' => $remnantWarehouseId,
                 'warehouse_location' => $request->input('warehouse_location'),
-                'parent_batch_id' => $request->input('batch_id'),
+                // Bonus Bug #2 fix: use explicit inventory_batch_id (not production_batch_id) for parent_batch_id
+                'parent_batch_id' => $request->filled('inventory_batch_id') ? (int) $request->input('inventory_batch_id') : null,
+                'source_serial_number_id' => $request->filled('serial_number_id') ? (int) $request->input('serial_number_id') : null,
                 'source_production_order_id' => $orderOp->production_order_id,
                 'source_production_order_operation_id' => $orderOp->id,
                 'notes' => $request->input('notes'),
@@ -1128,13 +1190,19 @@ class MesController extends Controller
                 }
             }
 
+            $retSerials = $request->filled('serial_numbers')
+                ? (is_array($request->input('serial_numbers')) ? $request->input('serial_numbers') : array_values(array_filter(array_map('trim', preg_split('/[\r\n,;]+/', (string) $request->input('serial_numbers'))))))
+                : [];
             $materialService = app(\App\Domains\Production\Services\ProductionMaterialService::class);
             $materialService->returnMaterial(
                 $reservation->id,
                 $returnQty,
                 $request->input('remarks'),
                 $userId,
-                $request->filled('warehouse_id') ? (int) $request->input('warehouse_id') : null
+                $request->filled('warehouse_id') ? (int) $request->input('warehouse_id') : null,
+                $request->filled('inventory_batch_id') ? (int) $request->input('inventory_batch_id') : null,
+                $retSerials,
+                $request->filled('remnant_id') ? (int) $request->input('remnant_id') : null
             );
 
             return redirect()->back()->with('success', "Unused material returned to store successfully.");

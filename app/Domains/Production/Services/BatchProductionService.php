@@ -89,6 +89,10 @@ class BatchProductionService
     {
         return DB::transaction(function () use ($tenantId, $parentBatchId, $splits) {
             $parent = ProductionBatch::findOrFail($parentBatchId);
+            $parentOrder = $parent->order;
+            if ($parentOrder && ($parentOrder->production_mode ?? 'standard') === 'standard') {
+                throw new \InvalidArgumentException('Batch splitting is disabled on standard-mode production orders.');
+            }
             $children = [];
             $totalSplitQty = 0.0;
 
@@ -176,6 +180,10 @@ class BatchProductionService
             // Validate same product & check maximum total quantity
             $productId = $parents->first()->product_id;
             $orderId = $parents->first()->production_order_id;
+            $mergeOrder = ProductionOrder::where('tenant_id', $tenantId)->find($orderId);
+            if ($mergeOrder && ($mergeOrder->production_mode ?? 'standard') === 'standard') {
+                throw new \InvalidArgumentException('Batch merging is disabled on standard-mode production orders.');
+            }
             $sumPlannedQty = (float) $parents->sum('planned_quantity');
 
             foreach ($parents as $parent) {
@@ -320,36 +328,47 @@ class BatchProductionService
                 return $batch;
             }
 
-            // 2. Check if this is the initial operation step in sequence
+            // 2. Operation-scoped WIP batch resolution (each OP owns its own batch; partial logs on the same OP share it)
             $isFirstOp = $operation->isEntryOperation();
 
             if ($isFirstOp) {
-                // Initial operation: Resolve by batch-specific progress logged at initial op vs planned quantity
                 $activeBatches = ProductionBatch::where('tenant_id', $tenantId)
                     ->where('production_order_id', $order->id)
+                    ->where('source_operation_id', $operation->id)
                     ->whereNotIn('status', [ProductionBatch::STATUS_CANCELLED, ProductionBatch::STATUS_CONSUMED])
-                    ->when($operation->source_product_id, fn($q) => $q->where(fn($sub) => $sub->where('product_id', $operation->source_product_id)->orWhere('product_id', $order->product_id)))
                     ->orderBy('id', 'asc')
                     ->lockForUpdate()
                     ->get();
 
                 foreach ($activeBatches as $b) {
-                    $loggedAtInit = \App\Domains\Production\Models\ProductionOrderProgressLog::where('tenant_id', $tenantId)
+                    $loggedAtOp = \App\Domains\Production\Models\ProductionOrderProgressLog::where('tenant_id', $tenantId)
                         ->where('production_batch_id', $b->id)
                         ->where('operation_id', $operation->id)
                         ->sum('quantity_produced');
 
-                    $remainingCapacity = max(0.0, (float) $b->planned_quantity - (float) $loggedAtInit);
-                    if ($remainingCapacity > 0) {
+                    $remainingCapacity = max(0.0, (float) $b->planned_quantity - (float) $loggedAtOp);
+                    if ($remainingCapacity > 0.0001) {
                         return $b;
                     }
                 }
 
-                // If no existing active batch has remaining capacity at initial operation, create a new batch
-                $plannedForNewBatch = max($quantityProduced, $order->quantity_ordered);
-                if ($activeBatches->isNotEmpty()) {
-                    $plannedForNewBatch = $quantityProduced > 0 ? $quantityProduced : $order->quantity_ordered;
+                // Fallback: reuse any unstarted batch created without source_operation_id
+                $unassigned = ProductionBatch::where('tenant_id', $tenantId)
+                    ->where('production_order_id', $order->id)
+                    ->whereNull('source_operation_id')
+                    ->whereNotIn('status', [ProductionBatch::STATUS_CANCELLED, ProductionBatch::STATUS_CONSUMED])
+                    ->orderBy('id', 'asc')
+                    ->lockForUpdate()
+                    ->first();
+                if ($unassigned) {
+                    $unassigned->current_operation_id = $operation->id;
+                    $unassigned->source_operation_id = $operation->id;
+                    $unassigned->save();
+                    return $unassigned;
                 }
+
+                $targetQty = (float) ($operation->target_produced_qty > 0 ? $operation->target_produced_qty : $order->quantity_ordered);
+                $plannedForNewBatch = $activeBatches->isNotEmpty() && $quantityProduced > 0 ? $quantityProduced : max($quantityProduced, $targetQty);
 
                 $batchProductId = $operation->source_product_id ?? $order->product_id;
                 $newBatch = $this->createBatch(
@@ -359,7 +378,7 @@ class BatchProductionService
                     $plannedForNewBatch,
                     ProductionBatch::STATUS_IN_PROGRESS,
                     null,
-                    "Batch created for production at operation #{$operation->sequence}"
+                    "WIP batch for OP{$operation->sequence} ({$operation->name})"
                 );
                 $newBatch->current_operation_id = $operation->id;
                 $newBatch->source_operation_id = $operation->id;
@@ -368,82 +387,57 @@ class BatchProductionService
                 return $newBatch;
             }
 
-            // 3. Successor Operation: Require transferred WIP / predecessor batch eligibility
-            $allBatches = ProductionBatch::where('tenant_id', $tenantId)
+            // 3. Successor Operation: reuse this OP's own active WIP batch (partial logs feed 1 batch), or create a NEW WIP batch linked to predecessor batch(es)
+            $ownOpBatch = ProductionBatch::where('tenant_id', $tenantId)
                 ->where('production_order_id', $order->id)
+                ->where('source_operation_id', $operation->id)
                 ->whereNotIn('status', [ProductionBatch::STATUS_CANCELLED, ProductionBatch::STATUS_CONSUMED])
-                ->when($operation->source_product_id, fn($q) => $q->where(fn($sub) => $sub->where('product_id', $operation->source_product_id)->orWhere('product_id', $order->product_id)))
                 ->orderBy('id', 'asc')
                 ->lockForUpdate()
-                ->get();
-
-            if ($allBatches->isEmpty()) {
-                $plannedForNewBatch = max($quantityProduced, $order->quantity_ordered);
-                $batchProductId = $operation->source_product_id ?? $order->product_id;
-                $newBatch = $this->createBatch(
-                    $tenantId,
-                    $order->id,
-                    $batchProductId,
-                    $plannedForNewBatch,
-                    ProductionBatch::STATUS_IN_PROGRESS,
-                    null,
-                    "Batch created for production at operation #{$operation->sequence}"
-                );
-                $newBatch->current_operation_id = $operation->id;
-                $newBatch->source_operation_id = $operation->id;
-                $newBatch->save();
-
-                return $newBatch;
+                ->first();
+            if ($ownOpBatch) {
+                return $ownOpBatch;
             }
 
-            $toOpIds = array_filter(array_unique([
-                $operation->routing_operation_id,
-                $operation->id,
-            ]));
+            $targetQty = (float) ($operation->target_produced_qty > 0 ? $operation->target_produced_qty : $order->quantity_ordered);
+            $batchProductId = $operation->source_product_id ?? $order->product_id;
+            $newOpBatch = $this->createBatch(
+                $tenantId,
+                $order->id,
+                $batchProductId,
+                max($quantityProduced, $targetQty),
+                ProductionBatch::STATUS_IN_PROGRESS,
+                null,
+                "WIP batch for OP{$operation->sequence} ({$operation->name})"
+            );
+            $newOpBatch->current_operation_id = $operation->id;
+            $newOpBatch->source_operation_id = $operation->id;
+            $newOpBatch->save();
 
-            $eligibleBatches = [];
-            foreach ($allBatches as $b) {
-                $txTransferredIn = (float) \App\Domains\Production\Models\ProductionWipTransaction::where('tenant_id', $tenantId)
+            // Link predecessor OP WIP batch(es) -> this new OP WIP batch (Option 2 batch-first genealogy)
+            $prevOpIds = $operation->predecessorDependencies()->pluck('production_order_operations.id')->all();
+            if ($operation->previous_operation_id) {
+                $prevOpIds[] = (int) $operation->previous_operation_id;
+            }
+            $prevOpIds = array_values(array_unique(array_filter($prevOpIds)));
+            if (!empty($prevOpIds)) {
+                $predBatches = ProductionBatch::where('tenant_id', $tenantId)
                     ->where('production_order_id', $order->id)
-                    ->where('production_batch_id', $b->id)
-                    ->whereIn('to_operation_id', $toOpIds)
-                    ->where('transaction_type', 'transferred')
-                    ->sum('quantity');
-
-                if ($txTransferredIn <= 0) {
-                    $unbatchedTx = (float) \App\Domains\Production\Models\ProductionWipTransaction::where('tenant_id', $tenantId)
-                        ->where('production_order_id', $order->id)
-                        ->whereNull('production_batch_id')
-                        ->whereIn('to_operation_id', $toOpIds)
-                        ->where('transaction_type', 'transferred')
-                        ->sum('quantity');
-
-                    $transferredIn = max((float) $operation->quantity_transferred_in, $unbatchedTx);
-                } else {
-                    $transferredIn = $txTransferredIn;
-                }
-
-                $processedAtCurrentOp = (float) \App\Domains\Production\Models\ProductionOrderProgressLog::where('tenant_id', $tenantId)
-                    ->where(fn($sub) => $sub->whereNull('production_batch_id')->orWhere('production_batch_id', $b->id))
-                    ->where('operation_id', $operation->id)
-                    ->sum('quantity_produced');
-
-                $eligibleQty = max(0.0, (float) $transferredIn - (float) $processedAtCurrentOp);
-                if ($eligibleQty > 0) {
-                    $eligibleBatches[] = ['batch' => $b, 'eligible_qty' => $eligibleQty];
+                    ->whereIn('source_operation_id', $prevOpIds)
+                    ->whereNotIn('status', [ProductionBatch::STATUS_CANCELLED])
+                    ->get();
+                foreach ($predBatches as $pb) {
+                    ProductionBatchGenealogy::create([
+                        'tenant_id' => $tenantId,
+                        'parent_batch_id' => $pb->id,
+                        'child_batch_id' => $newOpBatch->id,
+                        'type' => 'operation_transfer',
+                        'quantity' => $quantityProduced > 0 ? $quantityProduced : (float) $pb->planned_quantity,
+                    ]);
                 }
             }
 
-            if (count($eligibleBatches) === 1) {
-                return $eligibleBatches[0]['batch'];
-            }
-
-            if (count($eligibleBatches) > 1) {
-                throw new \InvalidArgumentException("Multiple batches have transferred WIP available at operation #{$operation->sequence}. Please explicitly select batch_id.");
-            }
-
-            // Fallback: Continue with first available batch for the order
-            return $allBatches->first();
+            return $newOpBatch;
         });
     }
 
@@ -830,25 +824,16 @@ class BatchProductionService
         if ($parentBatch) {
             $effectiveChildBatchId = $childBatch?->id ?? $parentBatch->id;
 
-            // Prevent duplicate genealogy entries for identical consumption event (F-03)
-            $exists = ProductionBatchGenealogy::where('tenant_id', $order->tenant_id)
-                ->where('parent_batch_id', $parentBatch->id)
-                ->where('child_batch_id', $effectiveChildBatchId)
-                ->where('type', 'component_consumption')
-                ->where('quantity', $quantity)
-                ->exists();
-
-            if (!$exists) {
-                ProductionBatchGenealogy::create([
-                    'tenant_id' => $order->tenant_id,
-                    'parent_batch_id' => $parentBatch->id,
-                    'child_batch_id' => $effectiveChildBatchId,
-                    'component_product_id' => $predOp->source_product_id,
-                    'quantity' => $quantity,
-                    'type' => 'component_consumption',
-                    'recorded_by' => $userId,
-                ]);
-            }
+            // Bonus Bug #5 fix: never silently drop legitimate repeat events with the same quantity; record per consumption event
+            ProductionBatchGenealogy::create([
+                'tenant_id' => $order->tenant_id,
+                'parent_batch_id' => $parentBatch->id,
+                'child_batch_id' => $effectiveChildBatchId,
+                'component_product_id' => $predOp->source_product_id,
+                'quantity' => $quantity,
+                'type' => 'component_consumption',
+                'recorded_by' => $userId,
+            ]);
         }
     }
 }

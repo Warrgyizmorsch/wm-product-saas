@@ -86,13 +86,15 @@ class ProductionMaterialService
         float   $quantity,
         ?string $remarks       = null,
         ?int    $userId        = null,
-        ?int    $warehouseId   = null
+        ?int    $warehouseId   = null,
+        ?int    $batchId       = null,
+        array   $serialNumbers = []
     ): ProductionOrderIssue {
         if ($quantity <= 0) {
             throw new InvalidArgumentException('Quantity to issue must be greater than zero.');
         }
 
-        return DB::transaction(function () use ($reservationId, $quantity, $remarks, $userId, $warehouseId) {
+        return DB::transaction(function () use ($reservationId, $quantity, $remarks, $userId, $warehouseId, $batchId, $serialNumbers) {
             $res = ProductionOrderReservation::lockForUpdate()->findOrFail($reservationId);
 
             $warehouseId = $warehouseId ?: $res->warehouse_id;
@@ -136,19 +138,24 @@ class ProductionMaterialService
                 $res->id
             );
 
-            // Record the inventory outflow — StockService handles FIFO / Weighted Avg batch depletion
+            // Record the inventory outflow — honors explicit $batchId / $serialNumbers, else FIFO
             $transaction = StockService::recordOutflow(
                 $res->tenant_id,
                 $res->product_id,
                 $warehouseId,
                 $quantity,
                 'Production Material Issue',
-                $res->production_order_id
+                $res->production_order_id,
+                $serialNumbers,
+                $batchId
             );
 
             // Get exact allocations from outflow
             $allocations = $transaction->consumed_allocations ?? [];
-            $primaryBatchId = !empty($allocations) ? $allocations[0]['batch_id'] : null;
+            $primaryBatchId = $batchId ?: (!empty($allocations) ? $allocations[0]['batch_id'] : null);
+            $issuedSerialStrings = !empty($transaction->consumed_serial_ids)
+                ? \App\Domains\Inventory\Models\SerialNumber::whereIn('id', $transaction->consumed_serial_ids)->pluck('serial_number')->values()->all()
+                : (!empty($serialNumbers) ? array_values($serialNumbers) : null);
 
             // Determine issue type
             $type = ($res->quantity_issued + $quantity) > $res->quantity_planned ? 'additional' : 'standard';
@@ -162,6 +169,7 @@ class ProductionMaterialService
                 'product_id'          => $res->product_id,
                 'warehouse_id'        => $warehouseId,
                 'inventory_batch_id'  => $primaryBatchId,
+                'serial_numbers'      => $issuedSerialStrings,
                 'quantity_issued'     => $quantity,
                 'issue_type'          => $type,
                 'issued_by'           => $userId,
@@ -374,15 +382,18 @@ class ProductionMaterialService
     public function returnMaterial(
         int     $reservationId,
         float   $quantity,
-        ?string $remarks     = null,
-        ?int    $userId      = null,
-        ?int    $warehouseId = null
+        ?string $remarks       = null,
+        ?int    $userId        = null,
+        ?int    $warehouseId   = null,
+        ?int    $batchId       = null,
+        array   $serialNumbers = [],
+        ?int    $remnantId     = null
     ): ProductionOrderIssue {
         if ($quantity <= 0) {
             throw new InvalidArgumentException('Quantity to return must be greater than zero.');
         }
 
-        return DB::transaction(function () use ($reservationId, $quantity, $remarks, $userId, $warehouseId) {
+        return DB::transaction(function () use ($reservationId, $quantity, $remarks, $userId, $warehouseId, $batchId, $serialNumbers, $remnantId) {
             $res = ProductionOrderReservation::lockForUpdate()->findOrFail($reservationId);
 
             if ($res->quantity_issued < $quantity) {
@@ -397,6 +408,22 @@ class ProductionMaterialService
             }
 
             $this->assertWarehouseActive($warehouseId, $res->tenant_id);
+            $product = Product::withoutGlobalScopes()->where('tenant_id', $res->tenant_id)->find($res->product_id);
+
+            $cleanSerials = array_values(array_filter(array_map('trim', $serialNumbers)));
+            if (!$remnantId && $product) {
+                if ($product->track_batch && !$batchId) {
+                    throw new InvalidArgumentException("Product '{$product->name}' is batch-tracked. Select the exact issued batch being returned.");
+                }
+                if ($product->track_serial_number && empty($cleanSerials)) {
+                    throw new InvalidArgumentException("Product '{$product->name}' is serial-tracked. Select the exact issued serial number(s) being returned.");
+                }
+            }
+
+            $batchNumber = null;
+            if ($batchId) {
+                $batchNumber = InventoryBatch::where('tenant_id', $res->tenant_id)->where('id', $batchId)->value('batch_number');
+            }
 
             $unitCost = app(ReworkService::class)->resolveIssuedUnitCost(
                 (int) $res->tenant_id,
@@ -405,15 +432,37 @@ class ProductionMaterialService
             );
             $returnCost = round($quantity * $unitCost, 4);
 
-            StockService::recordInflow(
-                $res->tenant_id,
-                $res->product_id,
-                $warehouseId,
-                $quantity,
-                $unitCost,
-                'Production Order Return',
-                $res->production_order_id
-            );
+            if ($remnantId) {
+                $rem = \App\Domains\Inventory\Models\InventoryRemnant::where('tenant_id', $res->tenant_id)->lockForUpdate()->findOrFail($remnantId);
+                $rem->current_quantity = round((float) $rem->current_quantity + $quantity, 4);
+                $rem->status = \App\Domains\Inventory\Models\InventoryRemnant::STATUS_AVAILABLE;
+                $rem->save();
+                \App\Domains\Inventory\Models\InventoryRemnantConsumption::create([
+                    'tenant_id' => $res->tenant_id,
+                    'remnant_id' => $rem->id,
+                    'event_type' => \App\Domains\Inventory\Models\InventoryRemnantConsumption::EVENT_REGISTERED,
+                    'production_order_id' => $res->production_order_id,
+                    'consumed_quantity' => $quantity,
+                    'remaining_quantity' => $rem->current_quantity,
+                    'unit_cost' => $rem->unit_cost,
+                    'total_cost' => round($quantity * (float) $rem->unit_cost, 4),
+                    'performed_by' => $userId,
+                    'performed_at' => now(),
+                    'notes' => "Unused remnant returned from Production Order #{$res->production_order_id}" . ($remarks ? ": {$remarks}" : ''),
+                ]);
+            } else {
+                StockService::recordInflow(
+                    $res->tenant_id,
+                    $res->product_id,
+                    $warehouseId,
+                    $quantity,
+                    $unitCost,
+                    'Production Order Return',
+                    $res->production_order_id,
+                    $batchNumber,
+                    $cleanSerials
+                );
+            }
 
             $issue = ProductionOrderIssue::create([
                 'tenant_id'           => $res->tenant_id,
@@ -423,6 +472,9 @@ class ProductionMaterialService
                 'reservation_id'      => $res->id,
                 'product_id'          => $res->product_id,
                 'warehouse_id'        => $warehouseId,
+                'inventory_batch_id'  => $batchId,
+                'serial_numbers'      => !empty($cleanSerials) ? $cleanSerials : null,
+                'remnant_id'          => $remnantId,
                 'quantity_issued'     => -$quantity, // Negative represents a return
                 'issue_type'          => 'return',
                 'issued_by'           => $userId,
@@ -463,6 +515,117 @@ class ProductionMaterialService
 
             return $issue;
         });
+    }
+
+    /**
+     * Live remaining balance per issued lot / serial / remnant on an order (FIFO ordered).
+     * Reflects ONLY already-committed consumptions/extras/scraps/returns — never the unsaved current form.
+     *
+     * @return array<int, array{source_type: string, source_id: int, label: string, issued: float, consumed: float, remaining: float, expiry_date: ?string}>
+     */
+    public function getIssuedLotBalances(int $tenantId, int $orderId, int $productId): array
+    {
+        $issues = ProductionOrderIssue::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('production_order_id', $orderId)
+            ->where('product_id', $productId)
+            ->with(['batches.batch', 'inventoryBatch', 'remnant'])
+            ->orderBy('issued_at', 'asc')
+            ->orderBy('id', 'asc')
+            ->get();
+
+        $pool = [];
+        $push = function (string $type, int $id, string $label, float $qty, ?string $expiry = null) use (&$pool) {
+            $k = "{$type}:{$id}";
+            if (!isset($pool[$k])) {
+                $pool[$k] = [
+                    'source_type' => $type,
+                    'source_id' => $id,
+                    'label' => $label,
+                    'issued' => 0.0,
+                    'consumed' => 0.0,
+                    'remaining' => 0.0,
+                    'expiry_date' => $expiry,
+                ];
+            }
+            $pool[$k]['issued'] = round($pool[$k]['issued'] + $qty, 4);
+        };
+
+        foreach ($issues as $iss) {
+            $qty = (float) $iss->quantity_issued;
+            if ($iss->remnant_id) {
+                $code = $iss->remnant?->remnant_code ?? ('REM #' . $iss->remnant_id);
+                $push('remnant', (int) $iss->remnant_id, "Remnant: {$code}", $qty, null);
+                continue;
+            }
+            if ($iss->batches->isNotEmpty() && $qty > 0) {
+                foreach ($iss->batches as $ib) {
+                    $bNo = $ib->batch?->batch_number ?? ('Batch #' . $ib->inventory_batch_id);
+                    $exp = $ib->batch?->expiry_date?->format('Y-m-d');
+                    $push('inventory_batch', (int) $ib->inventory_batch_id, "Batch: {$bNo}", (float) $ib->quantity, $exp);
+                }
+            } elseif ($iss->inventory_batch_id) {
+                $bNo = $iss->inventoryBatch?->batch_number ?? ('Batch #' . $iss->inventory_batch_id);
+                $exp = $iss->inventoryBatch?->expiry_date?->format('Y-m-d');
+                $push('inventory_batch', (int) $iss->inventory_batch_id, "Batch: {$bNo}", $qty, $exp);
+            }
+            if (!empty($iss->serial_numbers) && is_array($iss->serial_numbers) && $qty > 0) {
+                $snRows = \App\Domains\Inventory\Models\SerialNumber::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('product_id', $productId)
+                    ->whereIn('serial_number', $iss->serial_numbers)
+                    ->get();
+                foreach ($snRows as $sn) {
+                    $push('serial_number', (int) $sn->id, "SN: {$sn->serial_number}", max(1.0, (float) ($sn->initial_quantity ?? 1.0)), $sn->expiry_date?->format('Y-m-d'));
+                }
+            }
+        }
+
+        // Subtract ALREADY COMMITTED consumption ledger + extras + from_pool scraps
+        if (\Illuminate\Support\Facades\Schema::hasTable('production_operation_material_consumptions')) {
+            $cons = \App\Domains\Production\Models\ProductionOperationMaterialConsumption::where('tenant_id', $tenantId)
+                ->where('production_order_id', $orderId)
+                ->where('product_id', $productId)
+                ->get();
+            foreach ($cons as $c) {
+                $k = "{$c->source_type}:{$c->source_id}";
+                if (isset($pool[$k])) {
+                    $pool[$k]['consumed'] = round($pool[$k]['consumed'] + (float) $c->quantity, 4);
+                }
+            }
+        }
+
+        $extras = \App\Domains\Production\Models\ProductionOrderMaterialExtra::where('tenant_id', $tenantId)
+            ->where('production_order_id', $orderId)
+            ->where('product_id', $productId)
+            ->get();
+        foreach ($extras as $ex) {
+            foreach ([['inventory_batch', $ex->inventory_batch_id], ['serial_number', $ex->serial_number_id], ['remnant', $ex->remnant_id]] as [$t, $sid]) {
+                if ($sid && isset($pool["{$t}:{$sid}"])) {
+                    $pool["{$t}:{$sid}"]['consumed'] = round($pool["{$t}:{$sid}"]['consumed'] + (float) $ex->quantity, 4);
+                }
+            }
+        }
+
+        $scraps = \App\Domains\Production\Models\ProductionOrderScrap::where('tenant_id', $tenantId)
+            ->where('production_order_id', $orderId)
+            ->where('product_id', $productId)
+            ->where('source_mode', 'from_pool')
+            ->get();
+        foreach ($scraps as $sc) {
+            foreach ([['inventory_batch', $sc->inventory_batch_id], ['serial_number', $sc->serial_number_id], ['remnant', $sc->remnant_id]] as [$t, $sid]) {
+                if ($sid && isset($pool["{$t}:{$sid}"])) {
+                    $pool["{$t}:{$sid}"]['consumed'] = round($pool["{$t}:{$sid}"]['consumed'] + (float) $sc->quantity, 4);
+                }
+            }
+        }
+
+        foreach ($pool as &$row) {
+            $row['remaining'] = max(0.0, round($row['issued'] - $row['consumed'], 4));
+        }
+        unset($row);
+
+        return array_values($pool);
     }
 
     // ─── Private Helpers ─────────────────────────────────────────────────────────

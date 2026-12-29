@@ -29,7 +29,8 @@
                 <i class="feather-git-branch me-1"></i>
                 <strong>QC Plan Version Override:</strong>
                 @foreach($inspUpgrades as $up)
-                    This inspection @if($up['batch_id'])(Batch #{{ $up['batch_id'] }})@endif used <strong>{{ $up['used_plan']->name }} v{{ $up['used_plan']->version }}</strong> instead of the routing/order snapshot <strong>v{{ $up['original_plan']->version }}</strong>.
+                    @php $upBatchNo = $up['batch_id'] ? \App\Domains\Production\Models\ProductionBatch::where('id', $up['batch_id'])->value('batch_number') : null; @endphp
+                    This inspection @if($up['batch_id'])(Batch {{ $upBatchNo ?? ('#' . $up['batch_id']) }})@endif used <strong>{{ $up['used_plan']->name }} v{{ $up['used_plan']->version }}</strong> instead of the routing/order snapshot <strong>v{{ $up['original_plan']->version }}</strong>.
                 @endforeach
             </div>
         @endif
@@ -63,6 +64,31 @@
             <div>
                 <h4 class="fw-bold text-dark mb-1">Inspection Checklist #{{ $inspection->id }}</h4>
                 <div class="text-muted fs-12">Quality Plan Template: <strong class="text-dark">{{ $inspection->plan?->name ?? 'Default Plan' }}</strong></div>
+                @php
+                    $showBatchNames = \Illuminate\Support\Facades\DB::table('production_quality_inspection_batches as pqib')
+                        ->join('production_batches as pb', 'pb.id', '=', 'pqib.batch_id')
+                        ->where('pqib.inspection_id', $inspection->id)
+                        ->pluck('pb.batch_number')->all();
+                    if (empty($showBatchNames) && $inspection->batch_id) {
+                        $bn = \App\Domains\Production\Models\ProductionBatch::where('id', $inspection->batch_id)->value('batch_number');
+                        if ($bn) $showBatchNames[] = $bn;
+                    }
+                    $showSerialNames = \Illuminate\Support\Facades\DB::table('production_quality_inspection_serials as pqis')
+                        ->leftJoin('production_serial_numbers as psn', 'psn.id', '=', 'pqis.production_serial_number_id')
+                        ->leftJoin('serial_numbers as sn', 'sn.id', '=', 'pqis.inventory_serial_number_id')
+                        ->where('pqis.inspection_id', $inspection->id)
+                        ->get()->map(fn ($r) => $r->serial_number ?? null)->filter()->all();
+                @endphp
+                @if(!empty($showBatchNames) || !empty($showSerialNames))
+                    <div class="fs-11 text-dark mt-1 font-monospace">
+                        @if(!empty($showBatchNames))
+                            <span class="badge bg-light text-dark border me-1">Batch: {{ implode(', ', $showBatchNames) }}</span>
+                        @endif
+                        @if(!empty($showSerialNames))
+                            <span class="badge bg-soft-primary text-primary border">Serials: {{ implode(', ', array_slice($showSerialNames, 0, 5)) }}{{ count($showSerialNames) > 5 ? ' +' . (count($showSerialNames) - 5) : '' }}</span>
+                        @endif
+                    </div>
+                @endif
             </div>
             <div>
                 <span class="badge bg-soft-primary text-primary px-3 py-1.5 rounded-pill text-uppercase">{{ $inspection->stage }}</span>

@@ -146,7 +146,7 @@
                                         <i class="feather-printer"></i>
                                     </x-ui.button>
 
-                                    @if($item['can_split'])
+                                    @if($item['can_split'] && (($op->order?->production_mode ?? 'standard') !== 'standard'))
                                         <x-ui.button variant="light" class="border py-1 px-1 fs-11"
                                             onclick="openSplitModal({{ $item['batch']->id }}, '{{ $item['batch']->batch_number }}', {{ $item['input_available'] }})"
                                             title="Split Batch">

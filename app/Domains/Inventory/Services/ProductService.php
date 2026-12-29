@@ -63,6 +63,9 @@ class ProductService
                 'weight_unit' => $isService ? null : ($validated['weight_unit'] ?? null),
                 'track_serial_number' => $isService ? false : !empty($validated['track_serial_number']),
                 'track_batch' => $isService ? false : !empty($validated['track_batch']),
+                'track_expiry' => (!$isService && (!empty($validated['track_serial_number']) || !empty($validated['track_batch']))) ? !empty($validated['track_expiry']) : false,
+                'serial_sizing_mode' => (!$isService && !empty($validated['track_serial_number'])) ? ($validated['serial_sizing_mode'] ?? 'flexible') : null,
+                'qty_per_serial' => (!$isService && !empty($validated['track_serial_number']) && ($validated['serial_sizing_mode'] ?? '') === 'semi_fixed') ? ((float) ($validated['qty_per_serial'] ?? 0) ?: null) : null,
                 'inventory_valuation_method' => $validated['inventory_valuation_method'] ?? 'FIFO',
                 'attributes_config' => !empty($validated['attributes'])
                     ? array_values(array_filter(array_map(function($attr) {
@@ -213,6 +216,9 @@ class ProductService
                 'weight_unit' => $isService ? null : ($validated['weight_unit'] ?? null),
                 'track_serial_number' => $isService ? false : !empty($validated['track_serial_number']),
                 'track_batch' => $isService ? false : !empty($validated['track_batch']),
+                'track_expiry' => (!$isService && (!empty($validated['track_serial_number']) || !empty($validated['track_batch']))) ? !empty($validated['track_expiry']) : false,
+                'serial_sizing_mode' => (!$isService && !empty($validated['track_serial_number'])) ? ($validated['serial_sizing_mode'] ?? 'flexible') : null,
+                'qty_per_serial' => (!$isService && !empty($validated['track_serial_number']) && ($validated['serial_sizing_mode'] ?? '') === 'semi_fixed') ? ((float) ($validated['qty_per_serial'] ?? 0) ?: null) : null,
                 'inventory_valuation_method' => $validated['inventory_valuation_method'] ?? 'FIFO',
                 'supplier_method' => ($validated['supplier_method'] ?? 'trade') === 'buy' ? 'trade' : ($validated['supplier_method'] ?? 'trade'),
             ]);

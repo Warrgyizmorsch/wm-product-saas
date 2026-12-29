@@ -1049,8 +1049,8 @@
                 }
             }
 
-            // Tracking validation: Batch Number
-            if (state && state.trackingType === 'batch') {
+            // Tracking validation: Batch Number (includes batch_and_serial)
+            if (state && (state.trackingType === 'batch' || state.trackingType === 'batch_and_serial')) {
                 const batchVal = $row.find('.batch-select').val();
                 if (!batchVal) {
                     hasError = true;

@@ -89,6 +89,9 @@ class Product extends BaseModel
         'weight_unit',
         'track_serial_number',
         'track_batch',
+        'track_expiry',
+        'serial_sizing_mode',
+        'qty_per_serial',
         'inventory_valuation_method',
         'image_path',
     ];
@@ -109,6 +112,8 @@ class Product extends BaseModel
         'weight' => 'float',
         'track_serial_number' => 'boolean',
         'track_batch' => 'boolean',
+        'track_expiry' => 'boolean',
+        'qty_per_serial' => 'float',
         'attributes_config' => 'array',
         'variant_values' => 'array',
     ];

@@ -224,27 +224,33 @@ class ReworkService
      */
     public function resolveIssuedUnitCost(int $tenantId, int $orderId, int $productId): float
     {
+        // Bonus Bug #4 fix: average unit cost from POSITIVE issue rows only (returns must not shrink qty without value)
         $issues = \App\Domains\Production\Models\ProductionOrderIssue::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->where('production_order_id', $orderId)
             ->where('product_id', $productId)
-            ->with('batches.stockTransaction')
+            ->where('quantity_issued', '>', 0)
+            ->with(['batches.stockTransaction', 'remnant'])
             ->get();
 
         $totalQty = 0.0;
         $totalVal = 0.0;
         $seenTxns = [];
         foreach ($issues as $issue) {
-            $totalQty += (float) $issue->quantity_issued;
-            $issueTxnVal = 0.0;
+            $issueQty = (float) $issue->quantity_issued;
+            $totalQty += $issueQty;
+            $issueVal = 0.0;
             foreach ($issue->batches as $b) {
                 $tx = $b->stockTransaction;
                 if ($tx && !isset($seenTxns[$tx->id])) {
                     $seenTxns[$tx->id] = true;
-                    $issueTxnVal += (float) ($tx->total_value ?? 0.0);
+                    $issueVal += (float) ($tx->total_value ?? 0.0);
                 }
             }
-            $totalVal += $issueTxnVal;
+            if ($issueVal <= 0.0 && $issue->remnant_id && $issue->remnant) {
+                $issueVal = $issueQty * (float) ($issue->remnant->unit_cost ?? 0.0);
+            }
+            $totalVal += $issueVal;
         }
 
         if ($totalQty > 0 && $totalVal > 0) {

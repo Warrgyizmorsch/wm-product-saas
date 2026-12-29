@@ -41,6 +41,7 @@ class InventoryRemnant extends BaseModel
         'parent_batch_id',
         'heat_number',
         'parent_remnant_id',
+        'source_serial_number_id',
         'source_production_order_id',
         'source_production_order_operation_id',
         'dimension_unit',
@@ -129,6 +130,11 @@ class InventoryRemnant extends BaseModel
     public function parentRemnant(): BelongsTo
     {
         return $this->belongsTo(self::class, 'parent_remnant_id');
+    }
+
+    public function sourceSerialNumber(): BelongsTo
+    {
+        return $this->belongsTo(SerialNumber::class, 'source_serial_number_id');
     }
 
     public function childRemnants(): HasMany

@@ -547,7 +547,9 @@
                 var isBatchTracked = item.track_batch;
 
                 var trackingBadgeHtml = '';
-                if (isSerialTracked) {
+                if (isSerialTracked && isBatchTracked) {
+                    trackingBadgeHtml = `<span class="badge bg-soft-primary text-primary fs-10 px-2 py-0.5 ms-2"><i class="feather-layers me-1"></i>Batch + Serial</span>`;
+                } else if (isSerialTracked) {
                     trackingBadgeHtml = `<span class="badge bg-soft-primary text-primary fs-10 px-2 py-0.5 ms-2"><i class="feather-hash me-1"></i>Serial Tracked</span>`;
                 } else if (isBatchTracked) {
                     trackingBadgeHtml = `<span class="badge bg-soft-warning text-warning fs-10 px-2 py-0.5 ms-2"><i class="feather-layers me-1"></i>Batch Tracked</span>`;
@@ -557,49 +559,13 @@
                 var defaultPrefix = (item.product_code || 'SN-').replace(/[^a-zA-Z0-9]/g, '').toUpperCase() + '-';
 
                 var trackingSectionHtml = '';
-                if (isSerialTracked) {
-                    trackingSectionHtml = `
-                        <div class="col-md-7">
-                            <div class="d-flex align-items-center justify-content-between mb-1.5">
-                                <label class="form-label fs-11 fw-bold text-uppercase text-primary mb-0">
-                                    <i class="feather-hash me-1"></i>Serial Numbers (Scan / Manual)
-                                </label>
-                                <div class="d-flex align-items-center gap-2">
-                                    <span class="badge bg-soft-warning text-warning fs-11 serial-count-badge" id="serial_count_badge_${idx}">
-                                        0 / ${Math.round(defaultAcc)} Serials
-                                    </span>
-                                    <button type="button" class="btn btn-xs btn-soft-primary fw-semibold btn-auto-serial" 
-                                            data-idx="${idx}" 
-                                            data-product-id="${item.product_id}"
-                                            data-product="${item.product_name}"
-                                            data-prefix="${defaultPrefix}"
-                                            data-start="${item.next_serial_start || 1001}"
-                                            data-count="${Math.round(defaultAcc)}">
-                                        <i class="feather-zap me-1"></i>Auto-Generate
-                                    </button>
-                                </div>
-                            </div>
-                            
-                            <textarea class="form-control form-control-sm fs-12 text-dark font-monospace serial-textarea" 
-                                      name="items[${idx}][serial_numbers]" 
-                                      id="serial_input_${idx}" 
-                                      data-idx="${idx}"
-                                      data-product-id="${item.product_id}"
-                                      rows="2"
-                                      placeholder="Scan barcodes or enter serial numbers separated by comma or new line..."></textarea>
-                            <div id="serial_dup_msg_${idx}" class="mt-1" style="display: none;"></div>
-                            <span class="fs-10 text-muted">Each scanned barcode or comma/newline registers 1 unique Serial Number.</span>
-                        </div>
-                    `;
-                } else if (isBatchTracked) {
+                if (isBatchTracked) {
                     var defaultBatchNo1 = 'BAT-' + (item.product_code || 'LOT').replace(/[^a-zA-Z0-9]/g, '') + '-01';
                     var defaultMfg = new Date().toISOString().split('T')[0];
-                    var nextYear = new Date();
-                    nextYear.setFullYear(nextYear.getFullYear() + 1);
-                    var defaultExp = nextYear.toISOString().split('T')[0];
+                    var defaultExp = '';
 
-                    trackingSectionHtml = `
-                        <div class="col-md-7">
+                    trackingSectionHtml += `
+                        <div class="col-md-7 mb-2">
                             <div class="d-flex align-items-center justify-content-between mb-1.5">
                                 <label class="form-label fs-11 fw-bold text-uppercase text-warning mb-0">
                                     <i class="feather-layers me-1"></i>Batch / Lot Inward Allocation
@@ -608,40 +574,24 @@
                                     <i class="feather-plus me-1"></i>+ Add Another Batch / Lot
                                 </button>
                             </div>
-                            
                             <div id="batch_rows_container_${idx}" class="d-grid gap-2">
                                 <div class="batch-split-row border p-2 rounded-3 bg-white shadow-xs" data-batch-idx="0">
                                     <div class="row g-2 align-items-center">
                                         <div class="col-md-3">
                                             <label class="fs-10 text-muted mb-0 fw-semibold">Batch No <span class="text-danger">*</span></label>
-                                            <input type="text" 
-                                                   class="form-control form-control-sm font-monospace fw-bold text-dark" 
-                                                   name="items[${idx}][batches][0][batch_number]" 
-                                                   placeholder="e.g. BAT-01" 
-                                                   value="${defaultBatchNo1}"
-                                                   required>
+                                            <input type="text" class="form-control form-control-sm font-monospace fw-bold text-dark" name="items[${idx}][batches][0][batch_number]" placeholder="e.g. BAT-01" value="${defaultBatchNo1}" required>
                                         </div>
                                         <div class="col-md-2">
                                             <label class="fs-10 text-muted mb-0 fw-semibold">Qty Rec. <span class="text-danger">*</span></label>
-                                            <input type="number" step="0.0001" min="0.0001" 
-                                                   class="form-control form-control-sm text-center font-monospace fw-bold text-primary batch-qty-input" 
-                                                   data-idx="${idx}"
-                                                   name="items[${idx}][batches][0][received_qty]" 
-                                                   value="${defaultAcc.toFixed(2)}" required>
+                                            <input type="number" step="0.0001" min="0.0001" class="form-control form-control-sm text-center font-monospace fw-bold text-primary batch-qty-input" data-idx="${idx}" name="items[${idx}][batches][0][received_qty]" value="${defaultAcc.toFixed(2)}" required>
                                         </div>
                                         <div class="col-md-3">
                                             <label class="fs-10 text-muted mb-0 fw-semibold">Mfg Date</label>
-                                            <input type="date" 
-                                                   class="form-control form-control-sm text-dark fs-11" 
-                                                   name="items[${idx}][batches][0][manufacturing_date]" 
-                                                   value="${defaultMfg}">
+                                            <input type="date" class="form-control form-control-sm text-dark fs-11" name="items[${idx}][batches][0][manufacturing_date]" value="${defaultMfg}">
                                         </div>
                                         <div class="col-md-3">
                                             <label class="fs-10 text-muted mb-0 fw-semibold">Expiry Date</label>
-                                            <input type="date" 
-                                                   class="form-control form-control-sm text-dark fs-11" 
-                                                   name="items[${idx}][batches][0][expiry_date]" 
-                                                   value="${defaultExp}">
+                                            <input type="date" class="form-control form-control-sm text-dark fs-11" name="items[${idx}][batches][0][expiry_date]" value="${defaultExp}">
                                         </div>
                                         <div class="col-md-1 text-center pt-3">
                                             <button type="button" class="btn btn-xs btn-link text-muted p-0 border-0 disabled" title="Primary Batch Line" disabled style="opacity: 0.3;">
@@ -652,7 +602,34 @@
                                 </div>
                             </div>
                             <div id="batch_error_${idx}" class="mt-1.5 fs-11 fw-bold p-2 rounded shadow-xs" style="display: none;"></div>
-                            <span class="fs-10 text-muted mt-1 d-block"><i class="feather-info me-1"></i>Split received items into multiple batches if received in different lots/boxes.</span>
+                            <span class="fs-10 text-muted mt-1 d-block"><i class="feather-info me-1"></i>Default: 1 GRN line = 1 batch. Split into multiple batches if received in separate lots.</span>
+                        </div>
+                    `;
+                }
+                if (isSerialTracked) {
+                    trackingSectionHtml += `
+                        <div class="col-md-7">
+                            <div class="d-flex align-items-center justify-content-between mb-1.5">
+                                <label class="form-label fs-11 fw-bold text-uppercase text-primary mb-0">
+                                    <i class="feather-hash me-1"></i>Serial Numbers (Scan / Manual)
+                                </label>
+                                <div class="d-flex align-items-center gap-2">
+                                    <span class="badge bg-soft-warning text-warning fs-11 serial-count-badge" id="serial_count_badge_${idx}">
+                                        0 / ${Math.round(defaultAcc)} Serials
+                                    </span>
+                                    <button type="button" class="btn btn-xs btn-soft-primary fw-semibold btn-auto-serial" 
+                                            data-idx="${idx}" data-product-id="${item.product_id}" data-product="${item.product_name}" data-prefix="${defaultPrefix}" data-start="${item.next_serial_start || 1001}" data-count="${Math.round(defaultAcc)}">
+                                        <i class="feather-zap me-1"></i>Auto-Generate
+                                    </button>
+                                </div>
+                            </div>
+                            <textarea class="form-control form-control-sm fs-12 text-dark font-monospace serial-textarea" 
+                                      name="items[${idx}][serial_numbers]" id="serial_input_${idx}" data-idx="${idx}" data-product-id="${item.product_id}" rows="2"
+                                      placeholder="Scan barcodes or enter serial numbers separated by comma or new line..."></textarea>
+                            <div id="serial_dup_msg_${idx}" class="mt-1" style="display: none;"></div>
+                            <span class="fs-10 text-muted">Each scanned barcode or comma/newline registers 1 unique Serial Number${isBatchTracked ? ' (linked to the batch above)' : ''}.</span>
+                        </div>
+                    `;
                         </div>
                     `;
                 }
@@ -889,35 +866,12 @@
             var trackingHtml = '';
             var defaultPrefix = (code || 'SN-').replace(/[^a-zA-Z0-9]/g, '').toUpperCase() + '-';
 
-            if (isSerial) {
-                var nextStart = prodObj ? (prodObj.next_serial_start || 1001) : 1001;
-                trackingHtml = `
-                    <div class="d-flex align-items-center justify-content-between mb-1.5">
-                        <label class="form-label fs-11 fw-bold text-uppercase text-primary mb-0">
-                            <i class="feather-hash me-1"></i>Serial Numbers (Scan / Manual)
-                        </label>
-                        <div class="d-flex align-items-center gap-2">
-                            <span class="badge bg-soft-warning text-warning fs-11 serial-count-badge" id="serial_count_badge_${idx}">0 / ${currentAcc} Serials</span>
-                            <button type="button" class="btn btn-xs btn-soft-primary fw-semibold btn-auto-serial" 
-                                    data-idx="${idx}" data-product-id="${prodId}" data-product="${prodName}" data-prefix="${defaultPrefix}" data-start="${nextStart}" data-count="${currentAcc}">
-                                <i class="feather-zap me-1"></i>Auto-Generate
-                            </button>
-                        </div>
-                    </div>
-                    <textarea class="form-control form-control-sm fs-12 text-dark font-monospace serial-textarea" 
-                              name="items[${idx}][serial_numbers]" id="serial_input_${idx}" data-idx="${idx}" data-product-id="${prodId}" rows="2"
-                              placeholder="Scan barcodes or enter serial numbers separated by comma or new line..."></textarea>
-                    <div id="serial_dup_msg_${idx}" class="mt-1" style="display: none;"></div>
-                    <span class="fs-10 text-muted">Each scanned barcode or comma/newline registers 1 unique Serial Number.</span>
-                `;
-            } else if (isBatch) {
+            if (isBatch) {
                 var defaultBatchNo = 'BAT-' + (code || 'LOT').replace(/[^a-zA-Z0-9]/g, '') + '-01';
                 var defaultMfg = new Date().toISOString().split('T')[0];
-                var nextYear = new Date();
-                nextYear.setFullYear(nextYear.getFullYear() + 1);
-                var defaultExp = nextYear.toISOString().split('T')[0];
 
-                trackingHtml = `
+                trackingHtml += `
+                    <div class="mb-2">
                     <div class="d-flex align-items-center justify-content-between mb-1.5">
                         <label class="form-label fs-11 fw-bold text-uppercase text-warning mb-0">
                             <i class="feather-layers me-1"></i>Batch / Lot Inward Allocation
@@ -943,12 +897,35 @@
                                 </div>
                                 <div class="col-md-3">
                                     <label class="fs-10 text-muted mb-0 fw-semibold">Expiry Date</label>
-                                    <input type="date" class="form-control form-control-sm text-dark fs-11" name="items[${idx}][batches][0][expiry_date]" value="${defaultExp}">
+                                    <input type="date" class="form-control form-control-sm text-dark fs-11" name="items[${idx}][batches][0][expiry_date]" value="">
                                 </div>
                             </div>
                         </div>
                     </div>
                     <div id="batch_error_${idx}" class="mt-1.5 fs-11 fw-bold p-2 rounded shadow-xs" style="display: none;"></div>
+                    </div>
+                `;
+            }
+            if (isSerial) {
+                var nextStart = prodObj ? (prodObj.next_serial_start || 1001) : 1001;
+                trackingHtml += `
+                    <div class="d-flex align-items-center justify-content-between mb-1.5">
+                        <label class="form-label fs-11 fw-bold text-uppercase text-primary mb-0">
+                            <i class="feather-hash me-1"></i>Serial Numbers (Scan / Manual)
+                        </label>
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="badge bg-soft-warning text-warning fs-11 serial-count-badge" id="serial_count_badge_${idx}">0 / ${currentAcc} Serials</span>
+                            <button type="button" class="btn btn-xs btn-soft-primary fw-semibold btn-auto-serial" 
+                                    data-idx="${idx}" data-product-id="${prodId}" data-product="${prodName}" data-prefix="${defaultPrefix}" data-start="${nextStart}" data-count="${currentAcc}">
+                                <i class="feather-zap me-1"></i>Auto-Generate
+                            </button>
+                        </div>
+                    </div>
+                    <textarea class="form-control form-control-sm fs-12 text-dark font-monospace serial-textarea" 
+                              name="items[${idx}][serial_numbers]" id="serial_input_${idx}" data-idx="${idx}" data-product-id="${prodId}" rows="2"
+                              placeholder="Scan barcodes or enter serial numbers separated by comma or new line..."></textarea>
+                    <div id="serial_dup_msg_${idx}" class="mt-1" style="display: none;"></div>
+                    <span class="fs-10 text-muted">Each scanned barcode or comma/newline registers 1 unique Serial Number${isBatch ? ' (linked to batch above)' : ''}.</span>
                 `;
             }
 

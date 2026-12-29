@@ -1208,7 +1208,9 @@ class MesExecutionService
                 false, // Do NOT complete operation
                 $data['idempotency_key'] ?? null,
                 $batchId,
-                false
+                false,
+                (array) ($data['consumption_overrides'] ?? []),
+                (array) ($data['output_splits'] ?? [])
             );
 
             $orderOp->executed_by = $operatorId ?? $orderOp->executed_by;

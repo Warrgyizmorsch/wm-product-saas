@@ -73,6 +73,36 @@
                                 @endforeach
                             @endforeach
                         </x-ui.odoo-form-ui>
+
+                        <x-ui.odoo-form-ui type="select" label="WIP / Final Batch (Optional — Order/Final QC)" name="batch_id" id="qc_create_batch_id" :searchable="false">
+                            <option value="">— Auto / Not specified —</option>
+                        </x-ui.odoo-form-ui>
+
+                        <x-ui.odoo-form-ui type="select" label="Serial Number (Optional — Order/Final QC)" name="serial_number_id" id="qc_create_serial_id" :searchable="false">
+                            <option value="">— Auto / Not specified —</option>
+                        </x-ui.odoo-form-ui>
+                        <script>
+                            document.addEventListener('DOMContentLoaded', function () {
+                                const bMap = @json($batchesByOrder ?? []);
+                                const sMap = @json($serialsByOrder ?? []);
+                                const ord = document.querySelector('select[name="production_order_id"]');
+                                const bSel = document.getElementById('qc_create_batch_id');
+                                const sSel = document.getElementById('qc_create_serial_id');
+                                function fill(sel, items, key) {
+                                    if (!sel) return;
+                                    sel.innerHTML = '<option value="">— Auto / Not specified —</option>';
+                                    (items || []).forEach(it => {
+                                        const o = document.createElement('option');
+                                        o.value = it.id; o.textContent = it[key]; sel.appendChild(o);
+                                    });
+                                }
+                                function sync() {
+                                    fill(bSel, bMap[ord?.value], 'batch_number');
+                                    fill(sSel, sMap[ord?.value], 'serial_number');
+                                }
+                                if (ord) { ord.addEventListener('change', sync); if (window.jQuery) jQuery(ord).on('change', sync); sync(); }
+                            });
+                        </script>
                     </div>
                 </div>
 

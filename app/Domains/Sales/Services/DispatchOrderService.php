@@ -623,7 +623,18 @@ class DispatchOrderService
                     $snRaw = $item->serial_numbers ?? '';
                     $serialNumbers = is_array($snRaw) ? $snRaw : array_values(array_filter(array_map('trim', preg_split('/[\r\n,;]+/', (string)$snRaw))));
 
-                    // Physical Stock Outflow Deduction
+                    $explicitBatchId = null;
+                    if (!empty($item->batch_number)) {
+                        $explicitBatchId = \App\Domains\Inventory\Models\Batch::where('tenant_id', $tenantId)
+                            ->where('product_id', (int) $item->product_id)
+                            ->where('warehouse_id', (int) $item->warehouse_id)
+                            ->where('batch_number', trim((string) $item->batch_number))
+                            ->value('id');
+                    } elseif (!empty($item->batch_id)) {
+                        $explicitBatchId = (int) $item->batch_id;
+                    }
+
+                    // Physical Stock Outflow Deduction (honors explicit batch if selected)
                     StockService::recordOutflow(
                         $tenantId,
                         (int) $item->product_id,
@@ -631,7 +642,8 @@ class DispatchOrderService
                         $fullStockQty,
                         'DispatchOrder',
                         (int) $dispatch->id,
-                        $serialNumbers
+                        $serialNumbers,
+                        $explicitBatchId ? (int) $explicitBatchId : null
                     );
                 }
 

@@ -24,12 +24,20 @@ class SerialNumber extends BaseModel
         'serial_number',
         'status', // Available, Reserved, Sold, Returned, Damaged, In Transit, Scrapped
         'purchase_rate',
+        'initial_quantity',
+        'current_quantity',
+        'manufacturing_date',
+        'expiry_date',
         'stock_transaction_id_in',
         'stock_transaction_id_out',
     ];
 
     protected $casts = [
         'purchase_rate' => 'float',
+        'initial_quantity' => 'float',
+        'current_quantity' => 'float',
+        'manufacturing_date' => 'date',
+        'expiry_date' => 'date',
     ];
 
     public function product(): BelongsTo
@@ -55,5 +63,10 @@ class SerialNumber extends BaseModel
     public function transactionOut(): BelongsTo
     {
         return $this->belongsTo(StockTransaction::class, 'stock_transaction_id_out');
+    }
+
+    public function cuts(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(SerialNumberCut::class, 'serial_number_id');
     }
 }

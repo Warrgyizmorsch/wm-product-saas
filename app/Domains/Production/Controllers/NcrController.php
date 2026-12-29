@@ -96,7 +96,18 @@ class NcrController extends Controller
                     . ' · ' . optional($insp->inspected_at ?? $insp->created_at)->format('d M Y')),
             ])->values());
 
-        return view('modules.production.quality.ncrs.create', compact('orders', 'qcRecords'));
+        $batchesByOrder = \App\Domains\Production\Models\ProductionBatch::where('tenant_id', $tenantId)
+            ->whereIn('production_order_id', $orders->pluck('id'))
+            ->orderByDesc('id')
+            ->get(['id', 'production_order_id', 'batch_number'])
+            ->groupBy('production_order_id');
+        $serialsByOrder = \App\Domains\Production\Models\ProductionSerialNumber::where('tenant_id', $tenantId)
+            ->whereIn('production_order_id', $orders->pluck('id'))
+            ->orderBy('id')
+            ->get(['id', 'production_order_id', 'serial_number'])
+            ->groupBy('production_order_id');
+
+        return view('modules.production.quality.ncrs.create', compact('orders', 'qcRecords', 'batchesByOrder', 'serialsByOrder'));
     }
 
     public function store(StoreNcrRequest $request)
@@ -104,6 +115,12 @@ class NcrController extends Controller
         $this->authorize('manage', ProductionNcr::class);
         $tenantId = require_tenant_id();
         $data = $request->validated();
+        if ($request->filled('batch_id')) {
+            $data['batch_id'] = (int) $request->input('batch_id');
+        }
+        if ($request->filled('serial_number_id')) {
+            $data['serial_number_id'] = (int) $request->input('serial_number_id');
+        }
 
         try {
             $ncr = $this->ncrService->createNcr($tenantId, $data);

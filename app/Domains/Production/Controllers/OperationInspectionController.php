@@ -59,10 +59,61 @@ class OperationInspectionController extends Controller
         $waiting = app(MesExecutionService::class)->getPendingQcQuantity($orderOp->id);
         $target = (float) ($orderOp->target_produced_qty > 0 ? $orderOp->target_produced_qty : ($orderOp->order->quantity_ordered ?? 0));
 
-        $batches = \App\Domains\Production\Models\ProductionBatch::where('tenant_id', $orderOp->tenant_id)
+        $opBatches = \App\Domains\Production\Models\ProductionBatch::where('tenant_id', $orderOp->tenant_id)
             ->where('production_order_id', $orderOp->production_order_id)
+            ->where('source_operation_id', $orderOp->id)
             ->orderBy('id')
             ->get(['id', 'batch_number', 'status', 'planned_quantity', 'actual_quantity']);
+        $batches = $opBatches->isNotEmpty()
+            ? $opBatches
+            : \App\Domains\Production\Models\ProductionBatch::where('tenant_id', $orderOp->tenant_id)
+                ->where('production_order_id', $orderOp->production_order_id)
+                ->orderBy('id')
+                ->get(['id', 'batch_number', 'status', 'planned_quantity', 'actual_quantity']);
+
+        $prodMode = (string) ($orderOp->order?->production_mode ?? 'standard');
+        $isStandardMode = ($prodMode === 'standard');
+        $isSerialMode = in_array($prodMode, ['serial', 'batch_and_serial'], true);
+        $isFinalOp = !\App\Domains\Production\Models\ProductionOrderOperation::where('tenant_id', $orderOp->tenant_id)
+            ->where('production_order_id', $orderOp->production_order_id)
+            ->where('sequence', '>', $orderOp->sequence)
+            ->whereNull('rework_order_id')
+            ->exists();
+        $fgProduct = $orderOp->order?->product;
+        $showSerialPicker = $isSerialMode || ($isFinalOp && (bool) ($fgProduct?->track_serial_number));
+
+        $wipSerials = $showSerialPicker && $batches->isNotEmpty()
+            ? \App\Domains\Production\Models\ProductionSerialNumber::where('tenant_id', $orderOp->tenant_id)
+                ->where('production_order_id', $orderOp->production_order_id)
+                ->whereIn('batch_id', $batches->pluck('id'))
+                ->whereNotIn('status', [\App\Domains\Production\Models\ProductionSerialNumber::STATUS_SCRAPPED])
+                ->orderBy('id')
+                ->get(['id', 'batch_id', 'serial_number', 'status'])
+            : collect();
+
+        $batchNamesById = \App\Domains\Production\Models\ProductionBatch::where('tenant_id', $orderOp->tenant_id)
+            ->where('production_order_id', $orderOp->production_order_id)
+            ->pluck('batch_number', 'id')
+            ->all();
+
+        $inspIds = $done->pluck('id')->all();
+        $inspBatchesMap = !empty($inspIds)
+            ? \Illuminate\Support\Facades\DB::table('production_quality_inspection_batches as pqib')
+                ->join('production_batches as pb', 'pb.id', '=', 'pqib.batch_id')
+                ->whereIn('pqib.inspection_id', $inspIds)
+                ->select('pqib.inspection_id', 'pb.batch_number')
+                ->get()->groupBy('inspection_id')
+                ->map(fn ($rows) => $rows->pluck('batch_number')->all())->all()
+            : [];
+        $inspSerialsMap = !empty($inspIds)
+            ? \Illuminate\Support\Facades\DB::table('production_quality_inspection_serials as pqis')
+                ->leftJoin('production_serial_numbers as psn', 'psn.id', '=', 'pqis.production_serial_number_id')
+                ->leftJoin('serial_numbers as sn', 'sn.id', '=', 'pqis.inventory_serial_number_id')
+                ->whereIn('pqis.inspection_id', $inspIds)
+                ->select('pqis.inspection_id', 'psn.serial_number as wip_sn', 'sn.serial_number as fg_sn')
+                ->get()->groupBy('inspection_id')
+                ->map(fn ($rows) => $rows->map(fn ($r) => $r->fg_sn ?: $r->wip_sn)->filter()->values()->all())->all()
+            : [];
 
         return view('modules.production.quality.inspections.operation', [
             'orderOp' => $orderOp,
@@ -76,6 +127,15 @@ class OperationInspectionController extends Controller
             'waiting' => $waiting,
             'target' => $target,
             'batches' => $batches,
+            'batchNamesById' => $batchNamesById,
+            'isStandardMode' => $isStandardMode,
+            'isSerialMode' => $isSerialMode,
+            'isFinalOp' => $isFinalOp,
+            'fgProduct' => $fgProduct,
+            'showSerialPicker' => $showSerialPicker,
+            'wipSerials' => $wipSerials,
+            'inspBatchesMap' => $inspBatchesMap,
+            'inspSerialsMap' => $inspSerialsMap,
             'passedQty' => (float) $done->where('result', 'passed')->sum('inspected_quantity'),
             'failedQty' => (float) $done->where('result', 'failed')->sum('inspected_quantity'),
             'source' => $request->query('source'),
@@ -129,6 +189,10 @@ class OperationInspectionController extends Controller
         $request->validate([
             'quantity' => 'required|numeric|min:0.0001',
             'batch_id' => 'nullable|integer',
+            'batch_ids' => 'nullable|array',
+            'batch_ids.*' => 'integer',
+            'serial_number_ids' => 'nullable|array',
+            'serial_number_ids.*' => 'integer',
             'remarks' => 'nullable|string|max:1000',
             'parameter_values' => 'nullable|array',
             'parameter_values.*' => 'nullable|array',
@@ -143,6 +207,8 @@ class OperationInspectionController extends Controller
             $done = $this->inspectionService->performOperationInspection($record, [
                 'quantity' => (float) $request->input('quantity'),
                 'batch_id' => $request->filled('batch_id') ? (int) $request->input('batch_id') : null,
+                'batch_ids' => array_values(array_filter(array_map('intval', (array) $request->input('batch_ids', [])))),
+                'serial_number_ids' => array_values(array_filter(array_map('intval', (array) $request->input('serial_number_ids', [])))),
                 'parameter_values' => (array) $request->input('parameter_values', []),
                 'inspected_plans' => (array) $request->input('inspected_plans', []),
                 'remarks' => $request->input('remarks'),

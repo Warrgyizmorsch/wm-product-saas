@@ -32,6 +32,84 @@ class StockService
         return $stock ? max(0.0, (float)$stock->available_qty) : 0.0;
     }
 
+    public const CONTINUOUS_UOM_CODES = ['mtr', 'm', 'meter', 'meters', 'cm', 'mm', 'ft', 'feet', 'inch', 'in', 'kg', 'g', 'mg', 'ton', 'lbs', 'lb', 'ltr', 'l', 'ml', 'sqm', 'sqft'];
+
+    /**
+     * Whether a product uses a continuous UOM (length, area, weight, volume) for Option C4 serial sizing.
+     */
+    public static function isContinuousUom(?Product $product): bool
+    {
+        if (!$product) {
+            return false;
+        }
+        $product->loadMissing('uom');
+        $code = strtolower(trim((string) ($product->uom?->code ?? '')));
+        $name = strtolower(trim((string) ($product->uom?->name ?? '')));
+        return in_array($code, self::CONTINUOUS_UOM_CODES, true) || in_array($name, self::CONTINUOUS_UOM_CODES, true);
+    }
+
+    /**
+     * Generate sequential serial numbers with per-serial quantities honoring Option C4 (Semi-Fixed vs Flexible).
+     *
+     * @return array<int, array{serial_number: string, quantity: float}>
+     */
+    public static function generateSerialAllocations(
+        Product $product,
+        float $quantity,
+        ?float $baseQty = null,
+        string $prefix = 'SN',
+        ?int $tenantId = null
+    ): array {
+        $tenantId = $tenantId ?? (int) $product->tenant_id;
+        $isContinuous = self::isContinuousUom($product);
+
+        $chunkSize = 1.0;
+        if ($isContinuous) {
+            if (($product->serial_sizing_mode ?? 'flexible') === 'semi_fixed' && (float) ($product->qty_per_serial ?? 0) > 0) {
+                $chunkSize = (float) $product->qty_per_serial;
+            } elseif ($baseQty !== null && $baseQty > 0) {
+                $chunkSize = (float) $baseQty;
+            } else {
+                $chunkSize = $quantity; // fallback: single serial holds full quantity
+            }
+        }
+
+        // Start from the highest existing numeric suffix for this tenant+product+prefix
+        $existing = SerialNumber::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('product_id', $product->id)
+            ->where('serial_number', 'like', $prefix . '%')
+            ->pluck('serial_number');
+        $nextNum = 1;
+        foreach ($existing as $sn) {
+            if (preg_match('/(\d+)$/', (string) $sn, $m)) {
+                $nextNum = max($nextNum, ((int) $m[1]) + 1);
+            }
+        }
+
+        $out = [];
+        $remaining = round($quantity, 4);
+        while ($remaining > 0.00005) {
+            $allocQty = $isContinuous
+                ? round(min($chunkSize, $remaining), 4)
+                : min(1.0, $remaining);
+            $code = $prefix . str_pad((string) $nextNum, 5, '0', STR_PAD_LEFT);
+            while (SerialNumber::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('product_id', $product->id)
+                ->where('serial_number', $code)
+                ->exists()) {
+                $nextNum++;
+                $code = $prefix . str_pad((string) $nextNum, 5, '0', STR_PAD_LEFT);
+            }
+            $out[] = ['serial_number' => $code, 'quantity' => $allocQty];
+            $nextNum++;
+            $remaining = round($remaining - $allocQty, 4);
+        }
+
+        return $out;
+    }
+
     /**
      * Reserve stock for a future movement (e.g. Sales Order, Transfer Out, Manufacturing).
      */
@@ -68,23 +146,37 @@ class StockService
 
             // 1. Mark matching serial numbers as 'Reserved' if tracked (must have sufficient available physical serials)
             if ($product && $product->track_serial_number) {
+                $isContinuous = self::isContinuousUom($product);
                 $query = SerialNumber::query()
                     ->where('tenant_id', $tenantId)
                     ->where('product_id', $productId)
                     ->where('warehouse_id', $warehouseId)
                     ->where('status', 'Available')
+                    ->orderBy('created_at', 'asc')
+                    ->orderBy('id', 'asc')
                     ->lockForUpdate();
 
                 if (!empty($selectedSerials)) {
                     $query->whereIn('serial_number', $selectedSerials);
+                    $serials = $query->get();
+                } elseif ($isContinuous) {
+                    $candidates = $query->get();
+                    $serials = collect();
+                    $covered = 0.0;
+                    foreach ($candidates as $sn) {
+                        $serials->push($sn);
+                        $covered += max(0.0, (float) ($sn->current_quantity ?? 1.0));
+                        if ($covered >= $qty - 0.0001) break;
+                    }
                 } else {
-                    $query->limit((int)$qty);
+                    $serials = $query->limit((int) ceil($qty))->get();
                 }
 
-                $serials = $query->get();
-
-                if ($serials->count() < (int)$qty) {
-                    throw new \InvalidArgumentException("Cannot reserve {$qty} serial(s). Only {$serials->count()} available serial(s) found in this warehouse.");
+                $availableCoverage = $isContinuous
+                    ? (float) $serials->sum(fn ($s) => max(0.0, (float) ($s->current_quantity ?? 1.0)))
+                    : (float) $serials->count();
+                if ($availableCoverage + 0.0001 < ($isContinuous ? $qty : ceil($qty))) {
+                    throw new \InvalidArgumentException("Cannot reserve {$qty} serial(s). Only {$availableCoverage} available serial capacity found in this warehouse.");
                 }
 
                 foreach ($serials as $serial) {
@@ -95,14 +187,15 @@ class StockService
                 }
             }
 
-            // 2. Adjust batch availability if batch tracked (must have sufficient available physical batch stock)
+            // 2. Adjust batch availability if batch tracked (FIFO default; expiry is a UI warning)
             if ($product && $product->track_batch) {
                 $batches = Batch::query()
                     ->where('tenant_id', $tenantId)
                     ->where('product_id', $productId)
                     ->where('warehouse_id', $warehouseId)
                     ->where('available_qty', '>', 0)
-                    ->orderBy('expiry_date', 'asc')
+                    ->orderBy('created_at', 'asc')
+                    ->orderBy('id', 'asc')
                     ->lockForUpdate()
                     ->get();
 
@@ -302,14 +395,14 @@ class StockService
                 }
             }
 
-            // Restore batch availability if tracked
+            // Restore batch availability if tracked (FIFO order)
             if ($product && $product->track_batch) {
-                // Find batches for the product and warehouse
                 $batches = Batch::query()
                     ->where('tenant_id', $tenantId)
                     ->where('product_id', $productId)
                     ->where('warehouse_id', $warehouseId)
-                    ->orderBy('expiry_date', 'asc')
+                    ->orderBy('created_at', 'asc')
+                    ->orderBy('id', 'asc')
                     ->get();
 
                 $remainingToRestore = $releaseQty;
@@ -343,7 +436,9 @@ class StockService
         ?string $batchNumber = null,
         array $serialNumbers = [],
         ?string $mfgDate = null,
-        ?string $expiryDate = null
+        ?string $expiryDate = null,
+        array $serialMeta = [],
+        ?float $serialBaseQty = null
     ): StockTransaction {
         return DB::transaction(function () use (
             $tenantId,
@@ -356,14 +451,29 @@ class StockService
             $batchNumber,
             $serialNumbers,
             $mfgDate,
-            $expiryDate
+            $expiryDate,
+            $serialMeta,
+            $serialBaseQty
         ) {
             $product = Product::withoutGlobalScopes()->findOrFail($productId);
+            $refLower = strtolower($referenceType);
+            $isImport = str_contains($refLower, 'import') || str_contains($refLower, 'migration');
 
-            // 1. Manage batch details if batch tracking is active
+            // 1. Manage batch details if batch tracking is active (D1 / D1a)
             $batchId = null;
             $batch = null;
-            if ($product->track_batch && !empty($batchNumber)) {
+            if ($product->track_batch) {
+                $batchNumber = trim((string) ($batchNumber ?? ''));
+                if ($batchNumber === '') {
+                    if ($isImport) {
+                        $batchNumber = 'IMP-BAT-' . date('Ym') . '-' . strtoupper(substr(uniqid(), -5));
+                    } else {
+                        throw \Illuminate\Validation\ValidationException::withMessages([
+                            'batch_number' => "Product '{$product->name}' is batch-tracked and requires a batch number.",
+                        ]);
+                    }
+                }
+
                 $batch = Batch::query()->where('tenant_id', $tenantId)
                     ->where('product_id', $productId)
                     ->where('warehouse_id', $warehouseId)
@@ -373,8 +483,11 @@ class StockService
                 if ($batch) {
                     $batch->increment('quantity', $quantity);
                     $batch->increment('available_qty', $quantity);
-                    if ($expiryDate) {
+                    if ($expiryDate && $product->track_expiry) {
                         $batch->update(['expiry_date' => \Carbon\Carbon::parse($expiryDate)]);
+                    }
+                    if ($mfgDate) {
+                        $batch->update(['manufacturing_date' => \Carbon\Carbon::parse($mfgDate)]);
                     }
                 } else {
                     $batch = Batch::create([
@@ -384,8 +497,8 @@ class StockService
                         'batch_number' => $batchNumber,
                         'quantity' => $quantity,
                         'available_qty' => $quantity,
-                        'manufacturing_date' => $mfgDate ? \Carbon\Carbon::parse($mfgDate) : now(),
-                        'expiry_date' => $expiryDate ? \Carbon\Carbon::parse($expiryDate) : now()->addYear(),
+                        'manufacturing_date' => $mfgDate ? \Carbon\Carbon::parse($mfgDate) : null,
+                        'expiry_date' => ($product->track_expiry && $expiryDate) ? \Carbon\Carbon::parse($expiryDate) : null,
                     ]);
                 }
                 $batchId = $batch->id;
@@ -406,42 +519,74 @@ class StockService
                 'balance_qty' => $quantity,
             ]);
 
-            // 3. Register Serial Numbers
-            $createdSerials = [];
-            if (!empty($serialNumbers)) {
-                if (!$product->track_serial_number) {
-                    $product->update(['track_serial_number' => true]);
+            // 3. Register Serial Numbers (D1: enforce on tracked products; D1a: IMP-SN- on imports; D1c: never auto-flip track_serial_number)
+            $cleanSerials = array_values(array_filter(array_map(fn ($v) => trim((string) $v), $serialNumbers), fn ($v) => $v !== ''));
+            $isContinuous = self::isContinuousUom($product);
+
+            if ($product->track_serial_number && empty($cleanSerials)) {
+                if ($isImport) {
+                    $generated = self::generateSerialAllocations($product, $quantity, $serialBaseQty, 'IMP-SN-' . date('Ym') . '-', $tenantId);
+                    foreach ($generated as $g) {
+                        $cleanSerials[] = $g['serial_number'];
+                        $serialMeta[$g['serial_number']] = array_merge($serialMeta[$g['serial_number']] ?? [], ['quantity' => $g['quantity']]);
+                    }
+                } else {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'serial_numbers' => "Product '{$product->name}' is serial-tracked and requires serial number(s).",
+                    ]);
                 }
-                foreach ($serialNumbers as $snString) {
-                    $snString = trim((string)$snString);
-                    if (empty($snString)) continue;
+            }
+
+            if ($product->track_serial_number && !empty($cleanSerials)) {
+                if (count($cleanSerials) !== count(array_unique($cleanSerials))) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'serial_numbers' => "Duplicate serial numbers provided for '{$product->name}'.",
+                    ]);
+                }
+                if (!$isContinuous && count($cleanSerials) < (int) ceil($quantity)) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'serial_numbers' => "Product '{$product->name}' requires " . ((int) ceil($quantity)) . " serial number(s) for quantity {$quantity}.",
+                    ]);
+                }
+            }
+
+            $createdSerials = [];
+            if (!empty($cleanSerials)) {
+                $defaultPerSerialQty = $isContinuous
+                    ? (count($cleanSerials) === 1 ? $quantity : round($quantity / count($cleanSerials), 4))
+                    : 1.0;
+
+                foreach ($cleanSerials as $snString) {
+                    $meta = $serialMeta[$snString] ?? [];
+                    $snQty = isset($meta['quantity']) && (float) $meta['quantity'] > 0 ? (float) $meta['quantity'] : $defaultPerSerialQty;
+                    $snMfg = $meta['manufacturing_date'] ?? $mfgDate ?? null;
+                    $snExp = ($product->track_expiry) ? ($meta['expiry_date'] ?? $expiryDate ?? null) : null;
 
                     $existingSn = SerialNumber::query()
                         ->where('tenant_id', $tenantId)
                         ->where('product_id', $productId)
-                        ->where(function($q) use ($snString) {
-                            $q->where('serial_number', $snString)
-                              ->orWhere('serial_number', 'like', "%-{$snString}")
-                              ->orWhere('serial_number', 'like', "%{$snString}");
-                        })
+                        ->where('serial_number', $snString)
                         ->first();
 
-                    $snKey = $existingSn ? $existingSn->serial_number : $snString;
-                    $purchaseRate = ($existingSn && (float)$existingSn->purchase_rate > 0)
-                        ? (float)$existingSn->purchase_rate
+                    $purchaseRate = ($existingSn && (float) $existingSn->purchase_rate > 0)
+                        ? (float) $existingSn->purchase_rate
                         : $unitCost;
 
                     $createdSerials[] = SerialNumber::query()->updateOrCreate(
                         [
                             'tenant_id' => $tenantId,
                             'product_id' => $productId,
-                            'serial_number' => $snKey,
+                            'serial_number' => $snString,
                         ],
                         [
                             'status' => 'Available',
                             'warehouse_id' => $warehouseId,
                             'batch_id' => $batchId,
                             'purchase_rate' => $purchaseRate,
+                            'initial_quantity' => $snQty,
+                            'current_quantity' => $snQty,
+                            'manufacturing_date' => $snMfg ? \Carbon\Carbon::parse($snMfg) : null,
+                            'expiry_date' => $snExp ? \Carbon\Carbon::parse($snExp) : null,
                             'stock_transaction_id_in' => $transaction->id,
                             'stock_transaction_id_out' => null,
                         ]
@@ -604,7 +749,8 @@ class StockService
         ?int $referenceId = null,
         array $serialNumbers = [],
         ?int $batchId = null,
-        ?int $referenceItemId = null
+        ?int $referenceItemId = null,
+        ?array $serialCutQuantities = null
     ): StockTransaction {
         return DB::transaction(function () use (
             $tenantId,
@@ -615,9 +761,11 @@ class StockService
             $referenceId,
             $serialNumbers,
             $batchId,
-            $referenceItemId
+            $referenceItemId,
+            $serialCutQuantities
         ) {
             $product = Product::withoutGlobalScopes()->findOrFail($productId);
+            $isContinuous = self::isContinuousUom($product);
 
             // 1. Consume reservation if one existed for this document
             if ($referenceId) {
@@ -647,11 +795,36 @@ class StockService
                 ]);
             }
 
+            $providedSerials = array_values(array_filter(array_map(fn ($v) => trim((string) $v), $serialNumbers ?? []), fn ($v) => $v !== ''));
             if ($product->track_serial_number) {
-                $providedSerials = array_filter($serialNumbers ?? []);
-                if (count($providedSerials) < (int)$quantity) {
+                if (!$isContinuous && count($providedSerials) < (int) ceil($quantity)) {
                     throw \Illuminate\Validation\ValidationException::withMessages([
-                        'serial_numbers' => "Product '{$product->name}' is serial-tracked and requires selecting exactly {$quantity} serial number(s). Found: " . count($providedSerials) . "."
+                        'serial_numbers' => "Product '{$product->name}' is serial-tracked and requires selecting " . ((int) ceil($quantity)) . " serial number(s). Found: " . count($providedSerials) . "."
+                    ]);
+                }
+                if ($isContinuous && empty($providedSerials) && !in_array($referenceType, ['Production Material Issue', 'Production Order', 'StockTransfer'], true)) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'serial_numbers' => "Product '{$product->name}' is serial-tracked and requires selecting serial number(s) covering {$quantity}."
+                    ]);
+                }
+            }
+
+            // Explicit $batchId must ALWAYS be honored first (D2 / D2a)
+            if ($batchId) {
+                $chosenBatchCheck = Batch::query()
+                    ->where('tenant_id', $tenantId)
+                    ->where('product_id', $productId)
+                    ->where('warehouse_id', $warehouseId)
+                    ->lockForUpdate()
+                    ->find($batchId);
+                if (!$chosenBatchCheck) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'batch_id' => "Selected batch #{$batchId} does not exist in this warehouse for '{$product->name}'.",
+                    ]);
+                }
+                if ((float) $chosenBatchCheck->available_qty + 0.0001 < $quantity) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'batch_id' => "Batch '{$chosenBatchCheck->batch_number}' only has {$chosenBatchCheck->available_qty} available ({$quantity} requested). Pick another batch, split across batches, or leave blank for automatic FIFO pick.",
                     ]);
                 }
             }
@@ -665,16 +838,21 @@ class StockService
             $allocations = [];
             $decrementedBatches = [];
 
-            // 2. Valuation calculation (FIFO lot depletion vs Weighted Average cost pricing)
+            // 2. Valuation calculation (FIFO lot depletion vs Weighted Average cost pricing; explicit $batchId filters FIRST)
+            $inLotsQuery = StockTransaction::query()
+                ->where('tenant_id', $tenantId)
+                ->where('product_id', $productId)
+                ->where('warehouse_id', $warehouseId)
+                ->where('type', 'IN')
+                ->where('balance_qty', '>', 0)
+                ->orderBy('created_at', 'asc')
+                ->orderBy('id', 'asc');
+            if ($batchId) {
+                $inLotsQuery->where('batch_id', $batchId);
+            }
+            $inLots = $inLotsQuery->get();
+
             if ($product->inventory_valuation_method === 'FIFO') {
-                $inLots = StockTransaction::query()
-                    ->where('tenant_id', $tenantId)
-                    ->where('product_id', $productId)
-                    ->where('warehouse_id', $warehouseId)
-                    ->where('type', 'IN')
-                    ->where('balance_qty', '>', 0)
-                    ->orderBy('created_at', 'asc')
-                    ->get();
 
                 foreach ($inLots as $lot) {
                     if ($remainingToDeduct <= 0) break;
@@ -745,15 +923,7 @@ class StockService
                 $calculatedUnitCost = $currentCost;
                 $totalCostValue = $quantity * $calculatedUnitCost;
 
-                // Also deplete balance_qty and Batch quantities chronologically for Weighted Average lots
-                $inLots = StockTransaction::query()
-                    ->where('tenant_id', $tenantId)
-                    ->where('product_id', $productId)
-                    ->where('warehouse_id', $warehouseId)
-                    ->where('type', 'IN')
-                    ->where('balance_qty', '>', 0)
-                    ->orderBy('created_at', 'asc')
-                    ->get();
+                // Weighted Average: reuse $inLots (already filtered to explicit $batchId if provided)
 
                 foreach ($inLots as $lot) {
                     if ($remainingToDeduct <= 0) break;
@@ -839,69 +1009,144 @@ class StockService
                 'balance_qty' => 0,
             ]);
 
-            // 4. Update Serial Number Status
+            // 4. Update Serial Number Status & normalized partial cuts (serial_number_cuts)
             $serialIds = [];
-            if ($product->track_serial_number) {
+            $cutCodes = [];
+            $shouldHandleSerials = $product->track_serial_number || !empty($providedSerials); // D1c: honor optional serials if explicitly selected
+            if ($shouldHandleSerials) {
                 $statusOut = match ($referenceType) {
                     'StockTransfer' => 'In-Transit',
                     'StockAdjustment' => 'Unavailable',
+                    'Production Material Issue', 'Production Order' => 'Consumed',
                     default => 'Sold',
                 };
 
-                if (!empty($serialNumbers)) {
-                    foreach ($serialNumbers as $snString) {
-                        if (empty($snString)) continue;
+                $targetRecords = collect();
+                if (!empty($providedSerials)) {
+                    foreach ($providedSerials as $snString) {
                         $snRecord = SerialNumber::query()
                             ->where('tenant_id', $tenantId)
                             ->where('product_id', $productId)
-                            ->where(function ($q) use ($snString) {
-                                $q->where('serial_number', $snString)
-                                  ->orWhere('serial_number', 'like', "%-{$snString}")
-                                  ->orWhere('serial_number', 'like', "%{$snString}");
-                            })
+                            ->where('serial_number', $snString)
                             ->whereIn('status', ['Available', 'Reserved', 'In-Transit'])
                             ->lockForUpdate()
                             ->first();
 
-                        if ($snRecord) {
-                            $snRecord->update([
-                                'status' => $statusOut,
-                                'stock_transaction_id_out' => $transaction->id,
-                            ]);
-                            $serialIds[] = $snRecord->id;
-                        } else {
-                            throw ValidationException::withMessages([
+                        if (!$snRecord) {
+                            throw \Illuminate\Validation\ValidationException::withMessages([
                                 'serial_numbers' => "Serial number '{$snString}' does not exist or is not available for product '{$product->name}'.",
                             ]);
                         }
+                        if ($batchId && $snRecord->batch_id && (int) $snRecord->batch_id !== (int) $batchId) {
+                            throw \Illuminate\Validation\ValidationException::withMessages([
+                                'serial_numbers' => "Serial number '{$snString}' does not belong to the selected batch.",
+                            ]);
+                        }
+                        $targetRecords->push($snRecord);
                     }
-                } else {
-                    $neededCount = (int) round($quantity);
-                    if ($neededCount > 0) {
-                        $snRecords = SerialNumber::query()
+                } elseif ($product->track_serial_number) {
+                    // Auto-FIFO pick (only allowed for Production/Transfer auto-flows reached past guard above)
+                    $snQuery = SerialNumber::query()
+                        ->where('tenant_id', $tenantId)
+                        ->where('product_id', $productId)
+                        ->where('warehouse_id', $warehouseId)
+                        ->where('status', 'Available')
+                        ->when($batchId, fn ($q) => $q->where('batch_id', $batchId))
+                        ->orderBy('created_at', 'asc')
+                        ->orderBy('id', 'asc')
+                        ->lockForUpdate();
+
+                    if ($isContinuous) {
+                        $covered = 0.0;
+                        foreach ($snQuery->get() as $sn) {
+                            $targetRecords->push($sn);
+                            $covered += max(0.0, (float) ($sn->current_quantity ?? 1.0));
+                            if ($covered >= $quantity - 0.0001) break;
+                        }
+                        if ($covered + 0.0001 < $quantity) {
+                            throw \Illuminate\Validation\ValidationException::withMessages([
+                                'serial_numbers' => "Insufficient available serial quantity ({$covered} available, {$quantity} required).",
+                            ]);
+                        }
+                    } else {
+                        $neededCount = (int) ceil($quantity);
+                        $targetRecords = $snQuery->limit($neededCount)->get();
+                        if ($targetRecords->count() < $neededCount) {
+                            throw \Illuminate\Validation\ValidationException::withMessages([
+                                'serial_numbers' => "Insufficient available serial numbers in warehouse ({$targetRecords->count()} available, {$neededCount} required).",
+                            ]);
+                        }
+                    }
+                }
+
+                $remainingSnQty = round($quantity, 4);
+                foreach ($targetRecords as $snRecord) {
+                    $snAvail = max(0.0, (float) ($snRecord->current_quantity ?? 1.0));
+                    if ($snAvail <= 0) {
+                        $snAvail = 1.0; // legacy rows default
+                    }
+                    $explicitCut = is_array($serialCutQuantities) && isset($serialCutQuantities[$snRecord->serial_number])
+                        ? (float) $serialCutQuantities[$snRecord->serial_number]
+                        : null;
+                    $takeQty = $isContinuous
+                        ? round(min($explicitCut ?? $remainingSnQty, $snAvail), 4)
+                        : $snAvail;
+
+                    if ($takeQty <= 0.00005) continue;
+
+                    if ($isContinuous && $takeQty < ($snAvail - 0.0001)) {
+                        // Partial cut inside warehouse
+                        if ($referenceType === 'StockTransfer') {
+                            throw \Illuminate\Validation\ValidationException::withMessages([
+                                'serial_numbers' => "Partial serial transfer is not allowed for '{$snRecord->serial_number}' (roll has {$snAvail}, requested {$takeQty}). Transfer the whole piece instead.",
+                            ]);
+                        }
+
+                        $nextSeq = \App\Domains\Inventory\Models\SerialNumberCut::withoutGlobalScopes()
                             ->where('tenant_id', $tenantId)
-                            ->where('product_id', $productId)
-                            ->where('warehouse_id', $warehouseId)
-                            ->where('status', 'Available')
-                            ->orderBy('id', 'asc')
-                            ->limit($neededCount)
-                            ->lockForUpdate()
-                            ->get();
-
-                        if ($snRecords->count() < $neededCount) {
-                            throw ValidationException::withMessages([
-                                'serial_numbers' => "Insufficient available serial numbers in warehouse ({$snRecords->count()} available, {$neededCount} required).",
-                            ]);
+                            ->where('serial_number_id', $snRecord->id)
+                            ->count() + 1;
+                        $cutCode = $snRecord->serial_number . '-' . str_pad((string) $nextSeq, 2, '0', STR_PAD_LEFT);
+                        while (\App\Domains\Inventory\Models\SerialNumberCut::withoutGlobalScopes()
+                            ->where('tenant_id', $tenantId)
+                            ->where('cut_code', $cutCode)
+                            ->exists()) {
+                            $nextSeq++;
+                            $cutCode = $snRecord->serial_number . '-' . str_pad((string) $nextSeq, 2, '0', STR_PAD_LEFT);
                         }
 
-                        foreach ($snRecords as $snRecord) {
-                            $snRecord->update([
-                                'status' => $statusOut,
-                                'stock_transaction_id_out' => $transaction->id,
-                            ]);
-                            $serialIds[] = $snRecord->id;
-                        }
+                        \App\Domains\Inventory\Models\SerialNumberCut::create([
+                            'tenant_id' => $tenantId,
+                            'serial_number_id' => $snRecord->id,
+                            'cut_code' => $cutCode,
+                            'quantity' => $takeQty,
+                            'reference_type' => $referenceType,
+                            'reference_id' => (int) ($referenceId ?? 0),
+                            'stock_transaction_id_out' => $transaction->id,
+                            'status' => $statusOut,
+                        ]);
+
+                        $snRecord->update([
+                            'current_quantity' => max(0.0, round($snAvail - $takeQty, 4)),
+                            'status' => 'Available',
+                        ]);
+                        $cutCodes[] = $cutCode;
+                    } else {
+                        $snRecord->update([
+                            'status' => $statusOut,
+                            'current_quantity' => 0.0000,
+                            'stock_transaction_id_out' => $transaction->id,
+                        ]);
                     }
+
+                    $serialIds[] = $snRecord->id;
+                    $remainingSnQty = max(0.0, round($remainingSnQty - $takeQty, 4));
+                }
+
+                if ($isContinuous && $product->track_serial_number && $remainingSnQty > 0.0001) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'serial_numbers' => "Selected serial(s) do not cover {$quantity} for '{$product->name}' (short by {$remainingSnQty}).",
+                    ]);
                 }
             }
 
@@ -932,6 +1177,7 @@ class StockService
             // Attach details of allocations and serials consumed to transaction
             $transaction->consumed_allocations = $allocations;
             $transaction->consumed_serial_ids = $serialIds;
+            $transaction->created_cut_codes = $cutCodes;
 
             event(new StockOutflowRecorded($transaction));
 

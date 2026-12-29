@@ -471,8 +471,48 @@
                                             <input class="form-check-input" type="checkbox" name="track_batch" id="trackBatch" value="1" {{ $product->track_batch ? 'checked' : '' }}>
                                             <label class="form-check-label" for="trackBatch">{{ __('inventory.batch_tracking') }}</label>
                                         </div>
+                                        <div class="form-check form-check-inline mt-1 ms-3">
+                                            <input class="form-check-input" type="checkbox" name="track_expiry" id="trackExpiry" value="1" {{ $product->track_expiry ? 'checked' : '' }} {{ ($product->track_batch || $product->track_serial_number) ? '' : 'disabled' }}>
+                                            <label class="form-check-label {{ ($product->track_batch || $product->track_serial_number) ? '' : 'text-muted' }}" id="trackExpiryLabel" for="trackExpiry">Has Expiry Date</label>
+                                        </div>
+                                        <div class="fs-11 text-muted mt-1">Expiry warnings require Batch or Serial tracking. Default outflow order is FIFO.</div>
+                                        <div id="serialSizingWrap" class="mt-2 p-2 rounded border bg-light {{ $product->track_serial_number ? '' : 'd-none' }}">
+                                            <label class="form-label fs-11 fw-bold text-uppercase text-muted mb-1">Continuous UOM Serial Sizing</label>
+                                            <div class="d-flex flex-wrap gap-3 align-items-center">
+                                                <div class="form-check m-0">
+                                                    <input class="form-check-input" type="radio" name="serial_sizing_mode" id="sizingFlexible" value="flexible" {{ ($product->serial_sizing_mode ?? 'flexible') !== 'semi_fixed' ? 'checked' : '' }}>
+                                                    <label class="form-check-label fs-12" for="sizingFlexible">Flexible <span class="text-muted fs-11">(enter per GRN/receipt)</span></label>
+                                                </div>
+                                                <div class="form-check m-0">
+                                                    <input class="form-check-input" type="radio" name="serial_sizing_mode" id="sizingSemiFixed" value="semi_fixed" {{ ($product->serial_sizing_mode ?? '') === 'semi_fixed' ? 'checked' : '' }}>
+                                                    <label class="form-check-label fs-12" for="sizingSemiFixed">Semi-Fixed <span class="badge bg-soft-info text-info fs-10 ms-1" title="e.g. 250 Mtr @ 100 generates 100, 100, 50; future receipts never top up old partials">remainder allowed</span></label>
+                                                </div>
+                                                <input type="number" step="0.0001" min="0.0001" name="qty_per_serial" id="qtyPerSerialInput" value="{{ $product->qty_per_serial }}" class="form-control form-control-sm {{ ($product->track_serial_number && ($product->serial_sizing_mode ?? '') === 'semi_fixed') ? '' : 'd-none' }}" style="width: 150px;" placeholder="Qty / serial">
+                                            </div>
+                                        </div>
                                     </div>
                                 </div>
+                                <script>
+                                    (function () {
+                                        const sn = document.getElementById('trackSerial');
+                                        const bt = document.getElementById('trackBatch');
+                                        const ex = document.getElementById('trackExpiry');
+                                        const exL = document.getElementById('trackExpiryLabel');
+                                        const sz = document.getElementById('serialSizingWrap');
+                                        const sf = document.getElementById('sizingSemiFixed');
+                                        const fl = document.getElementById('sizingFlexible');
+                                        const qp = document.getElementById('qtyPerSerialInput');
+                                        function sync() {
+                                            const any = (sn && sn.checked) || (bt && bt.checked);
+                                            if (ex) { ex.disabled = !any; if (!any) ex.checked = false; }
+                                            if (exL) exL.classList.toggle('text-muted', !any);
+                                            if (sz) sz.classList.toggle('d-none', !(sn && sn.checked));
+                                            if (qp) qp.classList.toggle('d-none', !(sn && sn.checked && sf && sf.checked));
+                                        }
+                                        [sn, bt, sf, fl].forEach(el => el && el.addEventListener('change', sync));
+                                        sync();
+                                    })();
+                                </script>
                             </div>
                         </div>
                     </div>

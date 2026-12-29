@@ -2207,6 +2207,7 @@
                                             <th style="width:22%">{{ __('production.product_name') }}</th>
                                             <th style="width:14%">{{ __('production.warehouse') }}</th>
                                             <th style="width:10%" class="text-center">{{ __('production.ordered_qty') }}</th>
+                                            <th style="width:14%">Source (Batch / Serial / Remnant)</th>
                                             <th style="width:10%">{{ __('production.type') }}</th>
                                             <th style="width:12%">{{ __('production.operator') }}</th>
                                             <th>{{ __('production.remarks') }}</th>
@@ -2221,7 +2222,20 @@
                                                 <td class="text-muted">{{ $iss->warehouse?->name ?? '—' }}</td>
                                                 <td
                                                     class="text-center fw-bold {{ $iss->quantity_issued < 0 ? 'text-danger' : 'text-success' }}">
-                                                    {{ number_format($iss->quantity_issued, 2) }}
+                                                    {{ qty_format($iss->quantity_issued) }}
+                                                </td>
+                                                <td class="fs-11">
+                                                    @if($iss->remnant_id)
+                                                        <span class="badge bg-soft-info text-info border">Remnant: {{ $iss->remnant?->remnant_code ?? ('#' . $iss->remnant_id) }}</span>
+                                                    @else
+                                                        <span class="badge bg-light text-dark border">Full Stock</span>
+                                                        @if($iss->inventoryBatch)
+                                                            <div class="text-muted font-monospace fs-10 mt-0.5">{{ $iss->inventoryBatch->batch_number }}</div>
+                                                        @endif
+                                                        @if(!empty($iss->serial_numbers))
+                                                            <div class="text-muted font-monospace fs-10">{{ implode(', ', array_slice($iss->serial_numbers, 0, 3)) }}{{ count($iss->serial_numbers) > 3 ? ' +' . (count($iss->serial_numbers) - 3) : '' }}</div>
+                                                        @endif
+                                                    @endif
                                                 </td>
                                                 <td>
                                                     @if($iss->issue_type === 'standard')
@@ -2242,7 +2256,7 @@
                                             </tr>
                                         @empty
                                             <tr>
-                                                <td colspan="8" class="text-center py-5 text-muted">
+                                                <td colspan="9" class="text-center py-5 text-muted">
                                                     <i
                                                         class="feather-info fs-20 d-block mb-2"></i>{{ __('production.no_issues_logged') }}
                                                 </td>
@@ -3770,6 +3784,31 @@
                     </x-ui.odoo-form-ui>
 
                     <x-ui.odoo-form-ui type="input" label="{{ __('production.remarks') }}" name="remarks" />
+
+                    @if($order->product && ($order->product->track_batch || $order->product->track_serial_number))
+                        <div class="border rounded p-2.5 bg-light mt-2">
+                            <div class="fs-11 fw-bold text-uppercase text-primary mb-2">Finished Goods Tracking (leave blank to auto-promote / auto-generate with warning)</div>
+                            @if($order->product->track_batch)
+                                <x-ui.odoo-form-ui type="input" label="FG Batch Number" name="production_batch_number" placeholder="Auto uses final OP WIP batch if blank" />
+                            @endif
+                            @if($order->product->track_expiry)
+                                <div class="row g-2 mb-2">
+                                    <div class="col-6">
+                                        <label class="form-label fs-11 mb-0.5">Mfg Date</label>
+                                        <input type="date" name="manufacturing_date" class="form-control form-control-sm">
+                                    </div>
+                                    <div class="col-6">
+                                        <label class="form-label fs-11 mb-0.5">Expiry Date</label>
+                                        <input type="date" name="expiry_date" class="form-control form-control-sm">
+                                    </div>
+                                </div>
+                            @endif
+                            @if($order->product->track_serial_number)
+                                <label class="form-label fs-11 mb-0.5">FG Serial Numbers (comma/newline; leave blank to promote WIP serials or auto-generate)</label>
+                                <textarea name="serial_numbers" rows="2" class="form-control form-control-sm font-monospace" placeholder="Optional override/rename serial numbers..."></textarea>
+                            @endif
+                        </div>
+                    @endif
                 </form>
                 <x-slot name="footer">
                     <button type="button" class="btn btn-light-brand"

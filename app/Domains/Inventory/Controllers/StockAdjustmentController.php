@@ -112,8 +112,28 @@ class StockAdjustmentController extends Controller
             'items.*.serial_numbers' => 'nullable',
         ]);
 
-        // Validate available stock for Deduction items
+        // Validate available stock + batch/serial requirements for Addition and Deduction items
         foreach ($validated['items'] as $item) {
+            $product = Product::where('tenant_id', $tenantId)->find($item['product_id']);
+            $prodName = $product ? $product->name : 'Product #' . $item['product_id'];
+            $snArr = [];
+            if (!empty($item['serial_numbers'])) {
+                $snArr = is_array($item['serial_numbers'])
+                    ? array_values(array_filter(array_map('trim', $item['serial_numbers'])))
+                    : array_values(array_filter(array_map('trim', preg_split('/[\r\n,;]+/', (string) $item['serial_numbers']))));
+            }
+            if ($product && $product->track_batch && empty($item['batch_id']) && empty(trim((string) ($item['batch_number'] ?? '')))) {
+                return back()->withInput()->with('error', "Product '{$prodName}' is batch-tracked. Please select or enter a batch number.");
+            }
+            if ($product && $product->track_serial_number) {
+                $isCont = StockService::isContinuousUom($product);
+                if (empty($snArr)) {
+                    return back()->withInput()->with('error', "Product '{$prodName}' is serial-tracked. Please provide serial number(s).");
+                }
+                if (!$isCont && count($snArr) < (int) ceil((float) $item['quantity'])) {
+                    return back()->withInput()->with('error', "Product '{$prodName}' requires " . ((int) ceil((float) $item['quantity'])) . " serial number(s).");
+                }
+            }
             if ($item['type'] === 'Deduction') {
                 $stock = \App\Domains\Inventory\Models\ProductWarehouseStock::where('tenant_id', $tenantId)
                     ->where('product_id', $item['product_id'])
@@ -121,8 +141,6 @@ class StockAdjustmentController extends Controller
                     ->first();
                 $availQty = $stock ? (float)$stock->available_qty : 0.0;
                 if ((float)$item['quantity'] > ($availQty + 0.0001)) {
-                    $product = Product::where('tenant_id', $tenantId)->find($item['product_id']);
-                    $prodName = $product ? $product->name : 'Product #' . $item['product_id'];
                     return back()->withInput()->with('error', "Cannot deduct {$item['quantity']} units of '{$prodName}'. Only {$availQty} units available in selected warehouse.");
                 }
             }
@@ -165,8 +183,8 @@ class StockAdjustmentController extends Controller
                         [
                             'quantity' => 0,
                             'available_qty' => 0,
-                            'manufacturing_date' => now(),
-                            'expiry_date' => !empty($item['expiry_date']) ? \Carbon\Carbon::parse($item['expiry_date']) : now()->addYear(),
+                            'manufacturing_date' => null,
+                            'expiry_date' => ($product?->track_expiry && !empty($item['expiry_date'])) ? \Carbon\Carbon::parse($item['expiry_date']) : null,
                         ]
                     );
                     $batchId = $batch->id;

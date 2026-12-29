@@ -763,6 +763,45 @@
                 <input type="hidden" name="quantity_scrapped" value="0" id="log_scrappedInput">
                 <x-ui.odoo-form-ui type="textarea" label="Remarks" name="remarks"
                     placeholder="Optional shift handover comments..." rows="2" />
+                @php
+                    $opResolvedNorm = app(\App\Domains\Production\Services\OperationMaterialService::class)->resolve($op);
+                    $matSvcExec = app(\App\Domains\Production\Services\ProductionMaterialService::class);
+                    $execMatRows = [];
+                    foreach ($opResolvedNorm['materials'] ?? [] as $nm) {
+                        $pidExec = (int) ($nm['product_id'] ?? 0);
+                        if ($pidExec <= 0) continue;
+                        $lotsExec = $matSvcExec->getIssuedLotBalances((int) $order->tenant_id, (int) $order->id, $pidExec);
+                        if (empty($lotsExec)) continue;
+                        $execMatRows[] = ['product_id' => $pidExec, 'name' => $nm['name'] ?? ("#{$pidExec}"), 'lots' => $lotsExec];
+                    }
+                @endphp
+                @if(!empty($execMatRows))
+                    <div class="border rounded p-2 bg-light mt-2 fs-11">
+                        <div class="d-flex justify-content-between align-items-center">
+                            <span class="fw-semibold text-dark"><i class="feather-layers text-primary me-1"></i>Consumed Lots (Auto FIFO by BOM norm)</span>
+                            <button type="button" class="btn btn-link btn-sm p-0 fs-10" onclick="document.getElementById('exec_lot_override_box').classList.toggle('d-none')">Change batch / serial / remnant</button>
+                        </div>
+                        <div class="text-muted fs-10 mt-0.5">Balances below reflect committed logs only (before saving this entry).</div>
+                        <div id="exec_lot_override_box" class="d-none mt-2 d-flex flex-column gap-1.5">
+                            @foreach($execMatRows as $emIdx => $em)
+                                <div class="d-flex gap-1.5 align-items-center">
+                                    <span class="text-truncate" style="max-width: 110px;" title="{{ $em['name'] }}">{{ $em['name'] }}</span>
+                                    <input type="hidden" name="consumption_overrides[{{ $emIdx }}][product_id]" value="{{ $em['product_id'] }}">
+                                    <select class="form-select form-select-sm fs-10 flex-grow-1" data-no-search data-no-ajax onchange="const p=this.value.split(':'); this.nextElementSibling.value=p[0]||''; this.nextElementSibling.nextElementSibling.value=p[1]||'';">
+                                        <option value="">Auto (FIFO)</option>
+                                        @foreach($em['lots'] as $lt)
+                                            @if($lt['remaining'] > 0)
+                                                <option value="{{ $lt['source_type'] }}:{{ $lt['source_id'] }}">{{ $lt['label'] }} (rem: {{ qty_format($lt['remaining']) }}){{ $lt['expiry_date'] ? ' · Exp ' . $lt['expiry_date'] : '' }}</option>
+                                            @endif
+                                        @endforeach
+                                    </select>
+                                    <input type="hidden" name="consumption_overrides[{{ $emIdx }}][source_type]" value="">
+                                    <input type="hidden" name="consumption_overrides[{{ $emIdx }}][source_id]" value="">
+                                </div>
+                            @endforeach
+                        </div>
+                    </div>
+                @endif
                 @if($op->isRework())
                     @php
                         $execIssuedMats = $order->reservations()->with(['product.uom', 'uom'])->where('quantity_issued', '>', 0)->get();

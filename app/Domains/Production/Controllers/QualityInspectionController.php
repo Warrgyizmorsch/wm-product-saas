@@ -42,7 +42,18 @@ class QualityInspectionController extends Controller
             ->orderBy('id', 'desc')
             ->get();
 
-        return view('modules.production.quality.inspections.create', compact('plans', 'orders'));
+        $batchesByOrder = \App\Domains\Production\Models\ProductionBatch::where('tenant_id', $tenantId)
+            ->whereIn('production_order_id', $orders->pluck('id'))
+            ->orderByDesc('id')
+            ->get(['id', 'production_order_id', 'batch_number'])
+            ->groupBy('production_order_id');
+        $serialsByOrder = \App\Domains\Production\Models\ProductionSerialNumber::where('tenant_id', $tenantId)
+            ->whereIn('production_order_id', $orders->pluck('id'))
+            ->orderBy('id')
+            ->get(['id', 'production_order_id', 'serial_number'])
+            ->groupBy('production_order_id');
+
+        return view('modules.production.quality.inspections.create', compact('plans', 'orders', 'batchesByOrder', 'serialsByOrder'));
     }
 
     public function store(StoreQualityInspectionRequest $request)

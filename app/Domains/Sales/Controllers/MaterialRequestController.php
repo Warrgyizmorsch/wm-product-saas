@@ -231,9 +231,20 @@ class MaterialRequestController extends Controller
 
                 $remTotal = \Illuminate\Support\Facades\DB::transaction(function () use ($remSvc, $tenantId, $item, $remnantRows, $orderId, $remarks) {
                     $normalized = $remSvc->validateRemnantSelectionRows($tenantId, (int) $item->product_id, $remnantRows, false);
+                    $res = $orderId
+                        ? \App\Domains\Production\Models\ProductionOrderReservation::where('tenant_id', $tenantId)
+                            ->where('production_order_id', $orderId)
+                            ->where('product_id', (int) $item->product_id)
+                            ->lockForUpdate()
+                            ->first()
+                        : null;
+                    $order = $orderId
+                        ? \App\Domains\Production\Models\ProductionOrder::withoutGlobalScopes()->find($orderId)
+                        : null;
                     $sum = 0.0;
+                    $sumVal = 0.0;
                     foreach ($normalized as $row) {
-                        $remSvc->consumeRemnant(
+                        $consumption = $remSvc->consumeRemnant(
                             $row['remnant']->id,
                             $row['quantity'],
                             $row['length'],
@@ -242,13 +253,44 @@ class MaterialRequestController extends Controller
                             (int) auth()->id(),
                             $remarks
                         );
+                        // Bonus Bug #3 fix: log remnant issue on production_order_issues so Issued Materials tab, pool balances, and unit costs stay accurate (zero duplicate GL)
+                        if ($orderId) {
+                            \App\Domains\Production\Models\ProductionOrderIssue::create([
+                                'tenant_id'           => $tenantId,
+                                'company_id'          => $order?->company_id ?? company_id(),
+                                'branch_id'           => $order?->branch_id ?? branch_id(),
+                                'production_order_id' => $orderId,
+                                'reservation_id'      => $res?->id,
+                                'product_id'          => (int) $item->product_id,
+                                'warehouse_id'        => $row['remnant']->warehouse_id ?? $item->warehouse_id,
+                                'inventory_batch_id'  => $row['remnant']->parent_batch_id,
+                                'remnant_id'          => $row['remnant']->id,
+                                'quantity_issued'     => $row['quantity'],
+                                'issue_type'          => 'standard',
+                                'issued_by'           => (int) auth()->id(),
+                                'issued_at'           => now(),
+                                'remarks'             => trim(($remarks ? $remarks . ' · ' : '') . "Remnant {$row['remnant']->remnant_code}"),
+                            ]);
+                        }
                         $sum = round($sum + $row['quantity'], 4);
+                        $sumVal = round($sumVal + (float) ($consumption->total_cost ?? 0.0), 4);
                     }
                     if ($sum > 0) {
                         $item->increment('quantity_issued', $sum);
                         if ((float) $item->quantity_reserved > 0) {
                             $item->quantity_reserved = max(0.0, round((float) $item->quantity_reserved - $sum, 4));
                             $item->save();
+                        }
+                        if ($res) {
+                            $res->quantity_issued = round((float) $res->quantity_issued + $sum, 4);
+                            $res->quantity_reserved = max(0.0, round((float) $res->quantity_reserved - $sum, 4));
+                            $res->save();
+                        }
+                        if ($orderId && $sumVal > 0) {
+                            app(\App\Domains\Production\Services\ProductionWipService::class)->addMaterialCost($orderId, $sumVal);
+                        }
+                        if ($orderId) {
+                            app(\App\Domains\Production\Services\ProductionReadinessRefresher::class)->forOrder($orderId);
                         }
                     }
                     return $sum;

@@ -69,7 +69,7 @@
                 @foreach($planUpgrades as $up)
                     <div>
                         Inspection <strong class="font-monospace">{{ $up['inspection_number'] }}</strong>
-                        @if($up['batch_id'])(Batch #{{ $up['batch_id'] }})@endif
+                        @if($up['batch_id'])(Batch {{ $batchNamesById[$up['batch_id']] ?? ('#' . $up['batch_id']) }})@endif
                         used <strong>{{ $up['used_plan']->name }} v{{ $up['used_plan']->version }}</strong>
                         instead of the order's original snapshot <strong>v{{ $up['original_plan']->version }}</strong>.
                     </div>
@@ -134,17 +134,55 @@
                             <div class="form-text fs-11">Up to {{ $fmt($waiting) }} waiting.</div>
                         </div>
                         @if(isset($batches) && $batches->isNotEmpty())
-                            <div class="col-md-4">
-                                <label class="form-label fw-semibold fs-12">Batch (optional)</label>
-                                <select name="batch_id" class="form-select form-select-sm" @disabled($waiting <= 0)>
-                                    <option value="">— Any / not specified —</option>
-                                    @foreach($batches as $b)
-                                        <option value="{{ $b->id }}" @selected((int) old('batch_id', $active->batch_id) === (int) $b->id)>
-                                            {{ $b->batch_number }} ({{ ucfirst((string) $b->status) }})
-                                        </option>
-                                    @endforeach
-                                </select>
-                                <div class="form-text fs-11">Link this QC result to a production batch.</div>
+                            <div class="col-md-8">
+                                @if(!empty($isStandardMode))
+                                    @php $stdBatch = $batches->first(); @endphp
+                                    <label class="form-label fw-semibold fs-12">WIP Batch <span class="text-muted fw-normal">(read-only · standard mode)</span></label>
+                                    <input type="hidden" name="batch_id" value="{{ $stdBatch->id }}">
+                                    <div class="form-control form-control-sm bg-light font-monospace text-dark">
+                                        {{ $order?->order_number }} · Op #{{ $orderOp->operation_number }} · <strong>{{ $stdBatch->batch_number }}</strong>
+                                        @if(!empty($isFinalOp) && $fgProduct && ($fgProduct->track_batch || $fgProduct->track_serial_number))
+                                            <span class="badge bg-soft-info text-info ms-2">FG: {{ $fgProduct->track_batch ? 'Batch' : '' }}{{ ($fgProduct->track_batch && $fgProduct->track_serial_number) ? ' + ' : '' }}{{ $fgProduct->track_serial_number ? 'Serial' : '' }}</span>
+                                        @endif
+                                    </div>
+                                @elseif($batches->count() === 1)
+                                    @php $onlyBatch = $batches->first(); @endphp
+                                    <label class="form-label fw-semibold fs-12">WIP Batch</label>
+                                    <input type="hidden" name="batch_id" value="{{ $onlyBatch->id }}">
+                                    <div class="form-control form-control-sm bg-light font-monospace text-dark">
+                                        {{ $onlyBatch->batch_number }} ({{ ucfirst((string) $onlyBatch->status) }})
+                                    </div>
+                                @else
+                                    <div class="d-flex justify-content-between align-items-center mb-1">
+                                        <label class="form-label fw-semibold fs-12 mb-0">WIP Batch(es) <span class="text-muted fw-normal">(pick 1, some, or all)</span></label>
+                                        <button type="button" class="btn btn-xs btn-link p-0 fs-11" onclick="document.querySelectorAll('.opqc-batch-chk').forEach(c => c.checked = true);">Select all</button>
+                                    </div>
+                                    <div class="d-flex flex-wrap gap-2 p-2 border rounded bg-light">
+                                        @foreach($batches as $b)
+                                            <label class="form-check form-check-inline m-0 fs-12 font-monospace">
+                                                <input type="checkbox" class="form-check-input opqc-batch-chk" name="batch_ids[]" value="{{ $b->id }}" @checked(in_array((int) $b->id, array_map('intval', (array) old('batch_ids', $active->batch_id ? [$active->batch_id] : [])), true))>
+                                                <span class="form-check-label">{{ $b->batch_number }}</span>
+                                            </label>
+                                        @endforeach
+                                    </div>
+                                @endif
+
+                                @if(!empty($showSerialPicker) && isset($wipSerials) && $wipSerials->isNotEmpty())
+                                    <div class="mt-2 p-2 border rounded bg-white">
+                                        <div class="d-flex justify-content-between align-items-center mb-1 flex-wrap gap-1">
+                                            <label class="form-label fw-semibold fs-11 mb-0">Serial Numbers ({{ $wipSerials->count() }} available)</label>
+                                            <span class="badge bg-soft-warning text-dark fs-10"><i class="feather-alert-triangle me-1"></i>Leaving blank auto-selects FIFO to match qty</span>
+                                        </div>
+                                        <div class="d-flex flex-wrap gap-2" style="max-height: 110px; overflow-y: auto;">
+                                            @foreach($wipSerials as $sn)
+                                                <label class="form-check form-check-inline m-0 fs-11 font-monospace">
+                                                    <input type="checkbox" class="form-check-input" name="serial_number_ids[]" value="{{ $sn->id }}">
+                                                    <span class="form-check-label">{{ $sn->serial_number }}</span>
+                                                </label>
+                                            @endforeach
+                                        </div>
+                                    </div>
+                                @endif
                             </div>
                         @endif
                         @if($checklistPlans->isEmpty())
@@ -190,6 +228,7 @@
                 <thead class="table-light">
                     <tr>
                         <th>Record</th>
+                        <th>Batch / Serial</th>
                         <th class="text-end">Quantity</th>
                         <th>Result</th>
                         <th>Checks</th>
@@ -210,6 +249,20 @@
                         @endphp
                         <tr>
                             <td><a href="{{ route('production.inspections.show', $rec->id) }}" class="font-monospace fw-semibold">{{ $rec->inspection_number ?? ('#' . $rec->id) }}</a></td>
+                            <td class="fs-11 font-monospace">
+                                @php
+                                    $rBatches = $inspBatchesMap[$rec->id] ?? ($rec->batch_id && isset($batchNamesById[$rec->batch_id]) ? [$batchNamesById[$rec->batch_id]] : []);
+                                    $rSerials = $inspSerialsMap[$rec->id] ?? [];
+                                @endphp
+                                @if(!empty($rBatches))
+                                    <div>{{ implode(', ', $rBatches) }}</div>
+                                @else
+                                    <span class="text-muted">—</span>
+                                @endif
+                                @if(!empty($rSerials))
+                                    <div class="text-muted fs-10">{{ implode(', ', array_slice($rSerials, 0, 3)) }}{{ count($rSerials) > 3 ? ' +' . (count($rSerials) - 3) : '' }}</div>
+                                @endif
+                            </td>
                             <td class="text-end font-monospace">{{ $fmt($rec->inspected_quantity) }}</td>
                             <td>
                                 @if($rec->result === 'passed')
@@ -226,7 +279,7 @@
                             <td class="text-muted">{{ \Illuminate\Support\Str::limit((string) $rec->remarks, 60) }}</td>
                         </tr>
                     @empty
-                        <tr><td colspan="7" class="text-center text-muted py-3">No inspection performed yet.</td></tr>
+                        <tr><td colspan="8" class="text-center text-muted py-3">No inspection performed yet.</td></tr>
                     @endforelse
                 </tbody>
             </table>

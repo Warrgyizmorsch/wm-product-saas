@@ -188,6 +188,10 @@ class GoodsReceiptNoteService
                     'unit_rate'              => $unitRate,
                     'total_amount'           => $totalAmount,
                     'remarks'                => $item['remarks'] ?? null,
+                    'batch_number'           => $batchNumber ?: null,
+                    'serial_numbers'         => !empty($serialNumbers) ? $serialNumbers : null,
+                    'manufacturing_date'     => $mfgDate ?: null,
+                    'expiry_date'            => ($product?->track_expiry && $expiryDate) ? $expiryDate : null,
                 ]);
 
                 if ($qtyAccepted > 0 && $grnItem->line_type === PurchaseOrderItem::LINE_TYPE_ASSET) {
@@ -211,13 +215,29 @@ class GoodsReceiptNoteService
                             $prodName = $product?->name ?? 'Product';
                             throw new \Exception("Total batch allocation quantity ({$sumBatchQty}) cannot exceed accepted item quantity ({$qtyAccepted}) for product '{$prodName}'.");
                         }
-
+                        $seenBatchSerials = [];
                         foreach ($item['batches'] as $b) {
                             $bQty = (float)($b['received_qty'] ?? 0);
                             if ($bQty <= 0) continue;
-                            $bNo = $b['batch_number'] ?? null;
+                            $bNo = trim((string) ($b['batch_number'] ?? ''));
                             $bMfg = $b['manufacturing_date'] ?? null;
-                            $bExp = $b['expiry_date'] ?? null;
+                            $bExp = ($product?->track_expiry && !empty($b['expiry_date'])) ? $b['expiry_date'] : null;
+                            $bSnRaw = $b['serial_numbers'] ?? [];
+                            $bSerials = is_array($bSnRaw)
+                                ? $bSnRaw
+                                : preg_split('/[\r\n,;]+/', (string) $bSnRaw);
+                            $bSerials = array_values(array_filter(array_map('trim', $bSerials)));
+                            // If single batch row and no per-batch serials passed, reuse line-level serials
+                            if (empty($bSerials) && count($item['batches']) === 1 && !empty($serialNumbers)) {
+                                $bSerials = $serialNumbers;
+                            }
+                            if ($product && $product->track_serial_number) {
+                                $bDup = array_intersect($seenBatchSerials, $bSerials);
+                                if (!empty($bDup)) {
+                                    throw new \Exception("Duplicate serial numbers across batches for '{$product->name}': " . implode(', ', $bDup));
+                                }
+                                $seenBatchSerials = array_merge($seenBatchSerials, $bSerials);
+                            }
 
                             StockService::recordInflow(
                                 $tenantId,
@@ -227,8 +247,8 @@ class GoodsReceiptNoteService
                                 $unitRate,
                                 'Purchase Receipt',
                                 $grn->id,
-                                $bNo,
-                                [],
+                                $bNo ?: null,
+                                $bSerials,
                                 $bMfg,
                                 $bExp
                             );
@@ -245,7 +265,7 @@ class GoodsReceiptNoteService
                             $batchNumber,
                             $serialNumbers,
                             $mfgDate,
-                            $expiryDate
+                            ($product?->track_expiry && $expiryDate) ? $expiryDate : null
                         );
                     }
                 }

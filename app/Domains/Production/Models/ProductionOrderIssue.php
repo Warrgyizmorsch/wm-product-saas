@@ -31,6 +31,8 @@ class ProductionOrderIssue extends BaseModel
         'product_id',
         'warehouse_id',
         'inventory_batch_id', // FK to Inventory::Batch consumed (nullOnDelete — see migration)
+        'serial_numbers',
+        'remnant_id',
         'quantity_issued',
         'issue_type',
         'issued_by',
@@ -40,6 +42,7 @@ class ProductionOrderIssue extends BaseModel
 
     protected $casts = [
         'quantity_issued' => 'float',
+        'serial_numbers' => 'array',
         'issued_at' => 'datetime',
     ];
 
@@ -92,6 +95,11 @@ class ProductionOrderIssue extends BaseModel
     public function batches(): \Illuminate\Database\Eloquent\Relations\HasMany
     {
         return $this->hasMany(ProductionOrderIssueBatch::class, 'production_order_issue_id');
+    }
+
+    public function remnant(): BelongsTo
+    {
+        return $this->belongsTo(\App\Domains\Inventory\Models\InventoryRemnant::class, 'remnant_id');
     }
 
     public function getTotalCostAttribute(): float

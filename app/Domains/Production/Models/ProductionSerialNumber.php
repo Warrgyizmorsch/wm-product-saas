@@ -26,6 +26,7 @@ class ProductionSerialNumber extends BaseModel
         'tenant_id',
         'production_order_id',
         'batch_id',
+        'current_operation_id',
         'product_id',
         'serial_number',
         'manufactured_at',
@@ -46,6 +47,11 @@ class ProductionSerialNumber extends BaseModel
     public function batch(): BelongsTo
     {
         return $this->belongsTo(ProductionBatch::class, 'batch_id');
+    }
+
+    public function currentOperation(): BelongsTo
+    {
+        return $this->belongsTo(ProductionOrderOperation::class, 'current_operation_id');
     }
 
     public function product(): BelongsTo

@@ -152,30 +152,46 @@ class StockTransferController extends Controller
                 ]);
 
                 foreach ($validated['items'] as $item) {
+                    $prod = Product::where('tenant_id', $tenantId)->find($item['product_id']);
                     $rawSerials = $item['serial_numbers'] ?? null;
                     $serialArray = null;
                     if (!empty($rawSerials)) {
-                        $parts = is_array($rawSerials) ? $rawSerials : explode(',', (string) $rawSerials);
+                        $parts = is_array($rawSerials) ? $rawSerials : preg_split('/[\r\n,;]+/', (string) $rawSerials);
                         $resolved = [];
                         foreach ($parts as $p) {
                             $cleanSn = trim((string) $p);
-                            if ($cleanSn === '')
-                                continue;
-
-                            // Resolve partial or full serial number matching warehouse
+                            if ($cleanSn === '') continue;
                             $matchedSn = \App\Domains\Inventory\Models\SerialNumber::where('tenant_id', $tenantId)
                                 ->where('product_id', $item['product_id'])
                                 ->where('warehouse_id', $validated['from_warehouse_id'])
-                                ->where(function ($q) use ($cleanSn) {
-                                    $q->where('serial_number', $cleanSn)
-                                        ->orWhere('serial_number', 'like', "%-{$cleanSn}")
-                                        ->orWhere('serial_number', 'like', "%{$cleanSn}");
-                                })
+                                ->where('serial_number', $cleanSn)
                                 ->value('serial_number');
-
                             $resolved[] = $matchedSn ?: $cleanSn;
                         }
-                        $serialArray = !empty($resolved) ? $resolved : null;
+                        $serialArray = !empty($resolved) ? array_values(array_unique($resolved)) : null;
+                    }
+
+                    // Backend enforcement matching FE rules (whole-piece-only for serial transfers)
+                    if ($prod && $prod->track_batch && empty($item['batch_id'])) {
+                        throw new \Exception("Product '{$prod->name}' is batch-tracked. Please select a batch before transferring.");
+                    }
+                    if ($prod && $prod->track_serial_number) {
+                        $isCont = StockService::isContinuousUom($prod);
+                        if (empty($serialArray)) {
+                            throw new \Exception("Product '{$prod->name}' is serial-tracked. Please select serial number(s) to transfer.");
+                        }
+                        if (!$isCont && count($serialArray) !== (int) ceil((float) $item['quantity'])) {
+                            throw new \Exception("For '{$prod->name}', quantity is {$item['quantity']} but " . count($serialArray) . " serial(s) were selected.");
+                        }
+                        if ($isCont) {
+                            $wholeSum = (float) \App\Domains\Inventory\Models\SerialNumber::where('tenant_id', $tenantId)
+                                ->where('product_id', $prod->id)
+                                ->whereIn('serial_number', $serialArray)
+                                ->sum('current_quantity');
+                            if (abs($wholeSum - (float) $item['quantity']) > 0.0001) {
+                                throw new \Exception("Partial serial transfer is not allowed for '{$prod->name}'. Selected whole roll(s) total {$wholeSum}, requested {$item['quantity']}.");
+                            }
+                        }
                     }
 
                     $transferItem = StockTransferItem::create([
@@ -241,7 +257,8 @@ class StockTransferController extends Controller
                     quantity: (float) $item->quantity,
                     referenceType: 'StockTransfer',
                     referenceId: $lockedTransfer->id,
-                    serialNumbers: $item->serial_numbers ?? []
+                    serialNumbers: $item->serial_numbers ?? [],
+                    batchId: $item->batch_id ? (int) $item->batch_id : null
                 );
             }
 

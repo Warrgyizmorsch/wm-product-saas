@@ -136,6 +136,7 @@ class RemnantInventoryService
                 'source_mode' => $sourceMode,
                 'status' => $status,
                 'parent_batch_id' => $data['parent_batch_id'] ?? null,
+                'source_serial_number_id' => $data['source_serial_number_id'] ?? null,
                 'heat_number' => $data['heat_number'] ?? null,
                 'parent_remnant_id' => $data['parent_remnant_id'] ?? null,
                 'source_production_order_id' => $data['source_production_order_id'] ?? null,

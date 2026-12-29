@@ -327,6 +327,46 @@
                     <div class="col-12">
                         <div class="p-2 rounded bg-light border fs-11 font-monospace" id="disp_return_balance_{{ $modalId }}">—</div>
                     </div>
+                    @php
+                        $matSvcDisp = app(\App\Domains\Production\Services\ProductionMaterialService::class);
+                        $issuedLotsByProd = [];
+                        if ($order) {
+                            foreach ($reservations as $rv) {
+                                $issuedLotsByProd[(int) $rv->product_id] = $matSvcDisp->getIssuedLotBalances((int) $order->tenant_id, (int) $order->id, (int) $rv->product_id);
+                            }
+                        }
+                        $opWipSerialsDisp = \App\Domains\Production\Models\ProductionSerialNumber::where('tenant_id', $order?->tenant_id ?? 0)
+                            ->where('production_order_id', $order?->id ?? 0)
+                            ->where('current_operation_id', $op->id)
+                            ->orderBy('id')->get(['id', 'serial_number']);
+                    @endphp
+                    <div class="col-md-6">
+                        <label class="form-label fs-11 fw-bold text-uppercase text-muted mb-1">Issued Batch / Remnant Source <span class="text-muted fw-normal">(required for tracked items)</span></label>
+                        <select name="inventory_batch_id" class="form-select form-select-sm" data-no-search data-no-ajax>
+                            <option value="">— Auto / select issued batch —</option>
+                            @foreach($issuedLotsByProd as $lots)
+                                @foreach($lots as $lt)
+                                    @if($lt['source_type'] === 'inventory_batch')
+                                        <option value="{{ $lt['source_id'] }}">{{ $lt['label'] }} (rem: {{ $fmtQ($lt['remaining']) }})</option>
+                                    @endif
+                                @endforeach
+                            @endforeach
+                        </select>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label fs-11 fw-bold text-uppercase text-muted mb-1">Issued Serial(s) / Remnant (if returning)</label>
+                        <input type="text" name="serial_numbers" class="form-control form-control-sm font-monospace" placeholder="Exact SN(s), comma-separated (uncut rolls)">
+                        <select name="remnant_id" class="form-select form-select-sm mt-1" data-no-search data-no-ajax>
+                            <option value="">— Not returning a remnant —</option>
+                            @foreach($issuedLotsByProd as $lots)
+                                @foreach($lots as $lt)
+                                    @if($lt['source_type'] === 'remnant')
+                                        <option value="{{ $lt['source_id'] }}">{{ $lt['label'] }} (issued: {{ $fmtQ($lt['issued']) }})</option>
+                                    @endif
+                                @endforeach
+                            @endforeach
+                        </select>
+                    </div>
                 </div>
             </form>
         @endif
@@ -364,6 +404,48 @@
                     </div>
                     <div class="col-12">
                         <div class="p-2 rounded bg-light border fs-11 font-monospace mb-2" id="disp_extra_balance_{{ $modalId }}">—</div>
+                        <div class="row g-2 mb-2">
+                            <div class="col-md-6">
+                                <label class="form-label fs-11 fw-bold text-uppercase text-muted mb-1">Issued Source Lot <span class="text-muted fw-normal">(FIFO if blank)</span></label>
+                                <select name="inventory_batch_id" class="form-select form-select-sm" data-no-search data-no-ajax>
+                                    <option value="">— Auto FIFO —</option>
+                                    @foreach(($issuedLotsByProd ?? []) as $lots)
+                                        @foreach($lots as $lt)
+                                            @if($lt['source_type'] === 'inventory_batch')
+                                                <option value="{{ $lt['source_id'] }}">{{ $lt['label'] }} (rem: {{ $fmtQ($lt['remaining']) }})</option>
+                                            @endif
+                                        @endforeach
+                                    @endforeach
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label fs-11 fw-bold text-uppercase text-muted mb-1">Issued Remnant <span class="text-muted fw-normal">(optional)</span></label>
+                                <select name="remnant_id" class="form-select form-select-sm" data-no-search data-no-ajax>
+                                    <option value="">— None —</option>
+                                    @foreach(($issuedLotsByProd ?? []) as $lots)
+                                        @foreach($lots as $lt)
+                                            @if($lt['source_type'] === 'remnant')
+                                                <option value="{{ $lt['source_id'] }}">{{ $lt['label'] }} (rem: {{ $fmtQ($lt['remaining']) }})</option>
+                                            @endif
+                                        @endforeach
+                                    @endforeach
+                                </select>
+                            </div>
+                        </div>
+                        @if(in_array($order?->production_mode ?? 'standard', ['serial', 'batch_and_serial'], true) && isset($opWipSerialsDisp) && $opWipSerialsDisp->isNotEmpty())
+                            <div class="p-2 rounded border bg-white mb-2">
+                                <div class="d-flex flex-wrap gap-3 fs-11 mb-1">
+                                    <span class="fw-bold text-uppercase text-muted fs-10">Apply extra to:</span>
+                                    <label class="form-check form-check-inline m-0"><input type="radio" class="form-check-input" name="extra_serial_scope" value="all" checked onchange="document.getElementById('disp_extra_sns_{{ $modalId }}').classList.add('d-none')"> <span class="form-check-label">All serials equally</span></label>
+                                    <label class="form-check form-check-inline m-0"><input type="radio" class="form-check-input" name="extra_serial_scope" value="specific" onchange="document.getElementById('disp_extra_sns_{{ $modalId }}').classList.remove('d-none')"> <span class="form-check-label">Specific serial(s)</span></label>
+                                </div>
+                                <div id="disp_extra_sns_{{ $modalId }}" class="d-flex flex-wrap gap-2 d-none" style="max-height: 90px; overflow-y: auto;">
+                                    @foreach($opWipSerialsDisp as $wsn)
+                                        <label class="form-check form-check-inline m-0 fs-11 font-monospace"><input type="checkbox" class="form-check-input" name="production_serial_number_ids[]" value="{{ $wsn->id }}"> <span class="form-check-label">{{ $wsn->serial_number }}</span></label>
+                                    @endforeach
+                                </div>
+                            </div>
+                        @endif
                         <x-ui.odoo-form-ui type="input" label="Reason" name="reason" :required="true" placeholder="Why this issued material was consumed here…" maxlength="500" />
                         <small class="text-muted fs-11 d-block mt-1">Reduces the remaining unused issued balance without re-deducting store stock.</small>
                     </div>

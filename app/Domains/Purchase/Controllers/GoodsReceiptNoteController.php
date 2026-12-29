@@ -396,6 +396,7 @@ class GoodsReceiptNoteController extends Controller
             'items.*.batches.*.received_qty' => 'nullable|numeric|min:0.0001',
             'items.*.batches.*.manufacturing_date' => 'nullable|date',
             'items.*.batches.*.expiry_date' => 'nullable|date',
+            'items.*.batches.*.serial_numbers' => 'nullable',
         ]);
 
         try {
@@ -465,6 +466,13 @@ class GoodsReceiptNoteController extends Controller
             'challan_number' => 'nullable|string|max:100',
             'challan_date' => 'nullable|date',
             'notes' => 'nullable|string',
+            'items' => 'nullable|array',
+            'items.*.id' => 'nullable|integer',
+            'items.*.batch_number' => 'nullable|string|max:191',
+            'items.*.manufacturing_date' => 'nullable|date',
+            'items.*.expiry_date' => 'nullable|date',
+            'items.*.serial_numbers' => 'nullable|string',
+            'items.*.remarks' => 'nullable|string',
         ]);
 
         try {
@@ -476,7 +484,27 @@ class GoodsReceiptNoteController extends Controller
             return redirect()->back()->withInput()->withErrors(['received_date' => $e->getMessage()]);
         }
 
-        $this->grnRepo->update($grn, $validated);
+        $this->grnRepo->update($grn, collect($validated)->except('items')->all());
+
+        // Persist draft line-level tracking fields (batch / serials / mfg / expiry)
+        foreach ((array) ($validated['items'] ?? []) as $itemData) {
+            if (empty($itemData['id'])) continue;
+            $grnItem = $grn->items()->find((int) $itemData['id']);
+            if (!$grnItem) continue;
+            $snArr = null;
+            if (array_key_exists('serial_numbers', $itemData)) {
+                $parts = preg_split('/[\r\n,;]+/', (string) ($itemData['serial_numbers'] ?? ''));
+                $clean = array_values(array_filter(array_map('trim', $parts)));
+                $snArr = !empty($clean) ? $clean : null;
+            }
+            $grnItem->update([
+                'batch_number' => $itemData['batch_number'] ?? $grnItem->batch_number,
+                'manufacturing_date' => $itemData['manufacturing_date'] ?? $grnItem->manufacturing_date,
+                'expiry_date' => ($grnItem->product?->track_expiry ? ($itemData['expiry_date'] ?? $grnItem->expiry_date) : null),
+                'serial_numbers' => array_key_exists('serial_numbers', $itemData) ? $snArr : $grnItem->serial_numbers,
+                'remarks' => $itemData['remarks'] ?? $grnItem->remarks,
+            ]);
+        }
 
         return redirect()->route('purchase.grns.show', $grn->id)
             ->with('success', "Goods Receipt Note {$grn->grn_number} updated successfully.");

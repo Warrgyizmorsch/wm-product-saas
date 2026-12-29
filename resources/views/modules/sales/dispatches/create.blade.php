@@ -860,9 +860,10 @@
                                         <span class="badge bg-soft-primary text-primary fs-10 px-2 py-0.5 serial-count-badge" id="serial_badge_${index}">
                                             <span class="serial-entered-count">0</span> / <span class="serial-required-count">${Math.round(initialQty)}</span> Serials
                                         </span>
-                                        <button type="button" class="btn btn-xs btn-outline-primary py-0.5 px-2 fs-10 fw-semibold auto-fill-serials-btn" data-index="${index}" data-product-id="${item.product_id}" data-mr-item-id="${item.material_requirement_item_id || item.id || ''}" title="Auto-Select Available Serials">
+                                        <button type="button" class="btn btn-xs btn-outline-primary py-0.5 px-2 fs-10 fw-semibold auto-fill-serials-btn" data-index="${index}" data-product-id="${item.product_id}" data-mr-item-id="${item.material_requirement_item_id || item.id || ''}" title="Auto-Select Available Serials (FIFO)">
                                             <i class="feather-zap me-0.5"></i>Auto
                                         </button>
+                                        <span class="badge bg-soft-warning text-dark fs-10" title="Always confirm the selected serials physically match the dispatched units"><i class="feather-alert-triangle me-0.5"></i>Confirm physical match</span>
                                         <button type="button" class="btn btn-xs btn-outline-secondary py-0.5 px-2 fs-10 clear-serials-btn" data-index="${index}" title="Clear selection">
                                             Clear
                                         </button>
@@ -891,14 +892,14 @@
                             <td colspan="9" class="py-1.5 px-3 border-top-0">
                                 <div class="d-flex align-items-center gap-2 flex-wrap">
                                     <span class="fs-11 fw-bold text-dark d-flex align-items-center flex-shrink-0 text-nowrap">
-                                        <i class="feather-layers text-warning me-1 fs-12"></i>Batch Allocation (FEFO):
+                                        <i class="feather-layers text-warning me-1 fs-12"></i>Batch Allocation (FIFO):
                                     </span>
                                     <div class="flex-grow-1" style="min-width: 280px; max-width: 480px;">
                                         <select name="items[${index}][batch_number]" id="batch_select_${index}" class="form-select form-select-sm fs-11 odoo-select2 batch-select">
-                                            <option value="">-- Auto-Deduct Nearest Expiry Batch (FEFO Rule) --</option>
+                                            <option value="">-- Auto-Deduct Oldest Batch (FIFO; check expiry warnings) --</option>
                                         </select>
                                     </div>
-                                    <span class="fs-10 text-muted fst-italic flex-shrink-0"><i class="feather-info me-1"></i>Sorted by earliest expiry date</span>
+                                    <span class="fs-10 text-muted fst-italic flex-shrink-0"><i class="feather-info me-1"></i>Default FIFO · pick manually to dispatch near-expiry first</span>
                                 </div>
                             </td>
                         </tr>`;

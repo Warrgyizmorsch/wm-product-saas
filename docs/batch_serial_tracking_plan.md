@@ -1,6 +1,6 @@
 # Batch, Serial & Expiry Tracking — Audit & Locked Decisions (2026-12-28)
 
-Status: **Planning / Checkpoint (No code changed yet; `D3e` & `D5` now ready for discussion; Phase 1–4 walkthrough paused until finalized)**
+Status: **All Design Decisions Locked — Ready for Phase 1–4 Sign-Off (No code changed yet)**
 
 ---
 
@@ -188,7 +188,63 @@ Status: **Planning / Checkpoint (No code changed yet; `D3e` & `D5` now ready for
 
 ---
 
-## 4. Next Up (To Discuss & Finalize Before Phases 1–4)
-- **D3e:** Whether to keep PO Detail (`orders/show.blade.php`) batch/serial tabs read-only (managing WIP batches/serials strictly inside MES Operator Execution), or add Create / Split / Generate controls onto `orders/show.blade.php` too.
-- **D5 — Quality Checks:** Now that every OP outputs a WIP batch (+ WIP serials in serial mode), wire `batch_id` and `serial_number_id` across `inspections/create.blade.php`, `inspections/operation.blade.php`, and `inspections/show.blade.php` (plus finalize the Operation QC batch selector added earlier), and decide whether **Purchase GRN incoming QC** belongs in scope.
-- **Note:** Phase 1–4 file-by-file walkthrough has intentionally **not** been started yet — waiting until `D3e` and `D5` are finalized.
+## 4. Locked `D3e`, `D5` & WIP Guard Decisions (2026-12-29)
+
+### `D3e` — PO Detail (`orders/show.blade.php`) & Batch Split Guards
+- **No pre-production batch/serial creation on `orders/show.blade.php`.** Keep those tabs **read-only**. Batches and serials are created **only at/after logging production** so empty orphan batches cannot hurt data integrity.
+- **WIP / Batch split guards (`BatchProductionController` & `BatchProductionService`):**
+  - Block `splitBatch()`, `mergeBatches()`, and manual pre-production `createBatch()` when `production_mode === 'standard'`.
+  - In `batch` / `serial` / `batch_and_serial` mode, keep splits strictly capped to the OP's remaining/available qty and linked to the same operation/parent batch lineage (no silent overproduction).
+
+### `D5` — Quality Checks & NCRs (3-Layer Hierarchy)
+```text
+Layer 1 (Outer): Operation / WIP       ← read-only when opened from MES / shop floor
+  └── Layer 2: WIP Batch(es)           ← 1 internal batch in standard; 1+ in batch modes
+        └── Layer 3: Serial Number(s)  ← only when serial / batch_and_serial (or serial-tracked FG at Final QC)
+```
+- **`standard` mode (from MES):** read-only strip (`Order · Operation · WIP Batch`), **no** batch dropdown.
+- **`batch` mode:** outer WIP read-only; 1 batch auto-selected, multiple batches allow picking **1 specific batch** (full or partial qty), **some**, or **all together** under one QC action.
+- **`serial` / `batch_and_serial` mode:** pick specific WIP serial(s) inside chosen batch(es); leaving serials blank shows a clear **warning** that serials **auto-select FIFO** to match `quantity`.
+- **Final OP & Final QC:**
+  - At **final OP output logging**, if the **FG product** is batch-tracked (or serial-tracked), allow keeping 1 batch or distributing into multiple batches (or assigning FG serials) right there before Final QC / Inventory Receipt.
+  - Final QC shows **both** names (final OP's WIP batch + FG batch / FG serials); on failure, pick failing serial(s) or get the FIFO auto-select warning.
+- **Standalone `inspections/create.blade.php`:** picking an operation keeps redirecting to `operation.blade.php`; order-level / final QC shows the same batch + serial pickers.
+- **UI cleanup:** replace raw `Batch #id` with `batch_number` on `operation.blade.php:L72` & `show.blade.php:L32`; add **Batch / Serial** column on `operation.blade.php` Inspection records table and header of `show.blade.php`.
+- **NCRs:**
+  - **Auto-generated NCRs** (mid-production failed QC) stay op-scoped and inherit exact WIP batch(es) and serial(s).
+  - **Manual NCRs (`QU-03`):** already restricted to **completed/closed orders only** (no manual op-wise NCR picker, since intermediate WIPs are already consumed). Add optional **FG batch / FG serial** pickers (auto-filled from linked QC record when chosen).
+- **Purchase GRN Incoming QC:** **Out of scope** (GRN stays Accepted/Rejected qty + batch/serial entry).
+
+---
+
+## 5. Phase 1–4 Implementation Outline (Small Sub-Parts, All Pending Go-Ahead)
+
+### Phase 1 — Schema, Inventory Core & Expiry Foundation
+- **1a. Migrations:**
+  - `products`: add `track_expiry` (bool), `serial_sizing_mode` (`semi_fixed`/`flexible`, null for discrete), `qty_per_serial` (decimal 12,4, null).
+  - `serial_numbers`: add `initial_quantity`, `current_quantity`, nullable `manufacturing_date`, `expiry_date`.
+  - New `serial_number_cuts` (thin child rows; unique `(tenant_id, cut_code)`).
+  - `inventory_remnants`: add nullable `source_serial_number_id`.
+  - `production_order_issues`: add nullable `serial_numbers` (json) and nullable `remnant_id`.
+  - `production_serial_numbers`: ensure DB `UNIQUE (tenant_id, serial_number)` + nullable `current_operation_id`.
+  - New `production_operation_material_consumptions` (per-OP raw-material & WIP consumption ledger, Option 2 batch-first).
+  - `production_quality_inspections` & `production_ncrs`: support multi-batch / multi-serial references (minimal pivot or JSON IDs matching existing `batch_id`/`serial_number_id` when count = 1).
+- **1b. `StockService`:** enforce required batch/serial on normal inflow; remove line 412 auto-flip; stop defaulting `expiry_date = now()->addYear()`; `IMP-BAT-`/`IMP-SN-` import auto-gen + warning; D1c optional serial tags; **fix `$batchId` FIFO filter bug in `recordOutflow()`**; switch reserve/release/available sorting to FIFO (expiry as UI warnings); Option C4 continuous-UOM serial splitting; `serial_number_cuts` partial outflow (no double-counting); whole-piece-only serial transfers.
+- **1c. Product & UI labels:** add `track_expiry` (disabled unless batch/serial ON) + C4 Semi-Fixed/Flexible fields; rename "FEFO" labels → **Batches & Expiry**.
+
+### Phase 2 — Purchase GRN, Opening Stock, Transfers, Adjustments & Sales Dispatch
+- **2a. Purchase GRN (`grns/create`, `grns/edit`, `GoodsReceiptNoteItem`, `GoodsReceiptNoteService`):** fix `$fillable`; show both Batch **and** Serial inputs when `batch_and_serial` ON; `1 GRN line = 1 batch` default + split UI; common batch expiry auto-fill + per-serial override; mirror FE + BE validations; wire `grns/edit`.
+- **2b. Opening Stock, Transfers, Adjustments:** align FE + BE validations; fix `batch_and_serial` missing branch on `transfers/create`; enforce whole-piece-only serial transfers (partial OK for batches); partial serial cuts on Adjustment Deduction via `serial_number_cuts`.
+- **2c. Sales Dispatch (`dispatches/create`, `DispatchOrderController`/`Service`):** pass explicit `$batchId` into `StockService::recordOutflow()`; D2a insufficient-batch warning (pick another / split / blank FIFO); add confirmation warning next to existing `.auto-fill-serials-btn` **Auto** button; partial continuous-UOM cuts via `serial_number_cuts`.
+
+### Phase 3 — Production Consumption, WIP Batches/Serials, Disposition & Stage 1 Bonus Bugs
+- **3a. Per-OP WIP batches & serials:** update `BatchProductionService::resolveBatchForProgress()` to create **new WIP batch per OP** (and per rework) instead of reusing 1 order-level batch; keep partial logs (`20` + `30`) feeding 1 batch; read-only in `standard`, split allowed in `batch`/`serial`; guard `BatchProductionController::split()`/`merge()`/`create()` against `standard` & pre-production creation; remove silent `overflowBatch` in `ProductionExecutionService::logProgress()`; Option C ultra-thin `production_serial_numbers` + Option 2 batch-first genealogy.
+- **3b. Log Progress & FG Receipt:** BOM-norm auto-fill + FIFO consumption + optional *"Change batch/serial/remnant"* override (**pre-save remaining-balance invariant**); strict no extra consumption inside Log Progress; BOM screen WIP-flow note; final OP FG batch/serial split controls; wire `ProductionOrderController::receiveFg()` → `receiveFinishedGoods()` (promote WIP serials with optional rename, or split batch → FG serials).
+- **3c. Material Disposition & Rework:** issued-only rule (`SCRAP` is only tab allowing WIP); pickers scoped to order's issued lots/serials/remnants (required on `RETURN`; hybrid uncut-serial-restore vs offcut-to-`inventory_remnants`); `EXTRA USED` serial mode = All equally vs Specific serial(s) + reason (no scrap prompt).
+- **3d. All 5 approved Stage 1 bonus bugs:** unify single-row scrap path onto `ScrapStockService` + GL; split `inventory_batch_id` vs `production_batch_id`; fix `MaterialRequestController::issue()` + `RemnantAllocationService` remnant `ProductionOrderIssue` + `reservation.quantity_issued` + WIP cost + readiness + `Source` column on `orders/show` & `material-requests/show`; fix `ReworkService::resolveIssuedUnitCost()` return-row math; fix `BatchProductionService::recordComponentConsumptionGenealogy()` dedupe.
+
+### Phase 4 — Quality Checks (`D5`), NCRs & End-to-End Verification
+- **4a. Operation QC (`OperationInspectionController`, `QualityInspectionService`, `operation.blade.php`):** 3-layer WIP → batch(es) → serial(s) UI (read-only strip in `standard`; 1/some/all batches in `batch`; serial pick + FIFO warning in `serial`/Final QC); replace `Batch #id` with `batch_number`; add Batch/Serial column to records table.
+- **4b. Standalone QC & Show (`create.blade.php`, `show.blade.php`):** add batch/serial pickers for order-level/final QC; show batch/serial details & `batch_number` on `show.blade.php`.
+- **4c. NCRs (`NcrController`, `ncrs/create.blade.php`, auto-NCR carry-over):** auto-NCRs inherit WIP batch(es) & serial(s); manual NCRs stay completed-order/final-FG only with optional FG batch/serial pickers.
+- **4d. Checks:** `php -l`, `php artisan migrate`, `php artisan view:clear`, route/cache checks, targeted self-checks on critical invariants (FIFO + explicit `$batchId`, pre-save remaining balance, `serial_number_cuts` no double-counting, `standard`-mode split block, remnant issue logging, multi-batch/multi-serial QC → NCR).

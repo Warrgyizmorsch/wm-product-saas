@@ -319,7 +319,41 @@ class QualityInspectionService
                 ->findOrFail($inspection->production_order_operation_id);
             $orderId = $orderOp->production_order_id;
             $tenantId = (int) $inspection->tenant_id;
-            $batchId = $data['batch_id'] ?? null;
+            $batchIds = array_values(array_unique(array_filter(array_map('intval', (array) ($data['batch_ids'] ?? [])))));
+            $batchId = !empty($data['batch_id']) ? (int) $data['batch_id'] : (count($batchIds) === 1 ? $batchIds[0] : null);
+            if (empty($batchIds) && $batchId) {
+                $batchIds = [$batchId];
+            }
+            if (empty($batchIds)) {
+                $singleOpBatch = \App\Domains\Production\Models\ProductionBatch::where('tenant_id', $tenantId)
+                    ->where('production_order_id', $orderId)
+                    ->where('source_operation_id', $orderOp->id)
+                    ->orderBy('id')
+                    ->value('id');
+                if ($singleOpBatch) {
+                    $batchId = (int) $singleOpBatch;
+                    $batchIds = [$batchId];
+                }
+            }
+            if (count($batchIds) === 1) {
+                $batchId = $batchIds[0];
+            }
+            $serialIds = array_values(array_unique(array_filter(array_map('intval', (array) ($data['serial_number_ids'] ?? [])))));
+            $serialAutoFifo = false;
+            $prodOrderMode = (string) ($orderOp->order?->production_mode ?? 'standard');
+            if (empty($serialIds) && in_array($prodOrderMode, ['serial', 'batch_and_serial'], true) && !empty($batchIds)) {
+                $serialIds = \App\Domains\Production\Models\ProductionSerialNumber::where('tenant_id', $tenantId)
+                    ->where('production_order_id', $orderId)
+                    ->whereIn('batch_id', $batchIds)
+                    ->whereNotIn('status', [\App\Domains\Production\Models\ProductionSerialNumber::STATUS_SCRAPPED])
+                    ->orderBy('id')
+                    ->limit((int) ceil((float) ($data['quantity'] ?? 1)))
+                    ->pluck('id')
+                    ->map(fn ($v) => (int) $v)
+                    ->all();
+                $serialAutoFifo = !empty($serialIds);
+            }
+            $singleSerialId = count($serialIds) === 1 ? $serialIds[0] : null;
 
             if (!$this->operationNeedsQc($orderOp)) {
                 throw new \InvalidArgumentException("Operation {$orderOp->operation_number} does not need QC.");
@@ -367,12 +401,36 @@ class QualityInspectionService
                 'passed_qty' => $passed ? $qty : 0,
                 'failed_qty' => $passed ? 0 : $qty,
                 'batch_id' => $batchId ?? $inspection->batch_id,
+                'serial_number_id' => $singleSerialId ?? $inspection->serial_number_id,
                 'machine_id' => $inspection->machine_id ?? $orderOp->machine_used_id ?? $orderOp->machine_id,
-                'remarks' => $data['remarks'] ?? null,
+                'remarks' => trim(($data['remarks'] ?? '') . ($serialAutoFifo ? ' [Serials auto-selected FIFO]' : '')) ?: null,
                 'inspected_at' => now(),
                 'audited_by' => $userId,
                 'audited_at' => now(),
             ])->save();
+
+            // D5 pivot rows for multi-batch & multi-serial QC
+            \Illuminate\Support\Facades\DB::table('production_quality_inspection_batches')->where('inspection_id', $inspection->id)->delete();
+            foreach ($batchIds as $bid) {
+                \Illuminate\Support\Facades\DB::table('production_quality_inspection_batches')->insert([
+                    'tenant_id' => $tenantId,
+                    'inspection_id' => $inspection->id,
+                    'batch_id' => $bid,
+                    'quantity' => count($batchIds) === 1 ? $qty : 0,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }
+            \Illuminate\Support\Facades\DB::table('production_quality_inspection_serials')->where('inspection_id', $inspection->id)->delete();
+            foreach ($serialIds as $sid) {
+                \Illuminate\Support\Facades\DB::table('production_quality_inspection_serials')->insert([
+                    'tenant_id' => $tenantId,
+                    'inspection_id' => $inspection->id,
+                    'production_serial_number_id' => $sid,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }
 
             // the results of this performance replace any earlier rows (none for an open record)
             ProductionQualityInspectionResult::where('quality_inspection_id', $inspection->id)->delete();
@@ -448,10 +506,32 @@ class QualityInspectionService
                     'production_order_operation_id' => $orderOp->id,
                     'quality_inspection_id' => $inspection->id,
                     'batch_id' => $batchId,
+                    'serial_number_id' => $singleSerialId,
                     'machine_id' => $orderOp->machine_used_id ?? $orderOp->machine_id,
                     'operator_id' => $userId,
-                    'description' => "Inspection {$inspection->inspection_number} failed for " . $this->qtyLabel($qty) . " unit(s) on operation {$orderOp->operation_number}: " . $failedChecks->map(fn ($row) => $row['parameter']->name)->unique()->implode(', ') . '.',
+                    'description' => "Inspection {$inspection->inspection_number} failed for " . $this->qtyLabel($qty) . " unit(s) on operation {$orderOp->operation_number}: " . $failedChecks->map(fn ($row) => $row['parameter']->name)->unique()->implode(', ') . ($serialAutoFifo ? ' (serials auto-selected FIFO).' : '.'),
                 ]);
+
+                // Carry all batch & serial pivots into auto-raised NCR
+                foreach ($batchIds as $bid) {
+                    \Illuminate\Support\Facades\DB::table('production_ncr_batches')->insert([
+                        'tenant_id' => $tenantId,
+                        'ncr_id' => $ncr->id,
+                        'batch_id' => $bid,
+                        'quantity' => count($batchIds) === 1 ? $qty : 0,
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+                }
+                foreach ($serialIds as $sid) {
+                    \Illuminate\Support\Facades\DB::table('production_ncr_serials')->insert([
+                        'tenant_id' => $tenantId,
+                        'ncr_id' => $ncr->id,
+                        'production_serial_number_id' => $sid,
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+                }
 
                 app(ProductionNotificationService::class)->notifyNcrCreated($ncr);
                 app(ProductionNotificationService::class)->notifyQualityHold($orderOp, $data['remarks'] ?? "Inspection {$inspection->inspection_number} failed.", $ncr->id);

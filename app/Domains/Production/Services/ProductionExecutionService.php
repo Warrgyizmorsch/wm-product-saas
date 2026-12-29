@@ -49,9 +49,11 @@ class ProductionExecutionService
         bool $completeOperation = false,
         ?string $idempotencyKey = null,
         ?int $batchId = null,
-        bool $recordTimeLog = true
+        bool $recordTimeLog = true,
+        array $consumptionOverrides = [],
+        array $outputSplits = []
     ): ProductionOrderProgressLog {
-        return DB::transaction(function () use ($operationId, $produced, $rejected, $scrapped, $setupMinutes, $runMinutes, $remarks, $machineId, $userId, $completeOperation, $idempotencyKey, $batchId, $recordTimeLog) {
+        return DB::transaction(function () use ($operationId, $produced, $rejected, $scrapped, $setupMinutes, $runMinutes, $remarks, $machineId, $userId, $completeOperation, $idempotencyKey, $batchId, $recordTimeLog, $consumptionOverrides, $outputSplits) {
             $op = ProductionOrderOperation::findOrFail($operationId);
             $order = $op->order;
 
@@ -163,6 +165,27 @@ class ProductionExecutionService
                 }
             }
 
+            // Strict no-overproduction guard (silent overflowBatch removed per locked rule)
+            $opTargetCap = (float) ($op->target_produced_qty > 0 ? $op->target_produced_qty : ($order->quantity_ordered ?? 0));
+            if ($produced > 0 && $opTargetCap > 0 && ((float) $op->quantity_produced + $produced) > ($opTargetCap + 0.0001)) {
+                $remCap = max(0.0, round($opTargetCap - (float) $op->quantity_produced, 4));
+                throw new InvalidArgumentException(
+                    "Cannot log {$produced} units: exceeds remaining target output of {$remCap} (target {$opTargetCap}). Overproduction is disabled; return or scrap unused material instead."
+                );
+            }
+            if (!empty($outputSplits)) {
+                if (($order->production_mode ?? 'standard') === 'standard') {
+                    throw new InvalidArgumentException('Batch splitting is disabled on standard-mode production orders.');
+                }
+                $splitSum = 0.0;
+                foreach ($outputSplits as $sp) {
+                    $splitSum += max(0.0, (float) ($sp['quantity'] ?? 0));
+                }
+                if ($splitSum > ($produced + 0.0001)) {
+                    throw new InvalidArgumentException("Total split batch quantity ({$splitSum}) cannot exceed logged output ({$produced}).");
+                }
+            }
+
             // PX-09: output may not exceed what the material issued to the order covers (manager override is logged)
             app(ProductionReadinessService::class)->assertWithinReadyQty(
                 $op,
@@ -239,16 +262,46 @@ class ProductionExecutionService
 
             app(ProductionOrderService::class)->reconcileOperationReadiness($op->production_order_id);
 
+            // Record per-OP raw-material consumption ledger (BOM norm × $produced, FIFO default with optional overrides)
+            if ($produced > 0) {
+                $this->recordOperationMaterialConsumptions($order, $op, $log, $batch, $produced, $consumptionOverrides);
+
+                // Option C ultra-thin WIP serials: generate only when order production_mode uses serials
+                $mode = (string) ($order->production_mode ?? 'standard');
+                if (in_array($mode, ['serial', 'batch_and_serial'], true) && !$op->isRework()) {
+                    $intCount = (int) round($produced);
+                    if ($intCount > 0) {
+                        $prefix = 'WIP-' . preg_replace('/[^A-Za-z0-9]/', '', (string) $order->order_number) . '-OP' . $op->sequence . '-';
+                        $existingCnt = ProductionSerialNumber::withoutGlobalScopes()
+                            ->where('tenant_id', $order->tenant_id)
+                            ->where('serial_number', 'like', $prefix . '%')
+                            ->count();
+                        $serials = app(SerialNumberService::class)->generateSerials(
+                            (int) $order->tenant_id,
+                            (int) $order->id,
+                            (int) ($op->source_product_id ?? $order->product_id),
+                            $intCount,
+                            $prefix,
+                            $existingCnt + 1,
+                            $batch->id
+                        );
+                        foreach ($serials as $sn) {
+                            $sn->update(['current_operation_id' => $op->id]);
+                        }
+                    }
+                }
+            }
+
             // Record physical SFG consumption for cross-assembly dependencies (Rule 7 & Rule 8, F-03)
             if ($produced > 0) {
                 app(ProductionWipService::class)->recordSfgConsumption($op, $produced, $userId, $batch->id);
                 app(ProductionWipService::class)->evaluateAndExecuteWipTransfers($op->id, $userId, $batch->id);
             }
 
-            // 4. Update Batch actual_quantity ONLY on final routing operation (or on initial op when overproduction occurs)
+            // 4. Update Batch actual_quantity ONLY on final routing operation (strictly capped — NO silent overflowBatch)
             $isAlreadyCompleted = $batch->status === ProductionBatch::STATUS_COMPLETED || ($batch->actual_quantity >= $batch->planned_quantity && $batch->planned_quantity > 0);
-            if ($produced > 0 && !$isAlreadyCompleted && ($isFinalOp || $order->operations()->count() === 1 || ($isFirstOp && $produced > $batch->planned_quantity && $batch->planned_quantity > 0))) {
-                $batch->actual_quantity += $produced;
+            if ($produced > 0 && !$isAlreadyCompleted && ($isFinalOp || $order->operations()->count() === 1)) {
+                $batch->actual_quantity = round((float) $batch->actual_quantity + $produced, 4);
 
                 $hasPendingRework = ProductionOrderRework::where('tenant_id', $order->tenant_id)
                     ->where('production_batch_id', $batch->id)
@@ -262,29 +315,13 @@ class ProductionExecutionService
 
                 $qualityPassed = !$hasPendingRework && !$hasOpenNcr;
 
-                if ($batch->actual_quantity > $batch->planned_quantity) {
-                    $overflowQty = $batch->actual_quantity - $batch->planned_quantity;
-                    $batch->actual_quantity = $batch->planned_quantity;
+                if ($batch->planned_quantity > 0 && $batch->actual_quantity >= ($batch->planned_quantity - 0.0001)) {
+                    $batch->actual_quantity = min((float) $batch->actual_quantity, (float) $batch->planned_quantity);
                     if ($qualityPassed) {
                         $batch->status = ProductionBatch::STATUS_COMPLETED;
                     }
-                    $batch->save();
-
-                    // Create linked overflow batch
-                    $overflowBatch = $batchService->createOverflowBatch($batch, $overflowQty, $op);
-                    $overflowBatch->actual_quantity = $overflowQty;
-                    if ($qualityPassed) {
-                        $overflowBatch->status = ProductionBatch::STATUS_COMPLETED;
-                    }
-                    $overflowBatch->save();
-                } elseif ($batch->actual_quantity >= $batch->planned_quantity) {
-                    if ($qualityPassed) {
-                        $batch->status = ProductionBatch::STATUS_COMPLETED;
-                    }
-                    $batch->save();
-                } else {
-                    $batch->save();
                 }
+                $batch->save();
             }
 
             // QU-05: no auto scrap / rework from a log any more (guard above) — faulty units are decided on their NCR
@@ -738,13 +775,16 @@ class ProductionExecutionService
         ?int $userId = null,
         ?int $warehouseId = null,
         ?string $productionBatchNumber = null,
-        array $serialNumbers = []
+        array $serialNumbers = [],
+        ?string $mfgDate = null,
+        ?string $expiryDate = null,
+        array $serialRenames = []
     ): ProductionOrderReceipt {
         if ($quantity <= 0) {
             throw new InvalidArgumentException('Receipt quantity must be greater than zero.');
         }
 
-        return DB::transaction(function () use ($orderId, $quantity, $qualityStatus, $remarks, $userId, $warehouseId, $productionBatchNumber, $serialNumbers) {
+        return DB::transaction(function () use ($orderId, $quantity, $qualityStatus, $remarks, $userId, $warehouseId, $productionBatchNumber, $serialNumbers, $mfgDate, $expiryDate, $serialRenames) {
             // Lock order row so concurrent receive-fg requests serialize their cap check.
             $order = ProductionOrder::lockForUpdate()->findOrFail($orderId);
 
@@ -791,9 +831,42 @@ class ProductionExecutionService
             $order->save();
 
             // ── Step 4: Post inventory inflow (authoritative step) ────────────
-            // StockService::recordInflow() returns the StockTransaction record.
-            // For batch-tracked products, it also creates/updates the Inventory::Batch record.
+            // Honors FG product's own tracking flags (decoupled from internal shop-floor production_mode!)
             $unitCost = (float) ($order->product?->unit_cost ?? $order->product?->cost_price ?? 0);
+            $fgProduct = $order->product;
+
+            $resolvedBatchNo = $productionBatchNumber;
+            if ($fgProduct && $fgProduct->track_batch && empty($resolvedBatchNo)) {
+                $finalPb = ProductionBatch::where('tenant_id', $order->tenant_id)
+                    ->where('production_order_id', $order->id)
+                    ->orderByDesc('id')
+                    ->first();
+                $resolvedBatchNo = $finalPb?->batch_number ?: ('FG-' . $order->order_number);
+            }
+
+            $resolvedSerials = array_values(array_filter(array_map('trim', $serialNumbers)));
+            if ($fgProduct && $fgProduct->track_serial_number) {
+                if (empty($resolvedSerials)) {
+                    // Promote final OP WIP serials (with optional rename map), else auto-generate per C4
+                    $wipSerials = ProductionSerialNumber::where('tenant_id', $order->tenant_id)
+                        ->where('production_order_id', $order->id)
+                        ->where('product_id', $order->product_id)
+                        ->whereNotIn('status', [ProductionSerialNumber::STATUS_SCRAPPED, ProductionSerialNumber::STATUS_PRODUCED])
+                        ->orderBy('id')
+                        ->limit((int) ceil($quantity))
+                        ->get();
+                    if ($wipSerials->isNotEmpty()) {
+                        foreach ($wipSerials as $ws) {
+                            $finalCode = trim((string) ($serialRenames[$ws->serial_number] ?? $ws->serial_number));
+                            $resolvedSerials[] = $finalCode !== '' ? $finalCode : $ws->serial_number;
+                            $ws->update(['status' => ProductionSerialNumber::STATUS_PRODUCED]);
+                        }
+                    } else {
+                        $gen = StockService::generateSerialAllocations($fgProduct, $quantity, null, 'FG-' . preg_replace('/[^A-Za-z0-9]/', '', (string) $order->order_number) . '-', (int) $order->tenant_id);
+                        $resolvedSerials = array_column($gen, 'serial_number');
+                    }
+                }
+            }
 
             $transaction = StockService::recordInflow(
                 $order->tenant_id,
@@ -803,33 +876,17 @@ class ProductionExecutionService
                 $unitCost,
                 'Production Order Receipt',
                 $order->id,
-                $productionBatchNumber, // Parameter 8: batch number
-                $serialNumbers          // Parameter 9: serial numbers
+                $resolvedBatchNo,
+                $resolvedSerials,
+                $mfgDate,
+                $expiryDate
             );
 
             // ── Step 5: Resolve the Inventory::Batch created by StockService ──
             $inventoryBatchId = $transaction->created_batch?->id;
 
-            // ── Step 6: Validate serial numbers (snapshot only) ───────────────
-            // The authoritative serial ledger is inventory serial_numbers table managed by StockService.
-            // We only store a snapshot here for fast reference on the receipt record.
-            $serialSnapshot = null;
-            if (!empty($serialNumbers)) {
-                // Validate each serial exists on this production order
-                $validSerials = ProductionSerialNumber::where('tenant_id', $order->tenant_id)
-                    ->where('production_order_id', $order->id)
-                    ->whereIn('serial_number', $serialNumbers)
-                    ->pluck('serial_number')
-                    ->toArray();
-
-                $invalid = array_diff($serialNumbers, $validSerials);
-                if (!empty($invalid)) {
-                    throw new InvalidArgumentException(
-                        'The following serial numbers do not belong to this production order: ' . implode(', ', $invalid)
-                    );
-                }
-                $serialSnapshot = $serialNumbers;
-            }
+            // ── Step 6: Snapshot received serials ───────────────
+            $serialSnapshot = !empty($resolvedSerials) ? $resolvedSerials : null;
 
             // ── Step 2: Create production receipt record ──────────────────────
             $receipt = ProductionOrderReceipt::create([
@@ -924,6 +981,120 @@ class ProductionExecutionService
     }
 
     // ─── Private Helpers ─────────────────────────────────────────────────────────
+
+    /**
+     * Record per-OP raw-material consumptions strictly at BOM norm × $produced (zero extra qty allowed here).
+     * Uses explicit lot/serial/remnant overrides when given, otherwise FIFO across the order's issued pool.
+     */
+    private function recordOperationMaterialConsumptions(
+        ProductionOrder $order,
+        ProductionOrderOperation $op,
+        ProductionOrderProgressLog $log,
+        ProductionBatch $outputBatch,
+        float $produced,
+        array $overrides = []
+    ): void {
+        if (!\Illuminate\Support\Facades\Schema::hasTable('production_operation_material_consumptions')) {
+            return;
+        }
+        $matSvc = app(ProductionMaterialService::class);
+        $opMatSvc = app(OperationMaterialService::class);
+        $resolved = $opMatSvc->resolve($op);
+        $target = (float) ($op->target_produced_qty > 0 ? $op->target_produced_qty : max(1.0, (float) $order->quantity_ordered));
+
+        $overrideByProd = collect($overrides)
+            ->filter(fn ($r) => !empty($r['product_id']) && !empty($r['source_type']) && !empty($r['source_id']))
+            ->groupBy(fn ($r) => (int) $r['product_id']);
+
+        foreach ($resolved['materials'] ?? [] as $m) {
+            $pid = (int) ($m['product_id'] ?? 0);
+            $reqTotal = (float) ($m['required'] ?? 0);
+            if ($pid <= 0 || $reqTotal <= 0 || $target <= 0) {
+                continue;
+            }
+            $normQty = round(($reqTotal / $target) * $produced, 4);
+            if ($normQty <= 0) {
+                continue;
+            }
+
+            $balances = $matSvc->getIssuedLotBalances((int) $order->tenant_id, (int) $order->id, $pid);
+            $byKey = collect($balances)->keyBy(fn ($b) => "{$b['source_type']}:{$b['source_id']}");
+
+            $remaining = $normQty;
+            $prodOverrides = $overrideByProd->get($pid, collect());
+            if ($prodOverrides->isNotEmpty()) {
+                $overrideSum = (float) $prodOverrides->sum(fn ($r) => (float) ($r['quantity'] ?? 0));
+                if ($overrideSum > ($normQty + 0.0001)) {
+                    throw new InvalidArgumentException(
+                        "Cannot log {$overrideSum} consumed for product #{$pid} in Log Progress: exceeds BOM norm of {$normQty}. Use the EXTRA USED tab for abnormal consumption."
+                    );
+                }
+                foreach ($prodOverrides as $ov) {
+                    if ($remaining <= 0.00005) break;
+                    $k = "{$ov['source_type']}:{$ov['source_id']}";
+                    $avail = (float) ($byKey[$k]['remaining'] ?? 0);
+                    $take = round(min((float) ($ov['quantity'] ?? $remaining), $remaining), 4);
+                    if ($avail > 0 && $take > ($avail + 0.0001)) {
+                        throw new InvalidArgumentException(
+                            "Selected source ({$byKey[$k]['label']}) only has {$avail} remaining before this log ({$take} requested)."
+                        );
+                    }
+                    \App\Domains\Production\Models\ProductionOperationMaterialConsumption::create([
+                        'tenant_id' => $order->tenant_id,
+                        'production_order_id' => $order->id,
+                        'operation_id' => $op->id,
+                        'progress_log_id' => $log->id,
+                        'production_batch_id' => $outputBatch->id,
+                        'product_id' => $pid,
+                        'quantity' => $take,
+                        'source_type' => (string) $ov['source_type'],
+                        'source_id' => (int) $ov['source_id'],
+                        'is_auto_fifo' => false,
+                        'consumption_type' => $op->isRework() ? 'rework' : 'standard',
+                    ]);
+                    $remaining = max(0.0, round($remaining - $take, 4));
+                }
+            }
+
+            // Fill remaining via FIFO across order's issued lots/serials/remnants
+            if ($remaining > 0.00005) {
+                foreach ($balances as $b) {
+                    if ($remaining <= 0.00005) break;
+                    if ($b['remaining'] <= 0.00005) continue;
+                    $take = round(min($remaining, $b['remaining']), 4);
+                    \App\Domains\Production\Models\ProductionOperationMaterialConsumption::create([
+                        'tenant_id' => $order->tenant_id,
+                        'production_order_id' => $order->id,
+                        'operation_id' => $op->id,
+                        'progress_log_id' => $log->id,
+                        'production_batch_id' => $outputBatch->id,
+                        'product_id' => $pid,
+                        'quantity' => $take,
+                        'source_type' => $b['source_type'],
+                        'source_id' => $b['source_id'],
+                        'is_auto_fifo' => true,
+                        'consumption_type' => $op->isRework() ? 'rework' : 'standard',
+                    ]);
+                    $remaining = max(0.0, round($remaining - $take, 4));
+                }
+            }
+            if ($remaining > 0.00005) {
+                \App\Domains\Production\Models\ProductionOperationMaterialConsumption::create([
+                    'tenant_id' => $order->tenant_id,
+                    'production_order_id' => $order->id,
+                    'operation_id' => $op->id,
+                    'progress_log_id' => $log->id,
+                    'production_batch_id' => $outputBatch->id,
+                    'product_id' => $pid,
+                    'quantity' => $remaining,
+                    'source_type' => 'untracked',
+                    'source_id' => null,
+                    'is_auto_fifo' => true,
+                    'consumption_type' => $op->isRework() ? 'rework' : 'standard',
+                ]);
+            }
+        }
+    }
 
     private function ensureQualityGatePassed(ProductionOrderOperation $operation): void
     {

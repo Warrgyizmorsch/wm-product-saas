@@ -37,6 +37,10 @@ class GoodsReceiptNoteItem extends BaseModel
         'unit_rate',
         'total_amount',
         'remarks',
+        'batch_number',
+        'serial_numbers',
+        'manufacturing_date',
+        'expiry_date',
     ];
 
     protected $casts = [
@@ -53,6 +57,9 @@ class GoodsReceiptNoteItem extends BaseModel
         'production_order_id' => 'integer',
         'production_order_operation_id' => 'integer',
         'production_batch_id' => 'integer',
+        'serial_numbers' => 'array',
+        'manufacturing_date' => 'date',
+        'expiry_date' => 'date',
     ];
 
     public function goodsReceiptNote(): BelongsTo

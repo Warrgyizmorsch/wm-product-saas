@@ -28,6 +28,16 @@ class MesCompleteOperationRequest extends FormRequest
             'rework_consumed_materials' => 'nullable|array',
             'rework_consumed_materials.*.product_id' => 'nullable|integer|exists:products,id',
             'rework_consumed_materials.*.quantity' => 'nullable|numeric|min:0',
+            // Optional per-OP raw-material consumption lot/serial/remnant overrides (qty strictly follows BOM norm)
+            'consumption_overrides' => 'nullable|array',
+            'consumption_overrides.*.product_id' => 'nullable|integer|exists:products,id',
+            'consumption_overrides.*.source_type' => 'nullable|string|in:inventory_batch,serial_number,remnant,production_batch',
+            'consumption_overrides.*.source_id' => 'nullable|integer',
+            'consumption_overrides.*.quantity' => 'nullable|numeric|min:0.0001',
+            // Optional output batch split for batch/serial orders (sum must stay <= target remaining qty)
+            'output_splits' => 'nullable|array',
+            'output_splits.*.quantity' => 'nullable|numeric|min:0.0001',
+            'output_splits.*.remarks' => 'nullable|string|max:255',
         ];
     }
 }

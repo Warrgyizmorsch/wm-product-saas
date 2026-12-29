@@ -141,6 +141,30 @@
                                                             <span class="fs-11 text-muted">{{ __('purchase.for') }} <strong>{{ $item->product?->name }}</strong></span>
                                                         </div>
                                                         <input type="text" class="odoo-table-input fs-12 text-dark px-2 py-1" name="items[{{ $idx }}][remarks]" value="{{ $item->remarks }}" placeholder="{{ __('purchase.js_enter_rejection_remarks') }} {{ $item->product?->name }}...">
+                                                        @if($item->product && ($item->product->track_batch || $item->product->track_serial_number))
+                                                            <div class="row g-2 mt-2 pt-2 border-top">
+                                                                @if($item->product->track_batch)
+                                                                    <div class="col-md-3">
+                                                                        <label class="fs-10 text-muted fw-semibold">Batch No</label>
+                                                                        <input type="text" class="form-control form-control-sm font-monospace" name="items[{{ $idx }}][batch_number]" value="{{ $item->batch_number }}">
+                                                                    </div>
+                                                                    <div class="col-md-2">
+                                                                        <label class="fs-10 text-muted fw-semibold">Mfg Date</label>
+                                                                        <input type="date" class="form-control form-control-sm" name="items[{{ $idx }}][manufacturing_date]" value="{{ optional($item->manufacturing_date)->format('Y-m-d') }}">
+                                                                    </div>
+                                                                    <div class="col-md-2">
+                                                                        <label class="fs-10 text-muted fw-semibold">Expiry Date</label>
+                                                                        <input type="date" class="form-control form-control-sm" name="items[{{ $idx }}][expiry_date]" value="{{ optional($item->expiry_date)->format('Y-m-d') }}">
+                                                                    </div>
+                                                                @endif
+                                                                @if($item->product->track_serial_number)
+                                                                    <div class="col-md-5">
+                                                                        <label class="fs-10 text-muted fw-semibold">Serial Numbers (comma/newline)</label>
+                                                                        <textarea class="form-control form-control-sm font-monospace" name="items[{{ $idx }}][serial_numbers]" rows="1">{{ is_array($item->serial_numbers) ? implode(', ', $item->serial_numbers) : $item->serial_numbers }}</textarea>
+                                                                    </div>
+                                                                @endif
+                                                            </div>
+                                                        @endif
                                                     </div>
                                                 </td>
                                             </tr>

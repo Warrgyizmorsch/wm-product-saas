@@ -24,6 +24,18 @@ class BatchProductionController extends Controller
         $data = $request->validated();
 
         try {
+            $order = \App\Domains\Production\Models\ProductionOrder::where('tenant_id', $tenantId)
+                ->findOrFail((int) $request->input('production_order_id'));
+            if (($order->production_mode ?? 'standard') === 'standard') {
+                throw new \InvalidArgumentException('Cannot manually create batches on a standard-mode production order. Switch mode to batch/serial at creation time.');
+            }
+            $hasProgress = \App\Domains\Production\Models\ProductionOrderProgressLog::where('tenant_id', $tenantId)
+                ->where('production_order_id', $order->id)
+                ->exists();
+            if (!$hasProgress) {
+                throw new \InvalidArgumentException('Batches can only be created at or after logging production (D3e) to keep data integrity consistent.');
+            }
+
             $this->batchService->createBatch(
                 $tenantId,
                 (int) $request->input('production_order_id'),

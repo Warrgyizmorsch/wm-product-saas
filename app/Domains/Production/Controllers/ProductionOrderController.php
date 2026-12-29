@@ -838,7 +838,17 @@ class ProductionOrderController extends Controller
             'warehouse_id' => 'nullable|exists:warehouses,id',
             'quality_status' => 'required|string|in:passed,quarantine,failed',
             'remarks' => 'nullable|string|max:255',
+            'production_batch_number' => 'nullable|string|max:191',
+            'serial_numbers' => 'nullable',
+            'manufacturing_date' => 'nullable|date',
+            'expiry_date' => 'nullable|date',
+            'serial_renames' => 'nullable|array',
         ]);
+
+        $rawSerials = $request->input('serial_numbers', []);
+        $serials = is_array($rawSerials)
+            ? array_values(array_filter(array_map('trim', $rawSerials)))
+            : array_values(array_filter(array_map('trim', preg_split('/[\r\n,;]+/', (string) $rawSerials))));
 
         try {
             $this->executionService->receiveFinishedGoods(
@@ -847,7 +857,12 @@ class ProductionOrderController extends Controller
                 $request->input('quality_status'),
                 $request->input('remarks'),
                 Auth::id(),
-                $request->filled('warehouse_id') ? (int) $request->input('warehouse_id') : null
+                $request->filled('warehouse_id') ? (int) $request->input('warehouse_id') : null,
+                $request->filled('production_batch_number') ? trim((string) $request->input('production_batch_number')) : null,
+                $serials,
+                $request->input('manufacturing_date'),
+                $request->input('expiry_date'),
+                (array) $request->input('serial_renames', [])
             );
 
             return redirect()->back()->with('success', 'Finished goods received successfully.');

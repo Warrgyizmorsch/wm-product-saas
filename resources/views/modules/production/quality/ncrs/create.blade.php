@@ -53,6 +53,14 @@
                             <option value="">Not linked to a QC record</option>
                         </x-ui.odoo-form-ui>
 
+                        <x-ui.odoo-form-ui type="select" label="Final FG Batch (optional)" name="batch_id" id="ncr_batch_select" :searchable="false">
+                            <option value="">— Not specified —</option>
+                        </x-ui.odoo-form-ui>
+
+                        <x-ui.odoo-form-ui type="select" label="FG Serial Number (optional)" name="serial_number_id" id="ncr_serial_select" :searchable="false">
+                            <option value="">— Not specified —</option>
+                        </x-ui.odoo-form-ui>
+
                         <x-ui.odoo-form-ui type="select" label="Defect Category" name="category" :required="true" :error-text="$errors->first('category')">
                             <option value="material" @selected(old('category') === 'material')>Material Defect</option>
                             <option value="process" @selected(old('category') === 'process')>Process Defect</option>
@@ -84,10 +92,29 @@
     <script>
         document.addEventListener('DOMContentLoaded', function () {
             const records = @json($qcRecords);
+            const batchesMap = @json($batchesByOrder ?? []);
+            const serialsMap = @json($serialsByOrder ?? []);
             const orderSel = document.getElementById('ncr_order_select');
             const qcSel = document.getElementById('ncr_qc_select');
+            const batchSel = document.getElementById('ncr_batch_select');
+            const snSel = document.getElementById('ncr_serial_select');
             const oldQc = @json((string) old('quality_inspection_id', ''));
             if (!orderSel || !qcSel) return;
+
+            function fillSimple(sel, items, labelKey, placeholder) {
+                if (!sel) return;
+                sel.innerHTML = '';
+                const d = document.createElement('option');
+                d.value = '';
+                d.textContent = placeholder;
+                sel.appendChild(d);
+                (items || []).forEach(it => {
+                    const o = document.createElement('option');
+                    o.value = it.id;
+                    o.textContent = it[labelKey];
+                    sel.appendChild(o);
+                });
+            }
 
             function fillQc() {
                 const list = records[orderSel.value] || [];
@@ -103,6 +130,8 @@
                     if (String(r.id) === oldQc) o.selected = true;
                     qcSel.appendChild(o);
                 });
+                fillSimple(batchSel, batchesMap[orderSel.value], 'batch_number', '— Not specified —');
+                fillSimple(snSel, serialsMap[orderSel.value], 'serial_number', '— Not specified —');
                 if (window.jQuery && jQuery(qcSel).hasClass('select2-hidden-accessible')) jQuery(qcSel).trigger('change');
             }
 

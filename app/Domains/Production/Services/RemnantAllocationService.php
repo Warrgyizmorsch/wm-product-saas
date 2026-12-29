@@ -241,11 +241,31 @@ class RemnantAllocationService
                 }
             }
 
+            // Bonus Bug #3b fix: record ProductionOrderIssue row for allocated remnant consumption
+            $order = \App\Domains\Production\Models\ProductionOrder::withoutGlobalScopes()->find($allocation->production_order_id);
+            \App\Domains\Production\Models\ProductionOrderIssue::create([
+                'tenant_id'           => $remnant->tenant_id,
+                'company_id'          => $order?->company_id ?? company_id(),
+                'branch_id'           => $order?->branch_id ?? branch_id(),
+                'production_order_id' => $allocation->production_order_id,
+                'reservation_id'      => $allocation->production_order_reservation_id,
+                'product_id'          => $remnant->product_id,
+                'warehouse_id'        => $remnant->warehouse_id,
+                'inventory_batch_id'  => $remnant->parent_batch_id,
+                'remnant_id'          => $remnant->id,
+                'quantity_issued'     => $consumedQty,
+                'issue_type'          => 'standard',
+                'issued_by'           => $userId ?? auth()->id(),
+                'issued_at'           => now(),
+                'remarks'             => "Remnant {$remnant->remnant_code} (allocation #{$allocation->id})",
+            ]);
+
             // WIP Costing Integration: Debit consuming order WIP balance
             $consumedValue = round($consumedQty * $remnant->unit_cost, 4);
             if ($consumedValue > 0) {
                 $this->wipService->addMaterialCost($allocation->production_order_id, $consumedValue);
             }
+            app(ProductionReadinessRefresher::class)->forOrder((int) $allocation->production_order_id);
 
             return $consumption;
         });
