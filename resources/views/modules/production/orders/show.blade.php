@@ -3789,7 +3789,7 @@
                         <div class="border rounded p-2.5 bg-light mt-2">
                             <div class="fs-11 fw-bold text-uppercase text-primary mb-2">Finished Goods Tracking (leave blank to auto-promote / auto-generate with warning)</div>
                             @if($order->product->track_batch)
-                                <x-ui.odoo-form-ui type="input" label="FG Batch Number" name="production_batch_number" placeholder="Auto uses final OP WIP batch if blank" />
+                                <x-ui.odoo-form-ui type="input" label="FG Batch Number" name="production_batch_number" placeholder="Auto: BAT-{{ strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $order->product->sku ?? 'LOT')) }}-01 if blank" />
                             @endif
                             @if($order->product->track_expiry)
                                 <div class="row g-2 mb-2">

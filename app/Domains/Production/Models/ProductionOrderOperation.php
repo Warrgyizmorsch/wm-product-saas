@@ -519,24 +519,33 @@ class ProductionOrderOperation extends BaseModel
         $issuedQty = (float) ($res?->quantity_issued ?? 0.0);
         $plannedQty = (float) ($res?->quantity_planned ?? 0.0);
 
-        // 1. Calculate consumed quantity from BOM and operation progress
+        // 1. Sum actual logged consumptions across the order first (covers qc_pending / multi-log ops accurately),
+        //    falling back to BOM norm / issued ratio only for legacy orders without consumption rows.
         $consumedQty = 0.0;
-        if ((float) ($this->quantity_consumed ?? 0) > 0) {
-            $consumedQty = (float) $this->quantity_consumed;
-        } elseif ($order && $order->bom_id) {
-            $bomItem = ProductionBomItem::where('tenant_id', $this->tenant_id)
-                ->where('bom_id', $order->bom_id)
-                ->where('material_id', $productId)
-                ->first();
-            if ($bomItem && (float) $bomItem->quantity > 0) {
-                $baseQty = max(1.0, (float) ($order->bom?->base_quantity ?? 1.0));
-                $ratio = (float) $bomItem->quantity / $baseQty;
-                $consumedQty = (float) $this->quantity_produced * $ratio;
-            }
+        if (\Illuminate\Support\Facades\Schema::hasTable('production_operation_material_consumptions')) {
+            $consumedQty = (float) ProductionOperationMaterialConsumption::where('tenant_id', $this->tenant_id)
+                ->where('production_order_id', $this->production_order_id)
+                ->where('product_id', $productId)
+                ->sum('quantity');
         }
-        if ($consumedQty == 0 && (float) $this->quantity_produced > 0 && (float) ($order->quantity_ordered ?? 0) > 0 && (int) $this->source_product_id !== $productId && (int) ($order->product_id ?? 0) !== $productId) {
-            $consumedRatio = min(1.0, (float) $this->quantity_produced / (float) $order->quantity_ordered);
-            $consumedQty = $issuedQty * $consumedRatio;
+        if ($consumedQty <= 0.0) {
+            if ((float) ($this->quantity_consumed ?? 0) > 0) {
+                $consumedQty = (float) $this->quantity_consumed;
+            } elseif ($order && $order->bom_id) {
+                $bomItem = ProductionBomItem::where('tenant_id', $this->tenant_id)
+                    ->where('bom_id', $order->bom_id)
+                    ->where('material_id', $productId)
+                    ->first();
+                if ($bomItem && (float) $bomItem->quantity > 0) {
+                    $baseQty = max(1.0, (float) ($order->bom?->base_quantity ?? 1.0));
+                    $ratio = (float) $bomItem->quantity / $baseQty;
+                    $consumedQty = (float) $this->quantity_produced * $ratio;
+                }
+            }
+            if ($consumedQty == 0 && (float) $this->quantity_produced > 0 && (float) ($order->quantity_ordered ?? 0) > 0 && (int) $this->source_product_id !== $productId && (int) ($order->product_id ?? 0) !== $productId) {
+                $consumedRatio = min(1.0, (float) $this->quantity_produced / (float) $order->quantity_ordered);
+                $consumedQty = $issuedQty * $consumedRatio;
+            }
         }
         $consumedQty = min($issuedQty, max(0.0, $consumedQty));
 

@@ -27,9 +27,12 @@ class BatchProductionService
         string $status = ProductionBatch::STATUS_PLANNED,
         ?string $expiryDate = null,
         ?string $remarks = null,
-        bool $allowInternalSystem = false
+        bool $allowInternalSystem = false,
+        ?string $customBatchNumber = null,
+        ?string $opLabel = null,
+        ?string $parentBatchNumber = null
     ): ProductionBatch {
-        return DB::transaction(function () use ($tenantId, $orderId, $productId, $plannedQty, $status, $expiryDate, $remarks, $allowInternalSystem) {
+        return DB::transaction(function () use ($tenantId, $orderId, $productId, $plannedQty, $status, $expiryDate, $remarks, $allowInternalSystem, $customBatchNumber, $opLabel, $parentBatchNumber) {
             $order = \App\Domains\Production\Models\ProductionOrder::find($orderId);
             if (!$allowInternalSystem && $order && ($order->production_mode ?? 'standard') === 'standard') {
                 throw new \InvalidArgumentException('Manual batch creation is not allowed in standard production mode.');
@@ -47,7 +50,15 @@ class BatchProductionService
                 }
             }
 
-            $batchNumber = $this->batchNumberService->generateNextNumber($tenantId, $order ?? $orderId, $productId);
+            if ($customBatchNumber !== null && trim($customBatchNumber) !== '') {
+                $cleanCustom = trim($customBatchNumber);
+                $batchNumber = str_starts_with(strtoupper($cleanCustom), 'WIP-') ? $cleanCustom : ('WIP-' . $cleanCustom);
+                if (ProductionBatch::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('batch_number', $batchNumber)->exists()) {
+                    throw new \InvalidArgumentException("WIP batch number '{$batchNumber}' already exists.");
+                }
+            } else {
+                $batchNumber = $this->batchNumberService->generateNextNumber($tenantId, $order ?? $orderId, $productId, $opLabel, $parentBatchNumber);
+            }
 
             $batch = ProductionBatch::create([
                 'tenant_id' => $tenantId,
@@ -128,7 +139,11 @@ class BatchProductionService
                     $qty,
                     ProductionBatch::STATUS_PLANNED,
                     $split['expiry_date'] ?? ($parent->expiry_date ? $parent->expiry_date->toDateString() : null),
-                    $split['remarks'] ?? "Split from parent batch #{$parent->batch_number}"
+                    $split['remarks'] ?? "Split from parent batch #{$parent->batch_number}",
+                    false,
+                    !empty($split['batch_number']) ? (string) $split['batch_number'] : null,
+                    null,
+                    $parent->batch_number
                 );
                 $child->current_operation_id = $parent->current_operation_id;
                 $child->source_operation_id = $parent->source_operation_id;
@@ -383,7 +398,9 @@ class BatchProductionService
                     ProductionBatch::STATUS_IN_PROGRESS,
                     null,
                     "WIP batch for OP{$operation->sequence} ({$operation->name})",
-                    true
+                    true,
+                    null,
+                    'OP' . $operation->sequence
                 );
                 $newBatch->current_operation_id = $operation->id;
                 $newBatch->source_operation_id = $operation->id;
@@ -414,7 +431,9 @@ class BatchProductionService
                 ProductionBatch::STATUS_IN_PROGRESS,
                 null,
                 "WIP batch for OP{$operation->sequence} ({$operation->name})",
-                true
+                true,
+                null,
+                'OP' . $operation->sequence
             );
             $newOpBatch->current_operation_id = $operation->id;
             $newOpBatch->source_operation_id = $operation->id;

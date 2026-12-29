@@ -149,7 +149,7 @@
                                     @if($item['can_split'] && (($op->order?->production_mode ?? 'standard') !== 'standard'))
                                         <x-ui.button variant="light" class="border py-1 px-1 fs-11"
                                             onclick="openSplitModal({{ $item['batch']->id }}, '{{ $item['batch']->batch_number }}', {{ $item['input_available'] }})"
-                                            title="Split Batch">
+                                            title="Split WIP Batch (creates new WIP- batches)">
                                             <i class="feather-git-commit"></i>
                                         </x-ui.button>
                                     @endif
@@ -456,32 +456,41 @@
     />
 </x-ui.modal>
 
-{{-- Split Batch Modal --}}
-<x-ui.modal id="splitBatchModal" :title="__('production.split_batch')" centered="true"
-    formAction="{{ route('production.mes.batches.split') }}" submitText="Apply Split" closeText="Cancel">
+{{-- Split WIP Batch Modal (creates new WIP- child batches — separate from Time Log Split) --}}
+<x-ui.modal id="splitBatchModal" title="Split WIP Batch (creates new WIP- batches)" centered="true" size="lg"
+    formAction="{{ route('production.mes.batches.split') }}" submitText="Split Batch" closeText="Cancel">
     <input type="hidden" name="parent_batch_id" id="splitParentId">
     <div class="p-3 mb-3 bg-light rounded text-dark fs-13 border">
-        Splitting Batch: <strong id="splitBatchName" class="font-monospace text-primary"></strong>
-        <span class="ms-3">Available Input Qty: <strong id="splitTotalLabel" class="text-dark"></strong></span>
+        Splitting WIP Batch: <strong id="splitBatchName" class="font-monospace text-primary"></strong>
+        <span class="ms-3">Available Qty: <strong id="splitTotalLabel" class="text-dark"></strong></span>
+        <div class="fs-11 text-muted mt-1">Leave child batch name blank to auto-generate (<code>WIP-...-01</code>, <code>-02</code>). Any custom name gets the <code>WIP-</code> prefix automatically.</div>
     </div>
 
     <div id="splitsContainer">
-        <div class="row g-3 mb-3">
-            <div class="col-5">
+        <div class="row g-2 mb-3">
+            <div class="col-4">
+                <x-ui.odoo-form-ui type="input" label="Child Batch Name 1 (opt.)" name="splits[0][batch_number]"
+                    placeholder="Auto: WIP-...-01" />
+            </div>
+            <div class="col-3">
                 <x-ui.odoo-form-ui type="input" label="Child Qty 1" name="splits[0][planned_quantity]"
                     inputType="number" step="0.0001" placeholder="Qty..." :required="true" />
             </div>
-            <div class="col-7">
+            <div class="col-5">
                 <x-ui.odoo-form-ui type="input" :label="__('production.remarks')" name="splits[0][remarks]"
                     placeholder="Optional comments..." />
             </div>
         </div>
-        <div class="row g-3 mb-2">
-            <div class="col-5">
+        <div class="row g-2 mb-2">
+            <div class="col-4">
+                <x-ui.odoo-form-ui type="input" label="Child Batch Name 2 (opt.)" name="splits[1][batch_number]"
+                    placeholder="Auto: WIP-...-02" />
+            </div>
+            <div class="col-3">
                 <x-ui.odoo-form-ui type="input" label="Child Qty 2" name="splits[1][planned_quantity]"
                     inputType="number" step="0.0001" placeholder="Qty..." :required="true" />
             </div>
-            <div class="col-7">
+            <div class="col-5">
                 <x-ui.odoo-form-ui type="input" :label="__('production.remarks')" name="splits[1][remarks]"
                     placeholder="Optional comments..." />
             </div>

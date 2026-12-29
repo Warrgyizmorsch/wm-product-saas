@@ -122,7 +122,9 @@ class ProductionWip extends BaseModel
 
     public function transactions(): HasMany
     {
-        return $this->hasMany(ProductionWipTransaction::class, 'wip_id');
+        return $this->hasMany(ProductionWipTransaction::class, 'wip_id')
+            ->orderBy('transaction_at')
+            ->orderBy('id');
     }
 
     public function timeLogs(): HasMany

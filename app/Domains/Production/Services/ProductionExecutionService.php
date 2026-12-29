@@ -812,25 +812,29 @@ class ProductionExecutionService
                 ->lockForUpdate()
                 ->first();
 
+            $alreadyTransferredFgCost = $wip
+                ? (float) \App\Domains\Production\Models\ProductionWipTransaction::where('wip_id', $wip->id)
+                    ->where('transaction_type', 'converted_to_finished_goods')
+                    ->get()
+                    ->sum(fn ($t) => abs((float) $t->cost_added))
+                : 0.0;
+            $remainingWipCost = $wip ? max(0.0, round((float) $wip->total_value - $alreadyTransferredFgCost, 4)) : 0.0;
             $remainingToReceive = max($quantity, (float) $order->quantity_produced - $alreadyReceived);
             $fgTotalCost = 0.0;
             $unitCost = (float) ($order->product?->unit_cost ?? $order->product?->cost_price ?? 0);
             if ($unitCost > 0) {
                 $fgTotalCost = round($quantity * $unitCost, 2);
-            } elseif ($wip && (float) $wip->total_value > 0) {
+            } elseif ($remainingWipCost > 0) {
                 $ratio = min(1.0, $quantity / max(0.0001, $remainingToReceive));
-                $fgTotalCost = round((float) $wip->total_value * $ratio, 2);
+                $fgTotalCost = round($remainingWipCost * $ratio, 2);
                 $unitCost = round($fgTotalCost / max(0.0001, $quantity), 4);
             }
             $fgProduct = $order->product;
 
             $resolvedBatchNo = $productionBatchNumber;
             if ($fgProduct && $fgProduct->track_batch && empty($resolvedBatchNo)) {
-                $finalPb = ProductionBatch::where('tenant_id', $order->tenant_id)
-                    ->where('production_order_id', $order->id)
-                    ->orderByDesc('id')
-                    ->first();
-                $resolvedBatchNo = $finalPb?->batch_number ?: ('FG-' . $order->order_number);
+                // Auto-rename internal WIP batch to consistent inventory format: BAT-{SKU_CLEAN}-{SEQ} (matches Purchase/GRN)
+                $resolvedBatchNo = app(BatchNumberService::class)->generateFgInventoryBatchNumber((int) $order->tenant_id, $fgProduct);
             }
 
             $resolvedSerials = array_values(array_filter(array_map('trim', $serialNumbers)));
@@ -935,26 +939,20 @@ class ProductionExecutionService
                 }
             }
 
-            // Sync with the single master order WIP record
+            // Sync quantities ONLY on the master order WIP — NEVER zero cumulative manufacturing cost history!
+            // Accounting WIP (1204) is cleared via postFinishedGoodsReceiptFromWip() below; production cost stays visible.
             if ($wip) {
-                $costBefore = (float) $wip->total_value;
-                $ratio = $costBefore > 0 ? min(1.0, $fgTotalCost / max(0.0001, $costBefore)) : 0.0;
                 $newAvail = max(0.0000, round((float) $wip->available_quantity - $quantity, 4));
                 $newCompleted = max(0.0000, round((float) $wip->completed_quantity - $quantity, 4));
-                $newTotal = max(0.0000, round($costBefore - $fgTotalCost, 4));
+                $newActiveWipBalance = max(0.0000, round($remainingWipCost - $fgTotalCost, 4));
 
                 $wip->update([
                     'available_quantity' => $newAvail,
                     'completed_quantity' => $newCompleted,
-                    'material_cost' => max(0.0000, round((float) $wip->material_cost * (1.0 - $ratio), 4)),
-                    'labor_cost' => max(0.0000, round((float) $wip->labor_cost * (1.0 - $ratio), 4)),
-                    'machine_cost' => max(0.0000, round((float) $wip->machine_cost * (1.0 - $ratio), 4)),
-                    'overhead_cost' => max(0.0000, round((float) $wip->overhead_cost * (1.0 - $ratio), 4)),
-                    'total_value' => $newTotal,
                     'status' => ($newCompleted <= 0 && $newAvail <= 0) ? 'completed' : $wip->status,
                 ]);
 
-                // Create WIP Transaction of type converted_to_finished_goods
+                // Create WIP Transaction recording the GL transfer to Finished Goods
                 \App\Domains\Production\Models\ProductionWipTransaction::create([
                     'tenant_id' => $wip->tenant_id,
                     'wip_id' => $wip->id,
@@ -962,10 +960,10 @@ class ProductionExecutionService
                     'production_batch_id' => null,
                     'transaction_type' => 'converted_to_finished_goods',
                     'quantity' => $quantity,
-                    'cost_before' => $costBefore,
+                    'cost_before' => $remainingWipCost,
                     'cost_added' => -round($fgTotalCost, 4),
-                    'cost_after' => $newTotal,
-                    'remarks' => $remarks ?? "Completed WIP quantity of {$quantity} received into finished inventory.",
+                    'cost_after' => $newActiveWipBalance,
+                    'remarks' => $remarks ?? "Completed WIP quantity of {$quantity} received into finished inventory (transferred to FG).",
                     'transaction_at' => now(),
                     'created_by' => $userId,
                 ]);

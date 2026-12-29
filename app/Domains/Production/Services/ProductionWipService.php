@@ -1548,9 +1548,13 @@ class ProductionWipService
     /**
      * Get visual Batch Pipeline data for a Production Order.
      */
+    /**
+     * Get single horizontal stage pipeline for a Production Order.
+     * Each operation node shows its own WIP batch(es) (plus split count) instead of duplicating the whole routing per batch.
+     */
     public function getBatchPipelineData(int $orderId): \Illuminate\Support\Collection
     {
-        $order = ProductionOrder::with(['operations.workCenter', 'operations.routingOperation'])->find($orderId);
+        $order = ProductionOrder::with(['operations.workCenter', 'operations.routingOperation', 'product:id,name'])->find($orderId);
         if (!$order) {
             return collect();
         }
@@ -1560,119 +1564,117 @@ class ProductionWipService
             ->orderBy('id')
             ->get();
 
-        $operations = $order->operations->sortBy('sequence')->values();
+        $batchIds = $batches->pluck('id')->all();
+        $splitChildIds = !empty($batchIds)
+            ? \App\Domains\Production\Models\ProductionBatchGenealogy::where('tenant_id', $order->tenant_id)
+                ->where('type', 'split')
+                ->whereIn('child_batch_id', $batchIds)
+                ->pluck('child_batch_id')->map(fn ($v) => (int) $v)->unique()->all()
+            : [];
+        $splitCountByParent = !empty($batchIds)
+            ? \App\Domains\Production\Models\ProductionBatchGenealogy::where('tenant_id', $order->tenant_id)
+                ->where('type', 'split')
+                ->whereIn('parent_batch_id', $batchIds)
+                ->get()
+                ->groupBy('parent_batch_id')
+                ->map->count()
+            : collect();
 
-        return $batches->map(function ($batch) use ($order, $operations) {
-            $batchProductId = $batch->product_id;
-            $batchOps = $operations->filter(function ($op) use ($batchProductId, $order) {
-                $opProductId = $op->source_product_id ?? $order->product_id;
-                return $opProductId == $batchProductId;
-            })->values();
-            if ($batchOps->isEmpty()) {
-                $batchOps = $operations;
-            }
+        $operations = $order->operations->whereNull('rework_order_id')->sortBy('sequence')->values();
+        if ($operations->isEmpty()) {
+            return collect();
+        }
 
-            $logs = \App\Domains\Production\Models\ProductionOrderProgressLog::where('tenant_id', $order->tenant_id)
+        $logs = \App\Domains\Production\Models\ProductionOrderProgressLog::where('tenant_id', $order->tenant_id)
+            ->where('production_order_id', $order->id)
+            ->get();
+        $scraps = \App\Domains\Production\Models\ProductionOrderScrap::where('tenant_id', $order->tenant_id)
+            ->where('production_order_id', $order->id)
+            ->get();
+        $reworks = \App\Domains\Production\Models\ProductionOrderRework::where('tenant_id', $order->tenant_id)
+            ->where('production_order_id', $order->id)
+            ->get();
+
+        $fgReceiptBatchIds = \App\Domains\Production\Models\ProductionOrderReceipt::where('tenant_id', $order->tenant_id)
+            ->where('production_order_id', $order->id)
+            ->whereNotNull('inventory_batch_id')
+            ->pluck('inventory_batch_id')->unique()->all();
+        $fgBatchNames = !empty($fgReceiptBatchIds)
+            ? \App\Domains\Inventory\Models\Batch::whereIn('id', $fgReceiptBatchIds)->pluck('batch_number')->all()
+            : [];
+
+        $finalSeq = (int) $operations->max('sequence');
+
+        $stages = $operations->map(function ($op) use ($order, $batches, $splitChildIds, $splitCountByParent, $logs, $scraps, $reworks, $fgBatchNames, $finalSeq) {
+            $opBatches = $batches
+                ->reject(fn ($b) => in_array((int) $b->id, $splitChildIds, true))
+                ->filter(fn ($b) => (int) $b->source_operation_id === (int) $op->id)
+                ->values();
+
+            $wipBatchNumbers = $opBatches->pluck('batch_number')->all();
+            $splitCount = (int) $opBatches->sum(fn ($b) => (int) ($splitCountByParent->get($b->id) ?? 0));
+
+            $opLogs = $logs->where('operation_id', $op->id);
+            $produced = (float) $opLogs->sum('quantity_produced');
+            $scrapped = (float) $scraps->where('production_order_operation_id', $op->id)->sum('quantity');
+            $reworkCompleted = (float) $reworks->whereIn('production_order_operation_id', [$op->id, $op->routing_operation_id])
+                ->where('status', 'completed')->sum('quantity');
+            $pendingRework = (float) $reworks->whereIn('production_order_operation_id', [$op->id, $op->routing_operation_id])
+                ->where('status', 'pending')->sum('quantity');
+
+            $isPassed = $op->status === ProductionOrderOperation::STATUS_COMPLETED;
+            $isCurrent = !$isPassed && in_array($op->status, [
+                ProductionOrderOperation::STATUS_RUNNING,
+                ProductionOrderOperation::STATUS_PAUSED,
+                ProductionOrderOperation::STATUS_QC_PENDING,
+                ProductionOrderOperation::STATUS_READY,
+            ], true);
+            $stageStatus = $isPassed ? 'passed' : ($isCurrent ? 'active' : 'upcoming');
+
+            $qcRequired = (bool) ($op->quality_required || ($op->routingOperation?->quality_required ?? false));
+            $qcInspection = \App\Domains\Production\Models\ProductionQualityInspection::where('tenant_id', $order->tenant_id)
                 ->where('production_order_id', $order->id)
-                ->where('production_batch_id', $batch->id)
-                ->get();
+                ->where('production_order_operation_id', $op->id)
+                ->orderByDesc('id')
+                ->first();
 
-            $scraps = \App\Domains\Production\Models\ProductionOrderScrap::where('tenant_id', $order->tenant_id)
-                ->where('production_order_id', $order->id)
-                ->where('production_batch_id', $batch->id)
-                ->get();
-
-            $reworks = \App\Domains\Production\Models\ProductionOrderRework::where('tenant_id', $order->tenant_id)
-                ->where('production_order_id', $order->id)
-                ->where('production_batch_id', $batch->id)
-                ->get();
-
-            $currentOpSeq = $batch->currentOperation?->sequence ?? 0;
-
-            $stages = $batchOps->map(function ($op) use ($order, $logs, $scraps, $reworks, $batch, $currentOpSeq) {
-                $opLogs = $logs->where('operation_id', $op->id);
-                $produced = (float) $opLogs->sum('quantity_produced');
-                $rejected = (float) $opLogs->sum('quantity_rejected');
-                $scrapped = (float) $scraps->where('production_order_operation_id', $op->id)->sum('quantity');
-
-                $reworkCompleted = (float) $reworks->whereIn('production_order_operation_id', [$op->id, $op->routing_operation_id])
-                    ->where('status', 'completed')
-                    ->sum('quantity');
-
-                $reworkFailedScrapped = (float) \App\Domains\Production\Models\ProductionWipTransaction::where('tenant_id', $order->tenant_id)
-                    ->where('production_order_id', $order->id)
-                    ->where('production_batch_id', $batch->id)
-                    ->where('from_operation_id', $op->routing_operation_id)
-                    ->where('transaction_type', 'rework_failed_scrapped')
-                    ->sum('quantity');
-
-                $pendingRework = (float) $reworks->whereIn('production_order_operation_id', [$op->id, $op->routing_operation_id])
-                    ->where('status', 'pending')
-                    ->sum('quantity');
-
-                $goodOutput = $produced + $reworkCompleted;
-                $activeRejects = max(0.0, $pendingRework);
-
-                $isPassed = ($op->sequence < $currentOpSeq)
-                    || ($batch->status === 'completed')
-                    || ($op->status === 'completed')
-                    || ($batch->planned_quantity > 0 && ($goodOutput + $scrapped) >= $batch->planned_quantity);
-
-                $isCurrent = ($batch->current_operation_id === $op->id) && !$isPassed;
-                $stageStatus = $isPassed ? 'passed' : ($isCurrent ? 'active' : 'upcoming');
-
-                $qcRequired = (bool) ($op->routingOperation?->quality_required);
-                $qcInspection = \App\Domains\Production\Models\ProductionQualityInspection::where('tenant_id', $order->tenant_id)
-                    ->where('production_order_id', $order->id)
-                    ->where('production_order_operation_id', $op->id) // QF-01: the operation's own inspections only
-                    ->when($batch->id, function ($q) use ($batch) {
-                        $q->where(fn($sub) => $sub->whereNull('batch_id')->orWhere('batch_id', $batch->id));
-                    })
-                    ->orderBy('id', 'desc')
-                    ->first();
-
-                $qcStatus = 'none';
-                if ($qcInspection) {
-                    $qcStatus = $qcInspection->result; // passed, hold, failed
-                } elseif ($qcRequired) {
-                    $qcStatus = 'required';
-                }
-
-                return [
-                    'operation_id' => $op->id,
-                    'operation_number' => $op->operation_number,
-                    'name' => $op->name,
-                    'work_center_name' => $op->workCenter->name ?? 'Unassigned',
-                    'good_output' => $goodOutput,
-                    'produced' => $produced,
-                    'rework_completed' => $reworkCompleted,
-                    'rework_failed_scrapped' => $reworkFailedScrapped,
-                    'pending_rework' => $pendingRework,
-                    'rejected' => $activeRejects,
-                    'scrapped' => $scrapped,
-                    'is_current' => $isCurrent,
-                    'is_passed' => $isPassed,
-                    'stage_status' => $stageStatus,
-                    'qc_required' => $qcRequired,
-                    'qc_status' => $qcStatus,
-                ];
-            });
-
-            $batchProduct = \App\Domains\Inventory\Models\Product::find($batch->product_id);
-            $isSfg = ((int) $order->product_id !== (int) $batch->product_id);
+            $qcStatus = $qcInspection ? $qcInspection->result : ($qcRequired ? 'required' : 'none');
 
             return [
-                'batch_id' => $batch->id,
-                'batch_number' => $batch->batch_number,
-                'product_id' => $batch->product_id,
-                'product_name' => $batchProduct?->name ?? ($isSfg ? 'SFG Sub-Assembly' : 'FG Assembly'),
-                'is_sfg' => $isSfg,
-                'planned_quantity' => (float) $batch->planned_quantity,
-                'actual_quantity' => (float) $batch->actual_quantity,
-                'status' => $batch->status,
-                'stages' => $stages,
+                'operation_id' => $op->id,
+                'operation_number' => $op->operation_number,
+                'name' => $op->name,
+                'work_center_name' => $op->workCenter->name ?? 'Unassigned',
+                'wip_batches' => $wipBatchNumbers,
+                'split_count' => $splitCount,
+                'fg_batches' => ((int) $op->sequence === $finalSeq) ? $fgBatchNames : [],
+                'good_output' => (float) ($op->quantity_produced > 0 ? $op->quantity_produced : $produced) + $reworkCompleted,
+                'produced' => $produced,
+                'rework_completed' => $reworkCompleted,
+                'rework_failed_scrapped' => 0.0,
+                'pending_rework' => $pendingRework,
+                'rejected' => max(0.0, $pendingRework),
+                'scrapped' => $scrapped,
+                'is_current' => $isCurrent,
+                'is_passed' => $isPassed,
+                'stage_status' => $stageStatus,
+                'qc_required' => $qcRequired,
+                'qc_status' => $qcStatus,
             ];
         });
+
+        return collect([[
+            'batch_id' => null,
+            'batch_number' => $order->order_number,
+            'product_id' => $order->product_id,
+            'product_name' => $order->product?->name ?? 'Finished Good',
+            'is_sfg' => false,
+            'planned_quantity' => (float) $order->quantity_ordered,
+            'actual_quantity' => (float) $order->quantity_produced,
+            'status' => $order->status,
+            'stage_count' => $stages->count(),
+            'stages' => $stages,
+        ]]);
     }
 
     /**

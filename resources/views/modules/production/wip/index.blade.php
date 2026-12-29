@@ -373,8 +373,8 @@
                                         {{ $order->order_number ?? 'Order #' . $orderId }}
                                     </a>
                                     <div class="fs-10 text-muted">
-                                        @php $pipeCount = ($orderBatchPipelinesMap[$orderId] ?? collect())->count(); @endphp
-                                        <span class="badge bg-soft-primary text-primary fs-10">1 Order WIP{{ $pipeCount > 0 ? " · {$pipeCount} " . Str::plural('Batch', $pipeCount) : '' }}</span>
+                                        @php $stageCount = (int) (($orderBatchPipelinesMap[$orderId] ?? collect())->first()['stage_count'] ?? 0); @endphp
+                                        <span class="badge bg-soft-primary text-primary fs-10">1 Order WIP{{ $stageCount > 0 ? " · {$stageCount} WIP " . Str::plural('Stage', $stageCount) : '' }}</span>
                                     </div>
                                 </td>
                                 <td>
@@ -400,6 +400,10 @@
                                 </td>
                                 <td class="text-end text-primary fw-bold fs-13">
                                     {{ format_currency($totalValue) }}
+                                    @php $txFg = (float) ($wipTransferredMap[$orderId] ?? 0); @endphp
+                                    @if($txFg > 0)
+                                        <div class="fs-10 text-success fw-normal">FG: {{ format_currency($txFg) }} · WIP: {{ format_currency(max(0, $totalValue - $txFg)) }}</div>
+                                    @endif
                                 </td>
                                 <td>
                                     @if($orderStatus === 'active')
@@ -504,7 +508,7 @@
                                             <div class="card border mb-3 bg-white shadow-2xs">
                                                 <div class="card-header bg-soft-primary py-2 px-3 d-flex justify-content-between align-items-center">
                                                     <span class="fs-12 fw-bold text-primary text-uppercase">
-                                                        <i class="feather-git-commit me-1"></i> Live Batch Progress Pipeline ({{ $pipelines->count() }} {{ Str::plural('Batch', $pipelines->count()) }})
+                                                        <i class="feather-git-commit me-1"></i> Live WIP Stage Pipeline ({{ $pipelines->first()['stage_count'] ?? 0 }} {{ Str::plural('Stage', $pipelines->first()['stage_count'] ?? 0) }})
                                                     </span>
                                                     <span class="fs-11 text-muted">{{ __('production.realtime_unit_movement') }}</span>
                                                 </div>
@@ -514,17 +518,11 @@
                                                             <div class="d-flex justify-content-between align-items-center mb-2">
                                                                 <div class="d-flex align-items-center gap-2">
                                                                     <span class="fw-bold text-dark fs-12">
-                                                                        <i class="feather-box text-primary me-1"></i> Batch #{{ $pipeline['batch_number'] }}
+                                                                        <i class="feather-box text-primary me-1"></i> {{ $pipeline['batch_number'] }}
                                                                     </span>
-                                                                    @if($pipeline['is_sfg'] ?? false)
-                                                                        <span class="badge bg-soft-warning text-warning border fs-10" title="Semi-Finished Good Batch">
-                                                                            <i class="feather-layers me-1"></i> SFG: {{ $pipeline['product_name'] ?? 'Sub-Assembly' }}
-                                                                        </span>
-                                                                    @else
-                                                                        <span class="badge bg-soft-primary text-primary border fs-10" title="Finished Good Batch">
-                                                                            <i class="feather-check-circle me-1"></i> FG: {{ $pipeline['product_name'] ?? 'Finished Good' }}
-                                                                        </span>
-                                                                    @endif
+                                                                    <span class="badge bg-soft-primary text-primary border fs-10">
+                                                                        <i class="feather-check-circle me-1"></i> FG: {{ $pipeline['product_name'] ?? 'Finished Good' }}
+                                                                    </span>
                                                                 </div>
                                                                 <span class="badge bg-soft-info text-info border fs-10">
                                                                     Planned: {{ number_format($pipeline['planned_quantity'], 2) }} units
@@ -533,7 +531,7 @@
                                                             <div class="d-flex align-items-center flex-wrap gap-2">
                                                                 @foreach($pipeline['stages'] as $index => $stage)
                                                                     <div class="d-flex align-items-center">
-                                                                        <div class="p-2 rounded border {{ ($stage['stage_status'] ?? '') === 'passed' || !empty($stage['is_passed']) ? 'bg-soft-success border-success-subtle' : (($stage['stage_status'] ?? '') === 'active' || !empty($stage['is_current']) ? 'bg-soft-primary border-primary' : 'bg-white') }}" style="min-width: 170px;">
+                                                                        <div class="p-2 rounded border {{ ($stage['stage_status'] ?? '') === 'passed' || !empty($stage['is_passed']) ? 'bg-soft-success border-success-subtle' : (($stage['stage_status'] ?? '') === 'active' || !empty($stage['is_current']) ? 'bg-soft-primary border-primary' : 'bg-white') }}" style="min-width: 195px;">
                                                                             <div class="d-flex justify-content-between align-items-center mb-1">
                                                                                 <strong class="fs-11 {{ ($stage['stage_status'] ?? '') === 'passed' || !empty($stage['is_passed']) ? 'text-success' : (($stage['stage_status'] ?? '') === 'active' || !empty($stage['is_current']) ? 'text-primary' : 'text-dark') }}">{{ $stage['operation_number'] }}</strong>
                                                                                 <div class="d-flex gap-1 align-items-center">
@@ -556,27 +554,37 @@
                                                                             </div>
                                                                             <div class="fs-10 text-muted text-truncate" title="{{ $stage['name'] }} ({{ $stage['work_center_name'] }})">
                                                                                 {{ $stage['name'] }}
-                                                                                <div class="fs-10 mt-1 d-flex flex-wrap align-items-center gap-1.5">
-                                                                                    <span class="text-success fw-bold" title="Good Output (Passed Operation)">
-                                                                                        ✓ {{ number_format($stage['good_output'], 0) }}
-                                                                                        @if(($stage['rework_completed'] ?? 0) > 0)
-                                                                                            <span class="text-success font-normal" style="font-size: 0.72rem;" title="Includes {{ number_format($stage['rework_completed'], 0) }} Recovered via Rework">(+{{ number_format($stage['rework_completed'], 0) }} Rec)</span>
-                                                                                        @endif
-                                                                                    </span>
-                                                                                    @if(($stage['pending_rework'] ?? $stage['rejected'] ?? 0) > 0)
-                                                                                        <span class="text-warning fw-bold ms-1" title="Pending Rework (Awaiting Repair)">
-                                                                                            ⚙ {{ number_format($stage['pending_rework'] ?? $stage['rejected'], 0) }} Rwk
-                                                                                        </span>
-                                                                                    @endif
-                                                                                    @if(($stage['scrapped'] ?? 0) > 0)
-                                                                                        <span class="text-danger fw-bold ms-1" title="Scrapped Quantity">
-                                                                                            ✗ {{ number_format($stage['scrapped'], 0) }} Scrap
-                                                                                            @if(($stage['rework_failed_scrapped'] ?? 0) > 0)
-                                                                                                <span class="text-danger font-normal" style="font-size: 0.72rem;" title="Includes {{ number_format($stage['rework_failed_scrapped'], 0) }} from Failed Rework">({{ number_format($stage['rework_failed_scrapped'], 0) }} Failed)</span>
-                                                                                            @endif
-                                                                                        </span>
+                                                                            </div>
+                                                                            @if(!empty($stage['wip_batches']))
+                                                                                <div class="fs-10 font-monospace text-primary mt-1">
+                                                                                    {{ implode(', ', $stage['wip_batches']) }}
+                                                                                    @if(($stage['split_count'] ?? 0) > 0)
+                                                                                        <span class="badge bg-soft-info text-info ms-1 fs-9">{{ $stage['split_count'] }} splits</span>
                                                                                     @endif
                                                                                 </div>
+                                                                            @endif
+                                                                            @if(!empty($stage['fg_batches']))
+                                                                                <div class="fs-10 font-monospace text-success mt-0.5">
+                                                                                    <i class="feather-arrow-right me-0.5"></i>FG: {{ implode(', ', $stage['fg_batches']) }}
+                                                                                </div>
+                                                                            @endif
+                                                                            <div class="fs-10 mt-1 d-flex flex-wrap align-items-center gap-1.5">
+                                                                                <span class="text-success fw-bold" title="Good Output (Passed Operation)">
+                                                                                    ✓ {{ number_format($stage['good_output'], 0) }}
+                                                                                    @if(($stage['rework_completed'] ?? 0) > 0)
+                                                                                        <span class="text-success font-normal" style="font-size: 0.72rem;" title="Includes {{ number_format($stage['rework_completed'], 0) }} Recovered via Rework">(+{{ number_format($stage['rework_completed'], 0) }} Rec)</span>
+                                                                                    @endif
+                                                                                </span>
+                                                                                @if(($stage['pending_rework'] ?? $stage['rejected'] ?? 0) > 0)
+                                                                                    <span class="text-warning fw-bold ms-1" title="Pending Rework (Awaiting Repair)">
+                                                                                        ⚙ {{ number_format($stage['pending_rework'] ?? $stage['rejected'], 0) }} Rwk
+                                                                                    </span>
+                                                                                @endif
+                                                                                @if(($stage['scrapped'] ?? 0) > 0)
+                                                                                    <span class="text-danger fw-bold ms-1" title="Scrapped Quantity">
+                                                                                        ✗ {{ number_format($stage['scrapped'], 0) }} Scrap
+                                                                                    </span>
+                                                                                @endif
                                                                             </div>
                                                                         </div>
                                                                         @if(!$loop->last)

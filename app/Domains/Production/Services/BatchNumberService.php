@@ -7,15 +7,34 @@ use App\Domains\Production\Models\ProductionBatch;
 class BatchNumberService
 {
     /**
-     * Generate the next batch number for the tenant in the format: BAT-YYYY-000001.
-     * Collision-safe and tenant-scoped.
+     * Generate the next internal WIP batch number:
+     * - Per-OP WIP batch: WIP-{ORDER_CLEAN}-{OP_CLEAN} (e.g. WIP-ORD2026000018-OP10)
+     * - Split child WIP batch: {PARENT_WIP}-01, -02, ...
      */
-    /**
-     * Generate the next batch number for the tenant in the format: BAT-{ORDER_NUMBER}-01.
-     * Collision-safe, order-sequential, and tenant-scoped.
-     */
-    public function generateNextNumber(int $tenantId, mixed $order = null, ?int $productId = null): string
-    {
+    public function generateNextNumber(
+        int $tenantId,
+        mixed $order = null,
+        ?int $productId = null,
+        ?string $opLabel = null,
+        ?string $parentBatchNumber = null
+    ): string {
+        if ($parentBatchNumber) {
+            $base = str_starts_with(strtoupper($parentBatchNumber), 'WIP-')
+                ? $parentBatchNumber
+                : ('WIP-' . $parentBatchNumber);
+            $prefix = $base . '-';
+            $nextVal = ProductionBatch::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('batch_number', 'like', "{$prefix}%")
+                ->count() + 1;
+            $num = $prefix . str_pad((string) $nextVal, 2, '0', STR_PAD_LEFT);
+            while (ProductionBatch::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('batch_number', $num)->exists()) {
+                $nextVal++;
+                $num = $prefix . str_pad((string) $nextVal, 2, '0', STR_PAD_LEFT);
+            }
+            return $num;
+        }
+
         if ($order) {
             $orderModel = null;
             if (is_object($order) && isset($order->order_number)) {
@@ -30,10 +49,17 @@ class BatchNumberService
             }
 
             if ($orderModel && $orderModel->order_number) {
-                $orderNumber = $orderModel->order_number;
-                $isSfg = ($productId && (int) $productId !== (int) $orderModel->product_id);
-                $typePrefix = $isSfg ? 'SFG' : 'FG';
-                $prefix = "BAT-{$typePrefix}-{$orderNumber}-";
+                $orderClean = strtoupper((string) preg_replace('/[^A-Za-z0-9]/', '', (string) $orderModel->order_number));
+                $opClean = $opLabel ? strtoupper((string) preg_replace('/[^A-Za-z0-9]/', '', $opLabel)) : null;
+                if ($opClean) {
+                    $candidate = "WIP-{$orderClean}-{$opClean}";
+                    if (!ProductionBatch::withoutGlobalScopes()->where('tenant_id', $tenantId)->where('batch_number', $candidate)->exists()) {
+                        return $candidate;
+                    }
+                    $prefix = $candidate . '-';
+                } else {
+                    $prefix = "WIP-{$orderClean}-";
+                }
 
                 $count = ProductionBatch::withoutGlobalScopes()
                     ->where('tenant_id', $tenantId)
@@ -57,7 +83,7 @@ class BatchNumberService
         }
 
         $year   = date('Y');
-        $prefix = "BAT-{$year}-";
+        $prefix = "WIP-{$year}-";
 
         $latest = ProductionBatch::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
@@ -95,6 +121,33 @@ class BatchNumberService
             }
         }
 
+        return $num;
+    }
+
+    /**
+     * Generate Finished Goods inventory batch number matching Purchase/GRN format:
+     * BAT-{SKU_CLEAN}-{01} (e.g. BAT-GAFGBS01-01).
+     */
+    public function generateFgInventoryBatchNumber(int $tenantId, ?\App\Domains\Inventory\Models\Product $product): string
+    {
+        $code = strtoupper((string) preg_replace('/[^A-Za-z0-9]/', '', (string) ($product?->sku ?: 'LOT')));
+        if ($code === '') {
+            $code = 'LOT';
+        }
+        $prefix = "BAT-{$code}-";
+        $nextVal = \App\Domains\Inventory\Models\Batch::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('batch_number', 'like', "{$prefix}%")
+            ->count() + 1;
+        $num = $prefix . str_pad((string) $nextVal, 2, '0', STR_PAD_LEFT);
+        while (\App\Domains\Inventory\Models\Batch::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('batch_number', $num)
+            ->exists()
+        ) {
+            $nextVal++;
+            $num = $prefix . str_pad((string) $nextVal, 2, '0', STR_PAD_LEFT);
+        }
         return $num;
     }
 }

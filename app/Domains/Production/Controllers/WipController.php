@@ -86,6 +86,17 @@ class WipController extends Controller
         $workCenters = \App\Domains\Production\Models\WorkCenter::where('tenant_id', $tenantId)->orderBy('name')->get();
         $warehouses = \App\Domains\Inventory\Models\Warehouse::where('tenant_id', $tenantId)->orderByDesc('is_default')->get();
 
+        $orderIdsOnPage = collect($ordersPaginator->items())->pluck('id')->all();
+        $wipTransferredMap = !empty($orderIdsOnPage)
+            ? ProductionWipTransaction::where('tenant_id', $tenantId)
+                ->whereIn('production_order_id', $orderIdsOnPage)
+                ->where('transaction_type', 'converted_to_finished_goods')
+                ->get(['production_order_id', 'cost_added'])
+                ->groupBy('production_order_id')
+                ->map(fn ($rows) => round((float) $rows->sum(fn ($r) => abs((float) $r->cost_added)), 2))
+                ->all()
+            : [];
+
         return view('modules.production.wip.index', compact(
             'wips',
             'wipSummary',
@@ -96,7 +107,8 @@ class WipController extends Controller
             'finalQcMap',
             'workCenters',
             'workCenterIdFilter',
-            'warehouses'
+            'warehouses',
+            'wipTransferredMap'
         ));
     }
 
@@ -308,6 +320,195 @@ class WipController extends Controller
         });
 
         $totalOrderWipCost = (float) $wip->total_value;
+        $transferredToFgCost = round((float) $wip->transactions
+            ->where('transaction_type', 'converted_to_finished_goods')
+            ->sum(fn ($t) => abs((float) $t->cost_added)), 4);
+        $remainingWipCost = max(0.0, round($totalOrderWipCost - $transferredToFgCost, 4));
+        $wipCostSummary = [
+            'total_incurred' => round($totalOrderWipCost, 4),
+            'transferred_to_fg' => $transferredToFgCost,
+            'remaining_wip' => $remainingWipCost,
+        ];
+
+        // WIP Batch roll-forward cost hierarchy (outer = OP-level WIP batches; split children nested inside modal)
+        $reworkSvc = app(\App\Domains\Production\Services\ReworkService::class);
+        $convTotal = (float) $wip->labor_cost + (float) $wip->machine_cost + (float) $wip->overhead_cost;
+        $rLab = $convTotal > 0 ? ((float) $wip->labor_cost / $convTotal) : 0.0;
+        $rMach = $convTotal > 0 ? ((float) $wip->machine_cost / $convTotal) : 0.0;
+
+        $opsById = ($wip->order?->operations ?? collect())->keyBy('id');
+        $orderBatches = \App\Domains\Production\Models\ProductionBatch::where('tenant_id', $tenantId)
+            ->where('production_order_id', $orderId)
+            ->orderBy('id')
+            ->get()
+            ->keyBy('id');
+        $batchIds = $orderBatches->keys()->all();
+
+        $genealogy = !empty($batchIds)
+            ? \App\Domains\Production\Models\ProductionBatchGenealogy::where('tenant_id', $tenantId)
+                ->where(fn ($q) => $q->whereIn('parent_batch_id', $batchIds)->orWhereIn('child_batch_id', $batchIds))
+                ->get()
+            : collect();
+        $splitChildIds = $genealogy->where('type', 'split')->pluck('child_batch_id')->map(fn ($v) => (int) $v)->unique()->all();
+        $splitChildrenByParent = $genealogy->where('type', 'split')->groupBy('parent_batch_id');
+        $transferParentsByChild = $genealogy->where('type', 'operation_transfer')->groupBy('child_batch_id');
+
+        $consRows = \App\Domains\Production\Models\ProductionOperationMaterialConsumption::where('tenant_id', $tenantId)
+            ->where('production_order_id', $orderId)
+            ->with(['product:id,name,sku', 'operation:id,operation_number,name'])
+            ->get()
+            ->groupBy('production_batch_id');
+
+        $fgReceiptBatches = \App\Domains\Production\Models\ProductionOrderReceipt::where('tenant_id', $tenantId)
+            ->where('production_order_id', $orderId)
+            ->whereNotNull('inventory_batch_id')
+            ->pluck('inventory_batch_id')
+            ->unique()
+            ->all();
+        $fgBatchNames = !empty($fgReceiptBatches)
+            ? \App\Domains\Inventory\Models\Batch::whereIn('id', $fgReceiptBatches)->pluck('batch_number')->all()
+            : [];
+
+        $unitCostCache = [];
+        $computeOwnStats = function ($batch) use ($consRows, $wip, $reworkSvc, $tenantId, $orderId, &$unitCostCache, $rLab, $rMach) {
+            $bCons = $consRows->get($batch->id) ?? collect();
+            $materials = [];
+            $bMatCost = 0.0;
+            foreach ($bCons as $c) {
+                $pid = (int) $c->product_id;
+                if (!isset($unitCostCache[$pid])) {
+                    $unitCostCache[$pid] = $reworkSvc->resolveIssuedUnitCost($tenantId, $orderId, $pid);
+                }
+                $lineVal = round((float) $c->quantity * $unitCostCache[$pid], 4);
+                $bMatCost += $lineVal;
+                $materials[] = [
+                    'product_name' => $c->product?->name ?? ("Product #{$pid}"),
+                    'sku' => $c->product?->sku ?? '',
+                    'operation' => $c->operation?->operation_number ?? '—',
+                    'quantity' => (float) $c->quantity,
+                    'unit_cost' => $unitCostCache[$pid],
+                    'total_cost' => $lineVal,
+                ];
+            }
+
+            $bTxs = $wip->transactions
+                ->where('production_batch_id', $batch->id)
+                ->whereIn('transaction_type', ['progress_logged', 'operation_completed']);
+            $bConvCost = (float) $bTxs->sum('cost_added');
+            $bLab = round($bConvCost * $rLab, 4);
+            $bMach = round($bConvCost * $rMach, 4);
+            $bOh = round(max(0.0, $bConvCost - $bLab - $bMach), 4);
+            $operations = $bTxs->map(fn ($t) => [
+                'at' => $t->transaction_at?->format('d/m/Y H:i') ?? '—',
+                'operation' => $t->fromOperation?->name ?? 'Operation',
+                'qty' => (float) $t->quantity,
+                'cost' => round((float) $t->cost_added, 4),
+                'remarks' => $t->remarks,
+            ])->values()->all();
+
+            return [
+                'qty' => (float) ($batch->actual_quantity > 0 ? $batch->actual_quantity : $batch->planned_quantity),
+                'material_cost' => round($bMatCost, 4),
+                'labor_cost' => $bLab,
+                'machine_cost' => $bMach,
+                'overhead_cost' => $bOh,
+                'conversion_cost' => round($bConvCost, 4),
+                'own_total' => round($bMatCost + $bConvCost, 4),
+                'materials' => $materials,
+                'operations' => $operations,
+            ];
+        };
+
+        $ownByBatch = [];
+        foreach ($orderBatches as $bid => $b) {
+            $ownByBatch[$bid] = $computeOwnStats($b);
+        }
+
+        // Order top-level (non-split-child) WIP batches chronologically by source operation sequence
+        $topLevelBatches = $orderBatches
+            ->reject(fn ($b) => in_array((int) $b->id, $splitChildIds, true))
+            ->sortBy(function ($b) use ($opsById) {
+                $op = $b->source_operation_id ? $opsById->get($b->source_operation_id) : null;
+                return sprintf('%06d-%010d', (int) ($op?->sequence ?? 999999), (int) $b->id);
+            })
+            ->values();
+
+        $cumulativeByBatch = [];
+        $finalOpSeq = $topLevelBatches->map(fn ($b) => (int) ($opsById->get($b->source_operation_id)?->sequence ?? -1))->max();
+
+        $batchBreakdown = $topLevelBatches->map(function ($batch) use ($opsById, $ownByBatch, $transferParentsByChild, $splitChildrenByParent, $orderBatches, &$cumulativeByBatch, $finalOpSeq, $fgBatchNames) {
+            $own = $ownByBatch[$batch->id];
+            $srcOp = $batch->source_operation_id ? $opsById->get($batch->source_operation_id) : null;
+            $stageLabel = $srcOp ? ($srcOp->operation_number . ' · ' . $srcOp->name) : 'Order WIP';
+
+            // Sum carried-forward cost from predecessor WIP batch(es) via operation_transfer links
+            $carriedForward = 0.0;
+            $carriedFrom = [];
+            $predLinks = $transferParentsByChild->get($batch->id) ?? collect();
+            $seenPred = [];
+            foreach ($predLinks as $link) {
+                $pid = (int) $link->parent_batch_id;
+                if (isset($seenPred[$pid]) || !isset($cumulativeByBatch[$pid])) {
+                    continue;
+                }
+                $seenPred[$pid] = true;
+                $prevAmt = (float) $cumulativeByBatch[$pid];
+                $carriedForward += $prevAmt;
+                $carriedFrom[] = [
+                    'batch_number' => $orderBatches->get($pid)?->batch_number ?? ("WIP Batch #{$pid}"),
+                    'amount' => round($prevAmt, 4),
+                ];
+            }
+
+            // Include split children nested inside this parent's modal (proportional cost distribution)
+            $childLinks = $splitChildrenByParent->get($batch->id) ?? collect();
+            $childrenQtySum = (float) $childLinks->sum(fn ($l) => (float) ($ownByBatch[$l->child_batch_id]['qty'] ?? $l->quantity));
+            $parentOriginalQty = max(0.0001, $own['qty'] + $childrenQtySum);
+            $cumulative = round($carriedForward + $own['own_total'], 4);
+            $cumulativeByBatch[$batch->id] = $cumulative;
+
+            $children = $childLinks->map(function ($link) use ($orderBatches, $ownByBatch, $cumulative, $parentOriginalQty) {
+                $cid = (int) $link->child_batch_id;
+                $cb = $orderBatches->get($cid);
+                $cOwn = $ownByBatch[$cid] ?? ['qty' => (float) $link->quantity, 'material_cost' => 0, 'labor_cost' => 0, 'machine_cost' => 0, 'overhead_cost' => 0, 'own_total' => 0];
+                $share = min(1.0, (float) $cOwn['qty'] / $parentOriginalQty);
+                $allocBase = round($cumulative * $share, 4);
+                return [
+                    'batch_number' => $cb?->batch_number ?? ("WIP Child #{$cid}"),
+                    'status' => $cb?->status ?? 'planned',
+                    'qty' => (float) $cOwn['qty'],
+                    'allocated_cost' => $allocBase,
+                    'own_total' => $cOwn['own_total'],
+                    'total_cost' => round($allocBase + $cOwn['own_total'], 4),
+                ];
+            })->values()->all();
+
+            $isFinal = $srcOp && (int) $srcOp->sequence === (int) $finalOpSeq;
+            $tooltipParts = array_map(fn ($cf) => format_currency($cf['amount']) . ' from ' . $cf['batch_number'], $carriedFrom);
+
+            return [
+                'id' => $batch->id,
+                'batch_number' => $batch->batch_number,
+                'stage_label' => $stageLabel,
+                'status' => $batch->status,
+                'qty' => $own['qty'],
+                'carried_forward' => round($carriedForward, 4),
+                'carried_from' => $carriedFrom,
+                'carried_tooltip' => !empty($tooltipParts) ? ('Includes ' . implode(' + ', $tooltipParts) . ' carried forward from previous WIP stage.') : '',
+                'material_cost' => $own['material_cost'],
+                'labor_cost' => $own['labor_cost'],
+                'machine_cost' => $own['machine_cost'],
+                'overhead_cost' => $own['overhead_cost'],
+                'conversion_cost' => $own['conversion_cost'],
+                'own_total' => $own['own_total'],
+                'total_cost' => $cumulative,
+                'materials' => $own['materials'],
+                'operations' => $own['operations'],
+                'children' => $children,
+                'fg_batches' => $isFinal ? $fgBatchNames : [],
+            ];
+        });
+
         $totalOrderReworkCost = (float) $reworksById->sum('actual_cost');
         $reworkOrderNumbers = $reworksById->pluck('rework_number')->all();
         $wipAuditCosts = [
@@ -317,7 +518,7 @@ class WipController extends Controller
             'rework_numbers' => $reworkOrderNumbers,
         ];
 
-        return view('modules.production.wip.show', compact('wip', 'warehouses', 'timeLogs', 'revisionHistories', 'canAdjustTime', 'wipAuditCosts', 'issuedMaterials', 'operationBreakdown'));
+        return view('modules.production.wip.show', compact('wip', 'warehouses', 'timeLogs', 'revisionHistories', 'canAdjustTime', 'wipAuditCosts', 'wipCostSummary', 'issuedMaterials', 'operationBreakdown', 'batchBreakdown'));
     }
 
     public function transfer(Request $request, int $id)

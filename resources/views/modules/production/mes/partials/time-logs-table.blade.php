@@ -205,8 +205,8 @@
                                                     data-total-qty="{{ (float) $log->quantity_produced }}"
                                                     data-bs-toggle="modal"
                                                     data-bs-target="#{{ $splitModalId }}"
-                                                    title="Split this entry chronologically into multiple time/quantity entries">
-                                                    <i class="feather-scissors me-0.5"></i>Split
+                                                    title="Split time/cost only (does not create new WIP batches)">
+                                                    <i class="feather-scissors me-0.5"></i>Split Time Log
                                                 </button>
                                             @endif
                                             <button type="button"
@@ -374,7 +374,7 @@
             <div class="modal-content border-0 shadow">
                 <div class="modal-header border-bottom py-3">
                     <h5 class="modal-title fw-bold mb-0" id="{{ $splitModalId }}Label">
-                        <i class="feather-scissors text-primary me-2"></i>Split Production Log Entry
+                        <i class="feather-scissors text-primary me-2"></i>Split Time Log Entry <span class="fs-12 fw-normal text-muted">(time &amp; cost only — no new batches)</span>
                     </h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>

@@ -622,7 +622,15 @@ class MesController extends Controller
                             'recorded_by' => $userId,
                             'recorded_at' => now(),
                         ]);
-                        app(\App\Domains\Accounting\Services\ScrapAccountingService::class)->postProductionScrapFromWip($scrapStock);
+                        $scrapJournal = app(\App\Domains\Accounting\Services\ScrapAccountingService::class)->postProductionScrapFromWip($scrapStock);
+                        $scrapCostDelta = 0.0;
+                        if ($scrapJournal && $scrapStock->cost_classification !== \App\Domains\Inventory\Models\ScrapStock::CLASS_NORMAL) {
+                            $scrapCost = round((float) $scrapStock->initial_qty * (float) $scrapStock->unit_cost, 4);
+                            if ($scrapCost > 0) {
+                                $wipSvc->deductMaterialCost((int) $orderOp->production_order_id, $scrapCost);
+                                $scrapCostDelta = -$scrapCost;
+                            }
+                        }
                         if ($pid === (int) $outputPid) {
                             $orderOp->quantity_scrapped += $qty;
                             $orderOp->save();
@@ -631,7 +639,7 @@ class MesController extends Controller
                             (int) $orderOp->production_order_id,
                             'material_scrapped',
                             $qty,
-                            0.0,
+                            $scrapCostDelta,
                             $orderOp->id,
                             "Scrap logged ({$sourceMode}): {$qty} of {$prodName} — {$reason}",
                             $userId
@@ -845,7 +853,16 @@ class MesController extends Controller
                     'recorded_by' => $userId,
                     'recorded_at' => now(),
                 ]);
-                app(\App\Domains\Accounting\Services\ScrapAccountingService::class)->postProductionScrapFromWip($scrapStock);
+                $scrapJournal = app(\App\Domains\Accounting\Services\ScrapAccountingService::class)->postProductionScrapFromWip($scrapStock);
+                $wipSvc = app(\App\Domains\Production\Services\ProductionWipService::class);
+                $scrapCostDelta = 0.0;
+                if ($scrapJournal && $scrapStock->cost_classification !== \App\Domains\Inventory\Models\ScrapStock::CLASS_NORMAL) {
+                    $scrapCost = round((float) $scrapStock->initial_qty * (float) $scrapStock->unit_cost, 4);
+                    if ($scrapCost > 0) {
+                        $wipSvc->deductMaterialCost((int) $orderOp->production_order_id, $scrapCost);
+                        $scrapCostDelta = -$scrapCost;
+                    }
+                }
 
                 // ONLY increment operation output scrap when the scrapped item is the output component/product itself!
                 if ($isOutputProduct) {
@@ -853,11 +870,11 @@ class MesController extends Controller
                     $orderOp->save();
                 }
 
-                app(\App\Domains\Production\Services\ProductionWipService::class)->logMaterialTransaction(
+                $wipSvc->logMaterialTransaction(
                     (int) $orderOp->production_order_id,
                     'material_scrapped',
                     $qty,
-                    0.0,
+                    $scrapCostDelta,
                     $orderOp->id,
                     "Scrap logged ({$sourceMode}): {$qty} of {$product->name} — {$reason}",
                     $userId
