@@ -7,7 +7,24 @@
 @endsection
 
 @push('styles')
+    <link rel="stylesheet" href="{{ asset('assets/vendors/css/select2.min.css') }}">
+    <link rel="stylesheet" href="{{ asset('assets/vendors/css/select2-theme.min.css') }}">
     <style>
+        /* Fix Select2 accessible hidden select */
+        select.select2-hidden-accessible {
+            display: none !important;
+            visibility: hidden !important;
+            position: absolute !important;
+            width: 1px !important;
+            height: 1px !important;
+            overflow: hidden !important;
+            opacity: 0 !important;
+            pointer-events: none !important;
+        }
+        .modal .select2-container--bootstrap-5 {
+            width: 100% !important;
+            display: block;
+        }
         .action-dropdown-btn {
             display: inline-flex !important;
             align-items: center !important;
@@ -241,7 +258,7 @@
                                 }
                                 $prWarehouseIds = $existingPrItems->where('product_id', $item->product_id)->pluck('warehouse_id')->toArray();
                             @endphp
-                            <tr data-item-id="{{ $item->id }}" data-stocks="{{ json_encode($stocksMap) }}" data-planned="{{ $item->quantity_planned }}" data-reserved="{{ $item->quantity_reserved }}" data-issued="{{ $item->quantity_issued }}" data-pr-raised-warehouses="{{ json_encode($prWarehouseIds) }}">
+                            <tr data-item-id="{{ $item->id }}" data-stocks="{{ json_encode($stocksMap) }}" data-planned="{{ $item->quantity_planned }}" data-reserved="{{ $item->quantity_reserved }}" data-issued="{{ $item->quantity_issued }}" data-pr-raised-warehouses="{{ json_encode($prWarehouseIds) }}" data-track-batch="{{ $item->product->track_batch ? 1 : 0 }}" data-track-serial="{{ $item->product->track_serial_number ? 1 : 0 }}">
                                 <td class="text-center">
                                     <input type="checkbox" name="item_ids[]" value="{{ implode(',', $item->all_item_ids ?? [$item->id]) }}" class="form-check-input item-checkbox" disabled>
                                 </td>
@@ -255,20 +272,27 @@
                                     {{ (float) $item->quantity_issued }} {{ $item->uom?->code ?? $item->product?->uom?->code ?? 'PCS' }}
                                     @if((float) $item->quantity_issued > 0 && $slip->production_order_id)
                                         @php
+                                            $slipItemIds = $item->all_item_ids ?? [$item->id];
                                             $mrProdIssues = \App\Domains\Production\Models\ProductionOrderIssue::where('tenant_id', $slip->tenant_id)
                                                 ->where('production_order_id', $slip->production_order_id)
                                                 ->where('product_id', $item->product_id)
+                                                ->whereIn('requisition_slip_item_id', $slipItemIds)
                                                 ->where('quantity_issued', '>', 0)
                                                 ->with(['remnant:id,remnant_code', 'inventoryBatch:id,batch_number'])
-                                                ->get();
+                                                ->get()
+                                                ->groupBy(fn ($mpi) => $mpi->remnant_id ? 'r:' . $mpi->remnant_id : 'b:' . ($mpi->inventory_batch_id ?? 0));
                                         @endphp
                                         @if($mrProdIssues->isNotEmpty())
                                             <div class="d-flex flex-wrap gap-1 justify-content-center mt-1">
-                                                @foreach($mrProdIssues as $mpi)
+                                                @foreach($mrProdIssues as $group)
+                                                    @php
+                                                        $mpi = $group->first();
+                                                        $grpQty = (float) $group->sum('quantity_issued');
+                                                    @endphp
                                                     @if($mpi->remnant_id)
-                                                        <span class="badge bg-soft-info text-info fs-10">Remnant: {{ $mpi->remnant?->remnant_code ?? ('#' . $mpi->remnant_id) }}</span>
+                                                        <span class="badge bg-soft-info text-info fs-10">Remnant: {{ $mpi->remnant?->remnant_code ?? ('#' . $mpi->remnant_id) }} ({{ $grpQty }})</span>
                                                     @else
-                                                        <span class="badge bg-light text-dark border fs-10">Full Stock{{ $mpi->inventoryBatch ? ' · ' . $mpi->inventoryBatch->batch_number : '' }}</span>
+                                                        <span class="badge bg-light text-dark border fs-10">Full Stock{{ $mpi->inventoryBatch ? ' · ' . $mpi->inventoryBatch->batch_number : '' }} ({{ $grpQty }})</span>
                                                     @endif
                                                 @endforeach
                                             </div>
@@ -339,31 +363,36 @@
                 :centered="true"
             >
                 <div class="fs-13 text-dark">
-                    <div class="d-flex align-items-center gap-3 p-3 bg-light rounded border mb-3">
-                        <div class="avatar-text avatar-md bg-soft-primary text-primary">
-                            <i class="feather-package"></i>
+                    <div class="d-flex align-items-center justify-content-between gap-3 p-3 bg-light rounded border mb-3">
+                        <div class="d-flex align-items-center gap-3">
+                            <div class="avatar-text avatar-md bg-soft-primary text-primary">
+                                <i class="feather-package"></i>
+                            </div>
+                            <div>
+                                <h6 class="fw-bold text-dark mb-0">{{ $item->product->name }}</h6>
+                                <small class="text-muted font-monospace">{{ __('crm.sku_label') }} {{ $item->product->sku }}</small>
+                            </div>
                         </div>
-                        <div>
-                            <h6 class="fw-bold text-dark mb-0">{{ $item->product->name }}</h6>
-                            <small class="text-muted font-monospace">{{ __('crm.sku_label') }} {{ $item->product->sku }} | {{ __('crm.planned_label') }} {{ (float) $item->quantity_planned }}</small>
+                        <div class="d-flex gap-2 text-nowrap">
+                            <span class="badge bg-white text-dark border fw-semibold px-2.5 py-1.5">{{ __('crm.planned_label') }} {{ (float) $item->quantity_planned }}</span>
                         </div>
-                    </div>
-
-                    <div class="mb-3">
-                        <label class="form-label fs-11 fw-bold mb-1 text-muted">{{ __('crm.select_warehouse') }}</label>
-                        <select class="form-select form-select-sm reserve-warehouse-select" data-item-id="{{ $item->id }}" data-remaining="{{ $remainingToReserve }}" name="warehouse_id" onchange="updateReserveQtyLimit({{ $item->id }}, this, {{ $remainingToReserve }})">
-                            @foreach($warehouses as $wh)
-                                @php
-                                    $whAvail = \App\Domains\Inventory\Services\StockService::getAvailableStock($item->product_id, $wh->id);
-                                @endphp
-                                <option value="{{ $wh->id }}" data-avail="{{ $whAvail }}">
-                                    {{ __('crm.wh_available_qty', ['name' => $wh->name, 'qty' => (float)$whAvail]) }}
-                                </option>
-                            @endforeach
-                        </select>
                     </div>
 
                     @if($itemRemnants->isNotEmpty())
+                        <div class="mb-3">
+                            <label class="form-label fs-11 fw-bold text-uppercase mb-1 text-muted">{{ __('crm.select_warehouse') }}</label>
+                            <select class="form-select form-select-sm reserve-warehouse-select" data-item-id="{{ $item->id }}" data-remaining="{{ $remainingToReserve }}" name="warehouse_id" onchange="updateReserveQtyLimit({{ $item->id }}, this, {{ $remainingToReserve }})">
+                                @foreach($warehouses as $wh)
+                                    @php
+                                        $whAvail = \App\Domains\Inventory\Services\StockService::getAvailableStock($item->product_id, $wh->id);
+                                    @endphp
+                                    <option value="{{ $wh->id }}" data-avail="{{ $whAvail }}">
+                                        {{ __('crm.wh_available_qty', ['name' => $wh->name, 'qty' => (float)$whAvail]) }}
+                                    </option>
+                                @endforeach
+                            </select>
+                        </div>
+
                         @include('modules.inventory.remnants._source_picker', [
                             'pickerId' => 'mr-reserve-' . $item->id,
                             'remnants' => $itemRemnants,
@@ -375,9 +404,95 @@
                         ])
                         <input type="hidden" id="reserve-qty-input-{{ $item->id }}" name="quantity" value="0">
                     @else
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-8">
+                                <label class="form-label fs-11 fw-bold text-uppercase mb-1 text-muted">{{ __('crm.select_warehouse') }}</label>
+                                <select class="form-select form-select-sm reserve-warehouse-select" data-item-id="{{ $item->id }}" data-remaining="{{ $remainingToReserve }}" name="warehouse_id" onchange="updateReserveQtyLimit({{ $item->id }}, this, {{ $remainingToReserve }})">
+                                    @foreach($warehouses as $wh)
+                                        @php
+                                            $whAvail = \App\Domains\Inventory\Services\StockService::getAvailableStock($item->product_id, $wh->id);
+                                        @endphp
+                                        <option value="{{ $wh->id }}" data-avail="{{ $whAvail }}">
+                                            {{ __('crm.wh_available_qty', ['name' => $wh->name, 'qty' => (float)$whAvail]) }}
+                                        </option>
+                                    @endforeach
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label fs-11 fw-bold text-uppercase mb-1 text-muted">{{ __('crm.qty_to_reserve') ?? 'Qty to Reserve' }} <span class="text-lowercase fw-normal">(max: <span id="reserve-max-label-{{ $item->id }}" class="fw-bold text-dark">0</span>)</span></label>
+                                <input type="number" id="reserve-qty-input-{{ $item->id }}" name="quantity" class="form-control form-control-sm fw-semibold" step="0.0001" min="0.0001" oninput="renderModalSerialSelected('reserve', {{ $item->id }})" required>
+                            </div>
+                        </div>
+                    @endif
+
+                    @if($item->product->track_batch)
+                        @php
+                            $resBatches = ($availableBatchesByProduct ?? collect())->get($item->product_id, collect());
+                        @endphp
                         <div class="mb-3">
-                            <label class="form-label fs-11 fw-bold mb-1 text-muted">{{ __('crm.qty_to_reserve') ?? 'Qty to Reserve' }} (Max: <span id="reserve-max-label-{{ $item->id }}" class="fw-bold text-dark">0</span>)</label>
-                            <input type="number" id="reserve-qty-input-{{ $item->id }}" name="quantity" class="form-control" step="0.0001" min="0.0001" required>
+                            <label class="form-label fs-11 fw-bold text-uppercase mb-1 text-muted">Batch <span class="fw-normal text-lowercase">(optional — default Auto FIFO; scopes serial FIFO when selected)</span></label>
+                            <select class="form-select form-select-sm reserve-batch-select" id="reserve-batch-select-{{ $item->id }}" data-item-id="{{ $item->id }}" name="batch_id" onchange="filterModalSerials('reserve', {{ $item->id }})">
+                                <option value="">-- Auto (FIFO) --</option>
+                                @foreach($resBatches as $batch)
+                                    <option value="{{ $batch->id }}" data-warehouse-id="{{ $batch->warehouse_id }}">
+                                        {{ $batch->batch_number }}
+                                        @if($batch->expiry_date) · Exp: {{ $batch->expiry_date->format('Y-m-d') }} @endif
+                                        · Avail: {{ (float) $batch->available_qty }}
+                                    </option>
+                                @endforeach
+                            </select>
+                        </div>
+                    @endif
+
+                    @if($item->product->track_serial_number)
+                        @php
+                            $resSerials = ($availableSerialsByProduct ?? collect())->get($item->product_id, collect());
+                        @endphp
+                        <div class="mb-0 border rounded p-3 bg-light">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <label class="form-label fs-11 fw-bold text-uppercase mb-0 text-muted">Serial Numbers <span class="fw-normal text-lowercase">(optional — remaining auto-filled via FIFO)</span></label>
+                                <span class="badge bg-soft-info text-info fs-10 px-2 py-1" id="reserve-serial-count-{{ $item->id }}">Auto FIFO</span>
+                            </div>
+
+                            <div id="reserve-serial-selected-{{ $item->id }}" class="mb-2">
+                                <div class="py-1.5 px-2.5 bg-white rounded border border-dashed text-muted fs-11 reserve-serial-empty">
+                                    No serials pinned — all units will be auto-picked via FIFO.
+                                </div>
+                                <div class="d-flex flex-wrap gap-1.5 reserve-serial-chips"></div>
+                                <div class="reserve-serial-hidden-inputs"></div>
+                            </div>
+
+                            <div class="row g-2 align-items-center">
+                                <div class="col">
+                                    <select
+                                        id="reserve-serial-picker-{{ $item->id }}"
+                                        class="form-select form-select-sm reserve-serial-picker"
+                                        data-item-id="{{ $item->id }}"
+                                        data-select2-selector="default"
+                                        data-placeholder="-- Choose Serial Number --"
+                                        style="width: 100%;"
+                                    >
+                                        <option value="">-- Choose Serial Number --</option>
+                                        @foreach($resSerials as $sn)
+                                            @php
+                                                $snLabel = $sn->serial_number
+                                                    . ($sn->expiry_date ? ' · Exp: ' . $sn->expiry_date->format('Y-m-d') : '')
+                                                    . (($sn->current_quantity && (float) $sn->current_quantity != 1.0) ? ' · Qty: ' . (float) $sn->current_quantity : '');
+                                            @endphp
+                                            <option
+                                                value="{{ $sn->serial_number }}"
+                                                data-warehouse-id="{{ $sn->warehouse_id }}"
+                                                data-batch-id="{{ $sn->batch_id ?? '' }}"
+                                            >{{ $snLabel }}</option>
+                                        @endforeach
+                                    </select>
+                                </div>
+                                <div class="col-auto">
+                                    <button type="button" class="btn btn-sm btn-primary fw-semibold px-3" style="height: 36px;" onclick="addModalSerial('reserve', {{ $item->id }})">
+                                        <i class="feather-plus me-1"></i>Add
+                                    </button>
+                                </div>
+                            </div>
                         </div>
                     @endif
                 </div>
@@ -395,31 +510,37 @@
                 :centered="true"
             >
                 <div class="fs-13 text-dark">
-                    <div class="d-flex align-items-center gap-3 p-3 bg-light rounded border mb-3">
-                        <div class="avatar-text avatar-md bg-soft-success text-success">
-                            <i class="feather-check-circle"></i>
+                    <div class="d-flex align-items-center justify-content-between gap-3 p-3 bg-light rounded border mb-3">
+                        <div class="d-flex align-items-center gap-3">
+                            <div class="avatar-text avatar-md bg-soft-success text-success">
+                                <i class="feather-check-circle"></i>
+                            </div>
+                            <div>
+                                <h6 class="fw-bold text-dark mb-0">{{ $item->product->name }}</h6>
+                                <small class="text-muted font-monospace">{{ __('crm.sku_label') }} {{ $item->product->sku }}</small>
+                            </div>
                         </div>
-                        <div>
-                            <h6 class="fw-bold text-dark mb-0">{{ $item->product->name }}</h6>
-                            <small class="text-muted font-monospace">{{ __('crm.sku_label') }} {{ $item->product->sku }} | {{ __('crm.reserved_label') }} {{ (float) $item->quantity_reserved }} | {{ __('crm.planned_label') }} {{ (float) $item->quantity_planned }}</small>
+                        <div class="d-flex gap-2 text-nowrap">
+                            <span class="badge bg-white text-dark border fw-semibold px-2.5 py-1.5">{{ __('crm.reserved_label') }} {{ (float) $item->quantity_reserved }}</span>
+                            <span class="badge bg-white text-dark border fw-semibold px-2.5 py-1.5">{{ __('crm.planned_label') }} {{ (float) $item->quantity_planned }}</span>
                         </div>
-                    </div>
-
-                    <div class="mb-3">
-                        <label class="form-label fs-11 fw-bold mb-1 text-muted">{{ __('crm.select_warehouse') }}</label>
-                        <select class="form-select form-select-sm issue-warehouse-select" data-item-id="{{ $item->id }}" data-remaining-issue="{{ $remainingToIssue }}" data-reserved="{{ $item->quantity_reserved }}" name="warehouse_id" onchange="updateIssueQtyLimit({{ $item->id }}, this, {{ $remainingToIssue }}, {{ $item->quantity_reserved }})">
-                            @foreach($warehouses as $wh)
-                                @php
-                                    $whAvail = \App\Domains\Inventory\Services\StockService::getAvailableStock($item->product_id, $wh->id);
-                                @endphp
-                                <option value="{{ $wh->id }}" data-avail="{{ $whAvail }}" {{ $item->warehouse_id == $wh->id ? 'selected' : '' }}>
-                                    {{ __('crm.wh_available_qty', ['name' => $wh->name, 'qty' => (float)$whAvail]) }}
-                                </option>
-                            @endforeach
-                        </select>
                     </div>
 
                     @if($itemRemnants->isNotEmpty())
+                        <div class="mb-3">
+                            <label class="form-label fs-11 fw-bold text-uppercase mb-1 text-muted">{{ __('crm.select_warehouse') }}</label>
+                            <select class="form-select form-select-sm issue-warehouse-select" data-item-id="{{ $item->id }}" data-remaining-issue="{{ $remainingToIssue }}" data-reserved="{{ $item->quantity_reserved }}" name="warehouse_id" onchange="updateIssueQtyLimit({{ $item->id }}, this, {{ $remainingToIssue }}, {{ $item->quantity_reserved }})">
+                                @foreach($warehouses as $wh)
+                                    @php
+                                        $whAvail = \App\Domains\Inventory\Services\StockService::getAvailableStock($item->product_id, $wh->id);
+                                    @endphp
+                                    <option value="{{ $wh->id }}" data-avail="{{ $whAvail }}" {{ $item->warehouse_id == $wh->id ? 'selected' : '' }}>
+                                        {{ __('crm.wh_available_qty', ['name' => $wh->name, 'qty' => (float)$whAvail]) }}
+                                    </option>
+                                @endforeach
+                            </select>
+                        </div>
+
                         @include('modules.inventory.remnants._source_picker', [
                             'pickerId' => 'mr-issue-' . $item->id,
                             'remnants' => $itemRemnants,
@@ -431,15 +552,101 @@
                         ])
                         <input type="hidden" id="issue-qty-input-{{ $item->id }}" name="quantity" value="0">
                     @else
-                        <div class="mb-3">
-                            <label class="form-label fs-11 fw-bold mb-1 text-muted">{{ __('crm.qty_to_issue') ?? 'Qty to Issue' }} (Max: <span id="issue-max-label-{{ $item->id }}" class="fw-bold text-dark">0</span>)</label>
-                            <input type="number" id="issue-qty-input-{{ $item->id }}" name="quantity" class="form-control" step="0.0001" min="0.0001" required>
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-8">
+                                <label class="form-label fs-11 fw-bold text-uppercase mb-1 text-muted">{{ __('crm.select_warehouse') }}</label>
+                                <select class="form-select form-select-sm issue-warehouse-select" data-item-id="{{ $item->id }}" data-remaining-issue="{{ $remainingToIssue }}" data-reserved="{{ $item->quantity_reserved }}" name="warehouse_id" onchange="updateIssueQtyLimit({{ $item->id }}, this, {{ $remainingToIssue }}, {{ $item->quantity_reserved }})">
+                                    @foreach($warehouses as $wh)
+                                        @php
+                                            $whAvail = \App\Domains\Inventory\Services\StockService::getAvailableStock($item->product_id, $wh->id);
+                                        @endphp
+                                        <option value="{{ $wh->id }}" data-avail="{{ $whAvail }}" {{ $item->warehouse_id == $wh->id ? 'selected' : '' }}>
+                                            {{ __('crm.wh_available_qty', ['name' => $wh->name, 'qty' => (float)$whAvail]) }}
+                                        </option>
+                                    @endforeach
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label fs-11 fw-bold text-uppercase mb-1 text-muted">{{ __('crm.qty_to_issue') ?? 'Qty to Issue' }} <span class="text-lowercase fw-normal">(max: <span id="issue-max-label-{{ $item->id }}" class="fw-bold text-dark">0</span>)</span></label>
+                                <input type="number" id="issue-qty-input-{{ $item->id }}" name="quantity" class="form-control form-control-sm fw-semibold" step="0.0001" min="0.0001" oninput="renderIssueSerialSelected({{ $item->id }})" required>
+                            </div>
                         </div>
                     @endif
 
-                    <div class="mb-1">
-                        <label class="form-label fs-11 fw-bold mb-1 text-muted">{{ __('crm.remarks') }}</label>
-                        <input type="text" name="remarks" class="form-control" placeholder="{{ __('crm.issued_remarks_placeholder') }}">
+                    @if($item->product->track_batch)
+                        @php
+                            $itemBatches = ($availableBatchesByProduct ?? collect())->get($item->product_id, collect());
+                        @endphp
+                        <div class="mb-3">
+                            <label class="form-label fs-11 fw-bold text-uppercase mb-1 text-muted">Batch <span class="fw-normal text-lowercase">(optional — default Auto FIFO; scopes serial FIFO when selected)</span></label>
+                            <select class="form-select form-select-sm issue-batch-select" id="issue-batch-select-{{ $item->id }}" data-item-id="{{ $item->id }}" name="batch_id" onchange="filterIssueSerials({{ $item->id }})">
+                                <option value="">-- Auto (FIFO) --</option>
+                                @foreach($itemBatches as $batch)
+                                    <option value="{{ $batch->id }}" data-warehouse-id="{{ $batch->warehouse_id }}">
+                                        {{ $batch->batch_number }}
+                                        @if($batch->expiry_date) · Exp: {{ $batch->expiry_date->format('Y-m-d') }} @endif
+                                        · Avail: {{ (float) $batch->available_qty }}
+                                    </option>
+                                @endforeach
+                            </select>
+                        </div>
+                    @endif
+
+                    @if($item->product->track_serial_number)
+                        @php
+                            $itemSerials = ($availableSerialsByProduct ?? collect())->get($item->product_id, collect());
+                        @endphp
+                        <div class="mb-3 border rounded p-3 bg-light">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <label class="form-label fs-11 fw-bold text-uppercase mb-0 text-muted">Serial Numbers <span class="fw-normal text-lowercase">(optional — remaining auto-filled via FIFO)</span></label>
+                                <span class="badge bg-soft-info text-info fs-10 px-2 py-1" id="issue-serial-count-{{ $item->id }}">Auto FIFO</span>
+                            </div>
+
+                            <div id="issue-serial-selected-{{ $item->id }}" class="mb-2">
+                                <div class="py-1.5 px-2.5 bg-white rounded border border-dashed text-muted fs-11 issue-serial-empty">
+                                    No serials pinned — all units will be auto-picked via FIFO.
+                                </div>
+                                <div class="d-flex flex-wrap gap-1.5 issue-serial-chips"></div>
+                                <div class="issue-serial-hidden-inputs"></div>
+                            </div>
+
+                            <div class="row g-2 align-items-center">
+                                <div class="col">
+                                    <select
+                                        id="issue-serial-picker-{{ $item->id }}"
+                                        class="form-select form-select-sm issue-serial-picker"
+                                        data-item-id="{{ $item->id }}"
+                                        data-select2-selector="default"
+                                        data-placeholder="-- Choose Serial Number --"
+                                        style="width: 100%;"
+                                    >
+                                        <option value="">-- Choose Serial Number --</option>
+                                        @foreach($itemSerials as $sn)
+                                            @php
+                                                $snLabel = $sn->serial_number
+                                                    . ($sn->expiry_date ? ' · Exp: ' . $sn->expiry_date->format('Y-m-d') : '')
+                                                    . (($sn->current_quantity && (float) $sn->current_quantity != 1.0) ? ' · Qty: ' . (float) $sn->current_quantity : '');
+                                            @endphp
+                                            <option
+                                                value="{{ $sn->serial_number }}"
+                                                data-warehouse-id="{{ $sn->warehouse_id }}"
+                                                data-batch-id="{{ $sn->batch_id ?? '' }}"
+                                            >{{ $snLabel }}</option>
+                                        @endforeach
+                                    </select>
+                                </div>
+                                <div class="col-auto">
+                                    <button type="button" class="btn btn-sm btn-primary fw-semibold px-3" style="height: 36px;" onclick="addIssueSerial({{ $item->id }})">
+                                        <i class="feather-plus me-1"></i>Add
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    @endif
+
+                    <div class="mb-0">
+                        <label class="form-label fs-11 fw-bold text-uppercase mb-1 text-muted">{{ __('crm.remarks') }}</label>
+                        <input type="text" name="remarks" class="form-control form-control-sm" placeholder="{{ __('crm.issued_remarks_placeholder') }}">
                     </div>
                 </div>
             </x-ui.modal>
@@ -492,7 +699,7 @@
     <x-ui.modal
         id="confirmBulkActionModal"
         title="{{ __('crm.confirm_bulk_action') }}"
-        submitText="{{ __('crm.confirm_execute') }}"
+        :submitText="__('crm.confirm_execute')"
         formAction="{{ route('sales.material-requests.bulk-action', $slip->id) }}"
         :centered="true"
         size="lg"
@@ -503,6 +710,10 @@
 
             <div class="alert alert-info border py-2 mb-3">
                 <i class="feather-info me-1"></i> {{ __('crm.review_adjust_quantities_desc') }}
+            </div>
+
+            <div id="bulk-fifo-hint" class="alert alert-warning border py-2 mb-3 fs-12 d-none">
+                <i class="feather-layers me-1"></i> Tracked items use <strong>Auto (FIFO)</strong>. Need a specific batch or serial? Use the single <strong>Issue</strong> button.
             </div>
 
             <div class="table-responsive shadow-sm border rounded" style="max-height: 350px; overflow-y: auto; overflow-x: hidden !important;">
@@ -540,6 +751,9 @@
             $input.attr('max', maxVal);
             $input.val(maxVal > 0 ? maxVal : '');
             $(`#reserve-max-label-${itemId}`).text(maxVal);
+
+            filterModalBatches('reserve', itemId, select.value);
+            filterModalSerials('reserve', itemId, select.value);
         }
 
         function updateIssueQtyLimit(itemId, select, remainingToIssue, reservedQty) {
@@ -555,7 +769,180 @@
             $input.attr('max', maxVal);
             $input.val(maxVal > 0 ? maxVal : '');
             $(`#issue-max-label-${itemId}`).text(maxVal);
+
+            filterModalBatches('issue', itemId, select.value);
+            filterModalSerials('issue', itemId, select.value);
         }
+
+        function filterModalBatches(mode, itemId, warehouseId) {
+            const $batchSel = $(`#${mode}-batch-select-${itemId}`);
+            if (!$batchSel.length) return;
+            const wh = String(warehouseId || '');
+            let resetSelection = false;
+            $batchSel.find('option').each(function () {
+                const optWh = $(this).data('warehouse-id');
+                if (optWh === undefined || optWh === '') {
+                    $(this).prop('hidden', false).prop('disabled', false);
+                    return;
+                }
+                const match = !wh || String(optWh) === wh;
+                $(this).prop('hidden', !match).prop('disabled', !match);
+                if (!match && $(this).is(':selected')) {
+                    resetSelection = true;
+                }
+            });
+            if (resetSelection) {
+                $batchSel.val('');
+            }
+        }
+
+        function filterIssueBatches(itemId, warehouseId) { filterModalBatches('issue', itemId, warehouseId); }
+
+        window.__mrSerialOptions = window.__mrSerialOptions || {};
+        window.__mrSelectedSerials = window.__mrSelectedSerials || {};
+
+        function mrSerialKey(mode, itemId) {
+            return `${mode}:${itemId}`;
+        }
+
+        function cacheModalSerialOptions(mode, itemId) {
+            const key = mrSerialKey(mode, itemId);
+            const $sel = $(`#${mode}-serial-picker-${itemId}`);
+            if (!$sel.length || window.__mrSerialOptions[key]) return;
+            window.__mrSerialOptions[key] = $sel.find('option').filter(function () {
+                return $(this).val() !== '';
+            }).map(function () {
+                return {
+                    value: String($(this).val()),
+                    text: $(this).text(),
+                    warehouseId: String($(this).data('warehouse-id') || ''),
+                    batchId: String($(this).data('batch-id') || ''),
+                };
+            }).get();
+        }
+
+        function initModalSerialPicker(mode, itemId) {
+            const $sel = $(`#${mode}-serial-picker-${itemId}`);
+            if (!$sel.length || typeof $.fn.select2 !== 'function') return;
+            cacheModalSerialOptions(mode, itemId);
+            const $modal = $(`#${mode}Modal-${itemId}`);
+            const $dropdownParent = $modal.find('.modal-content').length ? $modal.find('.modal-content') : $modal;
+
+            if ($sel.hasClass('select2-hidden-accessible')) {
+                $sel.select2('destroy');
+            }
+            $sel.select2({
+                theme: 'bootstrap-5',
+                dropdownParent: $dropdownParent,
+                width: '100%',
+                placeholder: '-- Choose Serial Number --',
+                allowClear: false,
+                closeOnSelect: true,
+            });
+        }
+
+        function filterModalSerials(mode, itemId, warehouseId) {
+            const key = mrSerialKey(mode, itemId);
+            const $sel = $(`#${mode}-serial-picker-${itemId}`);
+            if (!$sel.length) return;
+            cacheModalSerialOptions(mode, itemId);
+            const wh = String(warehouseId !== undefined ? warehouseId : ($(`#${mode}Modal-${itemId} input[type="hidden"][name="warehouse_id"]`).val() || $(`#${mode}Modal-${itemId} select.${mode}-warehouse-select`).val() || ''));
+            const batchId = String($(`#${mode}-batch-select-${itemId}`).val() || '');
+            const selected = window.__mrSelectedSerials[key] || [];
+
+            const validSelected = selected.filter(function (val) {
+                const opt = (window.__mrSerialOptions[key] || []).find(o => o.value === val);
+                if (!opt) return false;
+                return (!wh || opt.warehouseId === wh) && (!batchId || opt.batchId === batchId);
+            });
+            window.__mrSelectedSerials[key] = validSelected;
+
+            $sel.empty().append(new Option('-- Choose Serial Number --', '', true, false));
+            (window.__mrSerialOptions[key] || []).forEach(function (opt) {
+                const matchWh = !wh || opt.warehouseId === wh;
+                const matchBatch = !batchId || opt.batchId === batchId;
+                const alreadyAdded = validSelected.includes(opt.value);
+                if (matchWh && matchBatch && !alreadyAdded) {
+                    $sel.append(new Option(opt.text, opt.value, false, false));
+                }
+            });
+
+            if (typeof $.fn.select2 === 'function') {
+                initModalSerialPicker(mode, itemId);
+            }
+            $sel.val('').trigger('change.select2');
+            renderModalSerialSelected(mode, itemId);
+        }
+
+        function addModalSerial(mode, itemId) {
+            const key = mrSerialKey(mode, itemId);
+            const $sel = $(`#${mode}-serial-picker-${itemId}`);
+            if (!$sel.length) return;
+            const val = String($sel.val() || '').trim();
+            if (!val) return;
+            window.__mrSelectedSerials[key] = window.__mrSelectedSerials[key] || [];
+            if (!window.__mrSelectedSerials[key].includes(val)) {
+                window.__mrSelectedSerials[key].push(val);
+            }
+            filterModalSerials(mode, itemId);
+        }
+
+        function removeModalSerial(mode, itemId, val) {
+            const key = mrSerialKey(mode, itemId);
+            const list = window.__mrSelectedSerials[key] || [];
+            window.__mrSelectedSerials[key] = list.filter(v => v !== String(val));
+            filterModalSerials(mode, itemId);
+        }
+
+        function renderModalSerialSelected(mode, itemId) {
+            const key = mrSerialKey(mode, itemId);
+            const $wrap = $(`#${mode}-serial-selected-${itemId}`);
+            const $badge = $(`#${mode}-serial-count-${itemId}`);
+            if (!$wrap.length) return;
+            const selected = window.__mrSelectedSerials[key] || [];
+            const $empty = $wrap.find(`.${mode}-serial-empty`);
+            const $chips = $wrap.find(`.${mode}-serial-chips`).empty();
+            const $hidden = $wrap.find(`.${mode}-serial-hidden-inputs`).empty();
+
+            if (selected.length === 0) {
+                $empty.removeClass('d-none');
+                $badge.removeClass('bg-soft-primary text-primary bg-soft-danger text-danger').addClass('bg-soft-info text-info').text('Auto FIFO');
+                return;
+            }
+
+            $empty.addClass('d-none');
+            const targetQty = Math.ceil(parseFloat($(`#${mode}-qty-input-${itemId}`).val()) || 0);
+            const remainingFifo = Math.max(0, targetQty - selected.length);
+            if (targetQty > 0 && remainingFifo > 0) {
+                $badge.removeClass('bg-soft-info text-info bg-soft-danger text-danger').addClass('bg-soft-primary text-primary').text(`${selected.length} picked · ${remainingFifo} FIFO`);
+            } else if (targetQty > 0 && selected.length > targetQty) {
+                $badge.removeClass('bg-soft-info text-info bg-soft-primary text-primary').addClass('bg-soft-danger text-danger').text(`${selected.length} picked (max ${targetQty})`);
+            } else {
+                $badge.removeClass('bg-soft-info text-info bg-soft-danger text-danger').addClass('bg-soft-primary text-primary').text(`${selected.length} selected`);
+            }
+            selected.forEach(function (val) {
+                const opt = (window.__mrSerialOptions[key] || []).find(o => o.value === val);
+                const label = opt ? opt.text : val;
+                $chips.append(
+                    $('<span>', { class: 'badge bg-white text-dark border d-inline-flex align-items-center gap-1 px-2 py-1 fs-11 font-monospace shadow-xs' })
+                        .append($('<span>').text(label))
+                        .append(
+                            $('<button>', {
+                                type: 'button',
+                                class: 'btn-close btn-close-sm ms-1',
+                                style: 'width: 0.45rem; height: 0.45rem;',
+                                title: 'Remove',
+                            }).on('click', function () { removeModalSerial(mode, itemId, val); })
+                        )
+                );
+                $hidden.append($('<input>', { type: 'hidden', name: 'serial_numbers[]', value: val }));
+            });
+        }
+
+        function filterIssueSerials(itemId, warehouseId) { filterModalSerials('issue', itemId, warehouseId); }
+        function addIssueSerial(itemId) { addModalSerial('issue', itemId); }
+        function removeIssueSerial(itemId, val) { removeModalSerial('issue', itemId, val); }
+        function renderIssueSerialSelected(itemId) { renderModalSerialSelected('issue', itemId); }
 
         $(document).ready(function () {
             $('.reserve-warehouse-select').each(function () {
@@ -569,6 +956,20 @@
                 const remaining = parseFloat($(this).data('remaining-issue')) || 0.0;
                 const reserved = parseFloat($(this).data('reserved')) || 0.0;
                 updateIssueQtyLimit(itemId, this, remaining, reserved);
+            });
+
+            $('.reserve-serial-picker').each(function () {
+                initModalSerialPicker('reserve', $(this).data('item-id'));
+            });
+            $('.issue-serial-picker').each(function () {
+                initModalSerialPicker('issue', $(this).data('item-id'));
+            });
+
+            $(document).on('shown.bs.modal', 'div[id^="reserveModal-"], div[id^="issueModal-"]', function () {
+                const mode = this.id.startsWith('reserveModal-') ? 'reserve' : 'issue';
+                $(this).find(`.${mode}-serial-picker`).each(function () {
+                    initModalSerialPicker(mode, $(this).data('item-id'));
+                });
             });
 
             // Advanced Grid-based Bulk Action Logic
@@ -894,12 +1295,15 @@
 
                 $('#confirmBulkActionModalLabel').text(`Confirm Bulk ${actionLabel}`);
 
+                let hasTrackedIssueItem = false;
+
                 $checked.each(function () {
                     const $row = $(this).closest('tr');
                     const itemId = $row.data('item-id');
                     const itemIdsStr = $row.find('.item-checkbox').val();
                     const productName = $row.find('td:nth-child(2) div.fw-bold').text();
                     const sku = $row.find('td:nth-child(2) div.text-muted').text();
+                    const isTracked = String($row.data('track-batch')) === '1' || String($row.data('track-serial')) === '1';
                     const stocks = $row.data('stocks') || {};
                     const warehouseStock = parseFloat(stocks[warehouseId]) || 0.0;
                     
@@ -920,6 +1324,9 @@
                     } else if (action === 'issue') {
                         maxVal = Math.min(remainingToIssue, reserved + warehouseStock);
                         defaultQty = maxVal;
+                        if (isTracked) {
+                            hasTrackedIssueItem = true;
+                        }
                     } else if (action === 'indent') {
                         maxVal = shortageQty;
                         defaultQty = maxVal;
@@ -928,12 +1335,16 @@
                     // Add hidden item ID input
                     $hiddenFields.append($('<input>', { type: 'hidden', name: 'item_ids[]', value: itemIdsStr }));
 
+                    const fifoBadge = (action === 'issue' && isTracked)
+                        ? '<span class="badge bg-soft-info text-info ms-1 fs-10">Auto FIFO</span>'
+                        : '';
+
                     // Build table row
                     const trHtml = `
                         <tr>
                             <td>
                                 <div class="fw-bold">${productName}</div>
-                                <small class="text-muted font-monospace">${sku}</small>
+                                <small class="text-muted font-monospace">${sku}</small>${fifoBadge}
                             </td>
                             <td class="text-center font-monospace">${action === 'indent' ? '—' : warehouseStock}</td>
                             <td class="text-center">
@@ -943,6 +1354,8 @@
                     `;
                     $tbody.append(trHtml);
                 });
+
+                $('#bulk-fifo-hint').toggleClass('d-none', !hasTrackedIssueItem);
 
                 // Show modal
                 const modal = new bootstrap.Modal(document.getElementById('confirmBulkActionModal'));

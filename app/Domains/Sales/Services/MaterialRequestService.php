@@ -17,9 +17,96 @@ use InvalidArgumentException;
 
 class MaterialRequestService
 {
-    public function reserve(int $tenantId, int $itemId, float $quantity, ?int $requestedWh): float
+    /**
+     * Validate manually selected serials and auto-fill any remaining qty via FIFO
+     * (scoped strictly to the selected batch when one is provided).
+     *
+     * @return array{serials: array<int, string>, batch_id: ?int}
+     */
+    private function resolveSerialSelectionWithFifo(
+        int $tenantId,
+        int $productId,
+        int $warehouseId,
+        float $quantity,
+        ?int $batchId,
+        array $serialNumbers
+    ): array {
+        $resolvedSerials = array_values(array_unique(array_filter(array_map(fn ($v) => trim((string) $v), $serialNumbers), fn ($v) => $v !== '')));
+        $product = \App\Domains\Inventory\Models\Product::withoutGlobalScopes()->with('uom')->find($productId);
+
+        if (!$product || !$product->track_serial_number) {
+            return ['serials' => $resolvedSerials, 'batch_id' => $batchId];
+        }
+
+        $isContinuous = !empty($product->serial_sizing_mode)
+            || in_array(strtolower((string) ($product->uom?->code ?? '')), ['mtr', 'm', 'cm', 'mm', 'ft', 'in', 'kg', 'g', 'ltr', 'l', 'sq.m', 'sqm', 'sq.ft', 'sqft'], true);
+        if ($isContinuous) {
+            return ['serials' => $resolvedSerials, 'batch_id' => $batchId];
+        }
+
+        $need = (int) ceil($quantity);
+
+        if (count($resolvedSerials) > $need) {
+            throw new InvalidArgumentException("Selected " . count($resolvedSerials) . " serial number(s), which exceeds the quantity of {$need}.");
+        }
+
+        if ($batchId && !empty($resolvedSerials)) {
+            $validInBatch = \App\Domains\Inventory\Models\SerialNumber::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('product_id', $productId)
+                ->where('warehouse_id', $warehouseId)
+                ->where('batch_id', $batchId)
+                ->whereRaw('LOWER(status) = ?', ['available'])
+                ->whereIn('serial_number', $resolvedSerials)
+                ->pluck('serial_number')
+                ->all();
+            $invalid = array_values(array_diff($resolvedSerials, $validInBatch));
+            if (!empty($invalid)) {
+                throw new InvalidArgumentException('Selected serial(s) do not belong to the chosen batch or are not available: ' . implode(', ', $invalid));
+            }
+        }
+
+        $missing = $need - count($resolvedSerials);
+        if ($missing > 0) {
+            $fifoRows = \App\Domains\Inventory\Models\SerialNumber::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('product_id', $productId)
+                ->where('warehouse_id', $warehouseId)
+                ->whereRaw('LOWER(status) = ?', ['available'])
+                ->when($batchId, fn ($q) => $q->where('batch_id', $batchId))
+                ->when(!empty($resolvedSerials), fn ($q) => $q->whereNotIn('serial_number', $resolvedSerials))
+                ->orderByRaw('expiry_date IS NULL, expiry_date ASC')
+                ->orderByRaw('manufacturing_date IS NULL, manufacturing_date ASC')
+                ->orderBy('id')
+                ->limit($missing)
+                ->get(['serial_number', 'batch_id']);
+
+            if ($fifoRows->count() < $missing && $batchId) {
+                throw new InvalidArgumentException("Not enough available serial numbers in the selected batch to fill the remaining {$missing} unit(s). Found: {$fifoRows->count()}.");
+            }
+
+            $resolvedSerials = array_merge($resolvedSerials, $fifoRows->pluck('serial_number')->values()->all());
+        }
+
+        if (!$batchId && !empty($resolvedSerials)) {
+            $bIds = \App\Domains\Inventory\Models\SerialNumber::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('product_id', $productId)
+                ->whereIn('serial_number', $resolvedSerials)
+                ->pluck('batch_id')
+                ->filter()
+                ->unique();
+            if ($bIds->count() === 1) {
+                $batchId = (int) $bIds->first();
+            }
+        }
+
+        return ['serials' => $resolvedSerials, 'batch_id' => $batchId];
+    }
+
+    public function reserve(int $tenantId, int $itemId, float $quantity, ?int $requestedWh, ?int $batchId = null, array $serialNumbers = []): float
     {
-        return DB::transaction(function () use ($tenantId, $itemId, $quantity, $requestedWh) {
+        return DB::transaction(function () use ($tenantId, $itemId, $quantity, $requestedWh, $batchId, $serialNumbers) {
             $item = ProductionRequisitionSlipItem::lockForUpdate()->findOrFail($itemId);
             $slip = $item->slip;
 
@@ -50,6 +137,17 @@ class MaterialRequestService
                 throw new InvalidArgumentException('No available stock in the selected warehouse to reserve.');
             }
 
+            $resolvedPick = $this->resolveSerialSelectionWithFifo(
+                $tenantId,
+                (int) $item->product_id,
+                (int) $warehouseId,
+                $qtyToReserve,
+                $batchId,
+                $serialNumbers
+            );
+            $resolvedSerials = $resolvedPick['serials'];
+            $batchId = $resolvedPick['batch_id'];
+
             if ($slip->isMaintenance()) {
                 StockService::reserveStock(
                     $tenantId,
@@ -58,7 +156,10 @@ class MaterialRequestService
                     $qtyToReserve,
                     'MaintenanceWorkOrder',
                     $slip->maintenance_work_order_id,
-                    $item->id
+                    $item->id,
+                    null,
+                    $resolvedSerials,
+                    $batchId
                 );
 
                 // Sequentially allocate reserve across matching items of this product
@@ -89,7 +190,10 @@ class MaterialRequestService
                 $qtyToReserve,
                 'Production Order',
                 $slip->production_order_id,
-                $item->id
+                $item->id,
+                null,
+                $resolvedSerials,
+                $batchId
             );
 
             $poReservation = ProductionOrderReservation::firstOrCreate(
@@ -131,9 +235,9 @@ class MaterialRequestService
         });
     }
 
-    public function issue(int $tenantId, int $itemId, float $quantity, ?int $warehouseId, ?string $remarks): float
+    public function issue(int $tenantId, int $itemId, float $quantity, ?int $warehouseId, ?string $remarks, ?int $batchId = null, array $serialNumbers = []): float
     {
-        return DB::transaction(function () use ($tenantId, $itemId, $quantity, $warehouseId, $remarks) {
+        return DB::transaction(function () use ($tenantId, $itemId, $quantity, $warehouseId, $remarks, $batchId, $serialNumbers) {
             $item = ProductionRequisitionSlipItem::lockForUpdate()->findOrFail($itemId);
             $slip = $item->slip;
 
@@ -170,13 +274,33 @@ class MaterialRequestService
             }
 
             if ($slip->isMaintenance()) {
+                $remRel = $quantity;
+                foreach ($sameProductItems as $pItem) {
+                    if ($remRel <= 0) break;
+                    $relQty = min($remRel, (float) $pItem->quantity_reserved);
+                    if ($relQty > 0) {
+                        StockService::releaseStock(
+                            $tenantId,
+                            $item->product_id,
+                            $resolvedWarehouseId,
+                            $relQty,
+                            'MaintenanceWorkOrder',
+                            (int) $slip->maintenance_work_order_id,
+                            $pItem->id
+                        );
+                        $remRel -= $relQty;
+                    }
+                }
+
                 $stockTxn = StockService::recordOutflow(
                     $tenantId,
                     $item->product_id,
                     $resolvedWarehouseId,
                     $quantity,
                     'MaintenanceWorkOrder',
-                    $slip->maintenance_work_order_id
+                    $slip->maintenance_work_order_id,
+                    $serialNumbers,
+                    $batchId
                 );
 
                 // Sequentially allocate issue quantity across matching items of this product
@@ -253,17 +377,51 @@ class MaterialRequestService
                 return $quantity;
             }
 
+            $remRel = $quantity;
+            foreach ($sameProductItems as $pItem) {
+                if ($remRel <= 0) break;
+                $relQty = min($remRel, (float) $pItem->quantity_reserved);
+                if ($relQty > 0) {
+                    StockService::releaseStock(
+                        $tenantId,
+                        $item->product_id,
+                        $resolvedWarehouseId,
+                        $relQty,
+                        'Production Order',
+                        (int) $slip->production_order_id,
+                        $pItem->id
+                    );
+                    $remRel -= $relQty;
+                }
+            }
+
+            // Validate manual serials and auto-fill any remaining qty via FIFO (scoped to selected batch when set)
+            $resolvedPick = $this->resolveSerialSelectionWithFifo(
+                $tenantId,
+                (int) $item->product_id,
+                (int) $resolvedWarehouseId,
+                $quantity,
+                $batchId,
+                $serialNumbers
+            );
+            $resolvedSerials = $resolvedPick['serials'];
+            $batchId = $resolvedPick['batch_id'];
+
             $stockTxn = StockService::recordOutflow(
                 $tenantId,
                 $item->product_id,
                 $resolvedWarehouseId,
                 $quantity,
                 $slip->isRework() ? 'ReworkOrder' : 'Production Order',
-                $slip->isRework() ? $slip->rework_order_id : $slip->production_order_id
+                $slip->isRework() ? $slip->rework_order_id : $slip->production_order_id,
+                $resolvedSerials,
+                $batchId,
+                $item->id
             );
 
             // Sequentially allocate issue quantity across matching items of this product
             $remIssue = $quantity;
+            $totalFromRes = 0.0;
             foreach ($sameProductItems as $pItem) {
                 if ($remIssue <= 0) break;
 
@@ -276,6 +434,7 @@ class MaterialRequestService
                     $pItem->quantity_issued += $alloc;
                     $pItem->save();
 
+                    $totalFromRes += $qtyFromRes;
                     $remIssue -= $alloc;
                 }
             }
@@ -300,6 +459,12 @@ class MaterialRequestService
                 ? 'rework'
                 : (in_array($item->line_type ?? $slip->slip_type ?? 'planned', ['ad_hoc', 'scrap_replacement', 'replenishment'], true) ? 'additional' : 'standard');
 
+            $allocations = $stockTxn?->consumed_allocations ?? [];
+            $primaryBatchId = $batchId ?: ($stockTxn?->batch_id ?: (!empty($allocations) ? ($allocations[0]['batch_id'] ?? null) : null));
+            $issuedSerialStrings = !empty($stockTxn?->consumed_serial_ids)
+                ? \App\Domains\Inventory\Models\SerialNumber::whereIn('id', $stockTxn->consumed_serial_ids)->pluck('serial_number')->values()->all()
+                : (!empty($resolvedSerials) ? array_values($resolvedSerials) : null);
+
             $issueId = DB::table('production_order_issues')->insertGetId([
                 'tenant_id'                => $tenantId,
                 'company_id'               => $companyId,
@@ -311,6 +476,8 @@ class MaterialRequestService
                 'rework_operation_id'      => $item->rework_operation_id,
                 'product_id'               => $item->product_id,
                 'warehouse_id'             => $resolvedWarehouseId,
+                'inventory_batch_id'       => $primaryBatchId,
+                'serial_numbers'           => $issuedSerialStrings !== null ? json_encode($issuedSerialStrings) : null,
                 'quantity_issued'          => $quantity,
                 'issue_type'               => $issueType,
                 'issued_at'                => now(),
@@ -351,7 +518,9 @@ class MaterialRequestService
 
             if ($poReservation) {
                 $poReservation->increment('quantity_issued', $quantity);
-                $poReservation->decrement('quantity_reserved', min($quantity, $poReservation->quantity_reserved));
+                if ($totalFromRes > 0) {
+                    $poReservation->decrement('quantity_reserved', min($totalFromRes, (float) $poReservation->quantity_reserved));
+                }
             }
 
             $this->updateSlipStatus($slip);

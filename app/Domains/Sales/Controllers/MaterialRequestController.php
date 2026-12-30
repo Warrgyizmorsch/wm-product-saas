@@ -137,7 +137,37 @@ class MaterialRequestController extends Controller
             ->get()
             ->groupBy('product_id');
 
-        return view('modules.sales.material-requests.show', compact('slip', 'items', 'warehouses', 'existingPrItems', 'availableRemnantsByProduct'));
+        $batchProductIds = $items->filter(fn ($i) => (bool) ($i->product?->track_batch))->pluck('product_id')->unique()->values()->all();
+        $availableBatchesByProduct = empty($batchProductIds) ? collect() : \App\Domains\Inventory\Models\Batch::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->whereIn('product_id', $batchProductIds)
+            ->where('available_qty', '>', 0)
+            ->orderByRaw('expiry_date IS NULL, expiry_date ASC')
+            ->orderByRaw('manufacturing_date IS NULL, manufacturing_date ASC')
+            ->orderBy('id')
+            ->get(['id', 'product_id', 'warehouse_id', 'batch_number', 'available_qty', 'expiry_date'])
+            ->groupBy('product_id');
+
+        $serialProductIds = $items->filter(fn ($i) => (bool) ($i->product?->track_serial_number))->pluck('product_id')->unique()->values()->all();
+        $availableSerialsByProduct = empty($serialProductIds) ? collect() : \App\Domains\Inventory\Models\SerialNumber::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->whereIn('product_id', $serialProductIds)
+            ->whereRaw('LOWER(status) = ?', ['available'])
+            ->orderByRaw('expiry_date IS NULL, expiry_date ASC')
+            ->orderByRaw('manufacturing_date IS NULL, manufacturing_date ASC')
+            ->orderBy('id')
+            ->get(['id', 'product_id', 'warehouse_id', 'batch_id', 'serial_number', 'current_quantity', 'expiry_date'])
+            ->groupBy('product_id');
+
+        return view('modules.sales.material-requests.show', compact(
+            'slip',
+            'items',
+            'warehouses',
+            'existingPrItems',
+            'availableRemnantsByProduct',
+            'availableBatchesByProduct',
+            'availableSerialsByProduct'
+        ));
     }
 
     public function reserve(Request $request, int $itemId)
@@ -155,8 +185,10 @@ class MaterialRequestController extends Controller
 
         if ($sourceMode !== 'remnants') {
             $request->validate([
-                'quantity'     => 'required|numeric|min:0.0001',
-                'warehouse_id' => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('warehouses', 'id')->where('tenant_id', $tenantId)],
+                'quantity'       => 'required|numeric|min:0.0001',
+                'warehouse_id'   => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('warehouses', 'id')->where('tenant_id', $tenantId)],
+                'batch_id'       => 'nullable|integer',
+                'serial_numbers' => 'nullable',
             ]);
         }
 
@@ -185,11 +217,24 @@ class MaterialRequestController extends Controller
                 : ($sourceMode === 'full' ? (float) $request->input('quantity') : 0.0);
 
             if ($fullQty > 0) {
+                $batchId = $request->filled('batch_id') ? (int) $request->input('batch_id') : null;
+                $rawSerials = $request->input('serial_numbers', []);
+                if (is_string($rawSerials)) {
+                    $serialNumbers = preg_split('/[\r\n,]+/', $rawSerials) ?: [];
+                } elseif (is_array($rawSerials)) {
+                    $serialNumbers = $rawSerials;
+                } else {
+                    $serialNumbers = [];
+                }
+                $serialNumbers = array_values(array_filter(array_map(fn ($v) => trim((string) $v), $serialNumbers), fn ($v) => $v !== ''));
+
                 $reserved = $this->requestService->reserve(
                     $tenantId,
                     $itemId,
                     $fullQty,
-                    $request->input('warehouse_id')
+                    $request->input('warehouse_id'),
+                    $batchId,
+                    $serialNumbers
                 );
                 $totalReserved = round($totalReserved + $reserved, 4);
             }
@@ -215,9 +260,11 @@ class MaterialRequestController extends Controller
 
         if ($sourceMode !== 'remnants') {
             $request->validate([
-                'quantity'     => 'required|numeric|min:0.0001',
-                'warehouse_id' => 'nullable|integer',
-                'remarks'      => 'nullable|string',
+                'quantity'       => 'required|numeric|min:0.0001',
+                'warehouse_id'   => 'nullable|integer',
+                'remarks'        => 'nullable|string',
+                'batch_id'       => 'nullable|integer',
+                'serial_numbers' => 'nullable',
             ]);
         }
 
@@ -304,12 +351,25 @@ class MaterialRequestController extends Controller
                 : ($sourceMode === 'full' ? (float) $request->input('quantity') : 0.0);
 
             if ($fullQty > 0) {
+                $batchId = $request->filled('batch_id') ? (int) $request->input('batch_id') : null;
+                $rawSerials = $request->input('serial_numbers', []);
+                if (is_string($rawSerials)) {
+                    $serialNumbers = preg_split('/[\r\n,]+/', $rawSerials) ?: [];
+                } elseif (is_array($rawSerials)) {
+                    $serialNumbers = $rawSerials;
+                } else {
+                    $serialNumbers = [];
+                }
+                $serialNumbers = array_values(array_filter(array_map(fn ($v) => trim((string) $v), $serialNumbers), fn ($v) => $v !== ''));
+
                 $issued = $this->requestService->issue(
                     $tenantId,
                     $itemId,
                     $fullQty,
                     $request->input('warehouse_id'),
-                    $request->input('remarks')
+                    $request->input('remarks'),
+                    $batchId,
+                    $serialNumbers
                 );
                 $totalIssued = round($totalIssued + $issued, 4);
             }
