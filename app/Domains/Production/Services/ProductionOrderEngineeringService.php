@@ -450,6 +450,15 @@ class ProductionOrderEngineeringService
             ];
         }
 
+        $wipSrcIds = $bom->wipSourceOpIds($op);
+        $wipSources = $wipSrcIds !== []
+            ? $bom->routing?->operations?->whereIn('id', $wipSrcIds)->sortBy('sequence')->map(fn (RoutingOperation $s) => [
+                'id' => (int) $s->id,
+                'operation_number' => $s->operation_number ?: ('OP-' . $s->sequence),
+                'name' => $s->name,
+            ])->values()->all()
+            : [];
+
         return [
             'id'                         => $op->id,
             'operation_number'           => $op->operation_number,
@@ -466,6 +475,7 @@ class ProductionOrderEngineeringService
             'setup_time_per_piece_minutes' => (float) ($op->setup_time_per_piece_minutes ?? 0),
             'processing_time_minutes'    => (float) $op->processing_time_minutes,
             'expected_yield_percentage'  => $op->expected_yield_percentage !== null ? (float) $op->expected_yield_percentage : null,
+            'wip_sources'                => $wipSources,
             'material_slots'             => $slots,
             'default_selected_material_ids' => array_map(fn ($s) => $s['primary_material_id'], $slots),
         ];

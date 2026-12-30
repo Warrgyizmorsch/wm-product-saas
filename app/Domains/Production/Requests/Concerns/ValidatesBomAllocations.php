@@ -404,9 +404,25 @@ trait ValidatesBomAllocations
                 }
             }
 
-            // Hard-block stranded WIP on SAVE when the form explicitly submits operation_wip_sources
+            // Hard-block stranded WIP AND duplicate WIP consumers on SAVE when the form submits operation_wip_sources
             if ($wipSourcesInput !== null && $primaryOps->count() >= 2) {
-                $consumedIds = collect($resolvedWipSources)->flatten()->unique()->all();
+                $primaryById = $primaryOps->keyBy('id');
+                $claimedBy = [];
+                foreach ($primaryOps as $consumerOp) {
+                    foreach ($resolvedWipSources[(int) $consumerOp->id] ?? [] as $srcId) {
+                        if (isset($claimedBy[$srcId])) {
+                            $srcOp = $primaryById->get($srcId);
+                            $otherOp = $claimedBy[$srcId];
+                            $validator->errors()->add(
+                                "operation_wip_sources.{$consumerOp->id}",
+                                "Duplicate WIP consumer: Op {$srcOp?->operation_number} ({$srcOp?->name}) output is already consumed by Op {$otherOp->operation_number} ({$otherOp->name}). Each operation's WIP can only flow into one downstream operation."
+                            );
+                        } else {
+                            $claimedBy[$srcId] = $consumerOp;
+                        }
+                    }
+                }
+                $consumedIds = array_keys($claimedBy);
                 $lastIdx = $primaryOps->count() - 1;
                 foreach ($primaryOps as $idx => $op) {
                     if ($idx === $lastIdx) {

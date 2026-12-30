@@ -624,8 +624,18 @@
                                                 @if ($op->is_external)
                                                     <span class="badge bg-soft-danger text-danger fs-10 text-uppercase">{{ __('production.outsourced') ?? 'Outsourced' }}</span>
                                                 @endif
-                                                @if ($bom->usesPreviousOpOutput($op))
-                                                    {{-- TF-01 --}}
+                                                @php
+                                                    $wipSrcIds = $bom->wipSourceOpIds($op);
+                                                    $wipSrcLabels = $wipSrcIds !== []
+                                                        ? $bom->routing->operations->whereIn('id', $wipSrcIds)->sortBy('sequence')->map(fn ($s) => ($s->operation_number ?: ('OP-' . $s->sequence)) . ' ' . $s->name)->values()->all()
+                                                        : [];
+                                                @endphp
+                                                @if (!empty($wipSrcLabels))
+                                                    {{-- TF-01: show exact upstream WIP source operation(s) --}}
+                                                    <span class="badge bg-soft-info text-info fs-10" title="Consumes WIP output from these upstream operation(s)">
+                                                        <i class="feather-git-merge me-1"></i>WIP from: {{ implode(', ', $wipSrcLabels) }}
+                                                    </span>
+                                                @elseif ($bom->usesPreviousOpOutput($op))
                                                     <span class="badge bg-soft-info text-info fs-10" title="Works on the previous operation's output">Previous OP materials</span>
                                                 @endif
                                                 @if ($bom->vendorSuppliesMaterials($op))

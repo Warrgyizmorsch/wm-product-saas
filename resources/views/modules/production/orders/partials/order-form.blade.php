@@ -285,8 +285,19 @@
                                                         </tr>
                                                     </thead>
                                                     <tbody>
-                                                        <template x-if="!op.material_slots.length">
+                                                        <template x-if="op.wip_sources && op.wip_sources.length">
+                                                            <tr class="bg-soft-info">
+                                                                <td colspan="8" class="py-1.5 fs-11">
+                                                                    <span class="badge bg-info text-white me-1.5"><i class="feather-git-merge me-1"></i>WIP Input</span>
+                                                                    <span class="text-dark fw-semibold" x-text="'Consumes WIP from: ' + op.wip_sources.map(s => s.operation_number + ' ' + s.name).join(', ')"></span>
+                                                                </td>
+                                                            </tr>
+                                                        </template>
+                                                        <template x-if="!op.material_slots.length && !(op.wip_sources && op.wip_sources.length)">
                                                             <tr><td colspan="8" class="text-muted fst-italic">{{ __('production.po_no_materials_on_op') }}</td></tr>
+                                                        </template>
+                                                        <template x-if="!op.material_slots.length && op.wip_sources && op.wip_sources.length">
+                                                            <tr><td colspan="8" class="text-muted fst-italic">No extra raw materials — processes upstream WIP only.</td></tr>
                                                         </template>
                                                         <template x-for="pair in slotRows(op)" :key="pair.m.id">
                                                                 <tr :class="!isMatSelected(op, pair.slot, pair.m) && 'text-muted'" x-data="{ get slot() { return pair.slot }, get m() { return pair.m } }">

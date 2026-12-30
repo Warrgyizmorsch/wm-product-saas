@@ -87,9 +87,19 @@
             isWipSourceChecked(op, srcId) {
                 return this.getWipSourceIds(op).includes(parseInt(srcId, 10));
             },
+            wipSourceClaimedByOther(op, srcId) {
+                const sid = parseInt(srcId, 10);
+                const key = String(op.id);
+                return this.primaryOperationsSorted().find(other =>
+                    String(other.id) !== key && this.getWipSourceIds(other).includes(sid)
+                ) || null;
+            },
             toggleWipSource(op, srcId, checked) {
                 const key = String(op.id);
                 const sid = parseInt(srcId, 10);
+                if (checked && this.wipSourceClaimedByOther(op, sid)) {
+                    return;
+                }
                 const cur = this.getWipSourceIds(op).filter(v => v !== sid);
                 if (checked) cur.push(sid);
                 this.operationWipSources = Object.assign({}, this.operationWipSources || {}, { [key]: cur });

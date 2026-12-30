@@ -449,14 +449,17 @@
                                                 {{-- Ensure empty array submits when user explicitly unchecks all WIP sources --}}
                                                 <input type="hidden" x-bind:name="'operation_wip_sources[' + op.id + '][]'" value="">
                                                 <template x-for="src in earlierPrimaryOps(op)" :key="src.id">
-                                                    <label class="badge bg-light text-dark border d-inline-flex align-items-center gap-1 px-2 py-1 c-pointer mb-0"
-                                                        :class="isWipSourceChecked(op, src.id) ? 'border-info bg-soft-info text-info' : ''">
+                                                    <label class="badge bg-light text-dark border d-inline-flex align-items-center gap-1 px-2 py-1 mb-0"
+                                                        :class="isWipSourceChecked(op, src.id) ? 'border-info bg-soft-info text-info c-pointer' : (wipSourceClaimedByOther(op, src.id) ? 'opacity-50' : 'c-pointer')"
+                                                        :title="wipSourceClaimedByOther(op, src.id) ? ('Already consumed by ' + (wipSourceClaimedByOther(op, src.id).operation_number || ('OP-' + wipSourceClaimedByOther(op, src.id).sequence))) : ''">
                                                         <input type="checkbox" class="form-check-input m-0"
                                                             x-bind:name="'operation_wip_sources[' + op.id + '][]'"
                                                             x-bind:value="src.id"
                                                             :checked="isWipSourceChecked(op, src.id)"
+                                                            :disabled="!isWipSourceChecked(op, src.id) && !!wipSourceClaimedByOther(op, src.id)"
                                                             @change="toggleWipSource(op, src.id, $event.target.checked)">
                                                         <span class="font-monospace fs-10" x-text="(src.operation_number || ('OP-' + src.sequence)) + ' ' + src.name"></span>
+                                                        <span class="fs-9 text-muted" x-show="!isWipSourceChecked(op, src.id) && wipSourceClaimedByOther(op, src.id)" x-text="'(used by ' + (wipSourceClaimedByOther(op, src.id)?.operation_number || ('OP-' + wipSourceClaimedByOther(op, src.id)?.sequence)) + ')'"></span>
                                                     </label>
                                                 </template>
                                                 <span class="badge bg-soft-warning text-warning border border-warning-subtle fs-10" x-show="isFinalPrimaryOp(op) && unconsumedEarlierOps(op).length > 0">
