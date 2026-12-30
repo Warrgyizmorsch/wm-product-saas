@@ -296,23 +296,28 @@ class MaterialRequestService
             $companyId = $slip->company_id ?? $slip->order?->company_id ?? company_id() ?? app(\App\Core\Company\CompanyContext::class)->id();
             $branchId  = $slip->branch_id ?? $slip->order?->branch_id ?? branch_id() ?? app(\App\Core\Branch\BranchContext::class)->id();
 
+            $issueType = $slip->isRework()
+                ? 'rework'
+                : (in_array($item->line_type ?? $slip->slip_type ?? 'planned', ['ad_hoc', 'scrap_replacement', 'replenishment'], true) ? 'additional' : 'standard');
+
             $issueId = DB::table('production_order_issues')->insertGetId([
-                'tenant_id'           => $tenantId,
-                'company_id'          => $companyId,
-                'branch_id'           => $branchId,
-                'production_order_id' => $slip->production_order_id,
-                'reservation_id'      => $poReservation?->id,
-                'rework_order_id'     => $slip->rework_order_id,
-                'rework_operation_id' => $item->rework_operation_id,
-                'product_id'          => $item->product_id,
-                'warehouse_id'        => $resolvedWarehouseId,
-                'quantity_issued'     => $quantity,
-                'issue_type'          => $slip->isRework() ? 'rework' : 'standard',
-                'issued_at'           => now(),
-                'issued_by'           => auth()->id() ?: 1,
-                'remarks'             => $remarks,
-                'created_at'          => now(),
-                'updated_at'          => now(),
+                'tenant_id'                => $tenantId,
+                'company_id'               => $companyId,
+                'branch_id'                => $branchId,
+                'production_order_id'      => $slip->production_order_id,
+                'reservation_id'           => $poReservation?->id,
+                'requisition_slip_item_id' => $item->id,
+                'rework_order_id'          => $slip->rework_order_id,
+                'rework_operation_id'      => $item->rework_operation_id,
+                'product_id'               => $item->product_id,
+                'warehouse_id'             => $resolvedWarehouseId,
+                'quantity_issued'          => $quantity,
+                'issue_type'               => $issueType,
+                'issued_at'                => now(),
+                'issued_by'                => auth()->id() ?: 1,
+                'remarks'                  => $remarks,
+                'created_at'               => now(),
+                'updated_at'               => now(),
             ]);
 
             if ($stockTxn) {

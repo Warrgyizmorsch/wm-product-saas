@@ -26,6 +26,8 @@ class ProductionBomDTO
         public readonly ?int $source_bom_id = null,
         // TF-01: {routing_operation_id: bool} — the operation works on the previous operation's output
         public readonly ?array $operation_input_flags = null,
+        // Multi-source WIP map: {routing_operation_id: [source_routing_operation_ids]}
+        public readonly ?array $operation_wip_sources = null,
         public readonly ?array $operation_vendor_material_flags = null, // SF-2
     ) {
     }
@@ -36,6 +38,23 @@ class ProductionBomDTO
         if (isset($data['items']) && is_array($data['items'])) {
             foreach ($data['items'] as $item) {
                 $items[] = ProductionBomItemDTO::fromArray($item);
+            }
+        }
+
+        $wipSources = null;
+        if (isset($data['operation_wip_sources']) && is_array($data['operation_wip_sources'])) {
+            $wipSources = [];
+            foreach ($data['operation_wip_sources'] as $opId => $sources) {
+                $wipSources[(string) (int) $opId] = array_values(array_unique(array_filter(array_map('intval', (array) $sources))));
+            }
+        }
+        $inputFlags = isset($data['operation_input_flags']) && is_array($data['operation_input_flags'])
+            ? collect($data['operation_input_flags'])->mapWithKeys(fn ($v, $k) => [(string) (int) $k => filter_var($v, FILTER_VALIDATE_BOOLEAN)])->all()
+            : null;
+        if ($wipSources !== null) {
+            $inputFlags = $inputFlags ?? [];
+            foreach ($wipSources as $opId => $srcIds) {
+                $inputFlags[$opId] = !empty($srcIds);
             }
         }
 
@@ -55,9 +74,8 @@ class ProductionBomDTO
             items: $items,
             usage_context: $data['usage_context'] ?? 'manufacturing',
             source_bom_id: !empty($data['source_bom_id']) ? (int) $data['source_bom_id'] : null,
-            operation_input_flags: isset($data['operation_input_flags']) && is_array($data['operation_input_flags'])
-                ? collect($data['operation_input_flags'])->mapWithKeys(fn ($v, $k) => [(string) (int) $k => filter_var($v, FILTER_VALIDATE_BOOLEAN)])->all()
-                : null,
+            operation_input_flags: $inputFlags,
+            operation_wip_sources: $wipSources,
             // SF-2: only ticked operations are kept
             operation_vendor_material_flags: isset($data['operation_vendor_material_flags']) && is_array($data['operation_vendor_material_flags'])
                 ? collect($data['operation_vendor_material_flags'])->filter(fn ($v) => filter_var($v, FILTER_VALIDATE_BOOLEAN))->mapWithKeys(fn ($v, $k) => [(string) (int) $k => true])->all()
@@ -82,6 +100,7 @@ class ProductionBomDTO
             'notes' => $this->notes,
             'usage_context' => $this->usage_context,
         ] + ($this->operation_input_flags !== null ? ['operation_input_flags' => $this->operation_input_flags] : [])
+          + ($this->operation_wip_sources !== null ? ['operation_wip_sources' => $this->operation_wip_sources] : [])
           + ($this->operation_vendor_material_flags !== null ? ['operation_vendor_material_flags' => $this->operation_vendor_material_flags] : []);
     }
 }

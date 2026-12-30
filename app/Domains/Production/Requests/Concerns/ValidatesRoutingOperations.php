@@ -85,7 +85,7 @@ trait ValidatesRoutingOperations
             'operations.*.vendor_receipt_hours'           => 'nullable|numeric|min:0',
             'operations.*.queue_threshold_enabled'        => 'nullable|boolean',
             'operations.*.overlap_enabled'                => 'nullable|boolean',
-            'operations.*.transfer_batch_quantity'        => 'nullable|numeric|min:0',
+            'operations.*.transfer_batch_percent'         => 'nullable|numeric|min:0.01|max:100',
             'operations.*.transfer_lag_minutes'           => 'nullable|numeric|min:0',
             'operations.*.is_parallel'                    => 'nullable|boolean',
             'operations.*.parallel_group'                 => 'nullable|string|max:50',
@@ -190,8 +190,9 @@ trait ValidatesRoutingOperations
             }
 
             $queueEnabled = filter_var($op['queue_threshold_enabled'] ?? $op['overlap_enabled'] ?? false, FILTER_VALIDATE_BOOLEAN);
-            if ($queueEnabled && (float) ($op['transfer_batch_quantity'] ?? 0) <= 0) {
-                $validator->errors()->add("operations.{$index}.transfer_batch_quantity", 'Transfer batch quantity must be greater than zero when Queue Threshold is enabled.');
+            $pct = (float) ($op['transfer_batch_percent'] ?? 0);
+            if ($queueEnabled && ($pct <= 0 || $pct > 100)) {
+                $validator->errors()->add("operations.{$index}.transfer_batch_percent", 'Queue Threshold percentage must be between 0.01% and 100% when enabled.');
             }
         }
 

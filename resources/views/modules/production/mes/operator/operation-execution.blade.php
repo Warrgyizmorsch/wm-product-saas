@@ -1099,6 +1099,20 @@
                     });
                 }
 
+                // Auto-open Return disposition modal when redirected from Production Order with ?tab=return
+                const params = new URLSearchParams(window.location.search);
+                if (params.get('tab') === 'return') {
+                    const dispModalEl = document.getElementById('materialDispositionModal');
+                    if (dispModalEl && window.bootstrap) {
+                        const modal = bootstrap.Modal.getOrCreateInstance(dispModalEl);
+                        modal.show();
+                        const retRadio = document.getElementById('disp_choice_return_materialDispositionModal');
+                        if (retRadio) { retRadio.checked = true; }
+                        if (typeof toggleDispositionTab === 'function') {
+                            toggleDispositionTab('materialDispositionModal', 'return');
+                        }
+                    }
+                }
             });
         </script>
     @endpush

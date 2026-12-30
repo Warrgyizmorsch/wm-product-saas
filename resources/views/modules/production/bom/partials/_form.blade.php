@@ -434,17 +434,36 @@
 
                                 <!-- Card Body -->
                                 <div class="card-body p-3 bg-white" x-show="isOpExpanded(op.id)">
-                                    {{-- TF-01 "Previous OP materials": the operation works on the previous operation's output --}}
+                                    {{-- Multi-source WIP consumption (separate from routing ordering dependency) --}}
                                     <input type="hidden" x-bind:name="'operation_input_flags[' + op.id + ']'" :value="usesPreviousOp(op) ? 1 : 0">
-                                    <div class="d-flex align-items-center flex-wrap gap-2 mb-2 fs-12" x-show="!op.is_deleted">
-                                        <div class="form-check form-switch mb-0">
-                                            <input class="form-check-input" type="checkbox" x-bind:id="'prev_op_' + op.id"
-                                                :checked="usesPreviousOp(op)" :disabled="!hasPreviousOp(op)"
-                                                @change="setUsesPreviousOp(op, $event.target.checked)">
-                                            <label class="form-check-label fw-semibold" x-bind:for="'prev_op_' + op.id">Previous OP materials</label>
-                                        </div>
-                                        <span class="text-muted fs-11" x-show="hasPreviousOp(op)">works on the previous operation's output (on by default for dependent operations; parallel operations may tick it)</span>
-                                        <span class="text-muted fs-11" x-show="!hasPreviousOp(op)">first operation — there is no previous output</span>
+                                    <div class="d-flex align-items-start flex-wrap gap-2 mb-2 fs-12" x-show="!op.is_deleted">
+                                        <span class="fw-semibold text-dark d-inline-flex align-items-center gap-1 pt-0.5"
+                                            title="Routing dependency controls execution order. Tick here which earlier operation(s)' WIP output physically flows into this operation. Every non-final operation's WIP must be consumed by at least one later operation.">
+                                            <i class="feather-git-merge text-info"></i>Consumes WIP from:
+                                        </span>
+                                        <template x-if="earlierPrimaryOps(op).length === 0">
+                                            <span class="text-muted fs-11 pt-0.5">first operation — no prior WIP</span>
+                                        </template>
+                                        <template x-if="earlierPrimaryOps(op).length > 0">
+                                            <div class="d-flex flex-wrap align-items-center gap-2">
+                                                {{-- Ensure empty array submits when user explicitly unchecks all WIP sources --}}
+                                                <input type="hidden" x-bind:name="'operation_wip_sources[' + op.id + '][]'" value="">
+                                                <template x-for="src in earlierPrimaryOps(op)" :key="src.id">
+                                                    <label class="badge bg-light text-dark border d-inline-flex align-items-center gap-1 px-2 py-1 c-pointer mb-0"
+                                                        :class="isWipSourceChecked(op, src.id) ? 'border-info bg-soft-info text-info' : ''">
+                                                        <input type="checkbox" class="form-check-input m-0"
+                                                            x-bind:name="'operation_wip_sources[' + op.id + '][]'"
+                                                            x-bind:value="src.id"
+                                                            :checked="isWipSourceChecked(op, src.id)"
+                                                            @change="toggleWipSource(op, src.id, $event.target.checked)">
+                                                        <span class="font-monospace fs-10" x-text="(src.operation_number || ('OP-' + src.sequence)) + ' ' + src.name"></span>
+                                                    </label>
+                                                </template>
+                                                <span class="badge bg-soft-warning text-warning border border-warning-subtle fs-10" x-show="isFinalPrimaryOp(op) && unconsumedEarlierOps(op).length > 0">
+                                                    <i class="feather-alert-triangle me-1"></i>Stranded WIP: <span x-text="unconsumedEarlierOps(op).map(o => o.operation_number || ('OP-' + o.sequence)).join(', ')"></span>
+                                                </span>
+                                            </div>
+                                        </template>
                                     </div>
                                     {{-- SF-2: outsourced operation — "Vendor-supplied materials" tick (the vendor uses its own materials; no rows,
                                          nothing requested) + a visible note of what goes to the vendor (RV-01) --}}

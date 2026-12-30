@@ -655,7 +655,7 @@ class BatchProductionService
                     ->sum('quantity');
                 $goodAtPrevOp = (float) $batchLogs->where('operation_id', $prevOp->id)->sum('quantity_produced') + $reworkCompletedAtPrev;
                 
-                $transferThreshold = (float) ($prevOp->transfer_batch_quantity > 0 ? $prevOp->transfer_batch_quantity : 0);
+                $transferThreshold = $prevOp->effectiveThresholdQty();
                 if ($transferThreshold <= 0 || $goodAtPrevOp >= $transferThreshold || $prevOp->status === \App\Domains\Production\Models\ProductionOrderOperation::STATUS_COMPLETED) {
                     $transferredIn = max($transferredIn, $goodAtPrevOp);
                 }

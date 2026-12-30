@@ -256,20 +256,21 @@ class MaterialRequestController extends Controller
                         // Bonus Bug #3 fix: log remnant issue on production_order_issues so Issued Materials tab, pool balances, and unit costs stay accurate (zero duplicate GL)
                         if ($orderId) {
                             \App\Domains\Production\Models\ProductionOrderIssue::create([
-                                'tenant_id'           => $tenantId,
-                                'company_id'          => $order?->company_id ?? company_id(),
-                                'branch_id'           => $order?->branch_id ?? branch_id(),
-                                'production_order_id' => $orderId,
-                                'reservation_id'      => $res?->id,
-                                'product_id'          => (int) $item->product_id,
-                                'warehouse_id'        => $row['remnant']->warehouse_id ?? $item->warehouse_id,
-                                'inventory_batch_id'  => $row['remnant']->parent_batch_id,
-                                'remnant_id'          => $row['remnant']->id,
-                                'quantity_issued'     => $row['quantity'],
-                                'issue_type'          => 'standard',
-                                'issued_by'           => (int) auth()->id(),
-                                'issued_at'           => now(),
-                                'remarks'             => trim(($remarks ? $remarks . ' · ' : '') . "Remnant {$row['remnant']->remnant_code}"),
+                                'tenant_id'                => $tenantId,
+                                'company_id'               => $order?->company_id ?? company_id(),
+                                'branch_id'                => $order?->branch_id ?? branch_id(),
+                                'production_order_id'      => $orderId,
+                                'reservation_id'           => $res?->id,
+                                'requisition_slip_item_id' => $item->id,
+                                'product_id'               => (int) $item->product_id,
+                                'warehouse_id'             => $row['remnant']->warehouse_id ?? $item->warehouse_id,
+                                'inventory_batch_id'       => $row['remnant']->parent_batch_id,
+                                'remnant_id'               => $row['remnant']->id,
+                                'quantity_issued'          => $row['quantity'],
+                                'issue_type'               => in_array($item->line_type ?? $item->slip?->slip_type ?? 'planned', ['ad_hoc', 'scrap_replacement', 'replenishment'], true) ? 'additional' : 'standard',
+                                'issued_by'                => (int) auth()->id(),
+                                'issued_at'                => now(),
+                                'remarks'                  => trim(($remarks ? $remarks . ' · ' : '') . "Remnant {$row['remnant']->remnant_code}"),
                             ]);
                         }
                         $sum = round($sum + $row['quantity'], 4);

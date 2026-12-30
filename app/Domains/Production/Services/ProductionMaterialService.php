@@ -84,18 +84,49 @@ class ProductionMaterialService
     public function issueMaterial(
         int     $reservationId,
         float   $quantity,
-        ?string $remarks       = null,
-        ?int    $userId        = null,
-        ?int    $warehouseId   = null,
-        ?int    $batchId       = null,
-        array   $serialNumbers = []
+        ?string $remarks               = null,
+        ?int    $userId                = null,
+        ?int    $warehouseId           = null,
+        ?int    $batchId               = null,
+        array   $serialNumbers         = [],
+        ?int    $requisitionSlipItemId = null
     ): ProductionOrderIssue {
         if ($quantity <= 0) {
             throw new InvalidArgumentException('Quantity to issue must be greater than zero.');
         }
 
-        return DB::transaction(function () use ($reservationId, $quantity, $remarks, $userId, $warehouseId, $batchId, $serialNumbers) {
+        return DB::transaction(function () use ($reservationId, $quantity, $remarks, $userId, $warehouseId, $batchId, $serialNumbers, $requisitionSlipItemId) {
             $res = ProductionOrderReservation::lockForUpdate()->findOrFail($reservationId);
+
+            // Hard-block direct issuing without an open Material Request (requisition slip item)
+            $slipItem = null;
+            if ($requisitionSlipItemId) {
+                $slipItem = \App\Domains\Production\Models\ProductionRequisitionSlipItem::lockForUpdate()
+                    ->where('tenant_id', $res->tenant_id)
+                    ->where('product_id', $res->product_id)
+                    ->whereHas('slip', fn ($q) => $q->where('production_order_id', $res->production_order_id)->whereNotIn('status', ['cancelled', 'rejected']))
+                    ->find($requisitionSlipItemId);
+            } else {
+                $slipItem = \App\Domains\Production\Models\ProductionRequisitionSlipItem::lockForUpdate()
+                    ->where('tenant_id', $res->tenant_id)
+                    ->where('product_id', $res->product_id)
+                    ->whereRaw('(quantity_planned - quantity_issued) >= ?', [$quantity - 0.0001])
+                    ->whereHas('slip', fn ($q) => $q->where('production_order_id', $res->production_order_id)->whereNotIn('status', ['cancelled', 'rejected']))
+                    ->orderBy('id')
+                    ->first();
+            }
+
+            if (!$slipItem) {
+                throw new InvalidArgumentException(
+                    'Cannot issue material without an open Material Request slip covering this quantity. Send a Material Request first.'
+                );
+            }
+            $slipRemaining = max(0.0, round((float) $slipItem->quantity_planned - (float) $slipItem->quantity_issued, 4));
+            if ($quantity > $slipRemaining + 0.0001) {
+                throw new InvalidArgumentException(
+                    "Cannot issue {$quantity}: requisition slip item only has {$slipRemaining} remaining."
+                );
+            }
 
             $warehouseId = $warehouseId ?: $res->warehouse_id;
             if (! $warehouseId) {
@@ -157,25 +188,32 @@ class ProductionMaterialService
                 ? \App\Domains\Inventory\Models\SerialNumber::whereIn('id', $transaction->consumed_serial_ids)->pluck('serial_number')->values()->all()
                 : (!empty($serialNumbers) ? array_values($serialNumbers) : null);
 
-            // Determine issue type
-            $type = ($res->quantity_issued + $quantity) > $res->quantity_planned ? 'additional' : 'standard';
+            // Determine issue type from slip item line_type (fallback to planned comparison)
+            $type = in_array($slipItem->line_type ?? 'planned', ['ad_hoc', 'scrap_replacement', 'replenishment'], true)
+                ? 'additional'
+                : (($res->quantity_issued + $quantity) > $res->quantity_planned ? 'additional' : 'standard');
 
             $issue = ProductionOrderIssue::create([
-                'tenant_id'           => $res->tenant_id,
-                'company_id'          => $res->productionOrder?->company_id ?? company_id(),
-                'branch_id'           => $res->productionOrder?->branch_id ?? branch_id(),
-                'production_order_id' => $res->production_order_id,
-                'reservation_id'      => $res->id,
-                'product_id'          => $res->product_id,
-                'warehouse_id'        => $warehouseId,
-                'inventory_batch_id'  => $primaryBatchId,
-                'serial_numbers'      => $issuedSerialStrings,
-                'quantity_issued'     => $quantity,
-                'issue_type'          => $type,
-                'issued_by'           => $userId,
-                'issued_at'           => now(),
-                'remarks'             => $remarks,
+                'tenant_id'                => $res->tenant_id,
+                'company_id'               => $res->productionOrder?->company_id ?? company_id(),
+                'branch_id'                => $res->productionOrder?->branch_id ?? branch_id(),
+                'production_order_id'      => $res->production_order_id,
+                'reservation_id'           => $res->id,
+                'requisition_slip_item_id' => $slipItem->id,
+                'product_id'               => $res->product_id,
+                'warehouse_id'             => $warehouseId,
+                'inventory_batch_id'       => $primaryBatchId,
+                'serial_numbers'           => $issuedSerialStrings,
+                'quantity_issued'          => $quantity,
+                'issue_type'               => $type,
+                'issued_by'                => $userId,
+                'issued_at'                => now(),
+                'remarks'                  => $remarks,
             ]);
+
+            $slipItem->quantity_issued = round((float) $slipItem->quantity_issued + $quantity, 4);
+            $slipItem->quantity_reserved = max(0.0, round((float) $slipItem->quantity_reserved - $quantity, 4));
+            $slipItem->save();
 
             // Save multi-batch allocations and create ProductionLotTrace for EVERY actual inventory batch consumed
             foreach ($allocations as $allocation) {

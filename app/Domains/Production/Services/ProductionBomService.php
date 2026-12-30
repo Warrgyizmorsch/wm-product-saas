@@ -531,6 +531,7 @@ class ProductionBomService
             'expiry_date'    => null,
             'notes'          => "Duplicated from version {$source->version}." . ($source->notes ? ' ' . $source->notes : ''),
             'operation_input_flags' => $source->operation_input_flags ?? [], // TF-01 copied with the BOM
+            'operation_wip_sources' => $source->operation_wip_sources ?? [], // Multi-source WIP map copied with the BOM
             'operation_vendor_material_flags' => $source->operation_vendor_material_flags ?? [], // SF-2 copied with the BOM
             'items'          => $source->operationMaterials->map(fn ($om) => [
                 'row_uid'                   => 'copy_' . $om->id,

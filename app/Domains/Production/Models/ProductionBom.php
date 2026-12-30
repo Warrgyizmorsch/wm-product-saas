@@ -49,6 +49,7 @@ class ProductionBom extends BaseModel
         'status', // draft, pending_approval, approved, inactive, cancelled, under_revision
         'notes',
         'operation_input_flags', // TF-01
+        'operation_wip_sources', // Explicit multi-source WIP map: {routing_op_id: [source_routing_op_ids]}
         'operation_vendor_material_flags', // SF-2
         'has_warning',
         'warning_reason',
@@ -78,6 +79,7 @@ class ProductionBom extends BaseModel
         'routing_id' => 'integer',
         'has_warning' => 'boolean',
         'operation_input_flags' => 'array', // TF-01 "Previous OP materials" per routing operation
+        'operation_wip_sources' => 'array', // Multi-source WIP map: {routing_op_id: [source_routing_op_ids]}
         'operation_vendor_material_flags' => 'array', // SF-2 "Vendor-supplied materials" per outsourced routing operation
     ];
 
@@ -96,6 +98,22 @@ class ProductionBom extends BaseModel
         }
 
         return !empty($op->previous_operation_id) && !$op->is_parallel;
+    }
+
+    /** Explicit routing_operation_id list whose WIP feeds $op; falls back to legacy flags/previous_operation_id. */
+    public function wipSourceOpIds(?\App\Domains\Production\Models\RoutingOperation $op): array
+    {
+        if (!$op) {
+            return [];
+        }
+        $map = (array) ($this->operation_wip_sources ?? []);
+        if (array_key_exists((string) $op->id, $map)) {
+            return array_values(array_unique(array_filter(array_map('intval', (array) $map[(string) $op->id]))));
+        }
+        if ($this->usesPreviousOpOutput($op) && !empty($op->previous_operation_id)) {
+            return [(int) $op->previous_operation_id];
+        }
+        return [];
     }
 
     /** SF-2: does the vendor use its own materials on this outsourced routing operation? (BOM tick, default off) */

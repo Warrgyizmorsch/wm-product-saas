@@ -283,18 +283,28 @@
                                     </div>
                                 </div>
 
-                                {{-- Scrap --}}
+                                {{-- Scrap (2 permanent options: Reduce target qty vs Replenish upstream WIP routes) --}}
                                 <div id="ncr_scrap_fields" style="display:none;">
                                     <div class="mb-2">
                                         <label class="form-label text-muted fw-semibold fs-12">Scrap reason</label>
                                         <input type="text" name="reason" class="form-control form-control-sm" value="{{ old('reason') }}" maxlength="500" placeholder="Why these units cannot be repaired…">
                                     </div>
-                                    <div class="form-check mb-3">
-                                        <input type="hidden" name="stop_order_for_recreation" value="0">
-                                        <input type="checkbox" class="form-check-input" id="stop_order_for_recreation" name="stop_order_for_recreation" value="1" @checked(old('stop_order_for_recreation'))>
-                                        <label class="form-check-label fs-12 text-dark" for="stop_order_for_recreation">
-                                            Stop production order &amp; mark for recreation from scratch
-                                        </label>
+                                    <div class="mb-3">
+                                        <label class="form-label text-muted fw-semibold fs-12 d-block mb-1">How should the order handle these scrapped units?</label>
+                                        <div class="form-check border rounded p-2 mb-2 bg-light">
+                                            <input class="form-check-input ms-0 me-2" type="radio" name="scrap_action" id="scrap_action_reduce" value="reduce_qty" @checked(old('scrap_action', 'reduce_qty') === 'reduce_qty')>
+                                            <label class="form-check-label fs-12 text-dark" for="scrap_action_reduce">
+                                                <strong>Reduce final / downstream qty</strong>
+                                                <div class="text-muted fs-11">Keeps original order qty for history, reduces effective target (so downstream ops can complete without deadlock and you see the shortfall to raise a new PO if needed).</div>
+                                            </label>
+                                        </div>
+                                        <div class="form-check border rounded p-2 bg-light">
+                                            <input class="form-check-input ms-0 me-2" type="radio" name="scrap_action" id="scrap_action_replenish" value="replenish" @checked(old('scrap_action') === 'replenish')>
+                                            <label class="form-check-label fs-12 text-dark" for="scrap_action_replenish">
+                                                <strong>Reopen routes to replenish scrapped units</strong>
+                                                <div class="text-muted fs-11">Keeps final target unchanged and reopens this op (plus upstream ops whose WIP feeds it). Extra material shows in the Material Request modal under <em>Replenish</em>.</div>
+                                            </label>
+                                        </div>
                                     </div>
                                 </div>
 

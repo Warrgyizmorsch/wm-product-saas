@@ -267,15 +267,27 @@
                         <i class="feather-monitor me-2 text-primary fs-12"></i>Log on Shop Floor (MES)
                     </a>
                 </li>
+                @php
+                    $latestOpenSlip = $order->requisitionSlips
+                        ->filter(fn ($s) => !in_array(strtolower($s->status ?? ''), ['cancelled', 'rejected', 'fully issued', 'completed', 'issued']))
+                        ->last();
+                    $issueRedirectUrl = $latestOpenSlip
+                        ? route('inventory.material-requests.show', $latestOpenSlip->id)
+                        : route('inventory.material-requests.index');
+                    $returnTargetOp = $order->operations
+                        ->first(fn ($o) => $o->rework_order_id === null && !in_array($o->status, ['cancelled', 'skipped']))
+                        ?? $order->operations->first();
+                    $returnRedirectUrl = $returnTargetOp
+                        ? route('production.mes.operator.execution', $returnTargetOp->id) . '?tab=return'
+                        : route('production.mes.dashboard', ['order_id' => $order->id]);
+                @endphp
                 <li>
-                    <a href="javascript:void(0)" class="dropdown-item py-1.5 fs-12" data-bs-toggle="modal"
-                        data-bs-target="#issueModal">
+                    <a href="{{ $issueRedirectUrl }}" class="dropdown-item py-1.5 fs-12">
                         <i class="feather-log-in me-2 text-info fs-12"></i>{{ __('production.issue_materials') }}
                     </a>
                 </li>
                 <li>
-                    <a href="javascript:void(0)" class="dropdown-item py-1.5 fs-12" data-bs-toggle="modal"
-                        data-bs-target="#returnModal">
+                    <a href="{{ $returnRedirectUrl }}" class="dropdown-item py-1.5 fs-12">
                         <i class="feather-log-out me-2 text-secondary fs-12"></i>{{ __('production.return_materials') }}
                     </a>
                 </li>
@@ -369,6 +381,20 @@
             {{ __('production.order_status') }}: {{ ucfirst($order->status) }}
         @endif
     </x-ui.workflow-guide>
+
+    @if(($order->reduced_qty ?? 0) > 0)
+        @php
+            $effOrderQty = $order->effectiveQuantity();
+        @endphp
+        <div class="alert alert-soft-warning border border-warning fs-12 mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2" role="alert">
+            <div>
+                <i class="feather-alert-triangle me-1 text-warning-emphasis"></i>
+                <strong>Order Reduced (NCR Scrap):</strong>
+                <span class="badge bg-warning text-dark font-monospace ms-1">{{ qty_format($order->quantity_ordered) }} → {{ qty_format($effOrderQty) }} (-{{ qty_format($order->reduced_qty) }})</span>
+                <span class="ms-2 text-dark">Original ordered qty is preserved for history.@if($order->sales_order_id) Create a new Production Order for <strong>{{ qty_format($order->reduced_qty) }}</strong> unit(s) if needed to fulfill the linked Sales Order / Material Requirement.@endif</span>
+            </div>
+        </div>
+    @endif
 
     @if($order->status === \App\Domains\Production\Models\ProductionOrder::STATUS_STOPPED || $order->needs_recreation)
         <div class="alert alert-soft-danger border border-danger fs-12 mb-3" role="alert">
@@ -2000,10 +2026,10 @@
                             id="vtab-reservations" role="tabpanel" aria-labelledby="vtab-reservations-tab">
                             <div class="d-flex justify-content-between align-items-center mb-3">
                                 <h5 class="fw-bold text-dark mb-0">{{ __('production.material_reservations_store_requisitions') }}</h5>
-                                @if(($order->isReleased() || $order->isInProgress()) && !$order->isCompleted() && !$order->isClosed() && !$order->isCancelled())
+                                @if(!$order->isCompleted() && !$order->isClosed() && !$order->isCancelled() && isset($materialRequestLines))
                                     <button type="button" class="btn btn-sm btn-primary" data-bs-toggle="modal"
-                                        data-bs-target="#requestAdditionalMaterialModal">
-                                        <i class="feather-plus-circle me-1"></i> {{ __('production.request_additional_material') }}
+                                        data-bs-target="#sendMaterialRequestModal">
+                                        <i class="feather-send me-1"></i>{{ __('production.request_materials_btn') }}
                                     </button>
                                 @endif
                             </div>
@@ -2165,19 +2191,29 @@
                                                 </td>
                                                 <td class="text-end">
                                                     @if($order->isReleased() || $order->isInProgress())
+                                                        @php
+                                                            $rowOpenSlip = $order->requisitionSlips
+                                                                ->filter(fn ($s) => !in_array(strtolower($s->status ?? ''), ['cancelled', 'rejected', 'fully issued', 'completed', 'issued']))
+                                                                ->last();
+                                                            $rowIssueUrl = $rowOpenSlip
+                                                                ? route('inventory.material-requests.show', $rowOpenSlip->id)
+                                                                : route('inventory.material-requests.index');
+                                                            $rowReturnOp = $order->operations
+                                                                ->first(fn ($o) => $o->rework_order_id === null && !in_array($o->status, ['cancelled', 'skipped']))
+                                                                ?? $order->operations->first();
+                                                            $rowReturnUrl = $rowReturnOp
+                                                                ? route('production.mes.operator.execution', $rowReturnOp->id) . '?tab=return'
+                                                                : route('production.mes.dashboard', ['order_id' => $order->id]);
+                                                        @endphp
                                                         <x-ui.action-dropdown id="resActionDropdown{{ $res->id }}">
                                                             <li>
-                                                                <a class="dropdown-item py-1.5 fs-12" href="javascript:void(0)"
-                                                                    data-bs-toggle="modal" data-bs-target="#issueModal"
-                                                                    onclick="document.getElementById('issue_reservation_id').value = '{{ $res->id }}';">
+                                                                <a class="dropdown-item py-1.5 fs-12" href="{{ $rowIssueUrl }}">
                                                                     <i
                                                                         class="feather-log-in me-2 text-info fs-12"></i>{{ __('production.issue_materials') }}
                                                                 </a>
                                                             </li>
                                                             <li>
-                                                                <a class="dropdown-item py-1.5 fs-12" href="javascript:void(0)"
-                                                                    data-bs-toggle="modal" data-bs-target="#returnModal"
-                                                                    onclick="document.getElementById('return_reservation_id').value = '{{ $res->id }}';">
+                                                                <a class="dropdown-item py-1.5 fs-12" href="{{ $rowReturnUrl }}">
                                                                     <i
                                                                         class="feather-log-out me-2 text-secondary fs-12"></i>{{ __('production.return_materials') }}
                                                                 </a>
@@ -3406,100 +3442,14 @@
                                     {{-- UR-11 (M-23 / M-24, M-30): material requests are sent BY HAND from here — the button opens the request form in a modal --}}
                                     @php
                                         $smrAllowed = !$order->isCompleted() && !$order->isClosed() && !$order->isCancelled() && isset($materialRequestLines);
-                                        $smrOpen = $smrAllowed ? $materialRequestLines->filter(fn ($l) => $l['remaining'] > 0) : collect();
                                     @endphp
                                     @if($smrAllowed)
-                                        <button type="button" class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#sendMaterialRequestModal"
-                                            @disabled($smrOpen->isEmpty()) title="{{ $smrOpen->isEmpty() ? __('production.fully_requested') : __('production.send_material_request_hint') }}">
+                                        <button type="button" class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#sendMaterialRequestModal">
                                             <i class="feather-send me-1"></i>{{ __('production.request_materials_btn') }}
                                         </button>
                                     @endif
                                 </div>
                             </div>
-
-                            @if($smrAllowed)
-                                <x-ui.modal id="sendMaterialRequestModal" title="{{ __('production.send_material_request') }}" size="xl" class="text-start"
-                                    :formAction="route('production.orders.send-material-request', $order->id)">
-                                    <div class="text-muted fs-12 mb-3">{{ __('production.send_material_request_hint') }}</div>
-                                    @if($materialRequestLines->isEmpty())
-                                        <div class="text-muted fs-12 fst-italic">{{ __('production.no_planned_materials') }}</div>
-                                    @else
-                                        <div class="d-flex flex-wrap align-items-center gap-3 mb-3">
-                                            <label class="d-flex align-items-center gap-1 fs-12 mb-0">
-                                                <input type="checkbox" class="form-check-input mt-0" id="smrSelectAll"> {{ __('production.select_all') }}
-                                            </label>
-                                            <input type="text" name="notes" class="form-control form-control-sm" style="max-width:320px" maxlength="500"
-                                                placeholder="{{ __('production.note_for_store') }}">
-                                        </div>
-                                        <div class="table-responsive">
-                                            <table class="erp-thin-table mb-0">
-                                                <thead>
-                                                    <tr>
-                                                        <th style="width:4%"></th>
-                                                        <th style="width:34%">{{ __('production.material_component') }}</th>
-                                                        <th style="width:14%" class="text-center">{{ __('production.planned_qty') }}</th>
-                                                        <th style="width:16%" class="text-center">{{ __('production.already_requested') }}</th>
-                                                        <th style="width:20%" class="text-center">{{ __('production.quantity_to_request') }}</th>
-                                                        <th style="width:12%">{{ __('production.uom') }}</th>
-                                                    </tr>
-                                                </thead>
-                                                <tbody>
-                                                    @foreach($materialRequestLines as $smr)
-                                                        @php
-                                                            $smrRes = $smr['reservation'];
-                                                            $smrDone = $smr['remaining'] <= 0;
-                                                        @endphp
-                                                        <tr class="{{ $smrDone ? 'text-muted' : '' }}">
-                                                            <td>
-                                                                @if(!$smrDone)
-                                                                    <input type="hidden" name="items[{{ $smr['product_id'] }}][product_id]" value="{{ $smr['product_id'] }}">
-                                                                    <input type="checkbox" class="form-check-input smr-check" name="items[{{ $smr['product_id'] }}][selected]" value="1">
-                                                                @else
-                                                                    <i class="feather-check-circle text-success" title="{{ __('production.fully_requested') }}"></i>
-                                                                @endif
-                                                            </td>
-                                                            <td>
-                                                                <div class="fw-bold fs-13">{{ $smrRes->product?->name }}</div>
-                                                                <small class="text-muted font-monospace fs-10">{{ $smrRes->product?->sku }}</small>
-                                                            </td>
-                                                            <td class="text-center font-monospace">{{ qty_format($smr['planned']) }}</td>
-                                                            <td class="text-center font-monospace {{ $smr['requested'] > 0 ? 'text-primary fw-bold' : 'text-muted' }}">{{ $smr['requested'] > 0 ? qty_format($smr['requested']) : '—' }}</td>
-                                                            <td class="text-center">
-                                                                @if(!$smrDone)
-                                                                    <input type="number" step="any" min="0" max="{{ $smr['remaining'] }}" name="items[{{ $smr['product_id'] }}][quantity]"
-                                                                        value="{{ $smr['remaining'] }}" class="form-control form-control-sm text-center font-monospace d-inline-block smr-qty" style="width:120px">
-                                                                @else
-                                                                    <span class="badge bg-soft-success text-success fs-10 text-uppercase">{{ __('production.fully_requested') }}</span>
-                                                                @endif
-                                                            </td>
-                                                            <td class="fs-12">{{ $smrRes->uom?->name ?? $smrRes->uom?->code ?? $smrRes->product?->uom?->name ?? $smrRes->product?->uom?->code ?? 'PCS' }}</td>
-                                                        </tr>
-                                                    @endforeach
-                                                </tbody>
-                                            </table>
-                                        </div>
-                                    @endif
-                                    <x-slot name="footer">
-                                        <button type="button" class="btn btn-light-brand" data-bs-dismiss="modal">{{ __('production.cancel') }}</button>
-                                        <button type="submit" class="btn btn-primary fw-bold" id="smrSubmit" disabled>
-                                            <i class="feather-send me-1"></i>{{ __('production.send_request_to_store') }}
-                                        </button>
-                                    </x-slot>
-                                </x-ui.modal>
-                                <script>
-                                    document.addEventListener('DOMContentLoaded', function () {
-                                        const modal = document.getElementById('sendMaterialRequestModal');
-                                        if (!modal) { return; }
-                                        const checks = Array.from(modal.querySelectorAll('.smr-check'));
-                                        const submit = modal.querySelector('#smrSubmit');
-                                        const all = modal.querySelector('#smrSelectAll');
-                                        const refresh = () => { if (submit) { submit.disabled = !checks.some(c => c.checked); } };
-                                        checks.forEach(c => c.addEventListener('change', refresh));
-                                        if (all) { all.addEventListener('change', () => { checks.forEach(c => { c.checked = all.checked; }); refresh(); }); }
-                                        refresh();
-                                    });
-                                </script>
-                            @endif
 
                             @php
                                 $slips = $order->requisitionSlips;
@@ -3756,77 +3706,9 @@
                 });
             </script>
 
-            {{-- Issue Materials Modal --}}
-            <x-ui.modal id="issueModal" title="{{ __('production.issue_raw_material') }}" class="text-start">
-                <form method="POST" action="{{ route('production.orders.issue', $order->id) }}" id="issueForm">
-                    @csrf
+            {{-- Issue & Return inline modals removed: Issue redirects to Material Requests, Return redirects to Shop Floor (MES). --}}
 
-                    <x-ui.odoo-form-ui type="select" label="{{ __('production.reservation') }}" name="reservation_id"
-                        id="issue_reservation_id" :required="true">
-                        @foreach($order->reservations as $res)
-                            <option value="{{ $res->id }}">
-                                {{ $res->product->name }} ({{ $res->product->sku }}) — Reserved:
-                                {{ number_format($res->quantity_reserved, 2) }}
-                            </option>
-                        @endforeach
-                    </x-ui.odoo-form-ui>
-
-                    <x-ui.odoo-form-ui type="select" label="{{ __('production.warehouse') }}" name="warehouse_id">
-                        <option value="">{{ __('production.use_reservation_warehouse') }}</option>
-                        @foreach($warehouses as $warehouse)
-                            <option value="{{ $warehouse->id }}">{{ $warehouse->name }} ({{ $warehouse->code }})</option>
-                        @endforeach
-                    </x-ui.odoo-form-ui>
-
-                    <x-ui.odoo-form-ui type="input" label="{{ __('production.ordered_qty') }}" name="quantity"
-                        inputType="number" step="0.0001" :required="true" />
-
-                    <x-ui.odoo-form-ui type="input" label="{{ __('production.remarks') }}" name="remarks" />
-                </form>
-                <x-slot name="footer">
-                    <button type="button" class="btn btn-light-brand"
-                        data-bs-dismiss="modal">{{ __('production.cancel') }}</button>
-                    <button type="submit" class="btn btn-info text-white"
-                        onclick="document.getElementById('issueForm').submit();">{{ __('production.log_material_issue') }}</button>
-                </x-slot>
-            </x-ui.modal>
-
-            {{-- Return Materials Modal --}}
-            <x-ui.modal id="returnModal" title="{{ __('production.return_materials_stock') }}" class="text-start">
-                <form method="POST" action="{{ route('production.orders.return', $order->id) }}" id="returnForm">
-                    @csrf
-
-                    <x-ui.odoo-form-ui type="select" label="{{ __('production.reservation') }}" name="reservation_id"
-                        id="return_reservation_id" :required="true">
-                        @foreach($order->reservations as $res)
-                            <option value="{{ $res->id }}">
-                                {{ $res->product->name }} ({{ $res->product->sku }}) — Issued:
-                                {{ number_format($res->quantity_issued, 2) }}
-                            </option>
-                        @endforeach
-                    </x-ui.odoo-form-ui>
-
-                    <x-ui.odoo-form-ui type="select" label="{{ __('production.warehouse') }}" name="warehouse_id">
-                        <option value="">{{ __('production.use_reservation_warehouse') }}</option>
-                        @foreach($warehouses as $warehouse)
-                            <option value="{{ $warehouse->id }}">{{ $warehouse->name }} ({{ $warehouse->code }})</option>
-                        @endforeach
-                    </x-ui.odoo-form-ui>
-
-                    <x-ui.odoo-form-ui type="input" label="{{ __('production.return_qty') }}" name="quantity" inputType="number"
-                        step="0.0001" :required="true" />
-
-                    <x-ui.odoo-form-ui type="input" label="{{ __('production.remarks') }}" name="remarks" />
-                </form>
-                <x-slot name="footer">
-                    <button type="button" class="btn btn-light-brand"
-                        data-bs-dismiss="modal">{{ __('production.cancel') }}</button>
-                    <button type="submit" class="btn btn-primary"
-                        onclick="document.getElementById('returnForm').submit();">{{ __('production.process_return') }}</button>
-                </x-slot>
-            </x-ui.modal>
-
-            {{-- Receive Finished Goods Modal --}}
+            {{-- Receive Finished Goods Modal (kept untouched — deferred post-implementation review) --}}
             <x-ui.modal id="receiptModal" title="{{ __('production.receive_fg_title') }}" class="text-start">
                 <form method="POST" action="{{ route('production.orders.receive-fg', $order->id) }}" id="receiptForm">
                     @csrf
@@ -3920,119 +3802,10 @@
 
             {{-- QU-05: the Log Scrap / Rework popup is gone — faulty units are decided on their NCR --}}
 
-            {{-- Request Additional Material Modal --}}
-            <x-ui.modal id="requestAdditionalMaterialModal" title="{{ __('production.request_additional_material') }}" size="xl"
-                class="text-start">
-                <form method="POST" action="{{ route('production.orders.request-additional-material', $order->id) }}"
-                    id="additionalMaterialForm">
-                    @csrf
-
-                    <div class="bg-soft-primary p-3 rounded mb-3 border border-primary-subtle fs-13">
-                        <div class="row g-3 align-items-center">
-                            <div class="col-md-6">
-                                <span
-                                    class="text-muted d-block fs-11 text-uppercase fw-semibold">{{ __('production.production_order') }}</span>
-                                <strong class="text-primary fs-15 font-monospace"><i
-                                        class="feather-disc me-1"></i>{{ $order->order_number }}</strong>
-                            </div>
-                            <div class="col-md-6">
-                                <span
-                                    class="text-muted d-block fs-11 text-uppercase fw-semibold">{{ __('production.target_product') }}</span>
-                                <strong class="text-dark fs-14">{{ $order->product->name }}</strong>
-                                <span class="text-muted font-monospace fs-11">({{ $order->product->sku }})</span>
-                            </div>
-                        </div>
-                    </div>
-
-                    <p class="fs-12 text-muted mb-2"><i class="feather-info me-1 text-info"></i>Select components and enter the
-                        additional quantity requested from store/warehouse:</p>
-
-                    <div class="table-responsive mb-3 border rounded">
-                        <table class="table table-sm table-hover align-middle fs-12 mb-0">
-                            <thead class="bg-light text-uppercase fs-11 fw-semibold text-muted">
-                                <tr>
-                                    <th style="width:45px" class="text-center">Select</th>
-                                    <th>{{ __('production.component') }}</th>
-                                    <th style="width:110px" class="text-center">Planned Qty</th>
-                                    <th style="width:110px" class="text-center">Issued Qty</th>
-                                    <th style="width:110px" class="text-center">Shortage Qty</th>
-                                    <th style="width:140px" class="text-center">Requested Qty</th>
-                                    <th style="width:200px">Remarks / Notes</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                @foreach($order->reservations as $idx => $res)
-                                    @php
-                                        $shortage = max(0.0, $res->quantity_planned - $res->quantity_issued);
-                                    @endphp
-                                    <tr>
-                                        <td class="text-center">
-                                            <input type="checkbox" name="items[{{ $idx }}][selected]" value="1"
-                                                class="form-check-input item-checkbox" id="chk_{{ $idx }}" checked>
-                                            <input type="hidden" name="items[{{ $idx }}][product_id]"
-                                                value="{{ $res->product_id }}">
-                                        </td>
-                                        <td>
-                                            <label for="chk_{{ $idx }}"
-                                                class="fw-bold text-dark mb-0 cursor-pointer d-block">{{ $res->product->name }}</label>
-                                            <span class="text-muted font-monospace fs-10">({{ $res->product->sku }})</span>
-                                        </td>
-                                        <td class="text-center fw-semibold text-dark">{{ number_format($res->quantity_planned, 2) }}
-                                        </td>
-                                        <td class="text-center text-success fw-bold">{{ number_format($res->quantity_issued, 2) }}
-                                        </td>
-                                        <td class="text-center text-danger fw-bold">{{ number_format($shortage, 2) }}</td>
-                                        <td class="px-2">
-                                            <input type="number" name="items[{{ $idx }}][quantity]"
-                                                class="form-control form-control-sm text-end fw-bold" step="0.0001" min="0"
-                                                value="0">
-                                        </td>
-                                        <td class="px-2">
-                                            <input type="text" name="items[{{ $idx }}][notes]" class="form-control form-control-sm"
-                                                placeholder="e.g. Extra scrap replacement">
-                                        </td>
-                                    </tr>
-                                @endforeach
-                            </tbody>
-                        </table>
-                    </div>
-
-                    <x-ui.odoo-form-ui type="input" label="{{ __('production.requisition_notes_reason') }}" name="notes"
-                        placeholder="Reason for additional material request..." />
-
-                </form>
-                <x-slot name="footer">
-                    <button type="button" class="btn btn-light-brand"
-                        data-bs-dismiss="modal">{{ __('production.cancel') }}</button>
-                    <button type="button" class="btn btn-primary fw-bold" onclick="submitAdHocForm()"><i
-                            class="feather-send me-1"></i>{{ __('production.submit_requisition') }}</button>
-                </x-slot>
-            </x-ui.modal>
-
-            <script>
-                function submitAdHocForm() {
-                    let hasValidItem = false;
-                    document.querySelectorAll('#additionalMaterialForm tbody tr').forEach(row => {
-                        const chk = row.querySelector('.item-checkbox');
-                        const qtyInput = row.querySelector('input[type="number"]');
-                        const qtyVal = parseFloat(qtyInput ? qtyInput.value : 0);
-                        if (!chk || !chk.checked || qtyVal <= 0) {
-                            row.querySelectorAll('input').forEach(i => i.disabled = true);
-                        } else {
-                            hasValidItem = true;
-                        }
-                    });
-
-                    if (!hasValidItem) {
-                        alert('Please select at least one component and enter a quantity greater than 0.');
-                        // Re-enable inputs if blocked
-                        document.querySelectorAll('#additionalMaterialForm tbody tr input').forEach(i => i.disabled = false);
-                        return;
-                    }
-
-                    document.getElementById('additionalMaterialForm').submit();
-                }
-            </script>
+            {{-- Unified Material Request Modal (shared by Material Status & Material Requisition tabs) --}}
+            @if(!$order->isCompleted() && !$order->isClosed() && !$order->isCancelled() && isset($materialRequestLines))
+                @include('modules.production.orders.partials.unified-material-request-modal')
+            @endif
 
             {{-- Add Cost Adjustment Modal --}}
             <x-ui.modal id="addCostAdjustmentModal" title="{{ __('production.add_manual_cost_adjustment') }}" size="lg"

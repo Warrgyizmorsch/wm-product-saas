@@ -585,10 +585,10 @@ class SchedulingCalendarService
                 $predOrderOp = $otherOp->orderOperation;
                 // UR-07: a sub-assembly maker is always finish-to-start (no transfer-batch early start)
                 if ($predOrderOp && (bool) ($predOrderOp->queue_threshold_enabled ?? $predOrderOp->overlap_enabled) && !in_array((int) $predOrderOp->id, $orderOp->subAssemblyPredecessorIds(), true)) {
-                    $batchQty = (float) ($predOrderOp->transfer_batch_quantity ?? 0);
+                    $orderQty = $predOrderOp->effectiveTargetQuantity() > 0 ? $predOrderOp->effectiveTargetQuantity() : (float) ($op->order?->quantity_ordered ?? 1);
+                    $batchQty = $predOrderOp->effectiveThresholdQty($orderQty);
                     $lagMinutes = (float) ($predOrderOp->transfer_lag_minutes ?? 0);
-                    $orderQty = (float) ($op->order?->quantity_ordered ?? 1);
-                    $effectiveBatchQty = min($batchQty, $orderQty);
+                    $effectiveBatchQty = $batchQty > 0 ? min($batchQty, $orderQty) : $orderQty;
                     $batchTimes = app(SchedulingService::class)->calculateOperationTimes($predOrderOp, $effectiveBatchQty);
                     $totalOffsetMinutes = $batchTimes['total_minutes'] + $lagMinutes;
 

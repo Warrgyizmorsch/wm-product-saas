@@ -434,7 +434,7 @@ class RoutingService
                 'vendor_processing_hours'        => (float) $op->vendor_processing_hours,
                 'vendor_receipt_hours'           => (float) $op->vendor_receipt_hours,
                 'queue_threshold_enabled'        => (bool) ($op->queue_threshold_enabled ?? $op->overlap_enabled),
-                'transfer_batch_quantity'        => $op->transfer_batch_quantity,
+                'transfer_batch_percent'         => $op->transfer_batch_percent,
                 'transfer_lag_minutes'           => $op->transfer_lag_minutes,
                 'is_parallel'                    => (bool) $op->is_parallel,
                 'parallel_group'                 => $op->parallel_group,

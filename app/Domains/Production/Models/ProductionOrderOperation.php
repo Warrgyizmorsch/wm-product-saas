@@ -51,6 +51,8 @@ class ProductionOrderOperation extends BaseModel
         'plan_key',
         'execution_order',
         'target_produced_qty',
+        'reduced_qty',
+        'replenish_qty',
         'is_intermediate',
         'quantity_claimed',
         'quantity_consumed',
@@ -84,6 +86,7 @@ class ProductionOrderOperation extends BaseModel
         'vendor_processing_hours',    // SF-1: the vendor's work (hours)
         'vendor_receipt_hours',       // SF-1: vendor → our floor (hours)
         'uses_previous_op_output', // TF-01: BOM "Previous OP materials" — works on the previous operation's output
+        'wip_source_operation_ids', // Explicit upstream order operation IDs whose WIP feeds this op
         'vendor_supplies_materials', // SF-2: BOM "Vendor-supplied materials" — the vendor uses its own materials
         'purchase_order_id',
         'purchase_order_item_id',
@@ -92,7 +95,7 @@ class ProductionOrderOperation extends BaseModel
         'is_parallel',
         'parallel_type',
         'queue_threshold_enabled',
-        'transfer_batch_quantity',
+        'transfer_batch_percent',
         'transfer_lag_minutes',
         'quantity_transferred_out',
         'quantity_transferred_in',
@@ -110,6 +113,8 @@ class ProductionOrderOperation extends BaseModel
         'overhead_rate_per_hour'  => 'float',
         'selected_routing_material_ids' => 'array',
         'target_produced_qty'     => 'float',
+        'reduced_qty'             => 'float',
+        'replenish_qty'           => 'float',
         'is_intermediate'         => 'boolean',
         'quantity_claimed'        => 'float',
         'quantity_consumed'       => 'float',
@@ -121,6 +126,7 @@ class ProductionOrderOperation extends BaseModel
         'is_external'             => 'boolean',
         'quality_required'        => 'boolean',
         'uses_previous_op_output' => 'boolean',
+        'wip_source_operation_ids' => 'array',
         'vendor_supplies_materials' => 'boolean',
         'vendor_dispatch_hours'     => 'float',
         'vendor_processing_hours'   => 'float',
@@ -131,11 +137,42 @@ class ProductionOrderOperation extends BaseModel
         'actual_start_time'       => 'datetime',
         'actual_end_time'         => 'datetime',
         'queue_threshold_enabled' => 'boolean',
-        'transfer_batch_quantity' => 'float',
+        'transfer_batch_percent'  => 'float',
         'transfer_lag_minutes'    => 'integer',
         'quantity_transferred_out'=> 'float',
         'quantity_transferred_in' => 'float',
     ];
+
+    /** Effective target qty after NCR reductions and replenishment reopenings. */
+    public function effectiveTargetQuantity(): float
+    {
+        $base = (float) ($this->target_produced_qty > 0 ? $this->target_produced_qty : ($this->order?->quantity_ordered ?? 0.0));
+        return max(0.0, round($base - (float) ($this->reduced_qty ?? 0.0) + (float) ($this->replenish_qty ?? 0.0), 4));
+    }
+
+    /** Threshold qty computed dynamically from queue threshold percentage (0 when disabled/unset). */
+    public function effectiveThresholdQty(?float $targetOverride = null): float
+    {
+        $pct = (float) ($this->transfer_batch_percent ?? ($this->routingOperation?->transfer_batch_percent ?? 0.0));
+        $enabled = (bool) ($this->queue_threshold_enabled ?? $this->overlap_enabled ?? false) || $pct > 0.0;
+        if (!$enabled || $pct <= 0.0) {
+            return 0.0;
+        }
+        $target = $targetOverride ?? $this->effectiveTargetQuantity();
+        return $target > 0.0 ? round($target * (min(100.0, $pct) / 100.0), 4) : 0.0;
+    }
+
+    /** Explicit upstream order operation IDs whose WIP this operation consumes (null = legacy fallback to previous_operation_id). */
+    public function resolvedWipSourceOpIds(): array
+    {
+        if (is_array($this->wip_source_operation_ids)) {
+            return array_values(array_unique(array_filter(array_map('intval', $this->wip_source_operation_ids))));
+        }
+        if ($this->previous_operation_id && ($this->uses_previous_op_output === null || $this->uses_previous_op_output)) {
+            return [(int) $this->previous_operation_id];
+        }
+        return [];
+    }
 
     public function sourceProduct(): BelongsTo
     {

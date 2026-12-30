@@ -14,7 +14,7 @@
         <div class="col-md-3 border-end">
             <span class="text-muted fs-11 uppercase font-semibold d-block">Transfer / Queue Rules</span>
             <span class="text-dark fs-13 font-monospace">
-                {{ $op->routingOperation?->transfer_batch_quantity > 0 ? 'Batch Transfer (' . number_format($op->routingOperation->transfer_batch_quantity, 2) . ' units)' : 'Standard Transfer' }}
+                {{ (float) ($op->transfer_batch_percent ?? $op->routingOperation?->transfer_batch_percent ?? 0) > 0 ? 'Queue Threshold (' . rtrim(rtrim(number_format((float) ($op->transfer_batch_percent ?? $op->routingOperation?->transfer_batch_percent ?? 0), 2, '.', ''), '0'), '.') . '% · ' . qty_format($op->effectiveThresholdQty()) . ' units)' : 'Standard Transfer' }}
             </span>
         </div>
         <div class="col-md-3">

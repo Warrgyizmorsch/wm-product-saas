@@ -165,7 +165,7 @@ class CapacityPlanningService
                     'version'                 => (int) $op->source_version,
                     'priority'                => (int) $op->priority,
                     'overlap_enabled'         => $orderOp ? (bool) $orderOp->overlap_enabled : false,
-                    'transfer_batch_quantity' => $orderOp ? (float) $orderOp->transfer_batch_quantity : 0.0,
+                    'transfer_batch_percent'  => $orderOp ? (float) ($orderOp->transfer_batch_percent ?? 0.0) : 0.0,
                     'transfer_lag_minutes'    => $orderOp ? (float) $orderOp->transfer_lag_minutes : 0.0,
                 ];
             })->values()->all();
@@ -239,7 +239,7 @@ class CapacityPlanningService
                     'version'                 => (int) $op->version,
                     'priority'                => (int) $op->priority,
                     'overlap_enabled'         => $orderOp ? (bool) $orderOp->overlap_enabled : false,
-                    'transfer_batch_quantity' => $orderOp ? (float) $orderOp->transfer_batch_quantity : 0.0,
+                    'transfer_batch_percent'  => $orderOp ? (float) ($orderOp->transfer_batch_percent ?? 0.0) : 0.0,
                     'transfer_lag_minutes'    => $orderOp ? (float) $orderOp->transfer_lag_minutes : 0.0,
                 ];
             })->values()->all();
@@ -837,10 +837,10 @@ class CapacityPlanningService
                 // UR-07: a sub-assembly maker is always finish-to-start (no transfer-batch early start)
                 if ($predOrderOp && (bool) $predOrderOp->overlap_enabled && !($orderOp && in_array((int) $predOrderOp->id, $orderOp->subAssemblyPredecessorIds(), true))) {
                     $setupMinutes          = (float) ($predOrderOp->setup_time_planned ?? 0);
-                    $batchQty              = (float) ($predOrderOp->transfer_batch_quantity ?? 0);
+                    $orderQty              = $predOrderOp->effectiveTargetQuantity() > 0 ? $predOrderOp->effectiveTargetQuantity() : (float) ($order->quantity_ordered ?? 1);
+                    $batchQty              = $predOrderOp->effectiveThresholdQty($orderQty);
                     $lagMinutes            = (float) ($predOrderOp->transfer_lag_minutes ?? 0);
-                    $orderQty              = (float) ($order->quantity_ordered ?? 1);
-                    $effectiveBatchQty     = min($batchQty, $orderQty);
+                    $effectiveBatchQty     = $batchQty > 0 ? min($batchQty, $orderQty) : $orderQty;
                     $firstBatchRunDuration = (float) $predOrderOp->processing_time_planned * $effectiveBatchQty;
                     $totalOffsetMinutes    = $setupMinutes + $firstBatchRunDuration + $lagMinutes;
 
@@ -898,10 +898,10 @@ class CapacityPlanningService
                     $orderOp = $schedOp->orderOperation;
                     if ($orderOp && (bool) $orderOp->overlap_enabled && !($successor->orderOperation && in_array((int) $orderOp->id, $successor->orderOperation->subAssemblyPredecessorIds(), true))) {
                         $setupMinutes          = (float) ($orderOp->setup_time_planned ?? 0);
-                        $batchQty              = (float) ($orderOp->transfer_batch_quantity ?? 0);
+                        $orderQty              = $orderOp->effectiveTargetQuantity() > 0 ? $orderOp->effectiveTargetQuantity() : (float) ($order->quantity_ordered ?? 1);
+                        $batchQty              = $orderOp->effectiveThresholdQty($orderQty);
                         $lagMinutes            = (float) ($orderOp->transfer_lag_minutes ?? 0);
-                        $orderQty              = (float) ($order->quantity_ordered ?? 1);
-                        $effectiveBatchQty     = min($batchQty, $orderQty);
+                        $effectiveBatchQty     = $batchQty > 0 ? min($batchQty, $orderQty) : $orderQty;
                         $firstBatchRunDuration = (float) $orderOp->processing_time_planned * $effectiveBatchQty;
                         $totalOffsetMinutes    = $setupMinutes + $firstBatchRunDuration + $lagMinutes;
 

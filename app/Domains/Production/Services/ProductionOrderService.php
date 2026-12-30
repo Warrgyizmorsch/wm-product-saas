@@ -292,7 +292,7 @@ class ProductionOrderService
                     'uses_previous_op_output' => $this->usesPreviousOpOutput($order->bom_id, $routingOp), // TF-01
                     'vendor_supplies_materials' => $this->vendorSuppliesMaterials($order->bom_id, $routingOp), // SF-2
                     'queue_threshold_enabled' => (bool) ($routingOp?->queue_threshold_enabled ?? $routingOp?->overlap_enabled ?? false),
-                    'transfer_batch_quantity' => (float) ($routingOp?->transfer_batch_quantity ?? 0.0000),
+                    'transfer_batch_percent' => $routingOp?->transfer_batch_percent !== null ? (float) $routingOp->transfer_batch_percent : null,
                     'transfer_lag_minutes' => (int) ($routingOp?->transfer_lag_minutes ?? 0),
                     'is_parallel' => (bool) ($routingOp?->is_parallel ?? false),
                     'parallel_group' => $routingOp?->parallel_group,
@@ -326,6 +326,7 @@ class ProductionOrderService
                 }
                 $currentOrderOp->save();
             }
+            $this->bindWipSourceOperationIds(collect($createdOps), $order->bom_id);
             }
 
             // Derive and save production model from snapshotted operations (routing operations are authoritative unless explicitly specified by caller)
@@ -941,7 +942,7 @@ class ProductionOrderService
             if ($op->rework_order_id !== null) {
                 continue;
             }
-            $targetQty = (float) ($op->target_produced_qty ?: ($order->quantity_ordered ?: 0.0));
+            $targetQty = $op->effectiveTargetQuantity();
             $doneQty = (float) ($op->quantity_produced ?: 0.0);
 
             // Standalone SFG / Direct Sale Guardrail:
@@ -1057,6 +1058,42 @@ class ProductionOrderService
      */
     /** @var array<int, ?ProductionBom> BOMs looked up while snapshotting operations */
     private array $snapshotBomCache = [];
+
+    /**
+     * Snapshot explicit BOM operation_wip_sources (mapped from routing_operation_id -> production_order_operations.id).
+     */
+    private function bindWipSourceOperationIds(\Illuminate\Support\Collection $orderOps, ?int $bomId): void
+    {
+        if ($orderOps->isEmpty()) {
+            return;
+        }
+        $bom = null;
+        if ($bomId) {
+            if (!array_key_exists($bomId, $this->snapshotBomCache)) {
+                $this->snapshotBomCache[$bomId] = \App\Domains\Production\Models\ProductionBom::withoutGlobalScopes()->find($bomId);
+            }
+            $bom = $this->snapshotBomCache[$bomId];
+        }
+        $byRoutingId = $orderOps->filter(fn ($o) => !empty($o->routing_operation_id))->keyBy(fn ($o) => (int) $o->routing_operation_id);
+        foreach ($orderOps as $op) {
+            $rOp = $op->routingOperation;
+            if ($bom && $rOp) {
+                $srcRoutingIds = $bom->wipSourceOpIds($rOp);
+                $mappedIds = collect($srcRoutingIds)
+                    ->map(fn ($rid) => $byRoutingId->get((int) $rid)?->id)
+                    ->filter()
+                    ->map(fn ($id) => (int) $id)
+                    ->unique()
+                    ->values()
+                    ->all();
+                $op->wip_source_operation_ids = $mappedIds;
+                $op->uses_previous_op_output = !empty($mappedIds);
+                if ($op->isDirty(['wip_source_operation_ids', 'uses_previous_op_output'])) {
+                    $op->save();
+                }
+            }
+        }
+    }
 
     /** TF-01: the BOM's "Previous OP materials" choice for a routing operation, copied onto the order operation. */
     private function usesPreviousOpOutput(?int $bomId, $routingOp): bool
@@ -1572,7 +1609,7 @@ class ProductionOrderService
         }
     }
 
-    private function newRequisitionSlip(ProductionOrder $order, ?string $notes = null, ?int $requestedBy = null): ProductionRequisitionSlip
+    private function newRequisitionSlip(ProductionOrder $order, ?string $notes = null, ?int $requestedBy = null, string $slipType = ProductionRequisitionSlip::TYPE_PLANNED): ProductionRequisitionSlip
     {
         $branchId = $order->branch_id ?? branch_id() ?? app(\App\Core\Branch\BranchContext::class)->id();
         $companyId = $order->company_id ?? company_id() ?? app(\App\Core\Company\CompanyContext::class)->id();
@@ -1605,6 +1642,7 @@ class ProductionOrderService
             'branch_id' => $branchId,
             'production_order_id' => $order->id,
             'requisition_number' => $reqNumber,
+            'slip_type' => $slipType,
             'status' => 'pending',
             'requested_by' => $requestedBy,
             'requisition_date' => now()->toDateString(),
@@ -1866,7 +1904,7 @@ class ProductionOrderService
                 'uses_previous_op_output' => $this->usesPreviousOpOutput($bom->id, $routingOp), // TF-01
                 'vendor_supplies_materials' => $this->vendorSuppliesMaterials($bom->id, $routingOp), // SF-2
                 'queue_threshold_enabled' => (bool) ($routingOp->queue_threshold_enabled ?? $routingOp->overlap_enabled ?? false),
-                'transfer_batch_quantity' => (float) ($routingOp->transfer_batch_quantity ?? 0.0000),
+                'transfer_batch_percent' => $routingOp->transfer_batch_percent !== null ? (float) $routingOp->transfer_batch_percent : null,
                 'transfer_lag_minutes' => (int) ($routingOp->transfer_lag_minutes ?? 0),
                 'is_parallel' => (bool) ($routingOp->is_parallel ?? false),
                 'parallel_group' => $routingOp->parallel_group,
@@ -1903,6 +1941,7 @@ class ProductionOrderService
                 }
                 $currentOrderOp->save();
             }
+            $this->bindWipSourceOperationIds($sortedOps, $bom->id);
         }
 
         // SC D-4: subcontract PR / PO is raised only by the button (TF-05), never while building the order
@@ -2113,49 +2152,106 @@ class ProductionOrderService
     }
 
     /**
-     * UR-11 — the planned materials of an order with what has been requested from the store so far (slips that are not cancelled,
-     * "ad-hoc" extra requests excluded: they are on top of the plan) and what is still left to request.
-     *
-     * @return \Illuminate\Support\Collection<int, array{product_id: int, reservation: ProductionOrderReservation, planned: float, requested: float, remaining: float}>
+     * Unified Material Request rows for the single modal (shown on BOTH Material Status and Material Requisition tabs).
+     * Exposes planned, replenish (from NCR scrap reopenings), already requested (bifurcated), reserved (not issued),
+     * issued, and uncovered shortage so users cannot accidentally double-request.
      */
     public function materialRequestLines(ProductionOrder $order): \Illuminate\Support\Collection
     {
         $reservations = ProductionOrderReservation::where('tenant_id', $order->tenant_id)
             ->where('production_order_id', $order->id)
-            ->where('quantity_planned', '>', 0)
-            ->with('product')
+            ->with(['product.uom', 'uom'])
             ->orderBy('id')
             ->get();
 
-        $requested = ProductionRequisitionSlipItem::where('tenant_id', $order->tenant_id)
+        // Compute extra BOM raw material needed for any op with replenish_qty > 0
+        $replenishByProduct = [];
+        $orderOps = $order->relationLoaded('operations')
+            ? $order->operations
+            : $order->operations()->with('routingOperation')->get();
+        $replenishOps = $orderOps->filter(fn ($o) => $o->rework_order_id === null && (float) ($o->replenish_qty ?? 0) > 0);
+        if ($replenishOps->isNotEmpty()) {
+            $matSvc = app(OperationMaterialService::class);
+            $resolvedAll = $matSvc->resolveAll($orderOps);
+            foreach ($replenishOps as $rOp) {
+                $baseTarget = (float) ($rOp->target_produced_qty > 0 ? $rOp->target_produced_qty : ($order->quantity_ordered ?? 1));
+                if ($baseTarget <= 0) {
+                    continue;
+                }
+                $ratio = (float) $rOp->replenish_qty / $baseTarget;
+                foreach (($resolvedAll[$rOp->id]['materials'] ?? collect()) as $m) {
+                    $pid = (int) $m['product_id'];
+                    $replenishByProduct[$pid] = round(($replenishByProduct[$pid] ?? 0.0) + ((float) $m['required'] * $ratio), 4);
+                }
+            }
+        }
+
+        $slipItems = ProductionRequisitionSlipItem::where('tenant_id', $order->tenant_id)
             ->whereHas('slip', function ($q) use ($order) {
                 $q->where('production_order_id', $order->id)
-                    ->whereNotIn('status', ['cancelled', 'rejected'])
-                    ->where(fn ($n) => $n->whereNull('notes')->orWhere('notes', 'not like', 'Ad-hoc%'));
+                    ->whereNotIn('status', ['cancelled', 'rejected']);
             })
+            ->with('slip:id,slip_type,notes')
             ->get()
-            ->groupBy('product_id')
-            ->map(fn ($items) => round((float) $items->sum('quantity_planned'), 4));
+            ->groupBy('product_id');
 
-        return $reservations->map(function (ProductionOrderReservation $r) use ($requested) {
+        return $reservations->map(function (ProductionOrderReservation $r) use ($slipItems, $replenishByProduct) {
+            $pid = (int) $r->product_id;
             $planned = round((float) $r->quantity_planned, 4);
-            $done = (float) ($requested[$r->product_id] ?? 0.0);
+            $replenish = round((float) ($replenishByProduct[$pid] ?? 0.0), 4);
+            $reserved = round((float) $r->quantity_reserved, 4);
+            $issued = round((float) $r->quantity_issued, 4);
+
+            $reqPlanned = 0.0;
+            $reqReplenish = 0.0;
+            $reqAdditional = 0.0;
+            $reqOpen = 0.0;
+
+            foreach (($slipItems->get($pid) ?? collect()) as $si) {
+                $lt = $si->line_type ?: ($si->slip?->slip_type ?: (str_starts_with((string) ($si->slip?->notes ?? ''), 'Ad-hoc') ? 'ad_hoc' : 'planned'));
+                $q = (float) $si->quantity_planned;
+                if ($lt === ProductionRequisitionSlip::TYPE_PLANNED) {
+                    $reqPlanned += $q;
+                } elseif ($lt === ProductionRequisitionSlip::TYPE_REPLENISHMENT) {
+                    $reqReplenish += $q;
+                } else {
+                    $reqAdditional += $q;
+                }
+                $reqOpen += max(0.0, $q - (float) $si->quantity_issued);
+            }
+
+            $reqPlanned = round($reqPlanned, 4);
+            $reqReplenish = round($reqReplenish, 4);
+            $reqAdditional = round($reqAdditional, 4);
+            $reqOpen = round($reqOpen, 4);
+            $totalRequested = round($reqPlanned + $reqReplenish + $reqAdditional, 4);
+            $totalRequired = round($planned + $replenish, 4);
+            $uncoveredShortage = max(0.0, round($totalRequired - max($issued + $reserved, $issued + $reqOpen), 4));
+            $remainingPlanned = max(0.0, round($planned - $reqPlanned, 4));
+            $remainingReplenish = max(0.0, round($replenish - $reqReplenish, 4));
 
             return [
-                'product_id' => (int) $r->product_id,
+                'product_id' => $pid,
                 'reservation' => $r,
                 'planned' => $planned,
-                'requested' => $done,
-                'remaining' => max(0.0, round($planned - $done, 4)),
+                'replenish' => $replenish,
+                'requested' => $reqPlanned,
+                'requested_replenish' => $reqReplenish,
+                'requested_additional' => $reqAdditional,
+                'total_requested' => $totalRequested,
+                'requested_open' => $reqOpen,
+                'reserved' => $reserved,
+                'issued' => $issued,
+                'shortage' => $uncoveredShortage,
+                'remaining' => $remainingPlanned,
+                'remaining_replenish' => $remainingReplenish,
             ];
         });
     }
 
     /**
-     * UR-11 (M-23 / M-24) — send ONE request to the store with the items the user selected. An order can have many requests; every request is
-     * its own requisition slip. The first request locks a draft order (UR-12): from then on it cannot be edited or deleted, only cancelled or released.
-     *
-     * @param array<int, array{product_id: int|string, quantity: float|int|string}> $items
+     * Unified Material Request submission: auto-classifies each line into planned -> replenishment -> ad_hoc
+     * inside one requisition slip (per-item line_type + dominant slip_type). Prevents silent double-requests.
      */
     public function sendMaterialRequest(ProductionOrder $order, array $items, ?int $userId = null, ?string $notes = null): ProductionRequisitionSlip
     {
@@ -2173,28 +2269,90 @@ class ProductionOrderService
                 if ($productId <= 0 || $qty <= 0) {
                     continue;
                 }
-                $line = $lines->get($productId);
-                if (!$line) {
-                    throw new InvalidArgumentException("Product #{$productId} is not a planned material of this order.");
-                }
                 $wanted[$productId] = ($wanted[$productId] ?? 0.0) + $qty;
-                if ($wanted[$productId] > $line['remaining'] + 0.0001) {
-                    $name = $line['reservation']->product?->name ?? ('#' . $productId);
-                    throw new InvalidArgumentException("{$name}: only " . rtrim(rtrim(number_format($line['remaining'], 4, '.', ''), '0'), '.') . ' is left to request.');
-                }
             }
             if ($wanted === []) {
-                throw new InvalidArgumentException('Select at least one material to request.');
+                throw new InvalidArgumentException('Select at least one material with quantity greater than zero.');
             }
+
+            $classified = [];
+            $typesSeen = [];
+            foreach ($wanted as $productId => $qty) {
+                $line = $lines->get($productId);
+                $res = $line ? $line['reservation'] : ProductionOrderReservation::where('tenant_id', $order->tenant_id)
+                    ->where('production_order_id', $order->id)
+                    ->where('product_id', $productId)
+                    ->first();
+
+                $remPlan = $line ? (float) $line['remaining'] : 0.0;
+                $remRep = $line ? (float) $line['remaining_replenish'] : 0.0;
+                $left = $qty;
+
+                if ($remPlan > 0.0001) {
+                    $take = min($left, $remPlan);
+                    $classified[] = ['product_id' => $productId, 'qty' => $take, 'line_type' => ProductionRequisitionSlip::TYPE_PLANNED, 'res' => $res];
+                    $typesSeen[ProductionRequisitionSlip::TYPE_PLANNED] = true;
+                    $left = round($left - $take, 4);
+                }
+                if ($left > 0.0001 && $remRep > 0.0001) {
+                    $take = min($left, $remRep);
+                    $classified[] = ['product_id' => $productId, 'qty' => $take, 'line_type' => ProductionRequisitionSlip::TYPE_REPLENISHMENT, 'res' => $res];
+                    $typesSeen[ProductionRequisitionSlip::TYPE_REPLENISHMENT] = true;
+                    $left = round($left - $take, 4);
+                }
+                if ($left > 0.0001) {
+                    $classified[] = ['product_id' => $productId, 'qty' => $left, 'line_type' => ProductionRequisitionSlip::TYPE_AD_HOC, 'res' => $res];
+                    $typesSeen[ProductionRequisitionSlip::TYPE_AD_HOC] = true;
+                }
+            }
+
+            $dominantType = isset($typesSeen[ProductionRequisitionSlip::TYPE_PLANNED])
+                ? ProductionRequisitionSlip::TYPE_PLANNED
+                : (isset($typesSeen[ProductionRequisitionSlip::TYPE_REPLENISHMENT])
+                    ? ProductionRequisitionSlip::TYPE_REPLENISHMENT
+                    : ProductionRequisitionSlip::TYPE_AD_HOC);
 
             $slip = $this->newRequisitionSlip(
                 $order,
                 'Material request for Production Order ' . $order->order_number . ($notes ? ' — ' . $notes : ''),
-                $userId ?? auth()->id()
+                $userId ?? auth()->id(),
+                $dominantType
             );
-            foreach ($wanted as $productId => $qty) {
-                $reservation = $lines->get($productId)['reservation'];
-                $this->createRequisitionSlipItem($slip, (int) $productId, $qty, $reservation->uom_id, $reservation->warehouse_id);
+
+            foreach ($classified as $row) {
+                $res = $row['res'];
+                $uomId = $res?->uom_id ?? \App\Domains\Inventory\Models\Product::withoutGlobalScopes()->where('id', $row['product_id'])->value('uom_id') ?? 1;
+                $whId = $res?->warehouse_id;
+                ProductionRequisitionSlipItem::create([
+                    'tenant_id' => $order->tenant_id,
+                    'production_requisition_slip_id' => $slip->id,
+                    'product_id' => $row['product_id'],
+                    'warehouse_id' => $whId,
+                    'quantity_planned' => $row['qty'],
+                    'quantity_reserved' => 0.0,
+                    'quantity_issued' => 0.0,
+                    'uom_id' => $uomId,
+                    'line_type' => $row['line_type'],
+                ]);
+
+                if ($row['line_type'] === ProductionRequisitionSlip::TYPE_AD_HOC) {
+                    if (!$res) {
+                        ProductionOrderReservation::create([
+                            'tenant_id' => $order->tenant_id,
+                            'production_order_id' => $order->id,
+                            'product_id' => $row['product_id'],
+                            'uom_id' => $uomId,
+                            'warehouse_id' => $whId,
+                            'quantity_planned' => 0.0,
+                            'quantity_additional_requested' => $row['qty'],
+                            'quantity_reserved' => 0.0,
+                            'quantity_issued' => 0.0,
+                        ]);
+                    } else {
+                        $res->quantity_additional_requested = round((float) $res->quantity_additional_requested + $row['qty'], 4);
+                        $res->save();
+                    }
+                }
             }
 
             app(ProductionEventService::class)->writeEvent($order->tenant_id, [
@@ -2290,7 +2448,7 @@ class ProductionOrderService
             'uses_previous_op_output' => $this->usesPreviousOpOutput($entry['source_bom_id'] ?? null, $routingOp), // TF-01
             'vendor_supplies_materials' => $this->vendorSuppliesMaterials($entry['source_bom_id'] ?? null, $routingOp), // SF-2
             'queue_threshold_enabled' => (bool) ($routingOp->queue_threshold_enabled ?? $routingOp->overlap_enabled ?? false),
-            'transfer_batch_quantity' => (float) ($routingOp->transfer_batch_quantity ?? 0.0000),
+            'transfer_batch_percent' => $routingOp->transfer_batch_percent !== null ? (float) $routingOp->transfer_batch_percent : null,
             'transfer_lag_minutes' => (int) ($routingOp->transfer_lag_minutes ?? 0),
             'is_parallel' => (bool) ($routingOp->is_parallel ?? false),
             'parallel_group' => $routingOp->parallel_group,
@@ -2385,6 +2543,7 @@ class ProductionOrderService
                     $current->save();
                 }
             }
+            $this->bindWipSourceOperationIds($sorted, $sorted->first()?->source_bom_id);
         }
 
         // links: every operation of a set must be finished before each operation the set serves (the last one is the "cross_assembly" link,

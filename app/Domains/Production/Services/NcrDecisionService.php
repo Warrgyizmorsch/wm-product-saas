@@ -171,8 +171,11 @@ class NcrDecisionService
                 if ($row['reason'] === null) {
                     throw new InvalidArgumentException('Give the scrap reason.');
                 }
-                $stopOrder = filter_var($data['stop_order_for_recreation'] ?? false, FILTER_VALIDATE_BOOLEAN);
-                $row['order_scrap_id'] = $this->scrapUnits($ncr, $order, $op, $qty, $row['reason'], $userId, $stopOrder)->id;
+                $scrapAction = (string) ($data['scrap_action'] ?? 'reduce_qty');
+                if (!in_array($scrapAction, ['reduce_qty', 'replenish'], true)) {
+                    $scrapAction = 'reduce_qty';
+                }
+                $row['order_scrap_id'] = $this->scrapUnits($ncr, $order, $op, $qty, $row['reason'], $userId, $scrapAction)->id;
             } else {
                 $waiver = $this->validWaivers($ncr)->firstWhere('id', (int) ($data['deviation_id'] ?? 0));
                 if (!$waiver) {
@@ -266,7 +269,7 @@ class NcrDecisionService
         return $rework;
     }
 
-    private function scrapUnits(ProductionNcr $ncr, ProductionOrder $order, ?ProductionOrderOperation $op, float $qty, string $reason, int $userId, bool $stopOrder = false): ProductionOrderScrap
+    private function scrapUnits(ProductionNcr $ncr, ProductionOrder $order, ?ProductionOrderOperation $op, float $qty, string $reason, int $userId, string $scrapAction = 'reduce_qty'): ProductionOrderScrap
     {
         $scrap = ProductionOrderScrap::create([
             'tenant_id' => $ncr->tenant_id,
@@ -368,18 +371,108 @@ class NcrDecisionService
             $order->save();
         }
 
-        if ($stopOrder && !in_array($order->status, [ProductionOrder::STATUS_CANCELLED, ProductionOrder::STATUS_CLOSED], true)) {
-            $order->update([
-                'status'           => ProductionOrder::STATUS_STOPPED,
-                'needs_recreation' => true,
-                'stopped_reason'   => mb_substr("Stopped after NCR {$ncr->ncr_number} scrap (" . $this->fmt($qty) . " units): {$reason}", 0, 500),
-            ]);
-            ProductionScheduleOperation::where('production_order_id', $order->id)
-                ->whereNotIn('status', [ProductionScheduleOperation::STATUS_COMPLETED, ProductionScheduleOperation::STATUS_CANCELLED])
-                ->update(['status' => ProductionScheduleOperation::STATUS_CANCELLED]);
+        if ($scrapAction === 'reduce_qty') {
+            $order->reduced_qty = round((float) ($order->reduced_qty ?? 0) + $qty, 4);
+            $order->save();
+
+            if ($op) {
+                $affectedDownstream = $this->collectDownstreamOps($order, $op);
+                foreach ($affectedDownstream as $downOp) {
+                    $downOp->reduced_qty = round((float) ($downOp->reduced_qty ?? 0) + $qty, 4);
+                    $downTarget = $downOp->effectiveTargetQuantity();
+                    if ((float) $downOp->quantity_produced >= ($downTarget - 0.0001) && $downOp->status !== ProductionOrderOperation::STATUS_COMPLETED) {
+                        $downOp->status = ProductionOrderOperation::STATUS_COMPLETED;
+                        $downOp->actual_end_time = $downOp->actual_end_time ?: now();
+                        \App\Domains\Production\Models\ProductionScheduleOperation::where('production_order_operation_id', $downOp->id)
+                            ->where('status', '!=', \App\Domains\Production\Models\ProductionScheduleOperation::STATUS_COMPLETED)
+                            ->update([
+                                'status' => \App\Domains\Production\Models\ProductionScheduleOperation::STATUS_COMPLETED,
+                                'actual_finish' => now(),
+                            ]);
+                    }
+                    $downOp->save();
+                }
+
+                // Prevent deadlocking downstream op(s) now that $op has delivered its reduced maximum
+                app(ProductionWipService::class)->evaluateAndExecuteWipTransfers($op->id, $userId);
+                app(ProductionOrderService::class)->reconcileOperationReadiness($order->id);
+                app(ProductionOrderService::class)->evaluateAndAutoCompleteOrder($order->id, $userId);
+            }
+        } elseif ($scrapAction === 'replenish' && $op) {
+            // Trace backward strictly along WIP-consumption links (NOT plain ordering dependencies)
+            $reopenOps = $this->collectUpstreamWipOps($order, $op);
+            foreach ($reopenOps as $rOp) {
+                $rOp->replenish_qty = round((float) ($rOp->replenish_qty ?? 0) + $qty, 4);
+                if ($rOp->status === ProductionOrderOperation::STATUS_COMPLETED || $rOp->status === ProductionOrderOperation::STATUS_QC_PENDING) {
+                    $rOp->status = ProductionOrderOperation::STATUS_READY;
+                    $rOp->actual_end_time = null;
+                    \App\Domains\Production\Models\ProductionScheduleOperation::where('production_order_operation_id', $rOp->id)
+                        ->whereIn('status', [
+                            \App\Domains\Production\Models\ProductionScheduleOperation::STATUS_COMPLETED,
+                            \App\Domains\Production\Models\ProductionScheduleOperation::STATUS_QC_PENDING,
+                        ])
+                        ->update([
+                            'status' => \App\Domains\Production\Models\ProductionScheduleOperation::STATUS_READY,
+                            'actual_finish' => null,
+                        ]);
+                }
+                $rOp->save();
+            }
+            app(ProductionOrderService::class)->reconcileOperationReadiness($order->id);
         }
 
         return $scrap;
+    }
+
+    /** BFS forward from $startOp (inclusive) along WIP links or linear sequence in the same order branch. */
+    private function collectDownstreamOps(ProductionOrder $order, ProductionOrderOperation $startOp): array
+    {
+        $allOps = ProductionOrderOperation::where('tenant_id', $order->tenant_id)
+            ->where('production_order_id', $order->id)
+            ->whereNull('rework_order_id')
+            ->get()
+            ->keyBy('id');
+
+        $visited = [$startOp->id => $startOp];
+        $queue = [$startOp];
+        while ($queue !== []) {
+            $cur = array_shift($queue);
+            foreach ($allOps as $cand) {
+                if (isset($visited[$cand->id])) {
+                    continue;
+                }
+                $isWipConsumer = in_array((int) $cur->id, $cand->resolvedWipSourceOpIds(), true);
+                $isSeqNext = empty($cand->wip_source_operation_ids) && (int) $cand->previous_operation_id === (int) $cur->id;
+                if ($isWipConsumer || $isSeqNext) {
+                    $visited[$cand->id] = $cand;
+                    $queue[] = $cand;
+                }
+            }
+        }
+        return array_values($visited);
+    }
+
+    /** BFS backward from $startOp (inclusive) strictly along WIP-consumption links. */
+    private function collectUpstreamWipOps(ProductionOrder $order, ProductionOrderOperation $startOp): array
+    {
+        $allOps = ProductionOrderOperation::where('tenant_id', $order->tenant_id)
+            ->where('production_order_id', $order->id)
+            ->whereNull('rework_order_id')
+            ->get()
+            ->keyBy('id');
+
+        $visited = [$startOp->id => $startOp];
+        $queue = [$startOp];
+        while ($queue !== []) {
+            $cur = array_shift($queue);
+            foreach ($cur->resolvedWipSourceOpIds() as $srcId) {
+                if (!isset($visited[$srcId]) && $allOps->has($srcId)) {
+                    $visited[$srcId] = $allOps->get($srcId);
+                    $queue[] = $allOps->get($srcId);
+                }
+            }
+        }
+        return array_values($visited);
     }
 
     /** W-4: the units are accepted — on an operation they count as good output and move on; final QC units become receivable */

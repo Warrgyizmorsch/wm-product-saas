@@ -175,6 +175,9 @@ trait ValidatesBomAllocations
             'items.*.notes'                     => 'nullable|string|max:1000',
             'operation_input_flags'             => 'nullable|array',          // TF-01 {routing_operation_id: 0|1}
             'operation_input_flags.*'           => 'nullable|boolean',
+            'operation_wip_sources'             => 'nullable|array',          // {routing_operation_id: [source_routing_op_ids]}
+            'operation_wip_sources.*'           => 'nullable|array',
+            'operation_wip_sources.*.*'         => 'nullable|integer',
             'operation_vendor_material_flags'   => 'nullable|array',          // SF-2 {routing_operation_id: 0|1}
             'operation_vendor_material_flags.*' => 'nullable|boolean',
         ];
@@ -359,19 +362,74 @@ trait ValidatesBomAllocations
             $validator->errors()->add('items', 'A BOM must include at least one primary material allocation.');
         }
 
-        // SF-2: an outsourced operation must say what the vendor works on — the previous operation's output, our
-        // materials (rows on the operation) or the vendor's own materials (tick)
+        // SF-2 & No-Stranded-WIP Rule (hard-block on SAVE only — no duplicate check on approve)
         if ($routing) {
             $inputFlags = (array) $this->input('operation_input_flags', []);
+            $wipSourcesInput = $this->has('operation_wip_sources') ? (array) $this->input('operation_wip_sources', []) : null;
             $vendorFlags = (array) $this->input('operation_vendor_material_flags', []);
             $opsWithRows = collect($items)->pluck('routing_operation_id')->filter()->map(fn ($id) => (int) $id)->unique()->all();
+
+            $primaryOps = $routing->operations
+                ->filter(fn ($o) => !$o->is_alternative)
+                ->sortBy('sequence')
+                ->values();
+            $primaryIds = $primaryOps->pluck('id')->map(fn ($v) => (int) $v)->all();
+
+            // Resolve WIP sources per primary operation
+            $resolvedWipSources = [];
+            foreach ($primaryOps as $op) {
+                if ($wipSourcesInput !== null && array_key_exists((string) $op->id, $wipSourcesInput)) {
+                    $srcs = array_values(array_unique(array_filter(array_map('intval', (array) $wipSourcesInput[(string) $op->id]))));
+                    // Only allow earlier primary ops as WIP sources (no self or forward loops)
+                    $validSrcs = [];
+                    foreach ($srcs as $sid) {
+                        $srcOp = $primaryOps->firstWhere('id', $sid);
+                        if (!$srcOp || (int) $srcOp->id === (int) $op->id || (int) $srcOp->sequence >= (int) $op->sequence) {
+                            $validator->errors()->add(
+                                "operation_wip_sources.{$op->id}",
+                                "Op {$op->operation_number} ({$op->name}): WIP source must be an earlier primary operation."
+                            );
+                        } else {
+                            $validSrcs[] = $sid;
+                        }
+                    }
+                    $resolvedWipSources[(int) $op->id] = $validSrcs;
+                } else {
+                    $usesPrev = array_key_exists($op->id, $inputFlags)
+                        ? filter_var($inputFlags[$op->id], FILTER_VALIDATE_BOOLEAN)
+                        : (!empty($op->previous_operation_id) && !$op->is_parallel);
+                    $resolvedWipSources[(int) $op->id] = ($usesPrev && !empty($op->previous_operation_id) && in_array((int) $op->previous_operation_id, $primaryIds, true))
+                        ? [(int) $op->previous_operation_id]
+                        : [];
+                }
+            }
+
+            // Hard-block stranded WIP on SAVE when the form explicitly submits operation_wip_sources
+            if ($wipSourcesInput !== null && $primaryOps->count() >= 2) {
+                $consumedIds = collect($resolvedWipSources)->flatten()->unique()->all();
+                $lastIdx = $primaryOps->count() - 1;
+                foreach ($primaryOps as $idx => $op) {
+                    if ($idx === $lastIdx) {
+                        continue; // Final op outputs Finished Goods
+                    }
+                    if (!in_array((int) $op->id, $consumedIds, true)) {
+                        $lastOp = $primaryOps[$lastIdx];
+                        $validator->errors()->add(
+                            "operation_wip_sources.{$lastOp->id}",
+                            "Stranded WIP: Op {$op->operation_number} ({$op->name}) output is not consumed by any later operation. Tick it under a downstream operation (e.g. {$lastOp->operation_number} {$lastOp->name})."
+                        );
+                    }
+                }
+            }
+
             foreach ($routing->operations as $op) {
                 if (! $op->isOutsourced()) {
                     continue;
                 }
-                $usesPrevious = array_key_exists($op->id, $inputFlags)
-                    ? filter_var($inputFlags[$op->id], FILTER_VALIDATE_BOOLEAN)
-                    : (! empty($op->previous_operation_id) && ! $op->is_parallel);
+                $usesPrevious = !empty($resolvedWipSources[(int) $op->id] ?? [])
+                    || (array_key_exists($op->id, $inputFlags)
+                        ? filter_var($inputFlags[$op->id], FILTER_VALIDATE_BOOLEAN)
+                        : (! empty($op->previous_operation_id) && ! $op->is_parallel));
                 $vendorOwn = filter_var($vendorFlags[$op->id] ?? false, FILTER_VALIDATE_BOOLEAN);
                 if (! $usesPrevious && ! $vendorOwn && ! in_array((int) $op->id, $opsWithRows, true)) {
                     $validator->errors()->add(

@@ -289,6 +289,17 @@
                                                     /
                                                     <span
                                                         class="text-danger">{{ qty_format($op->quantity_scrapped + $op->quantity_rejected) }}</span>
+                                                    @if(($op->replenish_qty ?? 0) > 0 || ($op->reduced_qty ?? 0) > 0)
+                                                        <div class="fs-10 font-monospace mt-0.5">
+                                                            <span class="text-muted">Tgt {{ qty_format($op->target_produced_qty ?: $order->quantity_ordered) }}</span>
+                                                            @if(($op->reduced_qty ?? 0) > 0)
+                                                                <span class="text-warning fw-semibold">−{{ qty_format($op->reduced_qty) }}</span>
+                                                            @endif
+                                                            @if(($op->replenish_qty ?? 0) > 0)
+                                                                <span class="text-primary fw-semibold">+{{ qty_format($op->replenish_qty) }}</span>
+                                                            @endif
+                                                        </div>
+                                                    @endif
                                                 </td>
                                                 <td>
                                                     @if($order->isPreRelease())

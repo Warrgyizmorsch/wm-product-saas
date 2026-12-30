@@ -151,7 +151,7 @@ class MesExecutionService
                         }
 
                         if ($predOrderOp->queue_threshold_enabled ?? $predOrderOp->overlap_enabled) {
-                            $transferBatch = (float) ($predOrderOp->transfer_batch_quantity ?? 0);
+                            $transferBatch = $predOrderOp->effectiveThresholdQty();
                             $predQcRequired = (bool) ($predOrderOp->quality_required || ($predOrderOp->routingOperation?->quality_required ?? false));
                             $passedOrClaimed = $predQcRequired
                                 ? (float) ($predOrderOp->quantity_produced ?? 0)
@@ -189,7 +189,7 @@ class MesExecutionService
                             return false;
                         }
                         if (($predOrderOp->queue_threshold_enabled ?? $predOrderOp->overlap_enabled) && (float) $predOrderOp->quantity_produced > 0) {
-                            $transferBatch = (float) ($predOrderOp->transfer_batch_quantity ?? 0);
+                            $transferBatch = $predOrderOp->effectiveThresholdQty();
                             if ($transferBatch <= 0 || (float) $predOrderOp->quantity_produced >= $transferBatch) {
                                 return false;
                             }

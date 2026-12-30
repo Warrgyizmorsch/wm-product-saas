@@ -444,7 +444,7 @@ class QualityInspectionService
 
             // the operation completes when the passed quantity reaches its target; if qc_pending has no units left waiting
             // and target is not met (due to failed units), reopen the operation to ready so the shortfall can be produced
-            $targetQty = (float) ($orderOp->target_produced_qty > 0 ? $orderOp->target_produced_qty : ($orderOp->order->quantity_ordered ?? 0));
+            $targetQty = $orderOp->effectiveTargetQuantity();
             if ($targetQty > 0 && (float) $orderOp->quantity_produced >= ($targetQty - 0.0001)) {
                 $orderOp->status = \App\Domains\Production\Models\ProductionOrderOperation::STATUS_COMPLETED;
                 $orderOp->actual_end_time = now();
@@ -568,7 +568,7 @@ class QualityInspectionService
         $orderId = $orderOp->production_order_id;
 
         $orderOp->quantity_produced = round((float) $orderOp->quantity_produced + $qty, 4);
-        $targetQty = (float) ($orderOp->target_produced_qty > 0 ? $orderOp->target_produced_qty : ($orderOp->order->quantity_ordered ?? 0));
+        $targetQty = $orderOp->effectiveTargetQuantity();
         if ($targetQty > 0 && (float) $orderOp->quantity_produced >= ($targetQty - 0.0001)) {
             $orderOp->status = \App\Domains\Production\Models\ProductionOrderOperation::STATUS_COMPLETED;
             $orderOp->actual_end_time = now();

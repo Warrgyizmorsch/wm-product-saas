@@ -277,8 +277,8 @@
                                                 <div class="align-items-center gap-1"
                                                         :class="(operation.queue_threshold_enabled == 1 || operation.queue_threshold_enabled === true || operation.overlap_enabled == 1 || operation.overlap_enabled === true) ? 'd-inline-flex' : 'd-none'"
                                                         x-show="operation.queue_threshold_enabled == 1 || operation.queue_threshold_enabled === true || operation.overlap_enabled == 1 || operation.overlap_enabled === true">
-                                                    <span class="fs-11 fw-semibold text-secondary">Qty:</span>
-                                                    <input type="number" step="any" x-bind:name="'operations['+index+'][transfer_batch_quantity]'" class="routing-sub-input text-center" style="width: 60px; min-width: 60px;" x-model="operation.transfer_batch_quantity" :min="(operation.queue_threshold_enabled == 1 || operation.queue_threshold_enabled === true || operation.overlap_enabled == 1 || operation.overlap_enabled === true) ? '0.0001' : '0'" :disabled="!operation.queue_threshold_enabled && !operation.overlap_enabled" />
+                                                    <span class="fs-11 fw-semibold text-secondary">%</span>
+                                                    <input type="number" step="0.01" x-bind:name="'operations['+index+'][transfer_batch_percent]'" class="routing-sub-input text-center" style="width: 60px; min-width: 60px;" x-model="operation.transfer_batch_percent" :min="(operation.queue_threshold_enabled == 1 || operation.queue_threshold_enabled === true || operation.overlap_enabled == 1 || operation.overlap_enabled === true) ? '0.01' : '0'" max="100" placeholder="50" title="Percentage of this operation's target qty required before the next operation can start (e.g. 50%)" :disabled="!operation.queue_threshold_enabled && !operation.overlap_enabled" />
                                                     <span class="fs-11 fw-semibold text-secondary ms-1" title="Transit / handling delay before the first transfer batch reaches the downstream operation.">Lag:</span>
                                                     <input type="number" step="1" x-bind:name="'operations['+index+'][transfer_lag_minutes]'" class="routing-sub-input text-center" style="width: 50px; min-width: 50px;" x-model="operation.transfer_lag_minutes" min="0" placeholder="0" title="Transit / handling delay in minutes" :disabled="!operation.queue_threshold_enabled && !operation.overlap_enabled" />
                                                 </div>
@@ -749,7 +749,7 @@
                                 vendor_receipt_hours: op.vendor_receipt_days !== undefined ? (op.vendor_receipt_hours || 0) : +(parseFloat(op.vendor_receipt_hours || 0) % 24).toFixed(2),
                                 queue_threshold_enabled: op.queue_threshold_enabled == 1 || op.queue_threshold_enabled === '1' || op.queue_threshold_enabled === true,
                                 overlap_enabled: op.overlap_enabled == 1 || op.overlap_enabled === '1' || op.overlap_enabled === true,
-                                transfer_batch_quantity: op.transfer_batch_quantity || '0.00',
+                                transfer_batch_percent: op.transfer_batch_percent ?? '',
                                 transfer_lag_minutes: parseInt(op.transfer_lag_minutes || 0),
                                 is_parallel: op.is_parallel == 1 || op.is_parallel === '1' || op.is_parallel === true,
                                 parallel_group: op.parallel_group || '',
@@ -827,7 +827,7 @@
                         vendor_receipt_days: 0, vendor_receipt_hours: 0,
                         queue_threshold_enabled: false,
                         overlap_enabled: false,
-                        transfer_batch_quantity: '0.00',
+                        transfer_batch_percent: '',
                         transfer_lag_minutes: 0,
                         is_parallel: false,
                         parallel_group: '',

@@ -20,6 +20,11 @@ class ProductionRequisitionSlip extends BaseModel
     public const SOURCE_TYPE_MAINTENANCE_WORK_ORDER = 'maintenance_work_order';
     public const SOURCE_TYPE_REWORK_ORDER           = 'rework_order';
 
+    public const TYPE_PLANNED           = 'planned';
+    public const TYPE_REPLENISHMENT     = 'replenishment';
+    public const TYPE_AD_HOC            = 'ad_hoc';
+    public const TYPE_SCRAP_REPLACEMENT = 'scrap_replacement';
+
     protected $fillable = [
         'tenant_id',
         'company_id',
@@ -28,6 +33,7 @@ class ProductionRequisitionSlip extends BaseModel
         'maintenance_work_order_id',
         'rework_order_id',
         'source_type',
+        'slip_type',
         'requisition_number',
         'status',
         'requested_by',

@@ -122,6 +122,7 @@ class ProductionOrder extends BaseModel
         'bom_id',
         'routing_id',
         'quantity_ordered',
+        'reduced_qty',
         'quantity_produced',
         'quantity_rejected',
         'quantity_scrapped',
@@ -155,6 +156,7 @@ class ProductionOrder extends BaseModel
     protected $casts = [
         'sub_assembly_plan' => 'array',
         'quantity_ordered' => 'float',
+        'reduced_qty' => 'float',
         'quantity_produced' => 'float',
         'quantity_rejected' => 'float',
         'quantity_scrapped' => 'float',
@@ -166,6 +168,12 @@ class ProductionOrder extends BaseModel
         'completed_at' => 'datetime',
         'closed_at' => 'datetime',
     ];
+
+    /** Effective order quantity after any NCR scrap reductions (original quantity_ordered is preserved for history). */
+    public function effectiveQuantity(): float
+    {
+        return max(0.0, round((float) $this->quantity_ordered - (float) ($this->reduced_qty ?? 0.0), 4));
+    }
 
     public function plan(): BelongsTo
     {

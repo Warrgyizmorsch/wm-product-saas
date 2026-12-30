@@ -16,6 +16,8 @@
             availableOperations: [],
             // TF-01: per routing operation, 1 = works on the previous operation's output ("Previous OP materials")
             operationInputFlags: @json((object) (old('operation_input_flags') ?? ($isEdit ? ($bom->operation_input_flags ?? []) : (($copyFromBom ?? null)?->operation_input_flags ?? [])))),
+            // Multi-source WIP map: {routing_operation_id: [source_routing_operation_ids]}
+            operationWipSources: @json((object) (old('operation_wip_sources') ?? ($isEdit ? ($bom->operation_wip_sources ?? []) : (($copyFromBom ?? null)?->operation_wip_sources ?? [])))),
             // SF-2: per outsourced routing operation, 1 = the vendor uses its own materials ("Vendor-supplied materials")
             operationVendorFlags: @json((object) (old('operation_vendor_material_flags') ?? ($isEdit ? ($bom->operation_vendor_material_flags ?? []) : (($copyFromBom ?? null)?->operation_vendor_material_flags ?? [])))),
             expandedOps: {},
@@ -40,23 +42,81 @@
                 return (this.availableOperations || []).filter(op => !op.is_deleted);
             },
 
-            // ── TF-01 "Previous OP materials" ──
-            // an operation can work on a previous operation's output when it has a predecessor (dependent) or runs in
-            // parallel (SC-05); only the first operation of the routing cannot. Default: on for dependent operations.
+            // ── Multi-source WIP consumption (separate from routing dependency) ──
+            primaryOperationsSorted() {
+                return (this.activeOperations || [])
+                    .filter(o => !o.is_alternative)
+                    .slice()
+                    .sort((a, b) => (parseInt(a.sequence) || 0) - (parseInt(b.sequence) || 0));
+            },
+            earlierPrimaryOps(op) {
+                if (!op) return [];
+                const seq = parseInt(op.sequence) || 0;
+                return this.primaryOperationsSorted().filter(o => String(o.id) !== String(op.id) && (parseInt(o.sequence) || 0) < seq);
+            },
+            isFinalPrimaryOp(op) {
+                const prim = this.primaryOperationsSorted();
+                return prim.length > 0 && String(prim[prim.length - 1].id) === String(op.id);
+            },
+            getWipSourceIds(op) {
+                if (!op) return [];
+                const key = String(op.id);
+                const map = this.operationWipSources || {};
+                if (Object.prototype.hasOwnProperty.call(map, key)) {
+                    return (Array.isArray(map[key]) ? map[key] : []).map(v => parseInt(v, 10)).filter(v => v > 0);
+                }
+                const earlier = this.earlierPrimaryOps(op);
+                if (earlier.length === 0) return [];
+                // Final op defaults to consuming all unconsumed upstream WIPs
+                if (this.isFinalPrimaryOp(op)) {
+                    const consumed = new Set();
+                    this.primaryOperationsSorted().forEach(other => {
+                        if (String(other.id) === key) return;
+                        this.getWipSourceIds(other).forEach(sid => consumed.add(sid));
+                    });
+                    const leftover = earlier.filter(e => !consumed.has(parseInt(e.id, 10))).map(e => parseInt(e.id, 10));
+                    if (leftover.length > 0) return leftover;
+                }
+                // Default for dependent ops: previous_operation_id
+                const flags = this.operationInputFlags || {};
+                const explicitPrev = Object.prototype.hasOwnProperty.call(flags, key)
+                    ? (flags[key] === true || String(flags[key]) === '1')
+                    : (!!op.previous_operation_id && !(op.is_parallel === true || op.is_parallel === 1 || String(op.is_parallel) === '1'));
+                return (explicitPrev && op.previous_operation_id) ? [parseInt(op.previous_operation_id, 10)] : [];
+            },
+            isWipSourceChecked(op, srcId) {
+                return this.getWipSourceIds(op).includes(parseInt(srcId, 10));
+            },
+            toggleWipSource(op, srcId, checked) {
+                const key = String(op.id);
+                const sid = parseInt(srcId, 10);
+                const cur = this.getWipSourceIds(op).filter(v => v !== sid);
+                if (checked) cur.push(sid);
+                this.operationWipSources = Object.assign({}, this.operationWipSources || {}, { [key]: cur });
+                this.operationInputFlags = Object.assign({}, this.operationInputFlags || {}, { [key]: cur.length > 0 ? 1 : 0 });
+                this.saveDraft && this.saveDraft();
+            },
+            unconsumedEarlierOps(op) {
+                const consumed = new Set();
+                this.primaryOperationsSorted().forEach(other => {
+                    this.getWipSourceIds(other).forEach(sid => consumed.add(sid));
+                });
+                return this.earlierPrimaryOps(op).filter(e => !consumed.has(parseInt(e.id, 10)));
+            },
             hasPreviousOp(op) {
-                return !!(op && (op.previous_operation_id || op.is_parallel === true || op.is_parallel === 1 || String(op.is_parallel) === '1'));
+                return this.earlierPrimaryOps(op).length > 0;
             },
             usesPreviousOp(op) {
-                if (!op || !this.hasPreviousOp(op)) return false;
-                const key = String(op.id);
-                const flags = this.operationInputFlags || {};
-                if (Object.prototype.hasOwnProperty.call(flags, key)) {
-                    return flags[key] === true || String(flags[key]) === '1';
-                }
-                return !!op.previous_operation_id && !(op.is_parallel === true || op.is_parallel === 1 || String(op.is_parallel) === '1');
+                return this.getWipSourceIds(op).length > 0;
             },
             setUsesPreviousOp(op, value) {
-                this.operationInputFlags = Object.assign({}, this.operationInputFlags || {}, { [String(op.id)]: value ? 1 : 0 });
+                if (value && op.previous_operation_id) {
+                    this.toggleWipSource(op, op.previous_operation_id, true);
+                } else {
+                    const key = String(op.id);
+                    this.operationWipSources = Object.assign({}, this.operationWipSources || {}, { [key]: [] });
+                    this.operationInputFlags = Object.assign({}, this.operationInputFlags || {}, { [key]: 0 });
+                }
                 this.saveDraft && this.saveDraft();
             },
 

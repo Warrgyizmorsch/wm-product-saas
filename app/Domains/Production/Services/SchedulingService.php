@@ -2193,9 +2193,9 @@ class SchedulingService
         }
 
         $setupMinutes = (float) ($orderOp->setup_time_planned ?? 0);
-        $batchQty = (float) ($orderOp->transfer_batch_quantity ?? 0);
         $lagMinutes = (float) ($orderOp->transfer_lag_minutes ?? 0);
-        $opTarget = (float) ($orderOp->target_produced_qty > 0 ? $orderOp->target_produced_qty : $orderQuantity);
+        $opTarget = $orderOp->effectiveTargetQuantity() > 0 ? $orderOp->effectiveTargetQuantity() : $orderQuantity;
+        $batchQty = $orderOp->effectiveThresholdQty($opTarget);
         $effectiveTransferQty = ($batchQty > 0) ? min($batchQty, $opTarget) : $opTarget;
 
         $firstBatchTimes = $this->calculateOperationTimes($orderOp, $effectiveTransferQty);
@@ -2285,11 +2285,10 @@ class SchedulingService
                 }
 
                 $setupMinutes = (float) ($currentOp->setup_time_planned ?? 0);
-                $batchQty = (float) ($currentOp->transfer_batch_quantity ?? 0);
                 $lagMinutes = (float) ($currentOp->transfer_lag_minutes ?? 0);
-                // SW-10: the operation's OWN quantity (a sub-assembly maker runs the semi quantity, not the order quantity), and the
-                // same first-batch rule as forward: min(batch, own quantity), the whole quantity when no batch size is set
-                $opTarget = (float) ($currentOp->target_produced_qty > 0 ? $currentOp->target_produced_qty : $orderQuantity);
+                // SW-10: the operation's OWN quantity (a sub-assembly maker runs the semi quantity, not the order quantity)
+                $opTarget = $currentOp->effectiveTargetQuantity() > 0 ? $currentOp->effectiveTargetQuantity() : $orderQuantity;
+                $batchQty = $currentOp->effectiveThresholdQty($opTarget);
                 $effectiveTransferQty = ($batchQty > 0) ? min($batchQty, $opTarget) : $opTarget;
 
                 $firstBatchTimes = $this->calculateOperationTimes($currentOp, $effectiveTransferQty);
@@ -2398,9 +2397,9 @@ class SchedulingService
             $isOverlap = (bool) ($prevOrderOp?->queue_threshold_enabled ?? $prevOrderOp?->overlap_enabled ?? false);
             if ($prevOrderOp && $isOverlap) {
                 $setupMinutes = (float) ($prevOrderOp->setup_time_planned ?? 0);
-                $batchQty = (float) ($prevOrderOp->transfer_batch_quantity ?? 0);
                 $lagMinutes = (float) ($prevOrderOp->transfer_lag_minutes ?? 0);
-                $prevOpTarget = (float) ($prevOrderOp->target_produced_qty > 0 ? $prevOrderOp->target_produced_qty : $orderQuantity);
+                $prevOpTarget = $prevOrderOp->effectiveTargetQuantity() > 0 ? $prevOrderOp->effectiveTargetQuantity() : $orderQuantity;
+                $batchQty = $prevOrderOp->effectiveThresholdQty($prevOpTarget);
                 $effectiveTransferQty = ($batchQty > 0) ? min($batchQty, $prevOpTarget) : $prevOpTarget;
 
                 $firstBatchTimes = $this->calculateOperationTimes($prevOrderOp, $effectiveTransferQty);

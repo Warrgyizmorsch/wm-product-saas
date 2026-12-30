@@ -378,7 +378,7 @@
                                             <span class="badge bg-soft-info text-info border font-monospace d-inline-flex align-items-center gap-1 mb-1">
                                                 ⚡ Queue Threshold Enabled
                                             </span>
-                                            <div class="text-dark font-monospace fs-11 fw-semibold">Batch: {{ (float) $op->orderOperation->transfer_batch_quantity }} | Lag: {{ (int) $op->orderOperation->transfer_lag_minutes }}m</div>
+                                            <div class="text-dark font-monospace fs-11 fw-semibold">Threshold: {{ rtrim(rtrim(number_format((float) ($op->orderOperation->transfer_batch_percent ?? 0), 2, '.', ''), '0'), '.') }}% ({{ qty_format($op->orderOperation->effectiveThresholdQty()) }}) | Lag: {{ (int) $op->orderOperation->transfer_lag_minutes }}m</div>
                                             <small class="text-primary font-monospace d-block fs-10">Transfer-Ready: {{ $trTime->format('d/m/Y H:i') }}</small>
                                         @else
                                             <span class="badge bg-soft-secondary text-muted font-monospace border fs-10">Disabled</span>

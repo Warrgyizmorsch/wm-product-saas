@@ -25,6 +25,7 @@ class ProductionRequisitionSlipItem extends BaseModel
         'quantity_reserved',
         'quantity_issued',
         'uom_id',
+        'line_type',
     ];
 
     protected $casts = [

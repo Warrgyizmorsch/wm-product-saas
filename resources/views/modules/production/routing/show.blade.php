@@ -596,8 +596,8 @@
                                 <td class="text-center align-middle">
                                     @if ($op->queue_threshold_enabled ?? $op->overlap_enabled)
                                         <div class="d-flex flex-column align-items-center gap-1">
-                                            <span class="badge bg-soft-info text-info" title="Queue Threshold Enabled (Partial Transfer Batch: {{ number_format($op->transfer_batch_quantity, 2) }})">
-                                                <i class="feather-zap me-1"></i>{{ number_format($op->transfer_batch_quantity, 2) }}
+                                            <span class="badge bg-soft-info text-info" title="Queue Threshold Enabled (Next op starts at {{ rtrim(rtrim(number_format((float) ($op->transfer_batch_percent ?? 0), 2, '.', ''), '0'), '.') }}% of target qty)">
+                                                <i class="feather-zap me-1"></i>{{ rtrim(rtrim(number_format((float) ($op->transfer_batch_percent ?? 0), 2, '.', ''), '0'), '.') }}%
                                             </span>
                                             @if (!empty($op->transfer_lag_minutes) && (float) $op->transfer_lag_minutes > 0)
                                                 <span class="text-muted font-monospace fs-10" title="Transit / handling delay before the first transfer batch reaches the downstream operation.">

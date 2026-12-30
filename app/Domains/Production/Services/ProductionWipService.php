@@ -625,12 +625,24 @@ class ProductionWipService
                 return 0.0;
             }
 
-            // Find immediate successor operation respecting previous_operation_id and routing
+            // Prefer explicit BOM WIP-consumption link (supports parallel merge / multi-WIP fan-in)
             $nextOp = ProductionOrderOperation::where('tenant_id', $sourceOp->tenant_id)
                 ->where('production_order_id', $sourceOp->production_order_id)
-                ->where('previous_operation_id', $sourceOp->id)
+                ->where('id', '!=', $sourceOp->id)
+                ->whereNotNull('wip_source_operation_ids')
+                ->orderBy('sequence', 'asc')
                 ->lockForUpdate()
-                ->first();
+                ->get()
+                ->first(fn ($cand) => in_array((int) $sourceOp->id, $cand->resolvedWipSourceOpIds(), true));
+
+            if (!$nextOp) {
+                // Find immediate successor operation respecting previous_operation_id and routing
+                $nextOp = ProductionOrderOperation::where('tenant_id', $sourceOp->tenant_id)
+                    ->where('production_order_id', $sourceOp->production_order_id)
+                    ->where('previous_operation_id', $sourceOp->id)
+                    ->lockForUpdate()
+                    ->first();
+            }
 
             if (!$nextOp) {
                 // Check if any operation has an explicit dependency on this source operation (e.g. cross_assembly)
@@ -846,14 +858,8 @@ class ProductionWipService
                     || ($sourceOp->is_external && $sourceOp->status !== 'subcontract_qc_pending' && $readyToTransfer > 0 && ($plannedQty <= 0 || $goodOutput >= ($plannedQty - 0.0001)))
                     || ($isAllQcPassed && $readyToTransfer > 0);
 
-                // Transfer Chunk Determination
-                $transferBatchQty = (float) ($sourceOp->transfer_batch_quantity > 0
-                    ? $sourceOp->transfer_batch_quantity
-                    : ($sourceOp->routingOperation?->transfer_batch_quantity ?? 0));
-
-                $batchSize = (($sourceOp->queue_threshold_enabled ?? $sourceOp->overlap_enabled) || $transferBatchQty > 0)
-                    ? $transferBatchQty
-                    : 0.0;
+                // Transfer Chunk Determination (percentage of effective target qty)
+                $batchSize = $sourceOp->effectiveThresholdQty($plannedQty > 0 ? $plannedQty : null);
 
                 $chunks = [];
                 if ($batchSize > 0) {

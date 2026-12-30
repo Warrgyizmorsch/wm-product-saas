@@ -28,6 +28,7 @@ class ProductionOrderIssue extends BaseModel
         'rework_order_id',
         'rework_operation_id',
         'reservation_id',
+        'requisition_slip_item_id',
         'product_id',
         'warehouse_id',
         'inventory_batch_id', // FK to Inventory::Batch consumed (nullOnDelete — see migration)
@@ -64,6 +65,11 @@ class ProductionOrderIssue extends BaseModel
     public function reservation(): BelongsTo
     {
         return $this->belongsTo(ProductionOrderReservation::class, 'reservation_id');
+    }
+
+    public function requisitionSlipItem(): BelongsTo
+    {
+        return $this->belongsTo(ProductionRequisitionSlipItem::class, 'requisition_slip_item_id');
     }
 
     public function product(): BelongsTo

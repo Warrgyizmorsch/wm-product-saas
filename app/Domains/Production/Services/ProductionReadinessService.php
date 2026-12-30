@@ -64,7 +64,7 @@ class ProductionReadinessService
 
         $order = $operation->order;
         $tenantId = (int) $operation->tenant_id;
-        $orderQty = (float) ($opTargetQty = $operation->target_produced_qty > 0 ? $operation->target_produced_qty : ($order->quantity_ordered ?? 1.0));
+        $orderQty = $operation->effectiveTargetQuantity() > 0 ? $operation->effectiveTargetQuantity() : (float) ($order->quantity_ordered ?? 1.0);
 
         $blockingReasons = [];
         $warnings = [];
@@ -140,7 +140,9 @@ class ProductionReadinessService
             $pendingQc = app(\App\Domains\Production\Services\MesExecutionService::class)->getPendingQcQuantity($operation->id);
             $totalProcessed = (float) ($operation->quantity_produced ?? 0.0) + $pendingQc + (float) ($operation->quantity_rejected ?? 0.0) + (float) ($operation->quantity_scrapped ?? 0.0);
             $effectiveClaimed = max((float) ($operation->quantity_claimed ?? 0.0), $totalProcessed);
-            $remainingExecutable = ($operation->status === 'completed') ? 0.0 : max(0.0, round($readyQty - $effectiveClaimed, 4));
+            // Replenished units add headroom above already-scrapped processed units
+            $remainingCap = max(0.0, $orderQty - (float) ($operation->quantity_produced ?? 0.0) - $pendingQc - (float) ($operation->quantity_rejected ?? 0.0));
+            $remainingExecutable = ($operation->status === 'completed') ? 0.0 : max(0.0, round(min($readyQty - ($effectiveClaimed - (float) ($operation->replenish_qty ?? 0.0)), $remainingCap), 4));
 
             return [
                 'operation_id' => $operation->id,
@@ -659,7 +661,7 @@ class ProductionReadinessService
             return;
         }
 
-        $target = (float) ($op->target_produced_qty > 0 ? $op->target_produced_qty : $order->quantity_ordered);
+        $target = $op->effectiveTargetQuantity();
         if ($target <= 0.0) {
             return;
         }
@@ -723,7 +725,7 @@ class ProductionReadinessService
             return null;
         }
 
-        $target = (float) ($op->target_produced_qty > 0 ? $op->target_produced_qty : $order->quantity_ordered);
+        $target = $op->effectiveTargetQuantity();
         if ($target <= 0.0) {
             return null;
         }
@@ -1116,19 +1118,76 @@ class ProductionReadinessService
             }
         }
 
+        // Multi-WIP fan-in: check EVERY required WIP source op (if configured) plus plain ordering predecessor
+        $wipSourceIds = $op->resolvedWipSourceOpIds();
+        if (!empty($wipSourceIds)) {
+            $wipSources = ProductionOrderOperation::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('production_order_id', $op->production_order_id)
+                ->whereIn('id', $wipSourceIds)
+                ->get();
+
+            foreach ($wipSources as $srcOp) {
+                $srcTarget = $srcOp->effectiveTargetQuantity();
+                $srcProduced = (float) $srcOp->quantity_produced;
+                $srcTransferred = (float) $srcOp->quantity_transferred_out;
+                $srcDeliveredMax = ($srcTarget > 0 && $srcProduced >= ($srcTarget - 0.0001));
+                $srcThresholdQty = $srcOp->effectiveThresholdQty($srcTarget);
+                $srcOverlap = $srcThresholdQty > 0 || (bool) ($srcOp->queue_threshold_enabled ?? $srcOp->overlap_enabled ?? false);
+
+                if ($srcOp->status === ProductionOrderOperation::STATUS_COMPLETED || $srcDeliveredMax) {
+                    $srcAvail = max($srcProduced, $srcTransferred);
+                } elseif ($srcOverlap) {
+                    $srcAvail = ($srcThresholdQty <= 0 || $srcTransferred >= ($srcThresholdQty - 0.0001) || $srcProduced >= ($srcThresholdQty - 0.0001))
+                        ? max($srcTransferred, $srcProduced)
+                        : 0.0;
+                } else {
+                    $srcAvail = 0.0;
+                }
+
+                if ($srcAvail <= 0.0) {
+                    $intraReadyQty = 0.0;
+                    $waitingFor[] = $this->describePredecessor($srcOp, 'predecessor');
+                    $blockers[] = [
+                        'code' => self::REASON_PREDECESSOR_INCOMPLETE,
+                        'dimension' => 'dependency',
+                        'message' => $srcThresholdQty > 0
+                            ? "Waiting for WIP from {$srcOp->operation_number} ({$srcOp->name}) to hit threshold (" . qty_format($srcThresholdQty) . " units / " . rtrim(rtrim(number_format((float) $srcOp->transfer_batch_percent, 2, '.', ''), '0'), '.') . "%)."
+                            : "Waiting for WIP from {$srcOp->operation_number} ({$srcOp->name}) to complete.",
+                        'severity' => 'info',
+                        'is_workflow_dependency' => true,
+                    ];
+                } else {
+                    $intraReadyQty = min($intraReadyQty, min($orderQty, $srcAvail));
+                    if ($srcAvail < $orderQty) {
+                        $partialFrom = ['predecessor' => $this->describePredecessor($srcOp, 'predecessor'), 'received' => $srcAvail, 'of' => $orderQty];
+                        $warnings[] = [
+                            'code' => self::REASON_WIP_PARTIALLY_AVAILABLE,
+                            'dimension' => 'dependency',
+                            'message' => "WIP from {$srcOp->operation_number} ({$srcOp->name}) is partially available (" . qty_format($srcAvail) . '/' . qty_format($orderQty) . ' units).',
+                            'severity' => 'warning',
+                        ];
+                    }
+                }
+            }
+            $prevOp = null; // already checked all WIP sources above
+        }
+
         if ($prevOp) {
             $produced = (float) $prevOp->quantity_produced;
+            $prevTarget = $prevOp->effectiveTargetQuantity();
+            $prevDeliveredMax = ($prevTarget > 0 && $produced >= ($prevTarget - 0.0001));
             $transferred = (float) ($op->quantity_transferred_in > 0 ? $op->quantity_transferred_in : ($prevOp->quantity_transferred_out ?? 0.0));
             $isOverlap = (bool) (
                 $prevOp->overlap_enabled
                 || $op->overlap_enabled
-                || ((float) ($prevOp->transfer_batch_quantity ?? 0) > 0)
-                || ((float) ($op->transfer_batch_quantity ?? 0) > 0)
+                || ((float) ($prevOp->transfer_batch_percent ?? 0) > 0)
+                || ((float) ($op->transfer_batch_percent ?? 0) > 0)
                 || (bool) ($prevOp->routingOperation?->overlap_enabled ?? false)
                 || (bool) ($op->routingOperation?->overlap_enabled ?? false)
             );
 
-            if ($prevOp->status === ProductionOrderOperation::STATUS_COMPLETED) {
+            if ($prevOp->status === ProductionOrderOperation::STATUS_COMPLETED || $prevDeliveredMax) {
                 $availableWip = max($produced, $transferred);
             } elseif ($isOverlap) {
                 $availableWip = $transferred;
