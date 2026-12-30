@@ -103,7 +103,7 @@
                 <div class="card border-0 shadow-sm touch-card bg-soft-secondary h-100">
                     <div class="card-body py-4 text-center">
                         <div class="fs-24 fw-bold text-dark">{{ $inProgress->count() }}</div>
-                        <div class="fs-12 text-muted text-uppercase fw-semibold mt-1">In Progress</div>
+                        <div class="fs-12 text-muted text-uppercase fw-semibold mt-1">Paused / QC</div>
                         @if($inProgressBreakdown !== '')
                             <div class="fs-10 text-muted mt-1">{{ $inProgressBreakdown }}</div>
                         @endif
@@ -216,19 +216,23 @@
                 </div>
             </div>
 
-            {{-- In Progress & Floor Ready Queue --}}
+            {{-- In Progress (Running + Paused / QC) & Floor Ready Queue --}}
             <div class="col-lg-5">
-                @if($inProgress->isNotEmpty())
+                @php
+                    $activeFloor = $running->concat($inProgress);
+                @endphp
+                @if($activeFloor->isNotEmpty())
                     <div class="card border-0 shadow-sm mb-4">
                         <div class="card-header bg-transparent border-0 pt-4 pb-0 d-flex justify-content-between align-items-center">
-                            <h5 class="fw-bold text-dark mb-0"><i class="feather-pause-circle me-2 text-warning"></i> In Progress</h5>
-                            <span class="badge bg-soft-secondary text-dark">{{ $inProgress->count() }}</span>
+                            <h5 class="fw-bold text-dark mb-0"><i class="feather-activity me-2 text-warning"></i> In Progress</h5>
+                            <span class="badge bg-soft-secondary text-dark">{{ $activeFloor->count() }}</span>
                         </div>
                         <div class="card-body pt-3">
                             <div class="list-group list-group-flush">
-                                @foreach($inProgress->take(6) as $ip)
+                                @foreach($activeFloor->take(8) as $ip)
                                     @php
                                         $ipBadge = match($ip->status) {
+                                            'running' => ['bg-soft-success text-success', 'Running'],
                                             'paused' => ['bg-soft-warning text-warning', 'Paused'],
                                             'qc_pending' => ['bg-soft-info text-info', 'Awaiting QC'],
                                             'subcontract_qc_pending' => ['bg-soft-info text-info', 'Subcontract QC'],
@@ -254,7 +258,7 @@
                     </div>
                 @endif
 
-                <div class="card border-0 shadow-sm {{ $inProgress->isEmpty() ? 'h-100' : '' }}">
+                <div class="card border-0 shadow-sm {{ $activeFloor->isEmpty() ? 'h-100' : '' }}">
                     <div class="card-header bg-transparent border-0 pt-4 pb-0">
                         <h5 class="fw-bold text-dark mb-0"><i class="feather-list me-2 text-info"></i> Ready Queue</h5>
                     </div>
