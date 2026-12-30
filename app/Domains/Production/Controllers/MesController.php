@@ -1254,10 +1254,12 @@ class MesController extends Controller
             }
         }
 
-        // My operator assignments
+        $isSuperAdmin = auth()->user()->hasRole('super_admin');
+
+        // My operator assignments (super-admin sees all assignments in the tenant)
         $myAssignments = ProductionOperatorAssignment::with(['operation.order.product', 'operation.workCenter'])
             ->where('tenant_id', $tenantId)
-            ->where('user_id', $userId)
+            ->when(!$isSuperAdmin, fn ($q) => $q->where('user_id', $userId))
             ->orderBy('id', 'desc')
             ->get();
 
@@ -1279,6 +1281,17 @@ class MesController extends Controller
             ->where('status', ProductionScheduleOperation::STATUS_PAUSED)
             ->get();
 
+        // In Progress (paused, awaiting QC, subcontract QC pending, vendor dispatched)
+        $inProgress = ProductionScheduleOperation::with(['schedule.order.product', 'orderOperation', 'workCenter', 'machine'])
+            ->whereHas('schedule', fn($q) => $q->whereIn('status', [ProductionSchedule::STATUS_RELEASED, ProductionSchedule::STATUS_IN_PROGRESS]))
+            ->whereIn('status', [
+                ProductionScheduleOperation::STATUS_PAUSED,
+                ProductionScheduleOperation::STATUS_QC_PENDING,
+                ProductionOrderOperation::STATUS_SUBCONTRACT_QC_PENDING,
+                ProductionOrderOperation::STATUS_VENDOR_DISPATCHED,
+            ])
+            ->get();
+
         // Done today
         $completedToday = ProductionScheduleOperation::where('status', ProductionScheduleOperation::STATUS_COMPLETED)
             ->whereDate('actual_finish', today())
@@ -1289,6 +1302,7 @@ class MesController extends Controller
             'running',
             'ready',
             'paused',
+            'inProgress',
             'completedToday'
         ));
     }
@@ -1302,6 +1316,8 @@ class MesController extends Controller
         $tenantId = require_tenant_id();
         $userId = auth()->id();
 
+        $isSuperAdmin = auth()->user()->hasRole('super_admin');
+
         $query = ProductionOperatorAssignment::with([
             'operation.order.product',
             'operation.workCenter',
@@ -1309,7 +1325,7 @@ class MesController extends Controller
             'operation.manualProduction',
         ])
             ->where('tenant_id', $tenantId)
-            ->where('user_id', $userId);
+            ->when(!$isSuperAdmin, fn ($q) => $q->where('user_id', $userId));
 
         // Filter by Assignment Status
         if ($request->filled('assignment_status')) {

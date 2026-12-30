@@ -364,12 +364,17 @@ class SchedulePreReleaseValidationService
                         continue;
                     }
                     $seen[$key] = true;
-                    $warnings[] = [
+                    $entry = [
                         'code'         => $item['code'] ?? 'OPERATION_NOT_READY',
-                        'severity'     => 'warning',
+                        'severity'     => ($item['severity'] ?? 'warning') === 'info' ? 'info' : 'warning',
                         'message'      => $message,
                         'operation_id' => $schedOp?->id,
                     ];
+                    if ($entry['severity'] === 'info') {
+                        $info[] = $entry;
+                    } else {
+                        $warnings[] = $entry;
+                    }
                 }
             }
 

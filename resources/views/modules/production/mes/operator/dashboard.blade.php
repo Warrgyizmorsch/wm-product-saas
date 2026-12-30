@@ -72,33 +72,54 @@
     <div class="erp-single-panel bg-white p-4 rounded shadow-sm">
 
         {{-- Metrics Summary --}}
-        <div class="row g-3 mb-4">
-            <div class="col-6 col-md-3">
-                <div class="card border-0 shadow-sm touch-card bg-soft-primary">
+        @php
+            $pausedCount = $inProgress->where('status', 'paused')->count();
+            $qcPendingCount = $inProgress->whereIn('status', ['qc_pending', 'subcontract_qc_pending'])->count();
+            $vendorCount = $inProgress->where('status', 'vendor_dispatched')->count();
+            $inProgressBreakdown = collect([
+                $pausedCount > 0 ? $pausedCount . ' paused' : null,
+                $qcPendingCount > 0 ? $qcPendingCount . ' QC' : null,
+                $vendorCount > 0 ? $vendorCount . ' vendor' : null,
+            ])->filter()->implode(' · ');
+        @endphp
+        <div class="row row-cols-2 row-cols-md-5 g-3 mb-4">
+            <div class="col">
+                <div class="card border-0 shadow-sm touch-card bg-soft-primary h-100">
                     <div class="card-body py-4 text-center">
                         <div class="fs-24 fw-bold text-primary">{{ $myAssignments->where('status', 'assigned')->count() }}</div>
                         <div class="fs-12 text-muted text-uppercase fw-semibold mt-1">New Assignments</div>
                     </div>
                 </div>
             </div>
-            <div class="col-6 col-md-3">
-                <div class="card border-0 shadow-sm touch-card bg-soft-warning">
+            <div class="col">
+                <div class="card border-0 shadow-sm touch-card bg-soft-warning h-100">
                     <div class="card-body py-4 text-center">
                         <div class="fs-24 fw-bold text-warning">{{ $running->count() }}</div>
                         <div class="fs-12 text-muted text-uppercase fw-semibold mt-1">Running Floor</div>
                     </div>
                 </div>
             </div>
-            <div class="col-6 col-md-3">
-                <div class="card border-0 shadow-sm touch-card bg-soft-info">
+            <div class="col">
+                <div class="card border-0 shadow-sm touch-card bg-soft-secondary h-100">
+                    <div class="card-body py-4 text-center">
+                        <div class="fs-24 fw-bold text-dark">{{ $inProgress->count() }}</div>
+                        <div class="fs-12 text-muted text-uppercase fw-semibold mt-1">In Progress</div>
+                        @if($inProgressBreakdown !== '')
+                            <div class="fs-10 text-muted mt-1">{{ $inProgressBreakdown }}</div>
+                        @endif
+                    </div>
+                </div>
+            </div>
+            <div class="col">
+                <div class="card border-0 shadow-sm touch-card bg-soft-info h-100">
                     <div class="card-body py-4 text-center">
                         <div class="fs-24 fw-bold text-info">{{ $ready->count() }}</div>
                         <div class="fs-12 text-muted text-uppercase fw-semibold mt-1">Ready Queue</div>
                     </div>
                 </div>
             </div>
-            <div class="col-6 col-md-3">
-                <div class="card border-0 shadow-sm touch-card bg-soft-success">
+            <div class="col">
+                <div class="card border-0 shadow-sm touch-card bg-soft-success h-100">
                     <div class="card-body py-4 text-center">
                         <div class="fs-24 fw-bold text-success">{{ $completedToday }}</div>
                         <div class="fs-12 text-muted text-uppercase fw-semibold mt-1">Completed Today</div>
@@ -195,9 +216,45 @@
                 </div>
             </div>
 
-            {{-- Floor Ready Queue --}}
+            {{-- In Progress & Floor Ready Queue --}}
             <div class="col-lg-5">
-                <div class="card border-0 shadow-sm h-100">
+                @if($inProgress->isNotEmpty())
+                    <div class="card border-0 shadow-sm mb-4">
+                        <div class="card-header bg-transparent border-0 pt-4 pb-0 d-flex justify-content-between align-items-center">
+                            <h5 class="fw-bold text-dark mb-0"><i class="feather-pause-circle me-2 text-warning"></i> In Progress</h5>
+                            <span class="badge bg-soft-secondary text-dark">{{ $inProgress->count() }}</span>
+                        </div>
+                        <div class="card-body pt-3">
+                            <div class="list-group list-group-flush">
+                                @foreach($inProgress->take(6) as $ip)
+                                    @php
+                                        $ipBadge = match($ip->status) {
+                                            'paused' => ['bg-soft-warning text-warning', 'Paused'],
+                                            'qc_pending' => ['bg-soft-info text-info', 'Awaiting QC'],
+                                            'subcontract_qc_pending' => ['bg-soft-info text-info', 'Subcontract QC'],
+                                            'vendor_dispatched' => ['bg-soft-primary text-primary', 'At Vendor'],
+                                            default => ['bg-soft-secondary text-secondary', ucfirst(str_replace('_', ' ', $ip->status))],
+                                        };
+                                    @endphp
+                                    <div class="list-group-item px-0 py-3 border-bottom d-flex justify-content-between align-items-center">
+                                        <div>
+                                            <div class="d-flex align-items-center gap-2">
+                                                <span class="fw-bold text-dark fs-14">{{ $ip->orderOperation->name ?? '—' }}</span>
+                                                <span class="badge {{ $ipBadge[0] }} fs-10">{{ $ipBadge[1] }}</span>
+                                            </div>
+                                            <small class="text-muted">Order: <strong>{{ $ip->schedule->order->order_number ?? '—' }}</strong> | WC: {{ $ip->workCenter->name ?? '—' }}</small>
+                                        </div>
+                                        <x-ui.button href="{{ route('production.mes.operator.execution', $ip->production_order_operation_id) }}" variant="light" icon="feather-arrow-right" class="btn-touch border" aria-label="Open execution for {{ $ip->orderOperation->name ?? 'operation' }}">
+                                            <span class="visually-hidden">Open execution</span>
+                                        </x-ui.button>
+                                    </div>
+                                @endforeach
+                            </div>
+                        </div>
+                    </div>
+                @endif
+
+                <div class="card border-0 shadow-sm {{ $inProgress->isEmpty() ? 'h-100' : '' }}">
                     <div class="card-header bg-transparent border-0 pt-4 pb-0">
                         <h5 class="fw-bold text-dark mb-0"><i class="feather-list me-2 text-info"></i> Ready Queue</h5>
                     </div>

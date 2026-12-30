@@ -405,6 +405,32 @@ class OperationTimeLogService
                         "Timestamp ({$newOccurredAt->format('d/m/Y H:i:s')}) cannot be later than the following {$nextLog->event_type} event ({$nextLog->occurred_at->format('d/m/Y H:i:s')})."
                     );
                 }
+
+                // Prevent cross-order machine overlap (pause windows remain usable by other orders)
+                $machineId = $lockedLog->machine_id
+                    ?? $schedOp?->machine_id
+                    ?? $orderOp->machine_used_id
+                    ?? $orderOp->machine_id;
+                if ($machineId) {
+                    $candidateEvents = $timelineLogs->map(function (ProductionOperationTimeLog $item) use ($lockedLog, $newOccurredAt) {
+                        return [
+                            'event_type'  => $item->event_type,
+                            'occurred_at' => ((int) $item->id === (int) $lockedLog->id) ? $newOccurredAt->copy() : $item->occurred_at?->copy(),
+                        ];
+                    })->filter(fn ($e) => $e['occurred_at'] !== null)
+                        ->sortBy(fn ($e) => $e['occurred_at']->timestamp)
+                        ->values()
+                        ->all();
+
+                    $candidateIntervals = $this->collectActiveRunIntervals($candidateEvents, now());
+                    $this->assertNoMachineRunOverlap(
+                        (int) $lockedLog->tenant_id,
+                        (int) $machineId,
+                        (int) $orderOp->id,
+                        $candidateIntervals,
+                        $lifecycleTypes
+                    );
+                }
             }
 
             $now = now();
@@ -1357,6 +1383,111 @@ class OperationTimeLogService
             [$s, $e] = $pair;
             return $e->gt($opStart) && $s->lt($opEnd);
         }));
+    }
+
+    /**
+     * Turn a chronologically sorted list of lifecycle events into active [start, end] running slices.
+     * Paused intervals are excluded so another order may use the same machine during a pause.
+     *
+     * @param  array<int, array{event_type: string, occurred_at: Carbon}>  $events
+     * @return array<int, array{0: Carbon, 1: Carbon}>
+     */
+    private function collectActiveRunIntervals(array $events, Carbon $fallbackEnd): array
+    {
+        $startTypes = [
+            ProductionOperationTimeLog::EVENT_STARTED,
+            ProductionOperationTimeLog::EVENT_RESUMED,
+            ProductionOperationTimeLog::EVENT_MANUAL_RESUME,
+        ];
+        $stopTypes = [
+            ProductionOperationTimeLog::EVENT_PAUSED,
+            ProductionOperationTimeLog::EVENT_AUTO_PAUSED,
+            ProductionOperationTimeLog::EVENT_MANUAL_PAUSE,
+            ProductionOperationTimeLog::EVENT_COMPLETED,
+        ];
+
+        $intervals = [];
+        $openStart = null;
+
+        foreach ($events as $event) {
+            $type = $event['event_type'];
+            $ts = $event['occurred_at'];
+            if (in_array($type, $startTypes, true)) {
+                if ($openStart === null) {
+                    $openStart = $ts;
+                }
+            } elseif (in_array($type, $stopTypes, true)) {
+                if ($openStart !== null && $ts->gt($openStart)) {
+                    $intervals[] = [$openStart, $ts];
+                }
+                $openStart = null;
+            }
+        }
+
+        if ($openStart !== null && $fallbackEnd->gt($openStart)) {
+            $intervals[] = [$openStart, $fallbackEnd];
+        }
+
+        return $intervals;
+    }
+
+    /**
+     * Ensure none of the candidate active run intervals overlap another operation's active run
+     * on the same machine.
+     *
+     * @param  array<int, array{0: Carbon, 1: Carbon}>  $candidateIntervals
+     * @param  array<int, string>  $lifecycleTypes
+     */
+    private function assertNoMachineRunOverlap(
+        int $tenantId,
+        int $machineId,
+        int $excludeOrderOpId,
+        array $candidateIntervals,
+        array $lifecycleTypes
+    ): void {
+        if (empty($candidateIntervals)) {
+            return;
+        }
+
+        $otherLogs = ProductionOperationTimeLog::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('machine_id', $machineId)
+            ->where('production_order_operation_id', '!=', $excludeOrderOpId)
+            ->where('is_active', true)
+            ->whereIn('event_type', $lifecycleTypes)
+            ->with(['order:id,order_number', 'orderOperation:id,operation_number,name'])
+            ->orderBy('occurred_at')
+            ->orderBy('id')
+            ->get()
+            ->groupBy('production_order_operation_id');
+
+        $now = now();
+
+        foreach ($otherLogs as $logsForOp) {
+            $events = $logsForOp->map(fn (ProductionOperationTimeLog $l) => [
+                'event_type'  => $l->event_type,
+                'occurred_at' => $l->occurred_at?->copy(),
+            ])->filter(fn ($e) => $e['occurred_at'] !== null)->values()->all();
+
+            $otherIntervals = $this->collectActiveRunIntervals($events, $now);
+            if (empty($otherIntervals)) {
+                continue;
+            }
+
+            $sample = $logsForOp->first();
+            $orderNo = $sample?->order?->order_number ?? ('Order #' . $sample?->production_order_id);
+            $opLabel = $sample?->orderOperation?->operation_number ?? $sample?->orderOperation?->name ?? ('OP #' . $sample?->production_order_operation_id);
+
+            foreach ($candidateIntervals as [$cStart, $cEnd]) {
+                foreach ($otherIntervals as [$oStart, $oEnd]) {
+                    if ($cStart->lt($oEnd) && $cEnd->gt($oStart)) {
+                        throw new InvalidArgumentException(
+                            "Machine time conflict: overlaps {$orderNo} ({$opLabel}) running from {$oStart->format('d/m/Y H:i:s')} to {$oEnd->format('d/m/Y H:i:s')}."
+                        );
+                    }
+                }
+            }
+        }
     }
 
     /**
