@@ -466,9 +466,28 @@
 
                             <div class="row g-2">
                                 @if($op->status !== 'running' && $op->status !== 'paused' && $op->status !== 'completed')
-                                    @php $startFlow = $readiness['readiness_evaluation']['dependency'] ?? null; @endphp
+                                    @php
+                                        $startFlow = $readiness['readiness_evaluation']['dependency'] ?? null;
+                                        $canRunQc = auth()->user()?->hasProductionPermission('production.quality.manage') ?? false;
+                                        $isAwaitingQcStart = ($opPendingQcQty > 0 || $op->status === 'qc_pending');
+                                    @endphp
                                     <div class="col-12">
-                                        @if(($startFlow['state'] ?? '') === 'waiting')
+                                        @if($isAwaitingQcStart)
+                                            @if($canRunQc)
+                                                <x-ui.button variant="warning" icon="feather-shield-check"
+                                                    class="btn-touch-large w-100 text-dark btn-badge-container"
+                                                    href="{{ route('production.quality.operation-inspection.show', ['op' => $op->id, 'source' => 'operator']) }}">
+                                                    QC CHECK
+                                                    @if($opPendingQcQty > 0)
+                                                        <span class="btn-badge-count">{{ number_format($opPendingQcQty, 0) }}</span>
+                                                    @endif
+                                                </x-ui.button>
+                                            @else
+                                                <x-ui.button type="button" variant="secondary" icon="feather-shield" class="btn-touch-large w-100" disabled>
+                                                    AWAITING QC
+                                                </x-ui.button>
+                                            @endif
+                                        @elseif(($startFlow['state'] ?? '') === 'waiting')
                                             {{-- UR-07: waiting for its predecessor / the operations that make its sub-assembly — cannot start yet --}}
                                             <div class="alert alert-info py-2 px-3 fs-12 mb-2"><i class="feather-clock me-1"></i><strong>{{ $startFlow['label'] }}</strong>@if(!empty($startFlow['detail'])) — {{ $startFlow['detail'] }}@endif</div>
                                             <x-ui.button type="button" variant="secondary" icon="feather-lock" class="btn-touch-large w-100" disabled>
@@ -613,10 +632,12 @@
                                     @endif
                                 </span>
                                 @can('manage', \App\Domains\Production\Models\ProductionOperatorAssignment::class)
-                                    <x-ui.button variant="outline-primary" icon="feather-user-plus me-1"
-                                        class="ms-auto" data-bs-toggle="modal" data-bs-target="#assignOperatorModal">
-                                        {{ $assignment ? 'Reassign' : 'Assign' }}
-                                    </x-ui.button>
+                                    @if(!in_array($op->status, ['completed', 'cancelled'], true))
+                                        <x-ui.button variant="outline-primary" icon="feather-user-plus me-1"
+                                            class="ms-auto" data-bs-toggle="modal" data-bs-target="#assignOperatorModal">
+                                            {{ $assignment ? 'Reassign' : 'Assign' }}
+                                        </x-ui.button>
+                                    @endif
                                 @endcan
                             </div>
                         </div>
@@ -964,26 +985,36 @@
         </div>
     </x-ui.modal>
 
-    {{-- Assign/Reassign Operator Modal --}}
-    <x-ui.modal id="assignOperatorModal" title="{{ $assignment ? 'Reassign Operator' : 'Assign Operator' }}" centered="true"
-        formAction="{{ $assignment ? route('production.mes.assignments.reassign', $assignment->id) : route('production.mes.assignments.assign') }}"
-        submitText="{{ $assignment ? 'Reassign' : 'Assign' }}" closeText="Cancel">
-        @if(!$assignment)
-            <input type="hidden" name="production_order_operation_id" value="{{ $op->id }}">
-        @endif
+    {{-- Assign/Reassign Operator Modal (aligned with Shop Floor dashboard) --}}
+    @if(!in_array($op->status, ['completed', 'cancelled'], true))
+        @php
+            $execOperatorOptions = app(\App\Domains\Production\Services\OperatorAssignmentService::class)
+                ->getOperatorOptionsForOperation($op, (int) ($op->tenant_id ?? require_tenant_id()));
+        @endphp
+        <x-ui.modal id="assignOperatorModal" title="{{ $assignment ? 'Reassign Operator' : 'Assign Operator' }} — Op #{{ $op->sequence }} ({{ $op->name ?? '' }})" centered="true"
+            formAction="{{ $assignment ? route('production.mes.assignments.reassign', $assignment->id) : route('production.mes.assignments.assign') }}"
+            submitText="{{ $assignment ? 'Reassign' : 'Assign' }}" closeText="Cancel">
+            @if(!$assignment)
+                <input type="hidden" name="production_order_operation_id" value="{{ $op->id }}">
+            @endif
 
-        <x-ui.odoo-form-ui type="select" label="Select Operator" name="user_id" :required="true">
-            <option value="">-- Choose Operator --</option>
-            @foreach($operators as $operator)
-                <option value="{{ $operator->id }}" {{ $assignment && $assignment->user_id == $operator->id ? 'selected' : '' }}>
-                    {{ $operator->name }} ({{ ucfirst($operator->role) }})
-                </option>
-            @endforeach
-        </x-ui.odoo-form-ui>
+            <x-ui.odoo-form-ui type="select" label="Select Operator" name="user_id" :required="true">
+                <option value="">-- Choose Operator --</option>
+                @foreach($execOperatorOptions as $opt)
+                    @php
+                        $optDisabled = !$opt['eligible'] || $opt['already_assigned'];
+                        $optSuffix = $opt['already_assigned'] ? 'Already assigned' : $opt['reason'];
+                    @endphp
+                    <option value="{{ $opt['user']->id }}" @disabled($optDisabled)>
+                        {{ $opt['user']->name }} — {{ $optSuffix }}
+                    </option>
+                @endforeach
+            </x-ui.odoo-form-ui>
 
-        <x-ui.odoo-form-ui type="textarea" label="Remarks / Instructions" name="remarks"
-            placeholder="Specify instructions or skill requirements..." rows="3" />
-    </x-ui.modal>
+            <x-ui.odoo-form-ui type="textarea" label="Remarks / Instructions" name="remarks"
+                placeholder="Specify instructions or skill requirements..." rows="3" />
+        </x-ui.modal>
+    @endif
 
     {{-- Operator Shopfloor Quality Inspection Modal --}}
     @php
