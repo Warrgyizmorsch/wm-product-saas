@@ -446,8 +446,8 @@ class WipController extends Controller
             $ownByBatch[$bid] = $computeOwnStats($b);
         }
 
-        // Order top-level (non-split-child) WIP batches chronologically by source operation sequence
-        $topLevelBatches = $orderBatches
+        // Compute top-level batches for cost propagation in topological (seq, id) order
+        $allNonSplitChildren = $orderBatches
             ->reject(fn ($b) => in_array((int) $b->id, $splitChildIds, true))
             ->sortBy(function ($b) use ($opsById) {
                 $op = $b->source_operation_id ? $opsById->get($b->source_operation_id) : null;
@@ -456,32 +456,106 @@ class WipController extends Controller
             ->values();
 
         $cumulativeByBatch = [];
-        $finalOpSeq = $topLevelBatches->map(fn ($b) => (int) ($opsById->get($b->source_operation_id)?->sequence ?? -1))->max();
+        $finalOpSeq = $allNonSplitChildren->map(fn ($b) => (int) ($opsById->get($b->source_operation_id)?->sequence ?? -1))->max();
+        $splitChildrenByParentAll = $splitChildrenByParent;
+        $mergeParentsByChildAll = $mergeParentsByChild;
 
-        $batchBreakdown = $topLevelBatches->map(function ($batch) use ($opsById, $ownByBatch, $transferParentsByChild, $mergeParentsByChild, $splitChildrenByParent, $orderBatches, &$cumulativeByBatch, $finalOpSeq, $fgBatchNames) {
+        $fullBreakdown = $allNonSplitChildren->map(function ($batch) use ($opsById, $ownByBatch, $transferParentsByChild, $mergeParentsByChild, $splitChildrenByParent, $genealogy, $orderBatches, &$cumulativeByBatch, $finalOpSeq, $fgBatchNames) {
             $own = $ownByBatch[$batch->id];
             $srcOp = $batch->source_operation_id ? $opsById->get($batch->source_operation_id) : null;
             $stageLabel = $srcOp ? ($srcOp->operation_number . ' · ' . $srcOp->name) : 'Order WIP';
 
-            // Sum carried-forward cost from predecessor WIP batch(es) via operation_transfer AND merge links
+            // Collect same-operation split/merge ancestors so merged batches display combined stage costs instead of fake "carried forward"
+            $mergeAncestorIds = [];
+            $mLinksDirect = $mergeParentsByChild->get($batch->id) ?? collect();
+            if ($mLinksDirect->isNotEmpty()) {
+                $queue = $mLinksDirect->pluck('parent_batch_id')->map(fn ($v) => (int) $v)->all();
+                $visited = [(int) $batch->id => true];
+                while (!empty($queue)) {
+                    $pid = array_shift($queue);
+                    if (isset($visited[$pid])) {
+                        continue;
+                    }
+                    $visited[$pid] = true;
+                    $pb = $orderBatches->get($pid);
+                    if (!$pb) {
+                        continue;
+                    }
+                    // Stay strictly within the same operation (cross-op parents belong in carried_forward)
+                    if ((int) ($pb->source_operation_id ?? 0) !== (int) ($batch->source_operation_id ?? 0)) {
+                        continue;
+                    }
+                    $mergeAncestorIds[] = $pid;
+                    $upLinks = $genealogy->whereIn('type', ['split', 'merge'])->where('child_batch_id', $pid);
+                    foreach ($upLinks as $ul) {
+                        $uid = (int) $ul->parent_batch_id;
+                        if (!isset($visited[$uid])) {
+                            $queue[] = $uid;
+                        }
+                    }
+                }
+            }
+
+            $dispMatCost = $own['material_cost'];
+            $dispLabCost = $own['labor_cost'];
+            $dispMachCost = $own['machine_cost'];
+            $dispOhCost = $own['overhead_cost'];
+            $dispConvCost = $own['conversion_cost'];
+            $dispOwnTotal = $own['own_total'];
+            $dispMaterials = $own['materials'];
+            $dispOperations = $own['operations'];
+
+            if (!empty($mergeAncestorIds)) {
+                foreach ($mergeAncestorIds as $aid) {
+                    $aOwn = $ownByBatch[$aid] ?? null;
+                    if (!$aOwn) {
+                        continue;
+                    }
+                    $dispMatCost += $aOwn['material_cost'];
+                    $dispLabCost += $aOwn['labor_cost'];
+                    $dispMachCost += $aOwn['machine_cost'];
+                    $dispOhCost += $aOwn['overhead_cost'];
+                    $dispConvCost += $aOwn['conversion_cost'];
+                    $dispOwnTotal += $aOwn['own_total'];
+                    $dispMaterials = array_merge($aOwn['materials'], $dispMaterials);
+                    $dispOperations = array_merge($aOwn['operations'], $dispOperations);
+                }
+
+                // Combine duplicate material lines (same product + sku + op + unit_cost) cleanly
+                $groupedMats = [];
+                foreach ($dispMaterials as $m) {
+                    $key = ($m['product_name'] ?? '') . '|' . ($m['sku'] ?? '') . '|' . ($m['operation'] ?? '') . '|' . number_format((float) ($m['unit_cost'] ?? 0), 4, '.', '');
+                    if (!isset($groupedMats[$key])) {
+                        $groupedMats[$key] = $m;
+                    } else {
+                        $groupedMats[$key]['quantity'] = round((float) $groupedMats[$key]['quantity'] + (float) $m['quantity'], 4);
+                        $groupedMats[$key]['total_cost'] = round((float) $groupedMats[$key]['total_cost'] + (float) $m['total_cost'], 4);
+                    }
+                }
+                $dispMaterials = array_values($groupedMats);
+            }
+
+            // Sum carried-forward cost strictly from cross-operation predecessor WIP batch(es) via operation_transfer
             $carriedForward = 0.0;
             $carriedFrom = [];
-            $predLinks = ($transferParentsByChild->get($batch->id) ?? collect())
-                ->concat($mergeParentsByChild->get($batch->id) ?? collect());
+            $transferTargetIds = array_values(array_unique(array_merge([(int) $batch->id], $mergeAncestorIds)));
             $seenPred = [];
-            foreach ($predLinks as $link) {
-                $pid = (int) $link->parent_batch_id;
-                if (isset($seenPred[$pid]) || !isset($cumulativeByBatch[$pid])) {
-                    continue;
+            foreach ($transferTargetIds as $tid) {
+                $predLinks = $transferParentsByChild->get($tid) ?? collect();
+                foreach ($predLinks as $link) {
+                    $pid = (int) $link->parent_batch_id;
+                    if (isset($seenPred[$pid]) || !isset($cumulativeByBatch[$pid])) {
+                        continue;
+                    }
+                    $seenPred[$pid] = true;
+                    $prevAmt = (float) $cumulativeByBatch[$pid];
+                    $carriedForward += $prevAmt;
+                    $carriedFrom[] = [
+                        'batch_number' => $orderBatches->get($pid)?->batch_number ?? ("WIP Batch #{$pid}"),
+                        'amount' => round($prevAmt, 4),
+                        'type' => (string) ($link->type ?? 'transfer'),
+                    ];
                 }
-                $seenPred[$pid] = true;
-                $prevAmt = (float) $cumulativeByBatch[$pid];
-                $carriedForward += $prevAmt;
-                $carriedFrom[] = [
-                    'batch_number' => $orderBatches->get($pid)?->batch_number ?? ("WIP Batch #{$pid}"),
-                    'amount' => round($prevAmt, 4),
-                    'type' => (string) ($link->type ?? 'transfer'),
-                ];
             }
 
             // Include split children nested inside this parent's modal (proportional cost distribution)
@@ -491,7 +565,7 @@ class WipController extends Controller
             $parentOriginalQty = $isConsumedParent
                 ? max(0.0001, $childrenQtySum)
                 : max(0.0001, $own['qty'] + $childrenQtySum);
-            $cumulative = round($carriedForward + $own['own_total'], 4);
+            $cumulative = round($carriedForward + $dispOwnTotal, 4);
             $cumulativeByBatch[$batch->id] = $cumulative;
 
             $children = $childLinks->map(function ($link) use ($orderBatches, $ownByBatch, $cumulative, $parentOriginalQty, &$cumulativeByBatch) {
@@ -524,19 +598,60 @@ class WipController extends Controller
                 'carried_forward' => round($carriedForward, 4),
                 'carried_from' => $carriedFrom,
                 'carried_tooltip' => !empty($tooltipParts) ? ('Includes ' . implode(' + ', $tooltipParts) . ' carried forward from previous WIP stage.') : '',
-                'material_cost' => $own['material_cost'],
-                'labor_cost' => $own['labor_cost'],
-                'machine_cost' => $own['machine_cost'],
-                'overhead_cost' => $own['overhead_cost'],
-                'conversion_cost' => $own['conversion_cost'],
-                'own_total' => $own['own_total'],
+                'material_cost' => round($dispMatCost, 4),
+                'labor_cost' => round($dispLabCost, 4),
+                'machine_cost' => round($dispMachCost, 4),
+                'overhead_cost' => round($dispOhCost, 4),
+                'conversion_cost' => round($dispConvCost, 4),
+                'own_total' => round($dispOwnTotal, 4),
                 'total_cost' => $cumulative,
-                'materials' => $own['materials'],
-                'operations' => $own['operations'],
+                'materials' => $dispMaterials,
+                'operations' => $dispOperations,
                 'children' => $children,
                 'fg_batches' => $isFinal ? $fgBatchNames : [],
             ];
         });
+
+        // Exclude consumed batches that were already superseded by a split/merge child (so OP qty never double-counts 3 + 10 = 13)
+        $supersededParentIds = $genealogy->whereIn('type', ['split', 'merge'])
+            ->pluck('parent_batch_id')
+            ->map(fn ($v) => (int) $v)
+            ->unique()
+            ->all();
+
+        $supersededBatchNames = $orderBatches
+            ->filter(fn ($b) => $b->status === \App\Domains\Production\Models\ProductionBatch::STATUS_CONSUMED && in_array((int) $b->id, $supersededParentIds, true))
+            ->pluck('batch_number')
+            ->all();
+        if (!empty($supersededBatchNames)) {
+            $operationBreakdown = $operationBreakdown->map(function ($opRow) use ($supersededBatchNames) {
+                $opRow['batches'] = array_values(array_diff($opRow['batches'], $supersededBatchNames));
+                return $opRow;
+            });
+        }
+
+        // Build clean lineage summary for any merged batch's modal
+        $batchBreakdown = $fullBreakdown
+            ->reject(fn ($row) => $row['status'] === \App\Domains\Production\Models\ProductionBatch::STATUS_CONSUMED && in_array((int) $row['id'], $supersededParentIds, true))
+            ->map(function ($row) use ($mergeParentsByChildAll, $splitChildrenByParentAll, $orderBatches, $genealogy, $cumulativeByBatch) {
+                $lineage = [];
+                $mLinks = $mergeParentsByChildAll->get($row['id']) ?? collect();
+                foreach ($mLinks as $ml) {
+                    $pid = (int) $ml->parent_batch_id;
+                    $pb = $orderBatches->get($pid);
+                    $rootSplits = $genealogy->where('type', 'split')->where('child_batch_id', $pid)->pluck('parent_batch_id')->map(fn ($v) => (int) $v)->unique();
+                    $rootNames = $rootSplits->map(fn ($rid) => $orderBatches->get($rid)?->batch_number)->filter()->implode(', ');
+                    $lineage[] = [
+                        'batch_number' => $pb?->batch_number ?? ("WIP Batch #{$pid}"),
+                        'origin' => $rootNames !== '' ? "split from {$rootNames}" : 'direct',
+                        'qty' => (float) $ml->quantity,
+                        'amount' => round((float) ($cumulativeByBatch[$pid] ?? 0), 4),
+                    ];
+                }
+                $row['lineage'] = $lineage;
+                return $row;
+            })
+            ->values();
 
         $totalOrderReworkCost = (float) $reworksById->sum('actual_cost');
         $reworkOrderNumbers = $reworksById->pluck('rework_number')->all();

@@ -1287,6 +1287,15 @@ class MesExecutionService
             $orderOp->executed_by = $operatorId ?? $orderOp->executed_by;
             $orderOp->save();
 
+            $syncedBatchId = (int) ($progressLog->production_batch_id ?: $batchId);
+            if ($syncedBatchId > 0) {
+                $syncedBatch = \App\Domains\Production\Models\ProductionBatch::where('tenant_id', $orderOp->tenant_id)
+                    ->find($syncedBatchId);
+                if ($syncedBatch) {
+                    app(BatchProductionService::class)->syncBatchProgressFromLogs($syncedBatch, (int) $orderOp->id);
+                }
+            }
+
             if ($progressLog->wasRecentlyCreated) {
                 $activeShiftId = app(OperationShiftContextService::class)->resolveActiveShift($schedOp, $now)?->id
                     ?? $schedOp->active_shift_id;

@@ -663,6 +663,7 @@ class ProductionWipService
             if (!$nextOp) {
                 $nextOp = ProductionOrderOperation::where('tenant_id', $sourceOp->tenant_id)
                     ->where('production_order_id', $sourceOp->production_order_id)
+                    ->whereNull('rework_order_id')
                     ->where(function ($q) use ($sourceOp) {
                         if ($sourceOp->source_product_id) {
                             $q->where('source_product_id', $sourceOp->source_product_id);
@@ -680,6 +681,7 @@ class ProductionWipService
                 // If final operation of a subassembly, look for downstream assembly operation that consumes it
                 $nextOp = ProductionOrderOperation::where('tenant_id', $sourceOp->tenant_id)
                     ->where('production_order_id', $sourceOp->production_order_id)
+                    ->whereNull('rework_order_id')
                     ->where(function ($q) use ($order) {
                         $q->whereNull('source_product_id')
                           ->orWhere('source_product_id', $order->product_id);
@@ -775,9 +777,15 @@ class ProductionWipService
                     })
                     ->sum('completed_quantity');
 
-                $rawGoodOutput = ($logQty > 0 || $txQty > 0 || $wipCompletedQty > 0)
+                $carriedGoodQty = ($batch && (int) ($batch->source_operation_id ?? 0) === (int) $sourceOp->id)
+                    ? (float) ($batch->carried_good_qty ?? 0)
+                    : 0.0;
+
+                $ownRawGoodOutput = ($logQty > 0 || $txQty > 0 || $wipCompletedQty > 0)
                     ? max($logQty, $txQty, $wipCompletedQty)
                     : ($batchId ? 0.0 : (float) ($sourceOp->quantity_produced ?? 0));
+
+                $rawGoodOutput = round($carriedGoodQty + $ownRawGoodOutput, 4);
 
                 $progressScrap = (float) \App\Domains\Production\Models\ProductionOrderProgressLog::where('tenant_id', $tenantId)
                     ->where('production_order_id', $sourceOp->production_order_id)
@@ -911,11 +919,11 @@ class ProductionWipService
                     }
 
                     if ($destWip && $destWip->id !== $sourceWip?->id) {
-                        $destWip->current_routing_operation_id = $nextRoutingOpId;
+                        $destWip->current_routing_operation_id = $nextOp->routing_operation_id ?: $destWip->current_routing_operation_id;
                         $destWip->available_quantity = round((float) $destWip->available_quantity + $chunkQty, 4);
                         $destWip->save();
                     } elseif ($sourceWip) {
-                        $sourceWip->current_routing_operation_id = $nextRoutingOpId;
+                        $sourceWip->current_routing_operation_id = $nextOp->routing_operation_id ?: $sourceWip->current_routing_operation_id;
                         $sourceWip->available_quantity = round(max((float) $sourceWip->available_quantity, $chunkQty), 4);
                         $sourceWip->save();
                     }
@@ -987,6 +995,8 @@ class ProductionWipService
                         ->where('production_order_id', $op->production_order_id)
                         ->where('production_batch_id', $batchId)
                         ->where('production_order_operation_id', $op->id)
+                        ->whereNull('ncr_id')
+                        ->where(fn ($q) => $q->whereNull('source_mode')->orWhere('source_mode', '!=', 'from_pool'))
                         ->sum('quantity');
 
                     $scrapped = max($logScrapped, $disposalScrapped);
@@ -996,7 +1006,7 @@ class ProductionWipService
                 }
             }
 
-            $plannedTarget = (float) ($op->target_produced_qty > 0 ? $op->target_produced_qty : ($op->order?->quantity_ordered ?? 0.0));
+            $plannedTarget = $op->effectiveTargetQuantity();
             $logProduced = (float) \App\Domains\Production\Models\ProductionOrderProgressLog::where('tenant_id', $op->tenant_id)
                 ->where('production_order_id', $op->production_order_id)
                 ->where('operation_id', $op->id)
@@ -1014,6 +1024,8 @@ class ProductionWipService
             $disposalScrapped = (float) \App\Domains\Production\Models\ProductionOrderScrap::where('tenant_id', $op->tenant_id)
                 ->where('production_order_id', $op->production_order_id)
                 ->where('production_order_operation_id', $op->id)
+                ->whereNull('ncr_id')
+                ->where(fn ($q) => $q->whereNull('source_mode')->orWhere('source_mode', '!=', 'from_pool'))
                 ->sum('quantity');
 
             $scrapped = max((float) $op->quantity_scrapped, $logScrapped, $disposalScrapped);
@@ -1053,6 +1065,8 @@ class ProductionWipService
             ->where('production_order_id', $op->production_order_id)
             ->when($batchId, fn($q) => $q->where(fn($sub) => $sub->whereNull('production_batch_id')->orWhere('production_batch_id', $batchId)))
             ->where('production_order_operation_id', $op->id)
+            ->whereNull('ncr_id')
+            ->where(fn ($q) => $q->whereNull('source_mode')->orWhere('source_mode', '!=', 'from_pool'))
             ->sum('quantity');
 
         $scrapped = max($logScrapped, $disposalScrapped);
@@ -1612,10 +1626,20 @@ class ProductionWipService
         $finalSeq = (int) $operations->max('sequence');
 
         $stages = $operations->map(function ($op) use ($order, $batches, $splitChildIds, $splitCountByParent, $logs, $scraps, $reworks, $fgBatchNames, $finalSeq) {
-            $opBatches = $batches
+            $allOpBatches = $batches
                 ->reject(fn ($b) => in_array((int) $b->id, $splitChildIds, true))
                 ->filter(fn ($b) => (int) $b->source_operation_id === (int) $op->id)
                 ->values();
+
+            // Prefer live (non-consumed/cancelled/scrapped) batches for the pipeline display
+            $liveOpBatches = $allOpBatches
+                ->reject(fn ($b) => in_array($b->status, [
+                    \App\Domains\Production\Models\ProductionBatch::STATUS_CONSUMED,
+                    \App\Domains\Production\Models\ProductionBatch::STATUS_CANCELLED,
+                    \App\Domains\Production\Models\ProductionBatch::STATUS_SCRAPPED,
+                ], true))
+                ->values();
+            $opBatches = $liveOpBatches->isNotEmpty() ? $liveOpBatches : $allOpBatches;
 
             $wipBatchNumbers = $opBatches->pluck('batch_number')->all();
             $splitCount = (int) $opBatches->sum(fn ($b) => (int) ($splitCountByParent->get($b->id) ?? 0));

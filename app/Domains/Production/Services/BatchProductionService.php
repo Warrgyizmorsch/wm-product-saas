@@ -470,6 +470,28 @@ class BatchProductionService
                 'event_source'        => 'BatchProductionService',
             ]);
 
+            $masterWip = \App\Domains\Production\Models\ProductionWip::where('tenant_id', $tenantId)
+                ->where('production_order_id', $parent->production_order_id)
+                ->orderBy('id')
+                ->first();
+            if ($masterWip) {
+                $opRoutingId = $opId ? \App\Domains\Production\Models\ProductionOrderOperation::where('id', $opId)->value('routing_operation_id') : null;
+                \App\Domains\Production\Models\ProductionWipTransaction::create([
+                    'tenant_id'           => $tenantId,
+                    'wip_id'              => $masterWip->id,
+                    'production_order_id' => $parent->production_order_id,
+                    'production_batch_id' => $parent->id,
+                    'from_operation_id'   => $opRoutingId,
+                    'to_operation_id'     => $opRoutingId,
+                    'transaction_type'    => 'batch_split',
+                    'quantity'            => $sumPlanned,
+                    'cost_added'          => 0,
+                    'remarks'             => "Split {$parent->batch_number} → " . collect($children)->pluck('batch_number')->implode(', '),
+                    'created_by'          => auth()->id() ?: 1,
+                    'transaction_at'      => now(),
+                ]);
+            }
+
             return $children;
         });
     }
@@ -613,6 +635,28 @@ class BatchProductionService
                 'severity'            => 'info',
                 'event_source'        => 'BatchProductionService',
             ]);
+
+            $masterWip = \App\Domains\Production\Models\ProductionWip::where('tenant_id', $tenantId)
+                ->where('production_order_id', $orderId)
+                ->orderBy('id')
+                ->first();
+            if ($masterWip) {
+                $opRoutingId = $opId ? \App\Domains\Production\Models\ProductionOrderOperation::where('id', $opId)->value('routing_operation_id') : null;
+                \App\Domains\Production\Models\ProductionWipTransaction::create([
+                    'tenant_id'           => $tenantId,
+                    'wip_id'              => $masterWip->id,
+                    'production_order_id' => $orderId,
+                    'production_batch_id' => $child->id,
+                    'from_operation_id'   => $opRoutingId,
+                    'to_operation_id'     => $opRoutingId,
+                    'transaction_type'    => 'batch_merge',
+                    'quantity'            => $totalPlanned,
+                    'cost_added'          => 0,
+                    'remarks'             => 'Merged ' . $parents->pluck('batch_number')->implode(', ') . " → {$child->batch_number}",
+                    'created_by'          => auth()->id() ?: 1,
+                    'transaction_at'      => now(),
+                ]);
+            }
 
             return $child;
         });
@@ -900,10 +944,21 @@ class BatchProductionService
                 ->first();
         }
 
+        // Prefer explicit wip_source_operation_ids consumer before falling back to previous_operation_id / sequence
         $nextOp = \App\Domains\Production\Models\ProductionOrderOperation::where('tenant_id', $tenantId)
             ->where('production_order_id', $orderId)
-            ->where('previous_operation_id', $operation->id)
-            ->first();
+            ->where('id', '!=', $operation->id)
+            ->whereNull('rework_order_id')
+            ->orderBy('sequence', 'asc')
+            ->get()
+            ->first(fn ($candidate) => in_array((int) $operation->id, $candidate->resolvedWipSourceOpIds(), true));
+
+        if (!$nextOp) {
+            $nextOp = \App\Domains\Production\Models\ProductionOrderOperation::where('tenant_id', $tenantId)
+                ->where('production_order_id', $orderId)
+                ->where('previous_operation_id', $operation->id)
+                ->first();
+        }
         if (!$nextOp) {
             $nextOp = $operation->successorDependencies()
                 ->where('production_order_operations.production_order_id', $orderId)
@@ -927,6 +982,7 @@ class BatchProductionService
         // Determine if initial routing operation for this production order
         $isFirstOp = $operation->isEntryOperation() && $prevOp === null;
 
+        // Scope strictly to batches belonging to THIS operation (never show OP20's batch on OP10 or vice versa)
         $batches = ProductionBatch::where('tenant_id', $tenantId)
             ->where('production_order_id', $orderId)
             ->where(function ($q) use ($opProductId) {
@@ -934,7 +990,14 @@ class BatchProductionService
                     $q->where('product_id', $opProductId);
                 }
             })
-            ->whereNotIn('status', [ProductionBatch::STATUS_CANCELLED, ProductionBatch::STATUS_CONSUMED])
+            ->where(function ($q) use ($operation) {
+                $q->where('source_operation_id', $operation->id)
+                    ->orWhere(function ($q2) use ($operation) {
+                        $q2->whereNull('source_operation_id')
+                            ->where('current_operation_id', $operation->id);
+                    });
+            })
+            ->whereNotIn('status', [ProductionBatch::STATUS_CANCELLED, ProductionBatch::STATUS_CONSUMED, ProductionBatch::STATUS_SCRAPPED])
             ->get();
 
         // Eager load grouped logs, WIP transactions, scraps, reworks to avoid N+1
@@ -1031,9 +1094,11 @@ class BatchProductionService
             }
 
             // Input available & remaining processable quantity
+            // Keep schedule dependency ($prevOp / $isFirstOp) separate from WIP material consumption ($usesUpstreamWip)
+            $usesUpstreamWip = !empty($operation->resolvedWipSourceOpIds());
             $totalInputConsumed = $processedAtOp + $pendingRejectedAtOp + $scrapAtOp;
 
-            if ($isFirstOp) {
+            if (!$usesUpstreamWip) {
                 $inputAvailable = max(0.0, (float) $batch->planned_quantity - $totalInputConsumed);
                 $totalInputReceived = (float) $batch->planned_quantity;
             } else {
@@ -1044,8 +1109,23 @@ class BatchProductionService
             $remainingToProcess = max(0.0, $inputAvailable);
             $goodAtOp = $processedAtOp;
 
+            // Gate transferable good qty on approved QC when operation requires QC
+            $isQcRequired = (bool) ($operation->quality_required || ($operation->routingOperation?->quality_required ?? false));
+            $transferableGoodQty = $goodAtOp;
+            $qcPendingAtOp = 0.0;
+            if ($isQcRequired) {
+                $approvedPassedQty = (float) \App\Domains\Production\Models\ProductionQualityInspection::where('tenant_id', $tenantId)
+                    ->where('production_order_id', $orderId)
+                    ->where(fn ($sub) => $sub->whereNull('batch_id')->orWhere('batch_id', $batch->id))
+                    ->where('production_order_operation_id', $operation->id)
+                    ->where('status', 'approved')
+                    ->sum('passed_qty');
+                $transferableGoodQty = min($goodAtOp, $approvedPassedQty);
+                $qcPendingAtOp = max(0.0, round($goodAtOp - $approvedPassedQty - $pendingRejectedAtOp, 4));
+            }
+
             // Ready to transfer forward
-            $readyToTransfer = $nextOp ? max(0.0, $goodAtOp - $transferredOut) : 0.0;
+            $readyToTransfer = $nextOp ? max(0.0, $transferableGoodQty - $transferredOut) : 0.0;
 
             // Check holds / quality blocking
             $isBlocked = ($batch->status === ProductionBatch::STATUS_BLOCKED || $batch->status === 'quarantine');
@@ -1056,14 +1136,16 @@ class BatchProductionService
                 $displayStatus = 'BLOCKED';
             } elseif ($hasPendingRework) {
                 $displayStatus = 'REWORK';
-            } elseif ($isFirstOp && $totalInputConsumed >= $batch->planned_quantity && $readyToTransfer <= 0 && $pendingRejectedAtOp <= 0) {
+            } elseif (!$usesUpstreamWip && $totalInputConsumed >= $batch->planned_quantity && $readyToTransfer <= 0 && $pendingRejectedAtOp <= 0 && $qcPendingAtOp <= 0) {
                 $displayStatus = 'COMPLETED_AT_OPERATION';
-            } elseif (!$isFirstOp && $transferredIn > 0 && $remainingToProcess <= 0 && $readyToTransfer <= 0 && $pendingRejectedAtOp <= 0) {
+            } elseif ($usesUpstreamWip && $transferredIn > 0 && $remainingToProcess <= 0 && $readyToTransfer <= 0 && $pendingRejectedAtOp <= 0 && $qcPendingAtOp <= 0) {
                 $displayStatus = 'COMPLETED_AT_OPERATION';
             } elseif (($processedAtOp > 0 || $scrapAtOp > 0 || $rejectedAtOp > 0) && $remainingToProcess <= 0 && $readyToTransfer > 0 && $pendingRejectedAtOp <= 0) {
                 $displayStatus = 'WAITING_FOR_TRANSFER';
             } elseif (($processedAtOp > 0 || $scrapAtOp > 0 || $rejectedAtOp > 0) && ($remainingToProcess > 0 || $pendingRejectedAtOp > 0)) {
                 $displayStatus = 'PARTIALLY_PROCESSED';
+            } elseif ($qcPendingAtOp > 0) {
+                $displayStatus = 'AWAITING_QC';
             } elseif ($processedAtOp == 0 && $scrapAtOp == 0 && $rejectedAtOp == 0 && $totalInputReceived > 0 && $remainingToProcess > 0) {
                 $displayStatus = 'READY';
             } else {
@@ -1088,6 +1170,7 @@ class BatchProductionService
                 'rework_completed_at_operation' => $reworkCompletedAtOp,
                 'rework_failed_scrapped_at_operation' => $reworkFailedScrappedAtOp,
                 'pending_rejected_at_operation' => $pendingRejectedAtOp,
+                'qc_pending_at_operation' => $qcPendingAtOp,
                 'transferred_to_next' => $transferredOut,
                 'remaining_to_process' => $remainingToProcess,
                 'ready_to_transfer' => $readyToTransfer,
@@ -1101,7 +1184,7 @@ class BatchProductionService
             ];
 
             // Assign to queue categories
-            if ($displayStatus === 'BLOCKED') {
+            if ($displayStatus === 'BLOCKED' || $displayStatus === 'AWAITING_QC') {
                 $queue['blocked'][] = $item;
             } elseif ($displayStatus === 'COMPLETED_AT_OPERATION') {
                 $queue['completed'][] = $item;

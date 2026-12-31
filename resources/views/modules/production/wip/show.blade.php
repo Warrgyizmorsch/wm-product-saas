@@ -300,6 +300,9 @@
                                                 <td class="fs-12 fw-semibold text-dark">{{ $bRow['stage_label'] }}</td>
                                                 <td class="font-monospace">
                                                     <span class="fw-semibold text-primary">{{ $bRow['batch_number'] }}</span>
+                                                    @if(!empty($bRow['lineage']))
+                                                        <span class="badge bg-soft-warning text-warning ms-1 fs-10">merged</span>
+                                                    @endif
                                                     @if(!empty($bRow['children']))
                                                         <span class="badge bg-soft-info text-info ms-1 fs-10">{{ count($bRow['children']) }} splits</span>
                                                     @endif
@@ -362,6 +365,32 @@
                             <div class="col-6 col-md"><div class="p-2 rounded bg-light border"><div class="fs-10 text-muted text-uppercase">Machine</div><div class="fw-bold font-monospace">{{ format_currency($bRow['machine_cost']) }}</div></div></div>
                             <div class="col-6 col-md"><div class="p-2 rounded bg-light border"><div class="fs-10 text-muted text-uppercase">Overhead</div><div class="fw-bold font-monospace">{{ format_currency($bRow['overhead_cost']) }}</div></div></div>
                         </div>
+
+                        @if(!empty($bRow['lineage']))
+                            <h6 class="fs-12 fw-bold text-uppercase text-muted mb-2">Merged Batch Lineage (History)</h6>
+                            <div class="table-responsive mb-3">
+                                <table class="table table-sm table-bordered fs-12 mb-0">
+                                    <thead class="bg-light fs-11">
+                                        <tr>
+                                            <th>Source Batch</th>
+                                            <th>Origin</th>
+                                            <th class="text-end">Qty</th>
+                                            <th class="text-end">Allocated Cost</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach($bRow['lineage'] as $lg)
+                                            <tr>
+                                                <td class="font-monospace fw-semibold text-primary">{{ $lg['batch_number'] }}</td>
+                                                <td class="text-muted fs-11">{{ $lg['origin'] }}</td>
+                                                <td class="text-end font-monospace">{{ rtrim(rtrim(number_format($lg['qty'], 4, '.', ''), '0'), '.') }}</td>
+                                                <td class="text-end font-monospace fw-semibold">{{ format_currency($lg['amount']) }}</td>
+                                            </tr>
+                                        @endforeach
+                                    </tbody>
+                                </table>
+                            </div>
+                        @endif
 
                         @if(!empty($bRow['children']))
                             <h6 class="fs-12 fw-bold text-uppercase text-muted mb-2">Split Sub-Batches Inside This WIP Batch</h6>
