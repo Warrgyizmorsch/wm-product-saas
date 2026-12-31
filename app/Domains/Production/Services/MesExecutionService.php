@@ -905,6 +905,7 @@ class MesExecutionService
                             $scrapped,
                             $rejected
                         );
+                        app(BatchProductionService::class)->syncBatchProgressFromLogs($resolvedBatch, (int) $orderOp->id);
                     }
                 }
 

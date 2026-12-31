@@ -367,6 +367,7 @@ class WipController extends Controller
         $splitChildIds = $genealogy->where('type', 'split')->pluck('child_batch_id')->map(fn ($v) => (int) $v)->unique()->all();
         $splitChildrenByParent = $genealogy->where('type', 'split')->groupBy('parent_batch_id');
         $transferParentsByChild = $genealogy->where('type', 'operation_transfer')->groupBy('child_batch_id');
+        $mergeParentsByChild = $genealogy->where('type', 'merge')->groupBy('child_batch_id');
 
         $consRows = \App\Domains\Production\Models\ProductionOperationMaterialConsumption::where('tenant_id', $tenantId)
             ->where('production_order_id', $orderId)
@@ -421,8 +422,14 @@ class WipController extends Controller
                 'remarks' => $t->remarks,
             ])->values()->all();
 
+            $bLogQty = (float) $bTxs->sum('quantity');
+            $effectiveQty = round((float) ($batch->carried_good_qty ?? 0) + $bLogQty, 4);
+            if ($effectiveQty <= 0.0001) {
+                $effectiveQty = (float) ($batch->actual_quantity > 0 ? $batch->actual_quantity : $batch->planned_quantity);
+            }
+
             return [
-                'qty' => (float) ($batch->actual_quantity > 0 ? $batch->actual_quantity : $batch->planned_quantity),
+                'qty' => $effectiveQty,
                 'material_cost' => round($bMatCost, 4),
                 'labor_cost' => $bLab,
                 'machine_cost' => $bMach,
@@ -451,15 +458,16 @@ class WipController extends Controller
         $cumulativeByBatch = [];
         $finalOpSeq = $topLevelBatches->map(fn ($b) => (int) ($opsById->get($b->source_operation_id)?->sequence ?? -1))->max();
 
-        $batchBreakdown = $topLevelBatches->map(function ($batch) use ($opsById, $ownByBatch, $transferParentsByChild, $splitChildrenByParent, $orderBatches, &$cumulativeByBatch, $finalOpSeq, $fgBatchNames) {
+        $batchBreakdown = $topLevelBatches->map(function ($batch) use ($opsById, $ownByBatch, $transferParentsByChild, $mergeParentsByChild, $splitChildrenByParent, $orderBatches, &$cumulativeByBatch, $finalOpSeq, $fgBatchNames) {
             $own = $ownByBatch[$batch->id];
             $srcOp = $batch->source_operation_id ? $opsById->get($batch->source_operation_id) : null;
             $stageLabel = $srcOp ? ($srcOp->operation_number . ' · ' . $srcOp->name) : 'Order WIP';
 
-            // Sum carried-forward cost from predecessor WIP batch(es) via operation_transfer links
+            // Sum carried-forward cost from predecessor WIP batch(es) via operation_transfer AND merge links
             $carriedForward = 0.0;
             $carriedFrom = [];
-            $predLinks = $transferParentsByChild->get($batch->id) ?? collect();
+            $predLinks = ($transferParentsByChild->get($batch->id) ?? collect())
+                ->concat($mergeParentsByChild->get($batch->id) ?? collect());
             $seenPred = [];
             foreach ($predLinks as $link) {
                 $pid = (int) $link->parent_batch_id;
@@ -472,29 +480,35 @@ class WipController extends Controller
                 $carriedFrom[] = [
                     'batch_number' => $orderBatches->get($pid)?->batch_number ?? ("WIP Batch #{$pid}"),
                     'amount' => round($prevAmt, 4),
+                    'type' => (string) ($link->type ?? 'transfer'),
                 ];
             }
 
             // Include split children nested inside this parent's modal (proportional cost distribution)
             $childLinks = $splitChildrenByParent->get($batch->id) ?? collect();
             $childrenQtySum = (float) $childLinks->sum(fn ($l) => (float) ($ownByBatch[$l->child_batch_id]['qty'] ?? $l->quantity));
-            $parentOriginalQty = max(0.0001, $own['qty'] + $childrenQtySum);
+            $isConsumedParent = $batch->status === \App\Domains\Production\Models\ProductionBatch::STATUS_CONSUMED && $childrenQtySum > 0.0001;
+            $parentOriginalQty = $isConsumedParent
+                ? max(0.0001, $childrenQtySum)
+                : max(0.0001, $own['qty'] + $childrenQtySum);
             $cumulative = round($carriedForward + $own['own_total'], 4);
             $cumulativeByBatch[$batch->id] = $cumulative;
 
-            $children = $childLinks->map(function ($link) use ($orderBatches, $ownByBatch, $cumulative, $parentOriginalQty) {
+            $children = $childLinks->map(function ($link) use ($orderBatches, $ownByBatch, $cumulative, $parentOriginalQty, &$cumulativeByBatch) {
                 $cid = (int) $link->child_batch_id;
                 $cb = $orderBatches->get($cid);
                 $cOwn = $ownByBatch[$cid] ?? ['qty' => (float) $link->quantity, 'material_cost' => 0, 'labor_cost' => 0, 'machine_cost' => 0, 'overhead_cost' => 0, 'own_total' => 0];
                 $share = min(1.0, (float) $cOwn['qty'] / $parentOriginalQty);
                 $allocBase = round($cumulative * $share, 4);
+                $childTotal = round($allocBase + $cOwn['own_total'], 4);
+                $cumulativeByBatch[$cid] = $childTotal;
                 return [
                     'batch_number' => $cb?->batch_number ?? ("WIP Child #{$cid}"),
                     'status' => $cb?->status ?? 'planned',
                     'qty' => (float) $cOwn['qty'],
                     'allocated_cost' => $allocBase,
                     'own_total' => $cOwn['own_total'],
-                    'total_cost' => round($allocBase + $cOwn['own_total'], 4),
+                    'total_cost' => $childTotal,
                 ];
             })->values()->all();
 

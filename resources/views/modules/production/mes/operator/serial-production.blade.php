@@ -152,7 +152,7 @@
                     <input type="hidden" name="operation_id" value="{{ $op->id }}">
 
                     <div class="fs-11 text-muted mb-3">
-                        Total quantity and status totals must match (e.g. <code>2 pcs ↔ 2 pcs</code> or <code>250 m ↔ 100 m + 150 m</code>). Both batch capacities stay unchanged.
+                        Total quantity must match (e.g. <code>2 pcs ↔ 2 pcs</code> or <code>250 m ↔ 100 m + 150 m</code>). Batch capacities stay unchanged; Good/Scrap/Rework counts auto-adjust if statuses differ.
                     </div>
 
                     {{-- Side A --}}
@@ -327,8 +327,8 @@
         const sameBatch = $('#swapBatchA').val() && $('#swapBatchA').val() === $('#swapBatchB').val();
         const qtyOk = a.count > 0 && b.count > 0 && Math.abs(a.total - b.total) <= 0.0001;
         const allSt = Array.from(new Set([...Object.keys(a.statuses), ...Object.keys(b.statuses)]));
-        const statusOk = qtyOk && allSt.every(st => Math.abs((a.statuses[st] || 0) - (b.statuses[st] || 0)) <= 0.0001);
-        const ok = !sameBatch && statusOk;
+        const statusesDiffer = !allSt.every(st => Math.abs((a.statuses[st] || 0) - (b.statuses[st] || 0)) <= 0.0001);
+        const ok = !sameBatch && qtyOk;
 
         $('#swapSubmitBtn').prop('disabled', !ok);
         const $lbl = $('#swapMatchStatus');
@@ -337,9 +337,10 @@
         } else if (a.count === 0 || b.count === 0) {
             $lbl.html('<span class="text-muted">Select at least 1 serial from each batch.</span>');
         } else if (ok) {
-            $lbl.html(`<span class="text-success fw-bold">Match: A=${a.total.toFixed(2)} ↔ B=${b.total.toFixed(2)} ✓</span>`);
+            const note = statusesDiffer ? ' <span class="text-muted fw-normal">· counts will auto-adjust</span>' : '';
+            $lbl.html(`<span class="text-success fw-bold">Match: A=${a.total.toFixed(2)} ↔ B=${b.total.toFixed(2)} ✓</span>${note}`);
         } else {
-            $lbl.html(`<span class="text-danger fw-bold">Mismatch: A=${a.total.toFixed(2)} vs B=${b.total.toFixed(2)} (qty & status totals must match)</span>`);
+            $lbl.html(`<span class="text-danger fw-bold">Mismatch: A=${a.total.toFixed(2)} vs B=${b.total.toFixed(2)} (total qty must match)</span>`);
         }
     }
 

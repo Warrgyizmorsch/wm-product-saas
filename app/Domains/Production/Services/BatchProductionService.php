@@ -164,6 +164,24 @@ class BatchProductionService
     }
 
     /**
+     * Recompute and persist actual_quantity and status for a batch at an operation
+     * using carried_* + direct progress/scrap/rework logs.
+     */
+    public function syncBatchProgressFromLogs(ProductionBatch $batch, int $opId): ProductionBatch
+    {
+        if (in_array($batch->status, [ProductionBatch::STATUS_CONSUMED, ProductionBatch::STATUS_CANCELLED, ProductionBatch::STATUS_SCRAPPED], true)) {
+            return $batch;
+        }
+        $buckets = $this->computeBatchBuckets((int) $batch->tenant_id, $batch, $opId);
+        $newStatus = $this->deriveBatchStatus($buckets['planned'], $buckets['good'], $buckets['scrap'], $buckets['rework'], $buckets['rejected']);
+        $batch->update([
+            'actual_quantity' => $buckets['good'],
+            'status'          => $newStatus,
+        ]);
+        return $batch;
+    }
+
+    /**
      * Split a parent WIP batch into 2+ child batches inside the SAME (order, operation) scope.
      * Enforces strict conservation across planned, good, scrap, rework, and rejected buckets.
      * For batch_and_serial orders, assigns parent serials by FIFO (with optional per-child serial_ids override)

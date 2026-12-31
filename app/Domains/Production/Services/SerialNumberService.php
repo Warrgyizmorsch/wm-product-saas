@@ -394,23 +394,56 @@ class SerialNumberService
                 throw new InvalidArgumentException("Swap quantities must match exactly ({$batchA->batch_number}: {$sumA} vs {$batchB->batch_number}: {$sumB}).");
             }
 
-            $statusSums = function ($collection): array {
-                $map = [];
-                foreach ($collection as $s) {
-                    $st = strtolower((string) $s->status);
-                    $map[$st] = round(($map[$st] ?? 0.0) + (float) ($s->quantity ?: 1.0), 4);
-                }
-                ksort($map);
-                return $map;
+            $serialBucket = fn (string $status): string => match (strtolower($status)) {
+                'produced', 'qc_pending' => 'good',
+                'scrapped'               => 'scrap',
+                'rework', 'reworked'     => 'rework',
+                default                  => 'rem',
             };
-            $mapA = $statusSums($serialsA);
-            $mapB = $statusSums($serialsB);
-            $allStatuses = array_unique(array_merge(array_keys($mapA), array_keys($mapB)));
-            foreach ($allStatuses as $st) {
-                if (abs(($mapA[$st] ?? 0.0) - ($mapB[$st] ?? 0.0)) > 0.0001) {
-                    throw new InvalidArgumentException("Swap status totals must match (status '{$st}': {$batchA->batch_number}=" . ($mapA[$st] ?? 0) . " vs {$batchB->batch_number}=" . ($mapB[$st] ?? 0) . ").");
+            $bucketTotals = function ($collection) use ($serialBucket): array {
+                $totals = ['good' => 0.0, 'scrap' => 0.0, 'rework' => 0.0, 'rem' => 0.0];
+                foreach ($collection as $s) {
+                    $bKey = $serialBucket((string) $s->status);
+                    $totals[$bKey] = round($totals[$bKey] + (float) ($s->quantity ?: 1.0), 4);
                 }
-            }
+                return $totals;
+            };
+
+            $totA = $bucketTotals($serialsA);
+            $totB = $bucketTotals($serialsB);
+
+            // Auto-adjust batch bucket counts so swapped statuses stay reflected on both batches
+            $applyDelta = function (ProductionBatch $batch, array $gain, array $lose): void {
+                $dGood   = round($gain['good'] - $lose['good'], 4);
+                $dScrap  = round($gain['scrap'] - $lose['scrap'], 4);
+                $dRework = round($gain['rework'] - $lose['rework'], 4);
+
+                if (abs($dGood) <= 0.0001 && abs($dScrap) <= 0.0001 && abs($dRework) <= 0.0001) {
+                    return;
+                }
+
+                $newActual = max(0.0, round((float) $batch->actual_quantity + $dGood, 4));
+                $newCarriedGood   = round((float) ($batch->carried_good_qty ?? 0) + $dGood, 4);
+                $newCarriedScrap  = round((float) ($batch->carried_scrap_qty ?? 0) + $dScrap, 4);
+                $newCarriedRework = round((float) ($batch->carried_rework_qty ?? 0) + $dRework, 4);
+
+                $planned = (float) $batch->planned_quantity;
+                if ($newActual <= 0.0001 && $newCarriedScrap <= 0.0001 && $newCarriedRework <= 0.0001) {
+                    $newStatus = ProductionBatch::STATUS_PLANNED;
+                } elseif ($newActual + max(0.0, $newCarriedScrap) >= $planned - 0.0001 && max(0.0, $newCarriedRework) <= 0.0001) {
+                    $newStatus = ProductionBatch::STATUS_COMPLETED;
+                } else {
+                    $newStatus = ProductionBatch::STATUS_IN_PROGRESS;
+                }
+
+                $batch->update([
+                    'actual_quantity'    => $newActual,
+                    'carried_good_qty'   => $newCarriedGood,
+                    'carried_scrap_qty'  => $newCarriedScrap,
+                    'carried_rework_qty' => $newCarriedRework,
+                    'status'             => $newStatus,
+                ]);
+            };
 
             $cleanRemarks = $remarks ?: "Swapped between {$batchA->batch_number} and {$batchB->batch_number}";
             foreach ($serialsA as $s) {
@@ -421,6 +454,9 @@ class SerialNumberService
                 $s->update(['batch_id' => $batchA->id]);
                 $this->recordBatchHistory($tenantId, $orderId, $opId, (int) $s->id, $batchB->id, $batchA->id, (float) ($s->quantity ?: 1.0), ProductionSerialBatchHistory::REASON_SWAP, $userId, $cleanRemarks);
             }
+
+            $applyDelta($batchA, $totB, $totA);
+            $applyDelta($batchB, $totA, $totB);
 
             app(ProductionEventService::class)->writeEvent($tenantId, [
                 'production_order_id' => $orderId,
