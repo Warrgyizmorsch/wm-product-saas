@@ -166,7 +166,7 @@ class ProductionExecutionService
             }
 
             // Strict no-overproduction guard (silent overflowBatch removed per locked rule)
-            $opTargetCap = (float) ($op->target_produced_qty > 0 ? $op->target_produced_qty : ($order->quantity_ordered ?? 0));
+            $opTargetCap = $op->effectiveTargetQuantity();
             if ($produced > 0 && $opTargetCap > 0 && ((float) $op->quantity_produced + $produced) > ($opTargetCap + 0.0001)) {
                 $remCap = max(0.0, round($opTargetCap - (float) $op->quantity_produced, 4));
                 throw new InvalidArgumentException(
@@ -939,6 +939,30 @@ class ProductionExecutionService
                 }
             }
 
+            // When all ordered units are received, finalize any leftover WIP batches & upstream WIP serials on this order
+            $effectiveOrdered = method_exists($order, 'effectiveQuantity') ? $order->effectiveQuantity() : (float) $order->quantity_ordered;
+            if ($orderReceiptsTotal + 0.0001 >= $effectiveOrdered) {
+                ProductionBatch::where('tenant_id', $order->tenant_id)
+                    ->where('production_order_id', $order->id)
+                    ->whereIn('status', [ProductionBatch::STATUS_PLANNED, ProductionBatch::STATUS_IN_PROGRESS])
+                    ->get()
+                    ->each(function (ProductionBatch $b) {
+                        if ((float) $b->planned_quantity <= 0.0001) {
+                            $b->update(['status' => ProductionBatch::STATUS_CONSUMED]);
+                        } else {
+                            $b->update([
+                                'actual_quantity' => (float) $b->actual_quantity > 0 ? $b->actual_quantity : $b->planned_quantity,
+                                'manufactured_at' => $b->manufactured_at ?? now(),
+                                'status' => ProductionBatch::STATUS_COMPLETED,
+                            ]);
+                        }
+                    });
+                ProductionSerialNumber::where('tenant_id', $order->tenant_id)
+                    ->where('production_order_id', $order->id)
+                    ->where('status', ProductionSerialNumber::STATUS_PLANNED)
+                    ->update(['status' => ProductionSerialNumber::STATUS_PRODUCED]);
+            }
+
             // Sync quantities ONLY on the master order WIP — NEVER zero cumulative manufacturing cost history!
             // Accounting WIP (1204) is cleared via postFinishedGoodsReceiptFromWip() below; production cost stays visible.
             if ($wip) {
@@ -998,31 +1022,7 @@ class ProductionExecutionService
         ProductionBatch $batch,
         float $produced
     ): void {
-        $mode = (string) ($order->production_mode ?? 'standard');
-        if (!in_array($mode, ['serial', 'batch_and_serial'], true) || $op->isRework()) {
-            return;
-        }
-        $intCount = (int) round($produced);
-        if ($intCount <= 0) {
-            return;
-        }
-        $prefix = 'WIP-' . preg_replace('/[^A-Za-z0-9]/', '', (string) $order->order_number) . '-OP' . $op->sequence . '-';
-        $existingCnt = ProductionSerialNumber::withoutGlobalScopes()
-            ->where('tenant_id', $order->tenant_id)
-            ->where('serial_number', 'like', $prefix . '%')
-            ->count();
-        $serials = app(SerialNumberService::class)->generateSerials(
-            (int) $order->tenant_id,
-            (int) $order->id,
-            (int) ($op->source_product_id ?? $order->product_id),
-            $intCount,
-            $prefix,
-            $existingCnt + 1,
-            $batch->id
-        );
-        foreach ($serials as $sn) {
-            $sn->update(['current_operation_id' => $op->id]);
-        }
+        app(SerialNumberService::class)->advanceSerialStatusesForOutput($order, $op, $batch, $produced);
     }
 
     public function recordOperationMaterialConsumptions(

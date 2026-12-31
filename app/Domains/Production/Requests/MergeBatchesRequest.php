@@ -16,7 +16,8 @@ class MergeBatchesRequest extends FormRequest
         return [
             'parent_batch_ids'        => 'required|array|min:2',
             'parent_batch_ids.*'      => 'integer',
-            'target_planned_quantity' => 'required|numeric|min:0.0001',
+            'operation_id'            => 'nullable|integer',
+            'target_planned_quantity' => 'nullable|numeric|min:0.0001',
             'remarks'                 => 'nullable|string|max:1000',
         ];
     }

@@ -19,10 +19,11 @@ class ProductionBatch extends BaseModel
     public const STATUS_IN_PROGRESS   = 'in_progress';
     public const STATUS_IN_PRODUCTION = self::STATUS_IN_PROGRESS;
     public const STATUS_COMPLETED     = 'completed';
-    public const STATUS_CANCELLED   = 'cancelled';
-    public const STATUS_CONSUMED    = 'consumed';
-    public const STATUS_BLOCKED     = 'blocked';
-    public const STATUS_QUARANTINE  = 'quarantine';
+    public const STATUS_CANCELLED     = 'cancelled';
+    public const STATUS_CONSUMED      = 'consumed';
+    public const STATUS_SCRAPPED      = 'scrapped';
+    public const STATUS_BLOCKED       = 'blocked';
+    public const STATUS_QUARANTINE    = 'quarantine';
 
     protected $fillable = [
         'tenant_id',
@@ -31,6 +32,10 @@ class ProductionBatch extends BaseModel
         'product_id',
         'planned_quantity',
         'actual_quantity',
+        'carried_good_qty',
+        'carried_scrap_qty',
+        'carried_rework_qty',
+        'carried_rejected_qty',
         'manufactured_at',
         'expiry_date',
         'status',
@@ -42,10 +47,14 @@ class ProductionBatch extends BaseModel
     ];
 
     protected $casts = [
-        'planned_quantity' => 'decimal:4',
-        'actual_quantity'  => 'decimal:4',
-        'manufactured_at'  => 'datetime',
-        'expiry_date'      => 'date',
+        'planned_quantity'     => 'decimal:4',
+        'actual_quantity'      => 'decimal:4',
+        'carried_good_qty'     => 'decimal:4',
+        'carried_scrap_qty'    => 'decimal:4',
+        'carried_rework_qty'   => 'decimal:4',
+        'carried_rejected_qty' => 'decimal:4',
+        'manufactured_at'      => 'datetime',
+        'expiry_date'          => 'date',
     ];
 
     public function order(): BelongsTo

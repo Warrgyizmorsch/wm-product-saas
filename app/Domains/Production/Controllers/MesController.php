@@ -1433,8 +1433,32 @@ class MesController extends Controller
         $order = $op->order;
         $batchService = app(\App\Domains\Production\Services\BatchProductionService::class);
         $batchQueue = $batchService->getOperationBatchQueue($op, auth()->id());
-        $batches = ProductionBatch::where('tenant_id', $tenantId)->where('production_order_id', $order->id)->get();
-        $serials = ProductionSerialNumber::where('tenant_id', $tenantId)->where('production_order_id', $order->id)->get();
+        $batches = ProductionBatch::where('tenant_id', $tenantId)
+            ->where('production_order_id', $order->id)
+            ->whereNotIn('status', [ProductionBatch::STATUS_CANCELLED, ProductionBatch::STATUS_CONSUMED, ProductionBatch::STATUS_SCRAPPED])
+            ->where(function ($q) use ($op) {
+                $q->where('current_operation_id', $op->id)
+                    ->orWhere(function ($q2) use ($op) {
+                        $q2->whereNull('current_operation_id')->where('source_operation_id', $op->id);
+                    });
+            })
+            ->with(['serials:id,batch_id,serial_number,quantity,status'])
+            ->orderBy('id')
+            ->get();
+
+        $serials = ProductionSerialNumber::where('tenant_id', $tenantId)
+            ->where('production_order_id', $order->id)
+            ->where(function ($q) use ($op) {
+                $q->where('current_operation_id', $op->id)->orWhereNull('current_operation_id');
+            })
+            ->with([
+                'batch:id,batch_number,status',
+                'batchHistories.fromBatch:id,batch_number',
+                'batchHistories.toBatch:id,batch_number',
+                'batchHistories.mover:id,name',
+            ])
+            ->orderBy('id')
+            ->get();
 
         // Determine list of active assignments
         $assignment = ProductionOperatorAssignment::where('tenant_id', $tenantId)

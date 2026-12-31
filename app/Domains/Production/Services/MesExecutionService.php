@@ -291,6 +291,22 @@ class MesExecutionService
                 app(ProductionWipService::class)->startWipOperation($wip->id, $schedOp->id, $operatorId);
             }
 
+            // Auto-create 1 WIP batch and planned WIP serials for this operation on start (no manual creation)
+            $orderForTracking = $schedOp->order;
+            if ($orderOp && $orderForTracking && !$isReworkOp) {
+                $mode = (string) ($orderForTracking->production_mode ?? 'standard');
+                $autoBatch = null;
+                if (in_array($mode, ['batch', 'batch_and_serial'], true)) {
+                    $autoBatch = app(BatchProductionService::class)->resolveBatchForProgress($orderForTracking, $orderOp, null, 0.0);
+                    if ($autoBatch && $autoBatch->status === \App\Domains\Production\Models\ProductionBatch::STATUS_IN_PROGRESS && (float) $autoBatch->actual_quantity <= 0) {
+                        $autoBatch->update(['status' => \App\Domains\Production\Models\ProductionBatch::STATUS_PLANNED]);
+                    }
+                }
+                if (in_array($mode, ['serial', 'batch_and_serial'], true)) {
+                    app(SerialNumberService::class)->ensurePlannedSerialsForOperation($orderForTracking, $orderOp, $autoBatch);
+                }
+            }
+
             if ($orderOp) {
                 app(OperationTimeLogService::class)->recordEvent($orderOp, ProductionOperationTimeLog::EVENT_STARTED, [
                     'schedule_operation' => $schedOp,
@@ -765,7 +781,7 @@ class MesExecutionService
 
                 // Overproduction Limit Check
                 // Scrapped quantities represent discarded material and should not count toward the overproduction limit.
-                $plannedQty = (float) ($orderOp->target_produced_qty > 0 ? $orderOp->target_produced_qty : ($opOrder?->quantity_ordered ?? 1.0));
+                $plannedQty = $orderOp->effectiveTargetQuantity();
                 $totalProcessedSoFar = (float) $orderOp->quantity_produced + $pendingQc;
                 $currentProcessed = $produced;
                 $totalProcessed = $totalProcessedSoFar + $currentProcessed;
@@ -780,6 +796,21 @@ class MesExecutionService
                             ? "Rework quantity exceeds target rework units (Max allowed: {$maxAllowed} units)."
                             : "Quantity exceeds the allowed overproduction limit of {$limitPercent}% (Max allowed: {$maxAllowed} units)."
                     );
+                }
+
+                // Block output logging on flexible continuous serial-tracked operations until sizing is defined
+                if (!$isReworkOp && $opOrder && in_array((string) ($opOrder->production_mode ?? 'standard'), ['serial', 'batch_and_serial'], true)) {
+                    $sizingProduct = \App\Domains\Inventory\Models\Product::withoutGlobalScopes()->find($orderOp->source_product_id ?? $opOrder->product_id);
+                    if ($sizingProduct && $sizingProduct->serial_sizing_mode === 'flexible') {
+                        $hasSerials = \App\Domains\Production\Models\ProductionSerialNumber::withoutGlobalScopes()
+                            ->where('tenant_id', $opOrder->tenant_id)
+                            ->where('production_order_id', $opOrder->id)
+                            ->where('current_operation_id', $orderOp->id)
+                            ->exists();
+                        if (!$hasSerials) {
+                            throw new InvalidArgumentException('Define the flexible serial size breakdown in the Serial Numbers tab before logging output.');
+                        }
+                    }
                 }
 
                 // Prevent processing beyond available transferred input WIP (skipped for rework ops whose units are already isolated)
@@ -812,7 +843,7 @@ class MesExecutionService
                 }
 
                 // Determine if required target GOOD quantity has been reached
-                $targetQty = (float) ($orderOp->target_produced_qty > 0 ? $orderOp->target_produced_qty : ($schedOp->order->quantity_ordered ?? 0));
+                $targetQty = $orderOp->effectiveTargetQuantity();
                 $newGoodTotalOutput = (float) $orderOp->quantity_produced + ($isQcRequired ? 0.0 : $produced);
                 $isTargetReached = ($targetQty <= 0) || ($newGoodTotalOutput >= ($targetQty - 0.0001)) || !empty($data['force_complete']);
 
@@ -866,7 +897,14 @@ class MesExecutionService
                             $produced,
                             (array) ($data['consumption_overrides'] ?? [])
                         );
-                        $execSvc->generateWipSerialsIfNeeded($schedOp->order, $orderOp, $resolvedBatch, $produced);
+                        app(SerialNumberService::class)->advanceSerialStatusesForOutput(
+                            $schedOp->order,
+                            $orderOp,
+                            $resolvedBatch,
+                            $produced,
+                            $scrapped,
+                            $rejected
+                        );
                     }
                 }
 

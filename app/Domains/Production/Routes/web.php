@@ -341,6 +341,8 @@ Route::prefix('production')
         // Serial Numbers
         Route::post('mes/serials/generate', [SerialNumberController::class, 'generate'])->name('mes.serials.generate');
         Route::post('mes/serials/manual-assign', [SerialNumberController::class, 'manualAssign'])->name('mes.serials.manual-assign');
+        Route::post('mes/serials/flexible-sizes', [SerialNumberController::class, 'defineFlexibleSizes'])->name('mes.serials.flexible-sizes');
+        Route::post('mes/serials/swap-batches', [SerialNumberController::class, 'swapBatches'])->name('mes.serials.swap-batches');
 
         // Lot Traceability
         Route::get('mes/traceability', [LotTraceabilityController::class, 'index'])->name('mes.traceability.index');

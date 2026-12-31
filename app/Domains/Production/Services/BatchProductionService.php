@@ -37,15 +37,15 @@ class BatchProductionService
             if (!$allowInternalSystem && $order && ($order->production_mode ?? 'standard') === 'standard') {
                 throw new \InvalidArgumentException('Manual batch creation is not allowed in standard production mode.');
             }
-            if ($order && $productId === $order->product_id) {
+            if (!$allowInternalSystem && $order && $productId === $order->product_id) {
                 $sumActivePlanned = ProductionBatch::where('tenant_id', $tenantId)
                     ->where('production_order_id', $orderId)
                     ->where('product_id', $productId)
-                    ->whereNotIn('status', [ProductionBatch::STATUS_CANCELLED])
+                    ->whereNotIn('status', [ProductionBatch::STATUS_CANCELLED, ProductionBatch::STATUS_CONSUMED])
                     ->sum('planned_quantity');
 
                 $unallocatedOrderQty = max(0.0, (float) $order->quantity_ordered - (float) $sumActivePlanned);
-                if ($plannedQty > $unallocatedOrderQty && $unallocatedOrderQty > 0) {
+                if ($plannedQty > $unallocatedOrderQty + 0.0001) {
                     throw new \InvalidArgumentException("Planned batch quantity (" . number_format($plannedQty, 2) . ") cannot exceed unallocated order capacity (" . number_format($unallocatedOrderQty, 2) . ").");
                 }
             }
@@ -100,72 +100,344 @@ class BatchProductionService
     /**
      * Split a batch into multiple child batches.
      */
-    public function splitBatch(int $tenantId, int $parentBatchId, array $splits): array
+    /**
+     * Compute a batch's exact effective bucket totals at an operation:
+     * carried_* (from prior split/merge) + own direct logs/scraps/reworks.
+     *
+     * @return array{planned: float, good: float, scrap: float, rework: float, rejected: float}
+     */
+    private function computeBatchBuckets(int $tenantId, ProductionBatch $batch, ?int $opId): array
     {
-        return DB::transaction(function () use ($tenantId, $parentBatchId, $splits) {
-            $parent = ProductionBatch::findOrFail($parentBatchId);
+        $ownGood = 0.0;
+        $ownScrap = 0.0;
+        $ownRework = 0.0;
+        $ownRejected = 0.0;
+
+        if ($opId) {
+            $op = \App\Domains\Production\Models\ProductionOrderOperation::find($opId);
+            $logs = \App\Domains\Production\Models\ProductionOrderProgressLog::where('tenant_id', $tenantId)
+                ->where('production_batch_id', $batch->id)
+                ->where('operation_id', $opId)
+                ->get();
+            $reworkCompleted = $op && $op->routing_operation_id
+                ? (float) \App\Domains\Production\Models\ProductionWipTransaction::where('tenant_id', $tenantId)
+                    ->where('production_batch_id', $batch->id)
+                    ->where('from_operation_id', $op->routing_operation_id)
+                    ->where('transaction_type', 'rework_completed')
+                    ->sum('quantity')
+                : 0.0;
+
+            $ownGood = (float) $logs->sum('quantity_produced') + $reworkCompleted;
+            $logScrap = (float) $logs->sum('quantity_scrapped');
+            $dispScrap = (float) \App\Domains\Production\Models\ProductionOrderScrap::where('tenant_id', $tenantId)
+                ->where('production_batch_id', $batch->id)
+                ->where('production_order_operation_id', $opId)
+                ->sum('quantity');
+            $ownScrap = max($logScrap, $dispScrap);
+
+            $ownRework = (float) \App\Domains\Production\Models\ProductionOrderRework::where('tenant_id', $tenantId)
+                ->where('production_batch_id', $batch->id)
+                ->where('production_order_operation_id', $opId)
+                ->where('status', 'pending')
+                ->sum('quantity');
+            $ownRejected = max($ownRework, (float) $logs->sum('quantity_rejected'));
+        }
+
+        return [
+            'planned'  => round((float) $batch->planned_quantity, 4),
+            'good'     => round((float) ($batch->carried_good_qty ?? 0) + $ownGood, 4),
+            'scrap'    => round((float) ($batch->carried_scrap_qty ?? 0) + $ownScrap, 4),
+            'rework'   => round((float) ($batch->carried_rework_qty ?? 0) + $ownRework, 4),
+            'rejected' => round((float) ($batch->carried_rejected_qty ?? 0) + $ownRejected, 4),
+        ];
+    }
+
+    private function deriveBatchStatus(float $planned, float $good, float $scrap, float $rework, float $rejected): string
+    {
+        if ($good <= 0.0001 && $scrap <= 0.0001 && $rework <= 0.0001 && $rejected <= 0.0001) {
+            return ProductionBatch::STATUS_PLANNED;
+        }
+        if ($good + $scrap >= $planned - 0.0001 && $rework <= 0.0001) {
+            return ProductionBatch::STATUS_COMPLETED;
+        }
+        return ProductionBatch::STATUS_IN_PROGRESS;
+    }
+
+    /**
+     * Split a parent WIP batch into 2+ child batches inside the SAME (order, operation) scope.
+     * Enforces strict conservation across planned, good, scrap, rework, and rejected buckets.
+     * For batch_and_serial orders, assigns parent serials by FIFO (with optional per-child serial_ids override)
+     * and writes immutable serial-batch movement history.
+     */
+    public function splitBatch(int $tenantId, int $parentBatchId, array $splits, ?int $operationId = null): array
+    {
+        return DB::transaction(function () use ($tenantId, $parentBatchId, $splits, $operationId) {
+            $parent = ProductionBatch::where('tenant_id', $tenantId)->lockForUpdate()->findOrFail($parentBatchId);
             $parentOrder = $parent->order;
             if ($parentOrder && ($parentOrder->production_mode ?? 'standard') === 'standard') {
                 throw new \InvalidArgumentException('Batch splitting is disabled on standard-mode production orders.');
             }
-            $children = [];
-            $totalSplitQty = 0.0;
-
-            foreach ($splits as $split) {
-                $totalSplitQty += (float) $split['planned_quantity'];
+            if (in_array($parent->status, [ProductionBatch::STATUS_CONSUMED, ProductionBatch::STATUS_CANCELLED, ProductionBatch::STATUS_SCRAPPED], true)) {
+                throw new \InvalidArgumentException("Batch {$parent->batch_number} is {$parent->status} and cannot be split.");
             }
 
-            if ($totalSplitQty <= 0) {
-                throw new \InvalidArgumentException("Total split quantity must be greater than zero.");
+            $opId = $operationId ?: ($parent->current_operation_id ?: $parent->source_operation_id);
+            if ($opId && $parent->current_operation_id && (int) $parent->current_operation_id !== (int) $opId) {
+                throw new \InvalidArgumentException("Batch {$parent->batch_number} does not belong to this operation scope.");
             }
 
-            if ($totalSplitQty > $parent->planned_quantity) {
-                throw new \InvalidArgumentException("Total split quantity (" . number_format($totalSplitQty, 2) . ") cannot exceed parent batch planned quantity (" . number_format($parent->planned_quantity, 2) . ").");
+            if (count($splits) < 2) {
+                throw new \InvalidArgumentException('Split requires at least 2 child batches.');
             }
 
-            $remainingBalance = max(0.00, (float) $parent->planned_quantity - $totalSplitQty);
+            $pBuckets = $this->computeBatchBuckets($tenantId, $parent, $opId ? (int) $opId : null);
+
+            $sumPlanned = 0.0;
+            $sumGood = 0.0;
+            $sumScrap = 0.0;
+            $sumRework = 0.0;
+            $sumRejected = 0.0;
+
+            foreach ($splits as $idx => $s) {
+                $qty = round((float) ($s['planned_quantity'] ?? 0), 4);
+                if ($qty <= 0) {
+                    throw new \InvalidArgumentException('Child batch #' . ($idx + 1) . ' planned quantity must be greater than zero.');
+                }
+                $cGood = round((float) ($s['good_quantity'] ?? 0), 4);
+                $cScrap = round((float) ($s['scrap_quantity'] ?? 0), 4);
+                $cRework = round((float) ($s['rework_quantity'] ?? 0), 4);
+                $cRejected = round((float) ($s['rejected_quantity'] ?? 0), 4);
+                if ($cGood < 0 || $cScrap < 0 || $cRework < 0 || $cRejected < 0) {
+                    throw new \InvalidArgumentException('Child batch quantities cannot be negative.');
+                }
+                if ($cGood + $cScrap + $cRejected > $qty + 0.0001) {
+                    throw new \InvalidArgumentException('Child batch #' . ($idx + 1) . ' processed quantities exceed its planned quantity (' . number_format($qty, 2) . ').');
+                }
+                $sumPlanned = round($sumPlanned + $qty, 4);
+                $sumGood = round($sumGood + $cGood, 4);
+                $sumScrap = round($sumScrap + $cScrap, 4);
+                $sumRework = round($sumRework + $cRework, 4);
+                $sumRejected = round($sumRejected + $cRejected, 4);
+            }
+
+            if (abs($sumPlanned - $pBuckets['planned']) > 0.0001) {
+                throw new \InvalidArgumentException("Sum of child planned quantities ({$sumPlanned}) must equal parent planned quantity ({$pBuckets['planned']}).");
+            }
+            if (abs($sumGood - $pBuckets['good']) > 0.0001) {
+                throw new \InvalidArgumentException("Sum of child good/passed quantities ({$sumGood}) must equal parent good quantity ({$pBuckets['good']}).");
+            }
+            if (abs($sumScrap - $pBuckets['scrap']) > 0.0001) {
+                throw new \InvalidArgumentException("Sum of child scrap quantities ({$sumScrap}) must equal parent scrap quantity ({$pBuckets['scrap']}).");
+            }
+            if (abs($sumRework - $pBuckets['rework']) > 0.0001) {
+                throw new \InvalidArgumentException("Sum of child rework quantities ({$sumRework}) must equal parent rework quantity ({$pBuckets['rework']}).");
+            }
+            if (abs($sumRejected - $pBuckets['rejected']) > 0.0001) {
+                throw new \InvalidArgumentException("Sum of child rejected quantities ({$sumRejected}) must equal parent rejected quantity ({$pBuckets['rejected']}).");
+            }
+
+            // Prepare serial pool for batch_and_serial orders
+            $isBatchAndSerial = $parentOrder && ($parentOrder->production_mode ?? 'standard') === 'batch_and_serial';
+            $parentSerials = $isBatchAndSerial
+                ? \App\Domains\Production\Models\ProductionSerialNumber::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('batch_id', $parent->id)
+                    ->orderBy('id')
+                    ->lockForUpdate()
+                    ->get()
+                : collect();
+
+            $serialBucket = fn (string $status): string => match (strtolower($status)) {
+                'produced', 'qc_pending' => 'good',
+                'scrapped'               => 'scrap',
+                'rework', 'reworked'     => 'rework',
+                default                  => 'rem',
+            };
+
+            // Validate explicit serial_ids overrides (no duplicates, must belong to parent, must not exceed child status buckets)
+            $assignedSerialIds = [];
+            if ($isBatchAndSerial) {
+                foreach ($splits as $idx => $s) {
+                    $explicit = array_values(array_unique(array_map('intval', array_filter((array) ($s['serial_ids'] ?? [])))));
+                    if (empty($explicit)) {
+                        continue;
+                    }
+                    foreach ($explicit as $sid) {
+                        if (in_array($sid, $assignedSerialIds, true)) {
+                            throw new \InvalidArgumentException('A serial number cannot be assigned to more than one child batch.');
+                        }
+                        if (!$parentSerials->contains('id', $sid)) {
+                            throw new \InvalidArgumentException("Serial #{$sid} does not belong to parent batch {$parent->batch_number}.");
+                        }
+                        $assignedSerialIds[] = $sid;
+                    }
+                    $pinnedRows = $parentSerials->whereIn('id', $explicit);
+                    $explicitQty = round((float) $pinnedRows->sum(fn ($sn) => (float) ($sn->quantity ?: 1.0)), 4);
+                    $childPlanned = round((float) $s['planned_quantity'], 4);
+                    if ($explicitQty > $childPlanned + 0.0001) {
+                        throw new \InvalidArgumentException('Child batch #' . ($idx + 1) . " selected serials ({$explicitQty}) exceed its planned quantity ({$childPlanned}).");
+                    }
+
+                    $cGood = round((float) ($s['good_quantity'] ?? 0), 4);
+                    $cScrap = round((float) ($s['scrap_quantity'] ?? 0), 4);
+                    $cRework = round((float) ($s['rework_quantity'] ?? 0), 4);
+                    $cRejected = round((float) ($s['rejected_quantity'] ?? 0), 4);
+                    $cRem = max(0.0, round($childPlanned - $cGood - $cScrap - max($cRework, $cRejected), 4));
+
+                    $pinnedByBucket = ['good' => 0.0, 'scrap' => 0.0, 'rework' => 0.0, 'rem' => 0.0];
+                    foreach ($pinnedRows as $sn) {
+                        $bKey = $serialBucket((string) $sn->status);
+                        $pinnedByBucket[$bKey] = round($pinnedByBucket[$bKey] + (float) ($sn->quantity ?: 1.0), 4);
+                    }
+
+                    if ($pinnedByBucket['good'] > $cGood + 0.0001) {
+                        throw new \InvalidArgumentException('Child batch #' . ($idx + 1) . " has {$pinnedByBucket['good']} produced/QC serial(s) pinned, which exceeds its Good qty ({$cGood}).");
+                    }
+                    if ($pinnedByBucket['scrap'] > $cScrap + 0.0001) {
+                        throw new \InvalidArgumentException('Child batch #' . ($idx + 1) . " has {$pinnedByBucket['scrap']} scrapped serial(s) pinned, which exceeds its Scrap qty ({$cScrap}).");
+                    }
+                    if ($pinnedByBucket['rework'] > max($cRework, $cRejected) + 0.0001) {
+                        throw new \InvalidArgumentException('Child batch #' . ($idx + 1) . " has {$pinnedByBucket['rework']} rework serial(s) pinned, which exceeds its Rework/Rejected qty (" . max($cRework, $cRejected) . ').');
+                    }
+                    if ($pinnedByBucket['rem'] > $cRem + 0.0001) {
+                        throw new \InvalidArgumentException('Child batch #' . ($idx + 1) . " has {$pinnedByBucket['rem']} planned serial(s) pinned, which exceeds its remaining unprocessed qty ({$cRem}).");
+                    }
+                }
+            }
+
+            // Mark parent consumed (audit trail kept intact)
             $parent->update([
-                'planned_quantity' => $remainingBalance,
-                'remarks' => $parent->remarks . " | Split {$totalSplitQty} quantity into children.",
+                'status'  => ProductionBatch::STATUS_CONSUMED,
+                'remarks' => trim(($parent->remarks ?? '') . " | Split {$sumPlanned} into " . count($splits) . ' child WIP batches.'),
             ]);
 
+            $serialSvc = app(SerialNumberService::class);
+            $remainingSerials = $isBatchAndSerial
+                ? $parentSerials->reject(fn ($sn) => in_array((int) $sn->id, $assignedSerialIds, true))->values()
+                : collect();
+
             $children = [];
-            foreach ($splits as $split) {
-                $qty = (float) $split['planned_quantity'];
+            foreach ($splits as $s) {
+                $qty = round((float) $s['planned_quantity'], 4);
+                $cGood = round((float) ($s['good_quantity'] ?? 0), 4);
+                $cScrap = round((float) ($s['scrap_quantity'] ?? 0), 4);
+                $cRework = round((float) ($s['rework_quantity'] ?? 0), 4);
+                $cRejected = round((float) ($s['rejected_quantity'] ?? 0), 4);
+                $childStatus = $this->deriveBatchStatus($qty, $cGood, $cScrap, $cRework, $cRejected);
+
+                // Always auto-generate WIP- child name; no expiry date on WIP batches
                 $child = $this->createBatch(
                     $tenantId,
                     $parent->production_order_id,
                     $parent->product_id,
                     $qty,
-                    ProductionBatch::STATUS_PLANNED,
-                    $split['expiry_date'] ?? ($parent->expiry_date ? $parent->expiry_date->toDateString() : null),
-                    $split['remarks'] ?? "Split from parent batch #{$parent->batch_number}",
-                    false,
-                    !empty($split['batch_number']) ? (string) $split['batch_number'] : null,
+                    $childStatus,
+                    null,
+                    $s['remarks'] ?? "Split from parent batch #{$parent->batch_number}",
+                    true,
+                    null,
                     null,
                     $parent->batch_number
                 );
-                $child->current_operation_id = $parent->current_operation_id;
-                $child->source_operation_id = $parent->source_operation_id;
+                $child->current_operation_id = $opId;
+                $child->source_operation_id = $parent->source_operation_id ?? $opId;
+                $child->actual_quantity = $cGood;
+                $child->carried_good_qty = $cGood;
+                $child->carried_scrap_qty = $cScrap;
+                $child->carried_rework_qty = $cRework;
+                $child->carried_rejected_qty = $cRejected;
                 $child->save();
 
                 ProductionBatchGenealogy::create([
-                    'tenant_id' => $tenantId,
+                    'tenant_id'       => $tenantId,
                     'parent_batch_id' => $parent->id,
-                    'child_batch_id' => $child->id,
-                    'type' => 'split',
-                    'quantity' => $qty,
+                    'child_batch_id'  => $child->id,
+                    'type'            => 'split',
+                    'quantity'        => $qty,
                 ]);
 
                 ProductionLotTrace::create([
-                    'tenant_id' => $tenantId,
+                    'tenant_id'   => $tenantId,
                     'source_type' => 'batch',
-                    'source_id' => $parent->id,
+                    'source_id'   => $parent->id,
                     'target_type' => 'batch',
-                    'target_id' => $child->id,
-                    'quantity' => $qty,
-                    'remarks' => "Split trace from parent batch {$parent->batch_number}.",
+                    'target_id'   => $child->id,
+                    'quantity'    => $qty,
+                    'remarks'     => "Split trace from parent batch {$parent->batch_number}.",
                 ]);
+
+                if ($isBatchAndSerial && $parentSerials->isNotEmpty()) {
+                    $explicit = array_values(array_unique(array_map('intval', array_filter((array) ($s['serial_ids'] ?? [])))));
+                    $chosen = $parentSerials->whereIn('id', $explicit)->values();
+                    $toMove = $chosen->all();
+
+                    // Count what manual pins already satisfied per bucket
+                    $pinnedByBucket = ['good' => 0.0, 'scrap' => 0.0, 'rework' => 0.0, 'rem' => 0.0];
+                    foreach ($chosen as $sn) {
+                        $bKey = $serialBucket((string) $sn->status);
+                        $pinnedByBucket[$bKey] = round($pinnedByBucket[$bKey] + (float) ($sn->quantity ?: 1.0), 4);
+                    }
+
+                    $cRem = max(0.0, round($qty - $cGood - $cScrap - max($cRework, $cRejected), 4));
+                    $needByBucket = [
+                        'good'   => max(0.0, round($cGood - $pinnedByBucket['good'], 4)),
+                        'scrap'  => max(0.0, round($cScrap - $pinnedByBucket['scrap'], 4)),
+                        'rework' => max(0.0, round(max($cRework, $cRejected) - $pinnedByBucket['rework'], 4)),
+                        'rem'    => max(0.0, round($cRem - $pinnedByBucket['rem'], 4)),
+                    ];
+
+                    // Status-matched FIFO fill per bucket first
+                    foreach ($needByBucket as $bKey => $needQty) {
+                        if ($needQty <= 0.0001) {
+                            continue;
+                        }
+                        $stillLeft = collect();
+                        foreach ($remainingSerials as $sn) {
+                            $snQty = round((float) ($sn->quantity ?: 1.0), 4);
+                            if ($needQty > 0.0001 && $serialBucket((string) $sn->status) === $bKey && $needQty >= $snQty - 0.0001) {
+                                $toMove[] = $sn;
+                                $needQty = round($needQty - $snQty, 4);
+                            } else {
+                                $stillLeft->push($sn);
+                            }
+                        }
+                        $remainingSerials = $stillLeft;
+                        $needByBucket[$bKey] = $needQty;
+                    }
+
+                    // Fallback FIFO for any tiny leftover (only if parent's historical serial statuses drifted)
+                    $chosenQty = round(array_reduce($toMove, fn ($a, $sn) => $a + (float) ($sn->quantity ?: 1.0), 0.0), 4);
+                    $needAny = round($qty - $chosenQty, 4);
+                    if ($needAny > 0.0001) {
+                        $stillLeft = collect();
+                        foreach ($remainingSerials as $sn) {
+                            $snQty = round((float) ($sn->quantity ?: 1.0), 4);
+                            if ($needAny > 0.0001 && $needAny >= $snQty - 0.0001) {
+                                $toMove[] = $sn;
+                                $needAny = round($needAny - $snQty, 4);
+                            } else {
+                                $stillLeft->push($sn);
+                            }
+                        }
+                        $remainingSerials = $stillLeft;
+                    }
+
+                    foreach ($toMove as $sn) {
+                        $sn->update(['batch_id' => $child->id]);
+                        $serialSvc->recordBatchHistory(
+                            $tenantId,
+                            (int) $parent->production_order_id,
+                            $opId ? (int) $opId : null,
+                            (int) $sn->id,
+                            $parent->id,
+                            $child->id,
+                            (float) ($sn->quantity ?: 1.0),
+                            \App\Domains\Production\Models\ProductionSerialBatchHistory::REASON_SPLIT,
+                            auth()->id(),
+                            "Split from {$parent->batch_number} into {$child->batch_number}."
+                        );
+                    }
+                }
 
                 $children[] = $child;
             }
@@ -173,11 +445,11 @@ class BatchProductionService
             app(\App\Domains\Production\Services\ProductionEventService::class)->writeEvent($tenantId, [
                 'production_order_id' => $parent->production_order_id,
                 'production_batch_id' => $parent->id,
-                'event_type' => 'Batch Split',
-                'title' => 'Batch Split Completed',
-                'description' => "Batch {$parent->batch_number} has been split into child batches.",
-                'severity' => 'info',
-                'event_source' => 'BatchProductionService',
+                'event_type'          => 'Batch Split',
+                'title'               => 'Batch Split Completed',
+                'description'         => "Batch {$parent->batch_number} split into " . count($children) . ' child WIP batches.',
+                'severity'            => 'info',
+                'event_source'        => 'BatchProductionService',
             ]);
 
             return $children;
@@ -185,70 +457,130 @@ class BatchProductionService
     }
 
     /**
-     * Merge multiple batches into a single child batch.
+     * Merge 2+ active batches inside the SAME (order, operation) scope into one child batch.
+     * Pure addition across planned, good, scrap, rework, and rejected buckets.
+     * Moves all parent serials onto the merged child and writes immutable movement history.
      */
-    public function mergeBatches(int $tenantId, array $parentBatchIds, float $targetPlannedQty, ?string $remarks = null): ProductionBatch
+    public function mergeBatches(int $tenantId, array $parentBatchIds, float $targetPlannedQty = 0.0, ?string $remarks = null, ?int $operationId = null): ProductionBatch
     {
-        return DB::transaction(function () use ($tenantId, $parentBatchIds, $targetPlannedQty, $remarks) {
-            if (empty($parentBatchIds)) {
-                throw new \InvalidArgumentException("No parent batches specified for merging.");
+        return DB::transaction(function () use ($tenantId, $parentBatchIds, $remarks, $operationId) {
+            $ids = array_values(array_unique(array_map('intval', array_filter($parentBatchIds))));
+            if (count($ids) < 2) {
+                throw new \InvalidArgumentException('Select at least 2 active batches to merge.');
             }
 
-            $parents = ProductionBatch::whereIn('id', $parentBatchIds)->get();
+            $parents = ProductionBatch::where('tenant_id', $tenantId)
+                ->whereIn('id', $ids)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
 
-            // Validate same product & check maximum total quantity
-            $productId = $parents->first()->product_id;
-            $orderId = $parents->first()->production_order_id;
+            if ($parents->count() !== count($ids)) {
+                throw new \InvalidArgumentException('One or more selected batches could not be found.');
+            }
+
+            $first = $parents->first();
+            $productId = (int) $first->product_id;
+            $orderId = (int) $first->production_order_id;
+            $opId = $operationId ?: ($first->current_operation_id ?: $first->source_operation_id);
+
             $mergeOrder = ProductionOrder::where('tenant_id', $tenantId)->find($orderId);
             if ($mergeOrder && ($mergeOrder->production_mode ?? 'standard') === 'standard') {
                 throw new \InvalidArgumentException('Batch merging is disabled on standard-mode production orders.');
             }
-            $sumPlannedQty = (float) $parents->sum('planned_quantity');
+
+            $totalPlanned = 0.0;
+            $totalGood = 0.0;
+            $totalScrap = 0.0;
+            $totalRework = 0.0;
+            $totalRejected = 0.0;
 
             foreach ($parents as $parent) {
-                if ($parent->product_id !== $productId) {
-                    throw new \LogicException("Cannot merge batches with different products.");
+                if ((int) $parent->production_order_id !== $orderId) {
+                    throw new \InvalidArgumentException('Cannot merge batches from different production orders.');
                 }
+                if ((int) $parent->product_id !== $productId) {
+                    throw new \LogicException('Cannot merge batches with different products.');
+                }
+                if ($opId && $parent->current_operation_id && (int) $parent->current_operation_id !== (int) $opId) {
+                    throw new \InvalidArgumentException("Batch {$parent->batch_number} belongs to a different operation and cannot be merged here.");
+                }
+                if (in_array($parent->status, [ProductionBatch::STATUS_CONSUMED, ProductionBatch::STATUS_CANCELLED, ProductionBatch::STATUS_SCRAPPED], true)) {
+                    throw new \InvalidArgumentException("Batch {$parent->batch_number} is {$parent->status} and cannot be merged.");
+                }
+
+                $b = $this->computeBatchBuckets($tenantId, $parent, $opId ? (int) $opId : null);
+                $totalPlanned = round($totalPlanned + $b['planned'], 4);
+                $totalGood = round($totalGood + $b['good'], 4);
+                $totalScrap = round($totalScrap + $b['scrap'], 4);
+                $totalRework = round($totalRework + $b['rework'], 4);
+                $totalRejected = round($totalRejected + $b['rejected'], 4);
             }
 
-            if ($targetPlannedQty > $sumPlannedQty) {
-                throw new \InvalidArgumentException("Target merged quantity (" . number_format($targetPlannedQty, 2) . ") cannot exceed the combined quantity of selected source batches (" . number_format($sumPlannedQty, 2) . ").");
-            }
+            $childStatus = $this->deriveBatchStatus($totalPlanned, $totalGood, $totalScrap, $totalRework, $totalRejected);
 
-            // Create target merged batch
             $child = $this->createBatch(
                 $tenantId,
                 $orderId,
                 $productId,
-                $targetPlannedQty,
-                ProductionBatch::STATUS_PLANNED,
+                $totalPlanned,
+                $childStatus,
                 null,
-                $remarks ?? "Merged from batches: " . $parents->pluck('batch_number')->implode(', ')
+                $remarks ?? ('Merged from batches: ' . $parents->pluck('batch_number')->implode(', ')),
+                true
             );
+            $child->current_operation_id = $opId;
+            $child->source_operation_id = $opId;
+            $child->actual_quantity = $totalGood;
+            $child->carried_good_qty = $totalGood;
+            $child->carried_scrap_qty = $totalScrap;
+            $child->carried_rework_qty = $totalRework;
+            $child->carried_rejected_qty = $totalRejected;
+            $child->save();
 
-            // Log each parent link
+            $serialSvc = app(SerialNumberService::class);
+
             foreach ($parents as $parent) {
-                // Link genealogy
                 ProductionBatchGenealogy::create([
-                    'tenant_id' => $tenantId,
+                    'tenant_id'       => $tenantId,
                     'parent_batch_id' => $parent->id,
-                    'child_batch_id' => $child->id,
-                    'type' => 'merge',
-                    'quantity' => $parent->planned_quantity,
+                    'child_batch_id'  => $child->id,
+                    'type'            => 'merge',
+                    'quantity'        => $parent->planned_quantity,
                 ]);
 
-                // Trace log
                 ProductionLotTrace::create([
-                    'tenant_id' => $tenantId,
+                    'tenant_id'   => $tenantId,
                     'source_type' => 'batch',
-                    'source_id' => $parent->id,
+                    'source_id'   => $parent->id,
                     'target_type' => 'batch',
-                    'target_id' => $child->id,
-                    'quantity' => $parent->planned_quantity,
-                    'remarks' => "Merge trace into batch {$child->batch_number}.",
+                    'target_id'   => $child->id,
+                    'quantity'    => $parent->planned_quantity,
+                    'remarks'     => "Merge trace into batch {$child->batch_number}.",
                 ]);
 
-                // Consume/Complete parents
+                // Move all serials pointing at this parent to the merged child + log immutable history
+                $parentSerials = \App\Domains\Production\Models\ProductionSerialNumber::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('batch_id', $parent->id)
+                    ->lockForUpdate()
+                    ->get();
+                foreach ($parentSerials as $sn) {
+                    $sn->update(['batch_id' => $child->id]);
+                    $serialSvc->recordBatchHistory(
+                        $tenantId,
+                        $orderId,
+                        $opId ? (int) $opId : null,
+                        (int) $sn->id,
+                        $parent->id,
+                        $child->id,
+                        (float) ($sn->quantity ?: 1.0),
+                        \App\Domains\Production\Models\ProductionSerialBatchHistory::REASON_MERGE,
+                        auth()->id(),
+                        "Merged from {$parent->batch_number} into {$child->batch_number}."
+                    );
+                }
+
                 $parent->update([
                     'status' => ProductionBatch::STATUS_CONSUMED,
                 ]);
@@ -257,11 +589,11 @@ class BatchProductionService
             app(\App\Domains\Production\Services\ProductionEventService::class)->writeEvent($tenantId, [
                 'production_order_id' => $orderId,
                 'production_batch_id' => $child->id,
-                'event_type' => 'Batch Merge',
-                'title' => 'Batches Merged',
-                'description' => "Multiple batches merged into target batch {$child->batch_number}.",
-                'severity' => 'info',
-                'event_source' => 'BatchProductionService',
+                'event_type'          => 'Batch Merge',
+                'title'               => 'Batches Merged',
+                'description'         => 'Merged ' . $parents->pluck('batch_number')->implode(', ') . " into {$child->batch_number} (Good: {$totalGood}, Planned: {$totalPlanned}).",
+                'severity'            => 'info',
+                'event_source'        => 'BatchProductionService',
             ]);
 
             return $child;
@@ -631,15 +963,15 @@ class BatchProductionService
             $reworkFailedScrappedAtOp = (float) $batchWip->where('from_operation_id', $operation->routing_operation_id)
                 ->where('transaction_type', 'rework_failed_scrapped')
                 ->sum('quantity');
-            $processedAtOp = (float) $batchLogs->where('operation_id', $operation->id)->sum('quantity_produced') + $reworkCompletedAtOp;
+            $processedAtOp = (float) ($batch->carried_good_qty ?? 0) + (float) $batchLogs->where('operation_id', $operation->id)->sum('quantity_produced') + $reworkCompletedAtOp;
 
             $logScrapAtOp = (float) $batchLogs->where('operation_id', $operation->id)->sum('quantity_scrapped');
             $disposalScrapAtOp = (float) $batchScraps->where('production_order_operation_id', $operation->id)->sum('quantity');
-            $scrapAtOp = max($disposalScrapAtOp, $logScrapAtOp);
+            $scrapAtOp = (float) ($batch->carried_scrap_qty ?? 0) + max($disposalScrapAtOp, $logScrapAtOp);
 
-            $reworkAtOp = (float) $batchReworks->where('production_order_operation_id', $operation->id)->where('status', 'pending')->sum('quantity');
+            $reworkAtOp = (float) ($batch->carried_rework_qty ?? 0) + (float) $batchReworks->where('production_order_operation_id', $operation->id)->where('status', 'pending')->sum('quantity');
             $logRejectedAtOp = (float) $batchLogs->where('operation_id', $operation->id)->sum('quantity_rejected');
-            $rejectedAtOp = max($reworkAtOp, $logRejectedAtOp);
+            $rejectedAtOp = (float) ($batch->carried_rejected_qty ?? 0) + max($reworkAtOp - (float) ($batch->carried_rework_qty ?? 0), $logRejectedAtOp);
             $pendingRejectedAtOp = max(0.0, $rejectedAtOp - $reworkCompletedAtOp - $reworkFailedScrappedAtOp);
 
             $opRoutingId = (int) ($operation->routing_operation_id ?? $operation->id);
@@ -722,7 +1054,7 @@ class BatchProductionService
 
             $canLogProgress = ($remainingToProcess > 0 || $pendingRejectedAtOp > 0) && !$isBlocked;
             $canTransfer = ($nextOp !== null) && ($readyToTransfer > 0) && !$isBlocked;
-            $canSplit = ($inputAvailable > 0) && !$isBlocked;
+            $canSplit = ((float) $batch->planned_quantity > 0) && !$isBlocked && !in_array($batch->status, [ProductionBatch::STATUS_CONSUMED, ProductionBatch::STATUS_CANCELLED, ProductionBatch::STATUS_SCRAPPED], true);
             $canPrintLabel = true;
 
             $item = [

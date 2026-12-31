@@ -5,7 +5,23 @@
 @section('breadcrumb', 'Execute Operation')
 
 @push('styles')
+    <link rel="stylesheet" href="{{ asset('assets/vendors/css/select2.min.css') }}">
+    <link rel="stylesheet" href="{{ asset('assets/vendors/css/select2-theme.min.css') }}">
     <style>
+        select.select2-hidden-accessible {
+            display: none !important;
+            visibility: hidden !important;
+            position: absolute !important;
+            width: 1px !important;
+            height: 1px !important;
+            overflow: hidden !important;
+            opacity: 0 !important;
+            pointer-events: none !important;
+        }
+        .modal .select2-container--bootstrap-5 {
+            width: 100% !important;
+            display: block;
+        }
         .num-btn {
             min-height: 56px;
             font-size: 18px;
