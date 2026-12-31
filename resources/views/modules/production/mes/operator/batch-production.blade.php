@@ -887,8 +887,9 @@
         setMin('good_quantity', totals.good);
         setMin('scrap_quantity', totals.scrap);
         setMin('rework_quantity', totals.rework);
-        const totalPinned = totals.good + totals.scrap + totals.rework + totals.rem;
-        setMin('planned_quantity', totalPinned);
+        const val = (name) => parseFloat(row.querySelector(`input[name="splits[${idx}][${name}]"]`)?.value) || 0;
+        const minPlannedNeeded = val('good_quantity') + val('scrap_quantity') + Math.max(val('rework_quantity'), val('rejected_quantity')) + totals.rem;
+        setMin('planned_quantity', minPlannedNeeded);
         updateSplitBalanceHint();
     }
 
